@@ -8,10 +8,14 @@ import { PLAN_EMOTIONS, setupRules, type JournalEntry, type PlanRuleState, type 
 import {
   clearPlanDraftCache,
   dataStore,
+  DriveSyncError,
   getSyncState,
+  getSyncStatus,
   loadPlanDraftCache,
   savePlanDraftCache,
   subscribeSyncState,
+  subscribeSyncStatus,
+  type SyncPhase,
 } from "@/lib/services/storage";
 import { currencySymbol, formatDateMedium, todayKey, weekdayLong } from "@/lib/format";
 import { dayLimitFor } from "@/lib/risk";
@@ -242,6 +246,9 @@ function useDelayedFlag(flag: boolean, open: boolean, delayMs = REVEAL_AFTER_PIC
   return on;
 }
 
+const DEFAULT_SYNC_STATUS = { phase: "synced" as SyncPhase, message: null, pendingCount: 0, lastSyncedAt: null };
+const getSyncSnapshotServer = () => DEFAULT_SYNC_STATUS;
+
 export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boolean; onClose: () => void; embedded?: boolean }) {
   const entries = useApp((s) => s.entries);
   const plans = useApp((s) => s.plans);
@@ -251,6 +258,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   const challenges = settings.challenges ?? [];
   const sym = currencySymbol(settings.currency);
   const syncState = useSyncExternalStore(subscribeSyncState, getSyncState, () => "synced");
+  const syncStatus = useSyncExternalStore(subscribeSyncStatus, getSyncStatus, getSyncSnapshotServer);
 
   const desktopScreen = useIsDesktop();
   const desktop = embedded ? false : desktopScreen;
@@ -313,6 +321,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
 
   const autopsy = useAutopsy(createdId, open && createdId !== null);
   const planIdRef = useRef<string | null>(null);
+  const planCreatedAtRef = useRef<number | null>(null);
 
   const selectedPlaybook = playbook.find((p) => p.id === playbookId);
   const rules = useMemo(() => setupRules(selectedPlaybook), [selectedPlaybook]);
@@ -581,6 +590,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setSaving(false);
     setSaveError(null);
     planIdRef.current = null;
+    planCreatedAtRef.current = null;
   };
 
   /**
@@ -658,6 +668,9 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       setCreatedId(null);
       setSaving(false);
       setSaveError(null);
+      if (cached.newsAnswer !== null && cached.newsAnswer !== undefined) {
+        setFfAutofilled(true);
+      }
       setRestoredFromCache(true);
       return;
     }
@@ -669,7 +682,11 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setImages(nextImages);
     for (const item of nextImages) {
       if (item.blob) {
-        void dataStore.putImage(item.meta.id, item.blob).catch(() => undefined);
+        void dataStore.putImage(item.meta.id, item.blob).catch((err) => {
+          if (err instanceof DriveSyncError && err.status === 400) {
+            toast.error("Couldn't process image", err.message);
+          }
+        });
       }
     }
   };
@@ -703,10 +720,21 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     });
   }, [embedded, open]);
 
+  const effectivePhase: SyncPhase =
+    saving || syncStatus.phase === "saving"
+      ? "saving"
+      : syncStatus.phase === "syncing"
+        ? "syncing"
+        : syncStatus.phase === "failed"
+          ? "failed"
+          : syncStatus.phase === "saved"
+            ? "saved"
+            : "synced";
+
   useEffect(() => {
     if (!embedded || !open) return;
-    postToEmbedHost("edgebook:state", { step, attachedCount: images.length });
-  }, [embedded, open, step, images.length]);
+    postToEmbedHost("edgebook:state", { step, attachedCount: images.length, syncPhase: effectivePhase });
+  }, [embedded, open, step, images.length, effectivePhase]);
 
   useEffect(() => {
     if (!open || discardingRef.current || createdId || step === "autopsy" || step === "done") return;
@@ -905,7 +933,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     })),
     preTradeScreenshotIds: images.map((i) => i.meta.id),
     status: "executed",
-    createdAt: Date.now(),
+    createdAt: (planCreatedAtRef.current ??= Date.now()),
     updatedAt: Date.now(),
   });
 
@@ -916,9 +944,11 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setSaveError(null);
     try {
       const plan = buildPlan();
-      void useApp.getState().savePlan(plan).catch(() => undefined);
+      const planWrite = useApp.getState().savePlan(plan);
       if (mode === "manual") {
-        const live = createdId ? useApp.getState().entries.find((e) => e.id === createdId) : undefined;
+        const live =
+          (createdId ? useApp.getState().entries.find((e) => e.id === createdId) : undefined) ??
+          useApp.getState().entries.find((e) => e.planId === plan.id);
         const blobs = new Map<string, Blob>();
         for (const item of images) if (item.blob) blobs.set(item.meta.id, item.blob);
         const draft: EntryDraft = {
@@ -949,19 +979,11 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
               }))
             : undefined,
         };
-        if (live) {
-          void useApp.getState().updateEntry(live.id, draft, blobs).catch(() => setSaveError("Couldn't save — try again."));
-        } else {
-          const before = new Set(useApp.getState().entries.map((e) => e.id));
-          const pending = useApp.getState().createEntry(draft, blobs);
-          const fresh = useApp.getState().entries.find((e) => !before.has(e.id));
-          if (fresh) {
-            setCreatedId(fresh.id);
-            void pending.catch(() => setSaveError("Couldn't save — try again."));
-          } else {
-            setCreatedId((await pending).id);
-          }
-        }
+        const saved = live
+          ? await useApp.getState().updateEntry(live.id, draft, blobs)
+          : await useApp.getState().createEntry(draft, blobs);
+        await planWrite;
+        setCreatedId(saved.id);
       } else if (importRows?.length) {
         const created = await useApp.getState().createEntries(
           importRows.map((row, i) => ({
@@ -980,7 +1002,10 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
             reviewStatus: "not_reviewed" as const,
           })),
         );
+        await planWrite;
         setCreatedId(created[0]?.id ?? null);
+      } else {
+        await planWrite;
       }
       clearPlanDraftCache();
       setRestoredFromCache(false);
@@ -1159,15 +1184,75 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
 
   const hintText = saveError ?? autopsy.error ?? gate.hint;
   const hintTone = saveError || autopsy.error ? "warn" : "muted";
+  const inlineLock = embedded && lockOpen;
+
+  const syncLabel: Record<SyncPhase, string> = {
+    saving: "Saving",
+    saved: "Saved",
+    syncing: "Syncing",
+    synced: "Synced",
+    failed: "Sync failed",
+  };
+
+  const syncDotClass =
+    effectivePhase === "saving" || effectivePhase === "syncing"
+      ? "animate-pulse bg-gold-strong"
+      : effectivePhase === "failed"
+        ? "bg-loss"
+        : effectivePhase === "saved"
+          ? "bg-gold"
+          : "bg-profit";
+
+  const syncBadge = embedded ? (
+    effectivePhase === "failed" ? (
+      <button
+        type="button"
+        data-testid="qp-sync-status"
+        data-sync-phase={effectivePhase}
+        onClick={() => {
+          haptic.selection();
+          setSaveError(null);
+          void useApp.getState().retryDriveSync();
+        }}
+        title={syncStatus.message ? `${syncStatus.message} — Click to retry` : "Sync failed — Click to retry Google Drive sync"}
+        className="inline-flex h-6 items-center gap-1.5 rounded-full border border-loss/35 bg-loss/10 px-2 text-[10.5px] font-semibold text-loss transition-colors hover:bg-loss/16 active:scale-95"
+      >
+        <span className={cn("h-1.5 w-1.5 rounded-full", syncDotClass)} aria-hidden />
+        <span>{syncLabel[effectivePhase]}</span>
+      </button>
+    ) : (
+      <span
+        role="status"
+        aria-live="polite"
+        data-testid="qp-sync-status"
+        data-sync-phase={effectivePhase}
+        title={syncStatus.message ?? "Saved locally and synced with Google Drive"}
+        className={cn(
+          "inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-[10.5px] font-medium transition-colors",
+          effectivePhase === "saving" || effectivePhase === "syncing"
+            ? "border-gold/35 bg-gold/10 text-gold-deep dark:text-gold"
+            : effectivePhase === "saved"
+              ? "border-line-strong bg-ink/[0.04] text-muted"
+              : "border-profit/25 bg-profit/[0.08] text-profit",
+        )}
+      >
+        <span className={cn("h-1.5 w-1.5 rounded-full", syncDotClass)} aria-hidden />
+        <span>{syncLabel[effectivePhase]}</span>
+      </span>
+    )
+  ) : null;
 
   const sheet = (
     <SheetFrame
       embedded={embedded}
       rail={rail}
       onClose={handleAbortAndClose}
-      onBack={back ? () => go(back) : undefined}
+      onBack={inlineLock ? undefined : back ? () => go(back) : undefined}
+      headerRight={syncBadge}
       hint={
-        step === "done" ? null : (
+        inlineLock ? (
+          <Hint text={thirdTrade ? "Third trade lockout" : "Discipline pause"} tone="muted" />
+        ) : step === "done" ? null : (
           <div className="flex items-center gap-2 min-w-0">
             <Hint text={hintText} tone={hintTone} />
             {embedded && images.length > 0 && step !== "chart" && (
@@ -1179,18 +1264,65 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         )
       }
       actions={
-        <>
-          {step === "chart" && (
-            <QuietButton disabled={saving} onClick={() => go("autopsy")}>
-              Skip for now
-            </QuietButton>
-          )}
-          <PrimaryButton shortcut={!embedded} disabled={!gate.ok} loading={saving || (step === "autopsy" && autopsy.saving)} onClick={onContinue}>
-            {continueLabel}
-          </PrimaryButton>
-        </>
+        inlineLock ? (
+          <>
+            <QuietButton onClick={handleAbortAndClose}>Done for today</QuietButton>
+            <PrimaryButton shortcut={false} disabled={!lockChecked} onClick={() => setLockAck(true)}>
+              {thirdTrade ? "Proceed" : "Continue"}
+            </PrimaryButton>
+          </>
+        ) : (
+          <>
+            {step === "chart" && (
+              <QuietButton disabled={saving} onClick={() => go("autopsy")}>
+                Skip for now
+              </QuietButton>
+            )}
+            <PrimaryButton shortcut={!embedded} disabled={!gate.ok} loading={saving || (step === "autopsy" && autopsy.saving)} onClick={onContinue}>
+              {continueLabel}
+            </PrimaryButton>
+          </>
+        )
       }
     >
+      {inlineLock ? (
+        <div className="py-2">
+          <div className="rounded-[20px] border border-loss/25 bg-raised p-4 shadow-panel">
+            <div className="flex items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-loss/30 bg-loss/[0.08] text-loss">
+                <ShieldIcon className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-[19px] font-semibold leading-tight tracking-[-0.02em] text-ink">
+                  {thirdTrade ? "Time to stop for today" : "Pause before trade #2"}
+                </h2>
+                <p className="mt-1.5 text-[13px] leading-snug text-muted">
+                  {thirdTrade ? (
+                    <>
+                      That&apos;s <strong className="text-loss">{lossesToday} losses</strong> today. A third trade is where tilt takes over. Step away and come back fresh tomorrow.
+                    </>
+                  ) : (
+                    <>
+                      You have <strong className="text-loss">1 loss</strong> today. Reset and review it first. Continue only if this is a fresh, planned setup.
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+            <div className="mt-4">
+              <CheckRow
+                checked={lockChecked}
+                onClick={() => setLockChecked((v) => !v)}
+                title={
+                  thirdTrade
+                    ? "I'm trading beyond my 2-trade plan and I take responsibility."
+                    : "I've reset and this trade follows my plan."
+                }
+              />
+            </div>
+          </div>
+        </div>
+      ) : (
       <StepTransition stepKey={step} dir={dir}>
             {step === "plan" && (
               <div>
@@ -1546,16 +1678,16 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
 
             {step === "setup" && (
               <div className="space-y-5">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-start justify-between gap-2.5">
+                  <div className="min-w-0 flex-1 basis-[12rem]">
                     <StepTitle title={selectedPlaybook ? selectedPlaybook.name : "Pick your setup"} subtitle={selectedPlaybook ? `${confirmedRules} of ${rules.length} rules confirmed` : "Select the playbook setup you are trading."} />
                   </div>
-                  <div className="flex shrink-0 items-center gap-2.5">
+                  <div className="flex shrink-0 items-center gap-2">
                     {playbook.length > 1 && selectedPlaybook && !pickingSetup && (
                       <button
                         type="button"
                         onClick={() => setPickingSetup(true)}
-                        className="rounded-full border border-line bg-raised px-3.5 py-1.5 text-[13px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
+                        className="rounded-full border border-line bg-raised px-3 py-1 text-[12.5px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
                       >
                         Change setup
                       </button>
@@ -1585,7 +1717,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                   </div>
                 )}
 
-                <PlanIntervention item={nudge.current} onAction={onNudgeAction} onDismiss={nudge.dismiss} onMute={nudge.mute} />
+                <PlanIntervention inline={embedded} item={nudge.current} onAction={onNudgeAction} onDismiss={nudge.dismiss} onMute={nudge.mute} />
 
                 <AnimatePresence initial={false}>
                   {selectedPlaybook && rules.length > 0 && (
@@ -1610,28 +1742,32 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                                   setRuleStates({ ...ruleStates, [String(i)]: checked ? "waiting" : "ready" });
                                 }}
                                 className={cn(
-                                  "flex w-full items-center justify-between gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-ink/[0.025] active:bg-ink/[0.05]",
+                                  "flex w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-ink/[0.025] active:bg-ink/[0.05]",
                                   checked && "bg-profit/[0.05]",
                                 )}
                               >
-                                <div className="flex min-w-0 items-center gap-3.5">
+                                <div className="flex min-w-0 flex-1 items-start gap-3">
                                   <span
                                     className={cn(
-                                      "grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full border transition-all duration-200",
+                                      "mt-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full border transition-all duration-200",
                                       checked ? "border-profit bg-profit text-canvas" : "border-line-strong text-transparent",
                                     )}
                                   >
                                     <IconCheck className="h-3 w-3" />
                                   </span>
-                                  <span className="min-w-0">
-                                    <span className={cn("block truncate text-[15px] font-medium", checked ? "text-ink" : "text-ink/90")}>
+                                  <span className="min-w-0 flex-1">
+                                    <span className={cn("block break-words whitespace-normal leading-snug text-[14.5px] font-medium", checked ? "text-ink" : "text-ink/90")}>
                                       {r.text || `Rule ${i + 1}`}
                                     </span>
-                                    {r.description && <span className="block truncate text-[12.5px] text-muted">{r.description}</span>}
+                                    {r.description && (
+                                      <span className="mt-0.5 block break-words whitespace-normal text-[12px] leading-relaxed text-muted">
+                                        {r.description}
+                                      </span>
+                                    )}
                                   </span>
                                 </div>
                                 {keptPct !== null && (
-                                  <span className="shrink-0 rounded-full bg-ink/[0.05] px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums text-faint">
+                                  <span className="mt-0.5 shrink-0 self-start rounded-full bg-ink/[0.05] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-faint">
                                     {keptPct}% kept
                                   </span>
                                 )}
@@ -2010,8 +2146,12 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                   <button
                     type="button"
                     onClick={() => {
-                      useUi.getState().openMinatoWithTrade(createdId);
-                      onClose();
+                      if (embedded) {
+                        window.open("/minato", "_blank", "noopener,noreferrer");
+                      } else {
+                        useUi.getState().openMinatoWithTrade(createdId);
+                        onClose();
+                      }
                     }}
                     className="mt-6 text-[14px] font-medium text-gold hover:underline"
                   >
@@ -2021,6 +2161,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
               </div>
             )}
           </StepTransition>
+      )}
         </SheetFrame>
   );
 
@@ -2035,7 +2176,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       )}
 
       {/* Stop at the plan: a 2nd trade after a loss needs a pause; a 3rd needs a lockout. */}
-      <Modal open={lockOpen} onClose={handleAbortAndClose} size="md" label={thirdTrade ? "Third trade lockout" : "Second trade after a loss"}>
+      <Modal open={!embedded && lockOpen} onClose={handleAbortAndClose} size="md" label={thirdTrade ? "Third trade lockout" : "Second trade after a loss"}>
         <div className="px-6 py-6 sm:px-8">
           <div className="flex items-start gap-3.5">
             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-loss/30 bg-loss/[0.08] text-loss">

@@ -34,16 +34,120 @@ export function PlanIntervention({
   onAction,
   onDismiss,
   onMute,
+  inline = false,
 }: {
   item: Intervention | null;
   onAction: (a: InterventionAction, i: Intervention) => void;
   onDismiss: () => void;
   onMute: () => void;
+  /** Render inside the active panel without opening a separate modal/portal overlay. */
+  inline?: boolean;
 }) {
+  if (inline) {
+    return (
+      <AnimatePresence initial={false}>
+        {item && <InlineCard key={item.id} item={item} onAction={onAction} onDismiss={onDismiss} onMute={onMute} />}
+      </AnimatePresence>
+    );
+  }
   return (
     <Portal>
       <AnimatePresence>{item && <Overlay key={item.id} item={item} onAction={onAction} onDismiss={onDismiss} onMute={onMute} />}</AnimatePresence>
     </Portal>
+  );
+}
+
+function InlineCard({
+  item,
+  onAction,
+  onDismiss,
+  onMute,
+}: {
+  item: Intervention;
+  onAction: (a: InterventionAction, i: Intervention) => void;
+  onDismiss: () => void;
+  onMute: () => void;
+}) {
+  const reduce = useReducedMotion();
+  const [open, setOpen] = useState(false);
+  const act = item.action;
+  const compare = act?.id === "compare";
+
+  return (
+    <motion.div
+      role="region"
+      aria-label={item.heading}
+      initial={reduce ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.98 }}
+      animate={reduce ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+      exit={reduce ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
+      transition={{ duration: reduce ? 0.14 : 0.34, ease: FLOW_SMOOTH }}
+      className="rounded-[20px] border border-gold/35 bg-raised px-4 py-3.5 shadow-[0_10px_28px_-14px_color-mix(in_srgb,var(--gold-strong)_40%,transparent),inset_0_1px_0_rgba(255,255,255,0.06)]"
+    >
+      <div className="flex items-start gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[11px] bg-gradient-to-b from-gold-strong to-gold-deep text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.28)]">
+          {GLYPH[item.kind]}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="text-[14px] font-semibold leading-snug tracking-[-0.015em] text-ink">{item.heading}</h3>
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Dismiss note"
+              className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-faint transition-colors hover:bg-ink/[0.06] hover:text-ink"
+            >
+              Dismiss
+            </button>
+          </div>
+          <p id={`nudge-${item.id}`} className="mt-1 text-[12.5px] leading-snug text-muted">{item.insight}</p>
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {act && (
+          <button
+            type="button"
+            onClick={() => { if (compare) setOpen(true); else onAction(act, item); }}
+            className="inline-flex h-8 items-center rounded-full bg-gold-strong px-3.5 text-[12.5px] font-semibold text-on-gold transition-[background-color,transform] hover:bg-gold-strong-hover active:scale-[0.98]"
+          >
+            {act.label}
+          </button>
+        )}
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="inline-flex h-8 items-center gap-1 rounded-full border border-line bg-surface/70 px-3 text-[12px] font-medium text-muted transition-colors hover:text-ink"
+        >
+          Details
+          <svg viewBox="0 0 24 24" className={cn("h-3 w-3 transition-transform duration-200", open && "rotate-180")} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m6 9 6 6 6-6" /></svg>
+        </button>
+      </div>
+
+      <AnimatePresence initial={false}>
+        {open && (
+          <Collapse key="detail">
+            <div className="mt-3 space-y-2.5 border-t border-line-soft pt-3 text-left">
+              {item.evidence.map((ev, i) => (
+                <div key={i} className="text-[12px] leading-[1.45]">
+                  <p className="flex items-baseline justify-between gap-2 text-muted">
+                    <span>{ev.label}</span>
+                    {ev.date && <span className="shrink-0 tabular-nums text-faint">{ev.date}</span>}
+                  </p>
+                  {ev.quote && <p className="mt-1 border-l-2 border-gold/40 pl-2 text-[12.5px] text-ink/85">{ev.quote}</p>}
+                </div>
+              ))}
+              <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-faint">
+                <span>{item.sample > 1 ? `Based on ${item.sample} of your entries` : "Based on one of your entries"}</span>
+                <button type="button" onClick={onMute} className="rounded-full px-2 py-0.5 font-medium text-muted transition-colors hover:bg-ink/[0.05] hover:text-ink">
+                  Show fewer like this
+                </button>
+              </div>
+            </div>
+          </Collapse>
+        )}
+      </AnimatePresence>
+    </motion.div>
   );
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { invalidatePrefetchJournal } from "./services/storage";
 import { setThemeChoice, type ThemeChoice } from "./theme";
 
 /**
@@ -26,6 +27,25 @@ let _fetchPatched = false;
 const _screenshotHandlers = new Set<ScreenshotHandler>();
 const _tokenHandlers = new Set<TokenChangeHandler>();
 const _queuedScreenshots: File[] = [];
+const EMBED_TOKEN_STORAGE_KEY = "edgebook:embed:session";
+
+function readSessionToken(): string | null {
+  try {
+    const raw = window.sessionStorage.getItem(EMBED_TOKEN_STORAGE_KEY);
+    return raw && raw.trim().length > 10 ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionToken(token: string | null): void {
+  try {
+    if (token) window.sessionStorage.setItem(EMBED_TOKEN_STORAGE_KEY, token);
+    else window.sessionStorage.removeItem(EMBED_TOKEN_STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 
 function isTrustedParentOrigin(origin: string): boolean {
   if (!origin) return false;
@@ -53,9 +73,31 @@ export function getEmbedToken(): string | null {
 
 export function setEmbedToken(token: string | null): void {
   const clean = token && token.trim().length > 10 ? token.trim() : null;
+  writeSessionToken(clean);
   if (_embedToken === clean) return;
   _embedToken = clean;
+  invalidatePrefetchJournal();
   _tokenHandlers.forEach((fn) => fn(_embedToken));
+}
+
+export function requestEmbedTokenRefresh(timeoutMs = 2_000): Promise<boolean> {
+  if (typeof window === "undefined" || window.parent === window) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const prev = _embedToken;
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      unsub();
+      resolve(ok);
+    };
+    const timer = window.setTimeout(() => finish(Boolean(_embedToken && _embedToken !== prev)), timeoutMs);
+    const unsub = subscribeEmbedToken((next) => {
+      if (next && next !== prev) finish(true);
+    });
+    postToEmbedHost("edgebook:request-session");
+  });
 }
 
 export function subscribeEmbedToken(fn: TokenChangeHandler): () => void {
@@ -147,13 +189,17 @@ export function bootstrapEmbedBridge(): void {
   if (_initialized || typeof window === "undefined") return;
   _initialized = true;
 
-  // 1. Extract token/theme from `#fragment` cleanly without hitting server HTTP logs
+  // 1. Extract token/theme from `#fragment` cleanly without hitting server HTTP logs (falling back to partition sessionStorage across frame reloads)
   const hash = window.location.hash.replace(/^#/, "");
+  let foundHashToken = false;
   if (hash) {
     const params = new URLSearchParams(hash);
     const token = params.get("eb_token");
     const theme = params.get("eb_theme");
-    if (token) setEmbedToken(token);
+    if (token) {
+      setEmbedToken(token);
+      foundHashToken = true;
+    }
     if (theme) applyThemeChoice(theme);
     params.delete("eb_token");
     params.delete("eb_theme");
@@ -170,6 +216,10 @@ export function bootstrapEmbedBridge(): void {
   } else {
     const sp = new URLSearchParams(window.location.search);
     applyThemeChoice(sp.get("theme"));
+  }
+  if (!foundHashToken) {
+    const cached = readSessionToken();
+    if (cached) _embedToken = cached;
   }
 
   // 2. Patch same-origin `/api/*` fetch to forward Bearer token automatically
@@ -193,9 +243,16 @@ export function bootstrapEmbedBridge(): void {
       if (data.theme) applyThemeChoice(data.theme);
     } else if (data.type === "edgebook:theme") {
       applyThemeChoice(data.theme);
+    } else if (data.type === "edgebook:refresh-journal" || data.type === "edgebook:window-opened") {
+      window.dispatchEvent(new CustomEvent("edgebook:external-sync"));
     } else if (data.type === "edgebook:captured-screenshot" && data.dataUrl) {
       emitCapturedScreenshot(data.dataUrl, data.fileName);
     }
+  });
+
+  // Notify host overlay when Drive write confirms so any open Edgebook site tabs refresh immediately
+  window.addEventListener("edgebook:local-journal-saved", () => {
+    postToEmbedHost("edgebook:journal-synced");
   });
 
   // 4. Support Option+Shift+P / Option+Shift+E even while focus sits inside the embedded iframe

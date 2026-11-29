@@ -126,7 +126,7 @@ export async function PUT(request: Request) {
     console.log(
       `[DRIVE] PUT_DATA_OK requestId=${requestId} handle=${authed.drive.handle} operation=writeJournal rootFolderId=${authed.drive.folders.root} fileIdResolvedByName=${JOURNAL_FILE} tradeCount=${body.entries.length} readBackConfirmed=true`,
     );
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, storedAt });
   } catch (err) {
     const resp = driveErrorResponse(err, requestId, "writeJournal");
     if (resp) return resp;

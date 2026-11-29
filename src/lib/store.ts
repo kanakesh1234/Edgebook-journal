@@ -3,7 +3,20 @@
 import { create } from "zustand";
 import type { Challenge, JournalEntry, JournalSettings, NoTradeLog, PlaybookSetup, TradePlan, TradeReflection } from "./types";
 import { defaultSettings, reviewStatusOf } from "./types";
-import { dataStore, DriveSyncError, hasPendingDriveSync, loadJournalMirror, saveJournalMirror, type JournalPayload } from "./services/storage";
+import {
+  dataStore,
+  DriveSyncError,
+  getLastKnownStoredAt,
+  hasPendingDriveSync,
+  isCloudWriteActive,
+  loadJournalMirror,
+  markPendingDriveSync,
+  mergeJournalPayloads,
+  saveJournalMirror,
+  setLastKnownStoredAt,
+  setSyncPhase,
+  type JournalPayload,
+} from "./services/storage";
 import { auth, AuthError, type User } from "./services/auth";
 import { dropImageUrl, primeImageUrl } from "./images";
 import { uid } from "./utils";
@@ -95,11 +108,17 @@ interface AppState {
   replaceJournal(payload: JournalPayload): Promise<void>;
   exportPayload(): JournalPayload;
   loadDemoData(): Promise<void>;
+  refreshFromCloud(opts?: { silent?: boolean; force?: boolean }): Promise<boolean>;
+  retryDriveSync(opts?: { silent?: boolean }): Promise<boolean>;
   backfillEntryTimesFromNotes(): Promise<number>;
 }
 
 let _persistFailedAt = 0;
 let _loadFailed = false;
+let _lastFailureToastAt = 0;
+let _retryTimer: number | null = null;
+let _retryAttempt = 0;
+let _refreshInFlight: Promise<boolean> | null = null;
 
 /** True on the login/OAuth screens — data-layer toasts must never appear there. */
 function onAuthScreen(): boolean {
@@ -118,7 +137,36 @@ export function hasLoadFailed(): boolean {
   return _loadFailed;
 }
 
-type PersistArgs = [userId: string, entries: JournalEntry[], settings: JournalSettings, dayLogs: NoTradeLog[], plans: TradePlan[]];
+function clearRetrySchedule(): void {
+  if (_retryTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(_retryTimer);
+    _retryTimer = null;
+  }
+  _retryAttempt = 0;
+}
+
+function scheduleDriveRetry(): void {
+  if (typeof window === "undefined" || _retryTimer !== null) return;
+  const delay = Math.min(30_000, 4_000 * 2 ** _retryAttempt);
+  _retryAttempt = Math.min(4, _retryAttempt + 1);
+  _retryTimer = window.setTimeout(() => {
+    _retryTimer = null;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    const { user, status } = useApp.getState();
+    if (status !== "authenticated" || !user) return;
+    if (!hasPendingDriveSync(user.id) && _persistFailedAt === 0) return;
+    void useApp.getState().retryDriveSync({ silent: true });
+  }, delay);
+}
+
+type PersistArgs = [
+  userId: string,
+  entries: JournalEntry[],
+  settings: JournalSettings,
+  dayLogs: NoTradeLog[],
+  plans: TradePlan[],
+  opts?: { silent?: boolean },
+];
 type PersistWaiter = { resolve: () => void; reject: (err: unknown) => void };
 let _writeChain: Promise<void> = Promise.resolve();
 let _pendingWrite: { args: PersistArgs; waiters: PersistWaiter[] } | null = null;
@@ -135,9 +183,16 @@ async function runPendingWrite(): Promise<void> {
   }
 }
 
-function persist(userId: string, entries: JournalEntry[], settings: JournalSettings, dayLogs: NoTradeLog[], plans: TradePlan[]): Promise<void> {
+function persist(
+  userId: string,
+  entries: JournalEntry[],
+  settings: JournalSettings,
+  dayLogs: NoTradeLog[],
+  plans: TradePlan[],
+  opts?: { silent?: boolean },
+): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    const args: PersistArgs = [userId, entries, settings, dayLogs, plans];
+    const args: PersistArgs = [userId, entries, settings, dayLogs, plans, opts];
     if (_pendingWrite) {
       _pendingWrite.args = args;
       _pendingWrite.waiters.push({ resolve, reject });
@@ -148,7 +203,29 @@ function persist(userId: string, entries: JournalEntry[], settings: JournalSetti
   });
 }
 
-async function persistNow(userId: string, entries: JournalEntry[], settings: JournalSettings, dayLogs: NoTradeLog[], plans: TradePlan[]) {
+function recordDriveFailure(userId: string, description: string, silent?: boolean): void {
+  _persistFailedAt = Date.now();
+  markPendingDriveSync(userId, true);
+  scheduleDriveRetry();
+  const now = Date.now();
+  if (!silent && !onAuthScreen() && now - _lastFailureToastAt > 25_000) {
+    _lastFailureToastAt = now;
+    toast.error(
+      "Saved locally — sync failed",
+      description,
+      { label: "Retry now", onClick: () => { void useApp.getState().retryDriveSync(); } },
+    );
+  }
+}
+
+async function persistNow(
+  userId: string,
+  entries: JournalEntry[],
+  settings: JournalSettings,
+  dayLogs: NoTradeLog[],
+  plans: TradePlan[],
+  opts?: { silent?: boolean },
+) {
   if (_loadFailed && dataStore.kind === "cloud") {
     if (!onAuthScreen()) {
       toast.error(
@@ -176,16 +253,17 @@ async function persistNow(userId: string, entries: JournalEntry[], settings: Jou
   try {
     await dataStore.saveJournal(userId, payload);
     _persistFailedAt = 0;
+    _lastFailureToastAt = 0;
+    clearRetrySchedule();
   } catch (err) {
-    _persistFailedAt = Date.now();
     const syncError = err instanceof DriveSyncError ? err : null;
     const status = syncError?.status || (err instanceof Error && err.message.includes(":") ? err.message.split(":")[1] : "");
-    toast.error(
-      "Saved in browser cache",
+    recordDriveFailure(
+      userId,
       status
-        ? `${syncError?.message ?? `Drive error ${status}`}. Your data is safe in local cache and will sync when Drive is available.`
-        : "Your data is safely stored in browser cache and will sync automatically when your connection is back.",
-      { label: "Retry now", onClick: () => { void persist(userId, entries, syncedSettings, dayLogs, plans); } },
+        ? `${syncError?.message ?? `Drive error ${status}`}. Pending write is preserved locally and will retry automatically.`
+        : "Saved safely in browser cache. Drive sync will retry automatically.",
+      opts?.silent,
     );
   }
 }
@@ -257,6 +335,9 @@ export const useApp = create<AppState>((set, get) => ({
       dayLogs: payload?.dayLogs ?? [],
       plans: loadedPlans,
     });
+    if (dataStore.kind === "cloud" && hasPendingDriveSync(user.id)) {
+      void get().refreshFromCloud({ silent: true, force: true });
+    }
   },
 
   async localSession() {
@@ -300,9 +381,31 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   async createEntry(draft, blobs) {
-    const { user, entries, settings, dayLogs, plans } = get();
+    const { user } = get();
     if (!user) throw new Error("Not signed in");
-    if (blobs) await Promise.all([...blobs].map(([id, blob]) => dataStore.putImage(id, blob)));
+    if (blobs && blobs.size > 0) {
+      for (const [imgId, blob] of blobs) primeImageUrl(imgId, blob);
+      await Promise.all(
+        [...blobs].map(async ([id, blob]) => {
+          try {
+            await dataStore.putImage(id, blob);
+          } catch (err) {
+            if (err instanceof DriveSyncError && err.status === 400) throw err;
+          }
+        }),
+      );
+    }
+
+    const { entries, settings, dayLogs, plans } = get();
+    // Deduplicate by planId so retries/re-saves never create duplicate records
+    const existingByPlan = draft.planId ? entries.find((e) => e.planId === draft.planId) : undefined;
+    if (existingByPlan) {
+      const updated: JournalEntry = { ...existingByPlan, ...draft, updatedAt: Date.now() };
+      const next = entries.map((e) => (e.id === existingByPlan.id ? updated : e));
+      set({ entries: next });
+      await persist(user.id, next, settings, dayLogs, plans);
+      return updated;
+    }
 
     const entry: JournalEntry = {
       id: uid("e"),
@@ -312,19 +415,21 @@ export const useApp = create<AppState>((set, get) => ({
       updatedAt: Date.now(),
     };
     const next = [...entries, entry];
-    set({ entries: next });
     let plansNext = plans;
     if (draft.planId) {
       plansNext = plans.map((p) =>
         p.id === draft.planId ? { ...p, status: "executed" as const, linkedTradeId: entry.id, updatedAt: Date.now() } : p,
       );
-      if (plansNext !== plans) set({ plans: plansNext });
     }
 
     const nextDayLogs = dayLogs.some((d) => d.date === draft.date)
       ? dayLogs.filter((d) => d.date !== draft.date)
       : dayLogs;
-    if (nextDayLogs !== dayLogs) set({ dayLogs: nextDayLogs });
+    set({
+      entries: next,
+      ...(plansNext !== plans ? { plans: plansNext } : {}),
+      ...(nextDayLogs !== dayLogs ? { dayLogs: nextDayLogs } : {}),
+    });
     await persist(user.id, next, settings, nextDayLogs, plansNext);
     return entry;
   },
@@ -336,7 +441,18 @@ export const useApp = create<AppState>((set, get) => ({
     const before = get().entries.find((e) => e.id === id);
     if (!before) throw new Error("Entry not found");
 
-    if (blobs) await Promise.all([...blobs].map(([imgId, blob]) => dataStore.putImage(imgId, blob)));
+    if (blobs && blobs.size > 0) {
+      for (const [imgId, blob] of blobs) primeImageUrl(imgId, blob);
+      await Promise.all(
+        [...blobs].map(async ([imgId, blob]) => {
+          try {
+            await dataStore.putImage(imgId, blob);
+          } catch (err) {
+            if (err instanceof DriveSyncError && err.status === 400) throw err;
+          }
+        }),
+      );
+    }
 
     const detached = [...before.images, ...(before.compareImage ? [before.compareImage] : [])]
       .filter((img) => !draft.images.some((i) => i.id === img.id) && draft.compareImage?.id !== img.id);
@@ -366,18 +482,28 @@ export const useApp = create<AppState>((set, get) => ({
     const updated = apply(before);
     set({ entries: get().entries.map((e) => (e.id === id ? apply(e) : e)) });
 
-    void (async () => {
-      const failed = new Set<string>();
-      if (blobs) await Promise.all([...blobs].map(async ([imgId, blob]) => { try { await dataStore.putImage(imgId, blob); } catch { failed.add(imgId); } }));
+    await (async () => {
+      const invalid = new Set<string>();
+      if (blobs) {
+        await Promise.all(
+          [...blobs].map(async ([imgId, blob]) => {
+            try {
+              await dataStore.putImage(imgId, blob);
+            } catch (err) {
+              if (err instanceof DriveSyncError && err.status === 400) invalid.add(imgId);
+            }
+          }),
+        );
+      }
       const detached = [...before.images, ...(before.compareImage ? [before.compareImage] : [])]
         .filter((img) => !draft.images.some((i) => i.id === img.id) && draft.compareImage?.id !== img.id);
       await Promise.all(detached.map(async (img) => { try { await dataStore.deleteImage(img.id); } catch { /* ignore */ } dropImageUrl(img.id); }));
-      if (failed.size > 0) {
-        set({ entries: get().entries.map((e) => (e.id === id ? { ...e, images: e.images.filter((i) => !failed.has(i.id)) } : e)) });
-        toast.error("A chart didn't upload", "It was removed from the trade — add it again from the trade's Overview.");
+      if (invalid.size > 0) {
+        set({ entries: get().entries.map((e) => (e.id === id ? { ...e, images: e.images.filter((i) => !invalid.has(i.id)) } : e)) });
+        toast.error("Invalid chart image", "One of the files could not be saved as JPEG.");
       }
       const { entries, settings, dayLogs, plans } = get();
-      try { await persist(user.id, entries, settings, dayLogs, plans); } catch { /* handled */ }
+      await persist(user.id, entries, settings, dayLogs, plans);
     })();
     return updated;
   },
@@ -696,26 +822,162 @@ export const useApp = create<AppState>((set, get) => ({
     set({ entries: demo, settings: { ...settings, startingEquity: 10000, targetEquity: 20000, maxDrawdown: 1500 } });
     await persist(user.id, demo, get().settings, dayLogs, get().plans);
   },
+
+  async retryDriveSync(opts) {
+    const { status, user } = get();
+    if (status !== "authenticated" || !user || dataStore.kind !== "cloud") return false;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+    if (hasPendingDriveSync(user.id) || _persistFailedAt > 0) {
+      if (_refreshInFlight) await _refreshInFlight.catch(() => false);
+      const cur = get();
+      if (cur.user?.id !== user.id) return false;
+      if (!hasPendingDriveSync(user.id) && _persistFailedAt === 0) return true;
+      return get().refreshFromCloud({ silent: opts?.silent ?? false, force: true });
+    }
+    const { entries, settings, dayLogs, plans } = get();
+    const before = Date.now();
+    await persist(user.id, entries, settings, dayLogs, plans, { silent: opts?.silent });
+    return !persistFailedSince(before) && !hasPendingDriveSync(user.id);
+  },
+
+  async refreshFromCloud(opts) {
+    if (_refreshInFlight) return _refreshInFlight;
+    const { status, user } = get();
+    if (status !== "authenticated" || !user || dataStore.kind !== "cloud") return false;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+    if (!opts?.force && isCloudWriteActive()) return false;
+
+    const task = (async () => {
+      const pendingBefore = hasPendingDriveSync(user.id) || _persistFailedAt > 0;
+      if (pendingBefore) setSyncPhase("syncing", { message: null });
+      try {
+        const prevStoredAt = getLastKnownStoredAt();
+        const cloud = await dataStore.loadJournal(user.id, { skipPrefetch: true, bypassPendingShortcut: true });
+
+        const st = get();
+        if (st.user?.id !== user.id) return false;
+
+        // If we currently have unsynced local changes, merge external cloud updates (if any) and flush upstream
+        if (hasPendingDriveSync(user.id) || _persistFailedAt > 0) {
+          const before = Date.now();
+          const cloudStoredAt = cloud?.storedAt ?? null;
+          const cloudChanged =
+            cloud !== null && (prevStoredAt === null || cloudStoredAt === null || cloudStoredAt !== prevStoredAt);
+          if (cloud && cloudChanged) {
+            const local: JournalPayload = {
+              entries: st.entries,
+              settings: st.settings,
+              dayLogs: st.dayLogs,
+              plans: st.plans,
+              version: 2,
+            };
+            const merged = mergeJournalPayloads(local, cloud);
+            const mergedSettings = { ...defaultSettings(), ...merged.settings };
+            set({
+              entries: merged.entries ?? [],
+              settings: mergedSettings,
+              dayLogs: merged.dayLogs ?? [],
+              plans: merged.plans ?? [],
+            });
+            await persist(user.id, merged.entries ?? [], mergedSettings, merged.dayLogs ?? [], merged.plans ?? [], {
+              silent: opts?.silent ?? true,
+            });
+          } else {
+            await persist(user.id, st.entries, st.settings, st.dayLogs, st.plans, {
+              silent: opts?.silent ?? true,
+            });
+          }
+          return !persistFailedSince(before) && !hasPendingDriveSync(user.id);
+        }
+
+        if (!cloud) return false;
+
+        const cloudStoredAt = cloud.storedAt ?? null;
+        if (!opts?.force && cloudStoredAt !== null && prevStoredAt === cloudStoredAt) {
+          return false;
+        }
+
+        const nextEntries = cloud.entries ?? [];
+        const nextPlans = cloud.plans ?? [];
+        const nextDayLogs = cloud.dayLogs ?? [];
+        const baseSettings = { ...defaultSettings(), ...(cloud.settings ?? {}) };
+        const syncedSettings: JournalSettings = {
+          ...baseSettings,
+          aiBrain: syncAiBrainMemory(nextEntries, nextPlans, baseSettings.playbook ?? [], baseSettings.aiBrain),
+        };
+        setLastKnownStoredAt(cloudStoredAt);
+        saveJournalMirror(user.id, { entries: nextEntries, settings: syncedSettings, dayLogs: nextDayLogs, plans: nextPlans, version: 2, storedAt: cloudStoredAt ?? undefined });
+        set({
+          entries: nextEntries,
+          settings: syncedSettings,
+          dayLogs: nextDayLogs,
+          plans: nextPlans,
+        });
+        setSyncPhase("synced", { pendingCount: 0, message: null, lastSyncedAt: Date.now() });
+        return true;
+      } catch (err) {
+        if (pendingBefore || hasPendingDriveSync(user.id) || _persistFailedAt > 0) {
+          const msg = err instanceof Error ? err.message : "Google Drive sync failed";
+          setSyncPhase("failed", { message: msg });
+          recordDriveFailure(
+            user.id,
+            "Could not reach Google Drive to merge & sync. Pending write is preserved locally and will retry automatically.",
+            opts?.silent ?? true,
+          );
+        }
+        return false;
+      }
+    })().finally(() => {
+      _refreshInFlight = null;
+    });
+
+    _refreshInFlight = task;
+    return task;
+  },
 }));
 
-/* -------------------- Auto-Resync on Internet Reconnect -------------------- */
+/* -------------------- Auto-Resync & Cross-Context Refresh -------------------- */
 
 if (typeof window !== "undefined") {
-  const flushWhenOnline = () => {
-    if (navigator.onLine === false) return;
-    const { user, entries, settings, dayLogs, plans, status } = useApp.getState();
+  let lastFocusRefresh = 0;
+
+  const syncOnReturnOrNetwork = (source: "online" | "visible" | "focus" | "broadcast") => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    const { user, status } = useApp.getState();
     if (status !== "authenticated" || !user) return;
-    if (!hasPendingDriveSync(user.id) && _persistFailedAt === 0) return;
-    void persist(user.id, entries, settings, dayLogs, plans).then(() => {
-      if (!hasPendingDriveSync(user.id) && !onAuthScreen()) {
-        toast.success("Synced to Google Drive", "Your offline changes have been backed up.");
-      }
-    });
+    if (hasPendingDriveSync(user.id) || _persistFailedAt > 0) {
+      const wasFailed = _persistFailedAt > 0 || hasPendingDriveSync(user.id);
+      void useApp.getState().retryDriveSync({ silent: source !== "online" }).then((ok) => {
+        if (ok && wasFailed && !onAuthScreen()) {
+          toast.success("Synced to Google Drive", "Your changes have been backed up.");
+        }
+      });
+      return;
+    }
+    const now = Date.now();
+    if (source === "broadcast" || source === "visible" || now - lastFocusRefresh > 1_200) {
+      lastFocusRefresh = now;
+      void useApp.getState().refreshFromCloud({ silent: true, force: source === "broadcast" });
+    }
   };
-  window.addEventListener("online", flushWhenOnline);
+
+  window.addEventListener("online", () => syncOnReturnOrNetwork("online"));
+  window.addEventListener("focus", () => syncOnReturnOrNetwork("focus"));
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") flushWhenOnline();
+    if (document.visibilityState === "visible") syncOnReturnOrNetwork("visible");
   });
+  window.addEventListener("edgebook:external-sync", () => syncOnReturnOrNetwork("broadcast"));
+
+  if ("BroadcastChannel" in window) {
+    try {
+      const channel = new BroadcastChannel("edgebook:journal-sync");
+      channel.addEventListener("message", () => {
+        syncOnReturnOrNetwork("broadcast");
+      });
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 /* ------------------------------ helpers ------------------------------ */

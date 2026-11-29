@@ -18,10 +18,10 @@
     transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 200ms ease;
   color-scheme: light;
-  --eb-bg: rgba(252, 250, 245, 0.94);
-  --eb-bar: rgba(247, 244, 238, 0.86);
-  --eb-border: rgba(38, 34, 26, 0.14);
-  --eb-highlight: rgba(255, 255, 255, 0.75);
+  --eb-bg: rgba(252, 250, 245, 0.95);
+  --eb-bar: rgba(247, 244, 238, 0.9);
+  --eb-border: rgba(38, 34, 26, 0.13);
+  --eb-highlight: rgba(255, 255, 255, 0.85);
   --eb-ink: #26221a;
   --eb-muted: #6e6657;
   --eb-btn-hover: rgba(38, 34, 26, 0.08);
@@ -33,16 +33,17 @@
   border: 1px solid var(--eb-border);
   box-shadow:
     inset 0 1px 0 var(--eb-highlight),
-    0 24px 60px -16px rgba(38, 34, 26, 0.28),
-    0 4px 16px -4px rgba(38, 34, 26, 0.1);
+    0 26px 64px -16px rgba(38, 34, 26, 0.28),
+    0 4px 18px -4px rgba(38, 34, 26, 0.1),
+    0 0 0 0.5px rgba(183, 142, 62, 0.12);
 }
 
 .eb-qp-root[data-eb-theme="dark"] {
   color-scheme: dark;
-  --eb-bg: rgba(19, 19, 23, 0.95);
-  --eb-bar: rgba(27, 27, 33, 0.88);
-  --eb-border: rgba(255, 255, 255, 0.12);
-  --eb-highlight: rgba(255, 255, 255, 0.08);
+  --eb-bg: rgba(18, 18, 22, 0.96);
+  --eb-bar: rgba(26, 26, 32, 0.9);
+  --eb-border: rgba(255, 255, 255, 0.11);
+  --eb-highlight: rgba(255, 255, 255, 0.09);
   --eb-ink: #f4f1ea;
   --eb-muted: #a8a399;
   --eb-btn-hover: rgba(255, 255, 255, 0.1);
@@ -52,8 +53,16 @@
   --eb-loss: #e06c75;
   box-shadow:
     inset 0 1px 0 var(--eb-highlight),
-    0 28px 72px -16px rgba(0, 0, 0, 0.78),
-    0 6px 20px -4px rgba(0, 0, 0, 0.48);
+    0 30px 76px -16px rgba(0, 0, 0, 0.8),
+    0 6px 22px -4px rgba(0, 0, 0, 0.5),
+    0 0 0 0.5px rgba(216, 179, 106, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eb-qp-root,
+  .eb-qp-btn {
+    transition: none !important;
+  }
 }
 
 .eb-qp-root.is-hidden {

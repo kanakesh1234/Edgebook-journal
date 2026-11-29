@@ -1,35 +1,43 @@
-/* Apple-inspired compact sizing strictly scoped to `/embed/plan-trade` (~380x560 floating window).
+/* Apple-inspired compact styling strictly scoped to `/embed/plan-trade` (~380x560 floating window).
    Zero impact on normal website pages. */
 
-.eb-embed-flow {
-  font-size: 14px;
-  --shadow-rest: 0 1px 2px rgb(0 0 0 / 0.04);
-  --shadow-lift: 0 8px 20px -10px rgb(0 0 0 / 0.16);
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--surface);
 }
 
-/* Tighten StepTitle hierarchy cleanly for 380px width */
+.eb-embed-flow {
+  font-size: 13.5px;
+  --shadow-rest: 0 1px 2px rgb(0 0 0 / 0.04), inset 0 1px 0 rgb(255 255 255 / 0.04);
+  --shadow-lift: 0 10px 26px -12px rgb(0 0 0 / 0.22);
+}
+
+/* Crisp SF-pro inspired heading cadence cleanly scaled for 320–540px widths */
 .eb-embed-flow h2 {
-  font-size: 21px !important;
-  line-height: 1.15 !important;
-  letter-spacing: -0.02em;
+  font-size: 20px !important;
+  line-height: 1.18 !important;
+  letter-spacing: -0.022em;
 }
 
 .eb-embed-flow h2 + p {
-  margin-top: 4px !important;
+  margin-top: 3px !important;
   font-size: 12.5px !important;
+  line-height: 1.38 !important;
 }
 
 /* Compress vertical question padding & section stacks without crowding */
 .eb-embed-flow [class*="pt-7"] {
-  padding-top: 16px !important;
+  padding-top: 15px !important;
 }
 
 .eb-embed-flow [class*="pt-6"] {
-  padding-top: 14px !important;
+  padding-top: 13px !important;
 }
 
 .eb-embed-flow [class*="space-y-8"] > :not(:first-child) {
-  margin-top: 16px !important;
+  margin-top: 15px !important;
 }
 
 .eb-embed-flow [class*="space-y-6"] > :not(:first-child) {
@@ -37,20 +45,21 @@
 }
 
 .eb-embed-flow [class*="space-y-5"] > :not(:first-child) {
-  margin-top: 12px !important;
+  margin-top: 11px !important;
 }
 
-/* Refine text inputs & auto-grow textareas to prevent vertical bloat */
+/* Refine text inputs & auto-grow textareas with soft champagne focus halo */
 .eb-embed-flow textarea[id^="flow-"] {
-  min-height: 70px !important;
-  padding: 9px 12px !important;
-  font-size: 14.5px !important;
+  min-height: 68px !important;
+  padding: 10px 12px !important;
+  font-size: 14px !important;
+  line-height: 1.45 !important;
   border-radius: 13px !important;
 }
 
 .eb-embed-flow input[id^="flow-"]:not(#flow-pnl):not(#flow-qty):not([id^="flow-entry"]):not([id^="flow-exit"]):not([id^="flow-sl"]):not([id^="flow-tp"]) {
   padding: 8px 12px !important;
-  font-size: 14px !important;
+  font-size: 13.5px !important;
   border-radius: 12px !important;
 }
 
@@ -69,32 +78,45 @@
   min-height: 36px !important;
   padding-top: 6px !important;
   padding-bottom: 6px !important;
-  font-size: 13.5px !important;
+  font-size: 13px !important;
 }
 
-/* Keep Execution TicketCards compact two-up at 348px */
+/* Keep Execution TicketCards compact two-up at 320–380px */
 .eb-embed-flow [id^="flow-entry"],
 .eb-embed-flow [id^="flow-exit"],
 .eb-embed-flow [id^="flow-sl"],
 .eb-embed-flow [id^="flow-tp"] {
-  font-size: 19px !important;
+  font-size: 18.5px !important;
   margin-top: 8px !important;
+}
+
+/* Refined Apple cards & hairline separation inside Quick Plan */
+.eb-embed-flow .rounded-\[22px\],
+.eb-embed-flow .rounded-\[26px\] {
+  border-radius: 18px !important;
 }
 
 /* Compact Done screen */
 .eb-embed-flow .min-h-\[20rem\] {
-  min-height: 15rem !important;
+  min-height: 14.5rem !important;
 }
 
 /* Subtle Apple scrollbar inside the floating viewport */
 .eb-embed-scroll {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--faint) 40%, transparent) transparent;
+  scrollbar-color: color-mix(in srgb, var(--faint) 38%, transparent) transparent;
+  scroll-padding-bottom: 18px;
 }
 .eb-embed-scroll::-webkit-scrollbar {
   width: 5px;
 }
 .eb-embed-scroll::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: color-mix(in srgb, var(--faint) 38%, transparent);
+  background: color-mix(in srgb, var(--faint) 36%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eb-embed-flow * {
+    scroll-behavior: auto !important;
+  }
 }

@@ -7,11 +7,35 @@
  * action bar, round icon buttons and segmented switches. Everything you read or
  * type into (cards, inputs, checklists) is a solid, quiet Edgebook surface.
  */
-import { Children, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Children, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { Spinner } from "@/components/ui/button";
 import { haptic } from "@/lib/haptics";
+
+const SheetScrollContext = createContext<React.RefObject<HTMLDivElement | null> | null>(null);
+
+/** Smoothly reveal an element inside the floating panel's internal container without scrolling outer pages. */
+function scrollElementIntoSheet(container: HTMLElement | null, el: HTMLElement | null, reduce: boolean) {
+  if (!container || !el || !container.contains(el)) return;
+  const cRect = container.getBoundingClientRect();
+  const eRect = el.getBoundingClientRect();
+  const padBottom = 18;
+  const padTop = 12;
+  if (eRect.bottom > cRect.bottom - padBottom) {
+    const overshoot = eRect.bottom - (cRect.bottom - padBottom);
+    const maxSafe = Math.max(0, eRect.top - cRect.top - padTop);
+    const delta = Math.min(overshoot, maxSafe + 24);
+    if (delta > 2) {
+      container.scrollTo({ top: container.scrollTop + delta, behavior: reduce ? "auto" : "smooth" });
+    }
+  } else if (eRect.top < cRect.top + padTop) {
+    const delta = cRect.top + padTop - eRect.top;
+    if (delta > 2) {
+      container.scrollTo({ top: Math.max(0, container.scrollTop - delta), behavior: reduce ? "auto" : "smooth" });
+    }
+  }
+}
 
 export const FLOW_EASE = [0.16, 1, 0.3, 1] as const;
 /** The iOS sheet curve: starts decisively, settles very softly. Used for anything that unfolds in place. */
@@ -135,13 +159,21 @@ function StepRail({ rail }: { rail: Rail }) {
  * a labelled Back button, and a footer aligned to that column. Below lg it is the same mobile sheet,
  * plus a small "Step 2 of 5" in the top bar.
  */
-export function SheetFrame({ onClose, onBack, hint, actions, children, rail, embedded = false }: { onClose: () => void; onBack?: () => void; hint?: React.ReactNode; actions: React.ReactNode; children: React.ReactNode; rail?: Rail; embedded?: boolean }) {
+export function SheetFrame({ onClose, onBack, hint, headerRight, actions, children, rail, embedded = false }: { onClose: () => void; onBack?: () => void; hint?: React.ReactNode; headerRight?: React.ReactNode; actions: React.ReactNode; children: React.ReactNode; rail?: Rail; embedded?: boolean }) {
   const idx = rail ? rail.steps.findIndex((s) => s.id === rail.current) : -1;
+  const reduce = useReducedMotion();
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!embedded || !scrollRef.current) return;
+    scrollRef.current.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+  }, [embedded, rail?.current, reduce]);
+
   return (
     <div className={cn("flex", embedded ? "h-dvh min-h-0 flex-col" : "min-h-[30rem]", rail && !embedded ? "flex-col lg:min-h-[36rem] lg:flex-row" : "flex-col")}>
       {rail && !embedded && <StepRail rail={rail} />}
       <div className={cn("flex min-w-0 flex-1 flex-col", embedded && "min-h-0")}>
-        <header className={cn("sticky top-0 z-20 flex shrink-0 items-center justify-between", embedded ? "h-11 border-b border-line-soft/80 px-3" : "h-14 px-4", rail && !embedded && "lg:h-16 lg:px-6", glass.bar)}>
+        <header className={cn("sticky top-0 z-20 flex shrink-0 items-center justify-between gap-2", embedded ? "h-11 border-b border-line-soft/80 px-3" : "h-14 px-4", rail && !embedded && "lg:h-16 lg:px-6", glass.bar)}>
           <div className="flex min-w-9 items-center">
             {onBack && (
               <>
@@ -169,26 +201,34 @@ export function SheetFrame({ onClose, onBack, hint, actions, children, rail, emb
             )}
           </div>
           {rail && idx >= 0 && (
-            <p className={cn("text-[12px] font-medium tabular-nums text-faint", !embedded && "text-[12.5px] lg:hidden")}>
+            <p className={cn("truncate text-[11.5px] font-medium tabular-nums text-faint", !embedded && "text-[12.5px] lg:hidden")}>
               Step {idx + 1} of {rail.steps.length}
             </p>
           )}
           {embedded ? (
-            <button
-              type="button"
-              aria-label="Discard draft and hide"
-              title="Discard draft and hide"
-              onClick={onClose}
-              className="grid h-7 w-7 place-items-center rounded-full text-faint transition-colors hover:bg-ink/[0.07] hover:text-ink active:scale-90"
-            >
-              <IconClose />
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {headerRight}
+              <button
+                type="button"
+                aria-label="Discard draft and hide"
+                title="Discard draft and hide"
+                onClick={onClose}
+                className="grid h-7 w-7 place-items-center rounded-full text-faint transition-colors hover:bg-ink/[0.07] hover:text-ink active:scale-90"
+              >
+                <IconClose />
+              </button>
+            </div>
           ) : (
             <GlassIconButton label="Close" onClick={onClose}><IconClose /></GlassIconButton>
           )}
         </header>
-        <div className={cn("min-w-0 flex-1 overflow-x-clip", embedded ? "eb-embed-scroll overflow-y-auto px-4 pb-5 pt-3" : "px-7 pb-8 pt-2 sm:px-10", rail && !embedded && "lg:px-14 lg:pb-12 lg:pt-4")}>
-          <div className={cn("min-w-0", rail && !embedded && "lg:mx-auto lg:max-w-[34rem]")}>{children}</div>
+        <div
+          ref={scrollRef}
+          className={cn("min-w-0 flex-1 overflow-x-clip", embedded ? "eb-embed-scroll overflow-y-auto px-4 pb-5 pt-3" : "px-7 pb-8 pt-2 sm:px-10", rail && !embedded && "lg:px-14 lg:pb-12 lg:pt-4")}
+        >
+          <SheetScrollContext.Provider value={scrollRef}>
+            <div className={cn("min-w-0", rail && !embedded && "lg:mx-auto lg:max-w-[34rem]")}>{children}</div>
+          </SheetScrollContext.Provider>
         </div>
         <footer className={cn("sticky bottom-0 z-20 shrink-0 border-t border-line/60", embedded ? "px-3.5 py-2.5" : "px-5 py-3.5", rail && !embedded && "lg:px-14 lg:py-4", glass.bar)}>
           <div className={cn("flex items-center justify-between gap-3", rail && !embedded && "lg:mx-auto lg:max-w-[34rem]")}>
@@ -287,11 +327,22 @@ export function IconTile({ tile, children, className }: { tile: string; children
  * Height/opacity unfold for content that appears in place (wrap in <AnimatePresence>).
  * Clips ONLY while animating, so focus rings and shadows of fields inside are never cut off at rest.
  */
-export function Collapse({ children, id, className }: { children: React.ReactNode; id?: string; className?: string }) {
+export function Collapse({ children, id, className, autoScroll = true }: { children: React.ReactNode; id?: string; className?: string; autoScroll?: boolean }) {
   const [clip, setClip] = useState(true);
   const reduce = useReducedMotion();
+  const scrollRef = useContext(SheetScrollContext);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!autoScroll || !scrollRef?.current) return;
+    const t = window.setTimeout(
+      () => scrollElementIntoSheet(scrollRef.current, wrapRef.current, !!reduce),
+      reduce ? 30 : 220,
+    );
+    return () => window.clearTimeout(t);
+  }, [autoScroll, reduce, scrollRef]);
   return (
     <motion.div
+      ref={wrapRef}
       id={id}
       initial={{ height: 0, opacity: 0 }}
       animate={{ height: "auto", opacity: 1, transition: reduce ? { duration: 0.15 } : { height: FLOW_EXPAND, opacity: { duration: 0.26, delay: 0.03, ease: FLOW_SMOOTH } } }}
@@ -327,17 +378,27 @@ export function Reveal({
   className?: string;
 }) {
   const reduce = useReducedMotion();
+  const scrollRef = useContext(SheetScrollContext);
   const ref = useRef<HTMLElement>(null);
   const [clip, setClip] = useState(true);
   useEffect(() => {
-    if (!focus) return;
-    // Wait until the question is mostly open, so the caret never lands in a field that is still sliding.
-    const t = window.setTimeout(
-      () => ref.current?.querySelector<HTMLElement>("textarea, input")?.focus({ preventScroll: true }),
-      260 + delay * 1000,
+    const scrollTimer = window.setTimeout(
+      () => scrollElementIntoSheet(scrollRef?.current ?? null, ref.current, !!reduce),
+      reduce ? 40 : 210 + delay * 1000,
     );
-    return () => window.clearTimeout(t);
-  }, [focus, delay]);
+    let focusTimer: number | undefined;
+    if (focus) {
+      // Wait until the question is mostly open, so the caret never lands in a field that is still sliding.
+      focusTimer = window.setTimeout(
+        () => ref.current?.querySelector<HTMLElement>("textarea, input")?.focus({ preventScroll: true }),
+        260 + delay * 1000,
+      );
+    }
+    return () => {
+      window.clearTimeout(scrollTimer);
+      if (focusTimer !== undefined) window.clearTimeout(focusTimer);
+    };
+  }, [focus, delay, reduce, scrollRef]);
   const shut = reduce ? { opacity: 0 } : { opacity: 0, height: 0 };
   const open = reduce
     ? { opacity: 1, transition: { duration: 0.24, delay } }
@@ -670,8 +731,8 @@ export function ChoiceCard({ selected, onClick, title, meta }: { selected: boole
         selected ? "border-gold/60 bg-gold/[0.07] shadow-[0_10px_24px_-14px_var(--gold-strong)]" : "border-line bg-raised hover:border-line-strong hover:shadow-panel",
       )}
     >
-      <span className="block truncate pr-7 text-[16px] font-semibold tracking-[-0.01em] text-ink">{title}</span>
-      {meta && <span className="mt-0.5 block truncate text-[13px] text-muted">{meta}</span>}
+      <span className="block break-words whitespace-normal pr-7 text-[15.5px] font-semibold leading-snug tracking-[-0.01em] text-ink">{title}</span>
+      {meta && <span className="mt-0.5 block break-words whitespace-normal text-[12.5px] leading-snug text-muted">{meta}</span>}
       <span className={cn("absolute right-4 top-4 grid h-5 w-5 place-items-center rounded-full border transition-all duration-200", selected ? "border-gold bg-gold-strong text-on-gold" : "border-line-strong text-transparent")}>
         <IconCheck className="h-3 w-3" />
       </span>
@@ -739,15 +800,27 @@ export function BinaryChoice({ value, onChange, options }: { value: boolean | nu
 /** Progressive disclosure: optional detail stays tucked away until asked for. */
 export function Disclosure({ label, children, defaultOpen = false, autoFocusOnOpen = false }: { label: string; children: React.ReactNode; defaultOpen?: boolean; /** Move focus to the first field when the user opens it. */ autoFocusOnOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
+  const reduce = useReducedMotion();
+  const scrollRef = useContext(SheetScrollContext);
   const id = useRef(`d-${Math.random().toString(36).slice(2, 8)}`).current;
   const body = useRef<HTMLDivElement>(null);
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; } // never steal focus on mount
-    if (!open || !autoFocusOnOpen) return;
-    const t = window.setTimeout(() => body.current?.querySelector<HTMLElement>("input, textarea")?.focus({ preventScroll: true }), 240);
-    return () => window.clearTimeout(t);
-  }, [open, autoFocusOnOpen]);
+    if (!open) return;
+    const scrollT = window.setTimeout(
+      () => scrollElementIntoSheet(scrollRef?.current ?? null, body.current, !!reduce),
+      reduce ? 30 : 210,
+    );
+    let focusT: number | undefined;
+    if (autoFocusOnOpen) {
+      focusT = window.setTimeout(() => body.current?.querySelector<HTMLElement>("input, textarea")?.focus({ preventScroll: true }), 240);
+    }
+    return () => {
+      window.clearTimeout(scrollT);
+      if (focusT !== undefined) window.clearTimeout(focusT);
+    };
+  }, [open, autoFocusOnOpen, reduce, scrollRef]);
   return (
     <div>
       <button type="button" aria-expanded={open} aria-controls={id} onClick={() => { haptic.selection(); setOpen((o) => !o); }} className="flex min-h-11 items-center gap-1.5 text-[15px] font-medium text-muted transition-colors hover:text-ink">

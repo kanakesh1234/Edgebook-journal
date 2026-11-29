@@ -17,8 +17,9 @@
       const theme = themeRaw === "light" || themeRaw === "dark" ? themeRaw : "system";
       lastTheme = theme;
 
-      let token = null;
+      let token;
       let user = null;
+      let explicitLoggedOut = false;
       try {
         const res = await fetch("/api/embed/session", { credentials: "include", cache: "no-store" });
         if (res.ok) {
@@ -26,18 +27,29 @@
           if (data?.loggedIn && data?.token) {
             token = data.token;
             user = data.user ?? null;
+          } else {
+            explicitLoggedOut = true;
           }
+        } else if (res.status === 401 || res.status === 403) {
+          explicitLoggedOut = true;
         }
       } catch {
-        /* ignore offline state */
+        /* ignore transient offline state — preserve existing session token */
       }
 
-      await api.runtime.sendMessage({
+      const payload = {
         type: "EDGEBOOK_SYNC_FROM_SITE",
         theme,
-        token,
-        user,
-      });
+      };
+      if (token) {
+        payload.token = token;
+        payload.user = user;
+      } else if (explicitLoggedOut) {
+        payload.token = null;
+        payload.user = null;
+      }
+
+      await api.runtime.sendMessage(payload);
     } catch {
       /* extension context might reload */
     } finally {
@@ -61,6 +73,14 @@
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void syncState();
+  });
+  window.addEventListener("edgebook:local-journal-saved", () => {
+    void api.runtime.sendMessage({ type: "EDGEBOOK_JOURNAL_CHANGED", origin: "site" }).catch(() => {});
+  });
+  api.runtime.onMessage?.addListener((msg) => {
+    if (msg?.type === "EDGEBOOK_REFRESH_JOURNAL") {
+      window.dispatchEvent(new CustomEvent("edgebook:external-sync"));
+    }
   });
 
   void syncState();

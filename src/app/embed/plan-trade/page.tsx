@@ -4,12 +4,18 @@ import "./embed.css";
 import { useEffect, useState } from "react";
 import { useApp } from "@/lib/store";
 import { useBootstrap } from "@/lib/bootstrap";
-import { GoogleDriveDataStore, setActiveStore } from "@/lib/services/storage";
+import {
+  GoogleDriveDataStore,
+  registerAuthRefreshHandler,
+  setActiveStore,
+  subscribeDriveAuthFailure,
+} from "@/lib/services/storage";
 import { useUi } from "@/lib/ui-store";
 import {
   bootstrapEmbedBridge,
   getEmbedToken,
   postToEmbedHost,
+  requestEmbedTokenRefresh,
   subscribeEmbedToken,
 } from "@/lib/embed-bridge";
 import { PlanTradeFlow } from "@/components/journal/plan-trade-flow";
@@ -38,11 +44,23 @@ function EmbedPlanTradeShell() {
 
   // If Safari extension delivers a fresh token after initial mount while signed out, retry bootstrap cleanly
   useEffect(() => {
-    return subscribeEmbedToken((token) => {
-      if (token && useApp.getState().status === "guest") {
+    registerAuthRefreshHandler(() => requestEmbedTokenRefresh());
+    const unsubAuthFail = subscribeDriveAuthFailure(() => {
+      postToEmbedHost("edgebook:request-session");
+    });
+    const unsubToken = subscribeEmbedToken((token) => {
+      const currentStatus = useApp.getState().status;
+      if (token && currentStatus === "guest") {
         void retryAuth();
+      } else if (token && currentStatus === "authenticated") {
+        void useApp.getState().retryDriveSync({ silent: true });
       }
     });
+    return () => {
+      registerAuthRefreshHandler(null);
+      unsubAuthFail();
+      unsubToken();
+    };
   }, []);
 
   useEffect(() => {

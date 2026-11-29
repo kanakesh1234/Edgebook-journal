@@ -171,6 +171,19 @@ async function broadcastToTradingView(message) {
   }
 }
 
+async function broadcastToEdgebookSite(message) {
+  try {
+    const tabs = await api.tabs.query({ url: [`${EDGEBOOK_ORIGIN}/*`] });
+    for (const tab of tabs) {
+      if (tab.id) {
+        api.tabs.sendMessage(tab.id, message).catch(() => {});
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 // Toolbar click toggles the persistent floating window on TradingView
 api.action.onClicked.addListener(async (tab) => {
   await toggleOnTab(tab);
@@ -243,6 +256,15 @@ api.runtime.onMessage.addListener((msg, sender) => {
     }
     if (msg.action === "capture-clean-chart") {
       return runCleanCaptureOnTab(tab);
+    }
+  }
+
+  if (msg.type === "EDGEBOOK_JOURNAL_CHANGED") {
+    if (msg.origin === "quick-plan") {
+      return broadcastToEdgebookSite({ type: "EDGEBOOK_REFRESH_JOURNAL", source: "quick-plan" }).then(() => ({ ok: true }));
+    }
+    if (msg.origin === "site") {
+      return broadcastToTradingView({ type: "EDGEBOOK_REFRESH_JOURNAL", source: "site" }).then(() => ({ ok: true }));
     }
   }
 

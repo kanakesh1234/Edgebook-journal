@@ -18,15 +18,15 @@
 		</data>
 		<key>Resources/Base.lproj/Main.storyboardc/Info.plist</key>
 		<data>
-		+5Yc9As6dSa2QeGGk2TRZs9sARg=
+		QMQ2uh8+BJwdIaOHzanONHMvlVo=
 		</data>
 		<key>Resources/Base.lproj/Main.storyboardc/MainMenu.nib</key>
 		<data>
-		Rlsxkz+YDluV1eZvnTfrRxufA/M=
+		gbyNeCxV03l8T2h/r1m9cKeTwno=
 		</data>
 		<key>Resources/Base.lproj/Main.storyboardc/NSWindowController-B8D-0N-5wS.nib</key>
 		<data>
-		kGAUkb1B+vXM7uay9LCISstUu/Y=
+		Ray9F0gUfcT6+Ew8OxZqBU7+bH4=
 		</data>
 		<key>Resources/Base.lproj/Main.storyboardc/XfG-lQ-9wD-view-m2S-Jp-Qdl.nib</key>
 		<data>
@@ -51,10 +51,10 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			3MrmSKdB3w6rHQSDgFBv/63th2I=
+			e3QsVtVHOGmZH2R/JD4E3VE29n4=
 			</data>
 			<key>requirement</key>
-			<string>cdhash H"dccae648a741df0eab1d048380506fffaded8762"</string>
+			<string>cdhash H"7b742c56d5473869991f647f243e04dd5136f67e"</string>
 		</dict>
 		<key>Resources/AppIcon.icns</key>
 		<dict>
@@ -81,21 +81,21 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			PxRj9Mb8VdldL7h66zq7yT4HeY6EfsEnHmHbUFetwN8=
+			OxCn+UywEkSk5HhsYKyAH4C4RfRvNOzYr0h8l76dUPQ=
 			</data>
 		</dict>
 		<key>Resources/Base.lproj/Main.storyboardc/MainMenu.nib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			w8WaFQ4lK1RfpGBX/n6uZmXzP6XAJCkmKJCi85ChuUw=
+			efalmj6LoClF9iOl8c4znRcyj1RLcCKLxcDPzucL+3k=
 			</data>
 		</dict>
 		<key>Resources/Base.lproj/Main.storyboardc/NSWindowController-B8D-0N-5wS.nib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			88JPD23HOqOG/uM8Qp/cMEHzq5m1gmIJR4klFEazndk=
+			yEcOd6TFEKx8wcR+TYF6Pk8L+nsxmTGj/IKYaM8f/P4=
 			</data>
 		</dict>
 		<key>Resources/Base.lproj/Main.storyboardc/XfG-lQ-9wD-view-m2S-Jp-Qdl.nib</key>

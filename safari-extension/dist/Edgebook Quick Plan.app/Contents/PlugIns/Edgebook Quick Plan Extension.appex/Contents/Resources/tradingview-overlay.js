@@ -363,6 +363,7 @@
       state.minimized = false;
       ensureIframeLoaded();
       postToEmbed({ type: "edgebook:session", token: sessionToken, theme: themeChoice });
+      postToEmbed({ type: "edgebook:window-opened" });
     } else if (popoverEl) {
       popoverEl.hidden = true;
       infoBtnEl?.classList.remove("is-active");
@@ -419,6 +420,8 @@
       void api.runtime.sendMessage({ type: "EDGEBOOK_CAPTURE_REQUEST" });
     } else if (data.type === "edgebook:hotkey" && data.action) {
       void api.runtime.sendMessage({ type: "EDGEBOOK_PAGE_HOTKEY", action: data.action });
+    } else if (data.type === "edgebook:journal-synced") {
+      void api.runtime.sendMessage({ type: "EDGEBOOK_JOURNAL_CHANGED", origin: "quick-plan" }).catch(() => {});
     } else if (data.type === "edgebook:state" && badgeEl) {
       const n = data.attachedCount || 0;
       badgeEl.hidden = n === 0;
@@ -525,6 +528,10 @@
       sessionToken = msg.token ?? null;
       refreshShortcutsPopover();
       postToEmbed({ type: "edgebook:session", token: sessionToken, theme: themeChoice });
+    }
+
+    if (msg.type === "EDGEBOOK_REFRESH_JOURNAL") {
+      postToEmbed({ type: "edgebook:refresh-journal" });
     }
 
     return undefined;
