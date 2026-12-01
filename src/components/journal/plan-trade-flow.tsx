@@ -289,6 +289,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   const desktop = embedded ? false : desktopScreen;
   const [step, setStep] = useState<StepId>("plan");
   const [dir, setDir] = useState<1 | -1>(1);
+  const [resetSeq, setResetSeq] = useState(0);
   const [restoredFromCache, setRestoredFromCache] = useState(false);
   const discardingRef = useRef(false);
 
@@ -587,6 +588,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
 
   const resetFresh = () => {
     clearPlanDraftCache();
+    setResetSeq((n) => n + 1);
     setRestoredFromCache(false);
     setStep("plan");
     setDir(1);
@@ -1892,6 +1894,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                 {/* Optional extras — tucked away, Apple-clean */}
                 <div className="pt-6">
                   <Disclosure
+                    key={`add-more-${resetSeq}`}
                     label="Add more"
                     defaultOpen={false}
                   >
@@ -2410,7 +2413,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                     )}
 
                     <div className="pt-7">
-                      <Disclosure label="More detail">
+                      <Disclosure key={`more-detail-${resetSeq}`} label="More detail" defaultOpen={false}>
                         <div className="grid grid-cols-2 gap-4">
                           <div className="space-y-2.5">
                             <Label htmlFor="flow-date">Day</Label>
