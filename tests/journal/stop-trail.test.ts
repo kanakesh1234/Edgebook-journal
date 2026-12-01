@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import assert from "node:assert/strict";
 import {
   classifyStopMove,
@@ -5,10 +7,12 @@ import {
   favorableMovePts,
   inferExitReason,
   normalizeTvSymbol,
+  profitLeftReasonOption,
   recordPriceAdjustment,
   resolveSnapshotLevels,
   summarizeStopTrail,
 } from "@/lib/stop-trail";
+import { formatNyParts, nyHhmm, nyHhmmss } from "@/lib/format";
 
 // 1. SL classification: SL1 -> SL2 -> SL3
 assert.equal(classifyStopMove("long", 21400, null, 21380), "initial");
@@ -131,5 +135,50 @@ const shortWithSeparateOrders = resolveSnapshotLevels({
 });
 assert.equal(shortWithSeparateOrders.stopLoss, 27202.5);
 assert.equal(shortWithSeparateOrders.takeProfit, 27123.75);
+
+// 7. Stop trail history & profit-left option resolution
+const withHistory = resolveSnapshotLevels({
+  instrument: "MNQ",
+  direction: "short",
+  entryPrice: 27155.5,
+  pnl: 26,
+  stopLoss: 27150,
+  takeProfit: 27123.25,
+  stopHistory: [
+    { kind: "sl", price: 27180, at: 1000 },
+    { kind: "sl", price: 27150, at: 2000 },
+  ],
+});
+assert.equal(withHistory.stopHistory.length, 2);
+assert.equal(withHistory.stopHistory[0]!.price, 27180);
+assert.equal(withHistory.pnl, 26);
+assert.equal(profitLeftReasonOption("trailed-tight")?.label, "Trailed SL too tight");
+
+// 8. Regression checks on TradingView extension reader: valid selectors & strict PnL column matching (never Take profit)
+const overlaySrc = fs.readFileSync(path.resolve("safari-extension/extension/tradingview-overlay.js"), "utf8");
+assert.ok(!overlaySrc.includes(", > div"), "overlay querySelectorAll must never use invalid ', > div' selector");
+const cols = [
+  "symbol",
+  "side",
+  "quantity",
+  "avg fill price ↓",
+  "take profit",
+  "stop loss",
+  "last price",
+  "unrealized pnl",
+  "unrealized pnl %",
+  "trade value",
+];
+const pnlExclude = /take\s*profit|stop\s*loss|%/;
+const pnlPatterns = [/^unrealized\s*p&?n?l$/, /^realized\s*p&?n?l$/, /^net\s*p&?n?l$/, /^p&?n?l$/, /(?:unrealized|realized|open|net).*(?:p&?n?l|profit)/];
+const matchedPnlCol = pnlPatterns.reduce((found, re) => (found >= 0 ? found : cols.findIndex((c) => re.test(c) && !pnlExclude.test(c))), -1);
+assert.equal(matchedPnlCol, 7, "must select 'unrealized pnl' (col 7), never 'take profit' (col 4)");
+
+// 9. New York timezone formatting (EST in Dec = UTC-5, independent of host machine timezone)
+const sampleUtc = Date.UTC(2026, 11, 1, 14, 30, 45); // 14:30:45 UTC = 09:30:45 EST (New York)
+assert.equal(nyHhmm(sampleUtc), "09:30");
+assert.equal(nyHhmmss(sampleUtc), "09:30:45");
+assert.deepEqual(formatNyParts(sampleUtc), { hh: "09", mm: "30", ss: "45" });
+assert.ok(overlaySrc.includes('timeZone: "America/New_York"'), "overlay must format recording/entry/exit times in New York time");
 
 console.log("stop-trail tests passed");

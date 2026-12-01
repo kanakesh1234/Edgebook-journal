@@ -345,6 +345,7 @@
   font-size: 11px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 140ms ease, scale 160ms var(--eb-ease);
 }

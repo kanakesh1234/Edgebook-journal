@@ -1,5 +1,6 @@
 "use client";
 
+import { formatNyParts } from "./format";
 import { invalidatePrefetchJournal } from "./services/storage";
 import { setThemeChoice, type ThemeChoice } from "./theme";
 import type { TradingViewSnapshot } from "./stop-trail";
@@ -187,11 +188,9 @@ function emitRecordedVideo(
   opts?: { fileName?: string; mimeType?: string; durationSec?: number; recordedAt?: number },
 ) {
   const mime = opts?.mimeType || (blobOrBuffer instanceof Blob ? blobOrBuffer.type : "") || "video/webm";
-  const d = new Date(opts?.recordedAt ?? Date.now());
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
+  const { hh, mm, ss } = formatNyParts(opts?.recordedAt ?? Date.now());
   const ext = mime.includes("mp4") ? "mp4" : "webm";
-  const name = opts?.fileName || `TradingView recording ${hh}.${mm}.${ext}`;
+  const name = opts?.fileName || `TradingView recording ${hh}.${mm}.${ss} NY.${ext}`;
   const file = new File([blobOrBuffer], name, { type: mime });
   const meta = { durationSec: opts?.durationSec, recordedAt: opts?.recordedAt };
   if (_videoHandlers.size === 0) {
@@ -217,10 +216,8 @@ function dataUrlToFile(dataUrl: string, fileName: string): File | null {
 }
 
 function emitCapturedScreenshot(dataUrl: string, fileName?: string) {
-  const d = new Date();
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const name = fileName || `TradingView capture ${hh}.${mm}.png`;
+  const { hh, mm, ss } = formatNyParts(Date.now());
+  const name = fileName || `TradingView capture ${hh}.${mm}.${ss} NY.png`;
   const file = dataUrlToFile(dataUrl, name);
   if (!file) return;
   if (_screenshotHandlers.size === 0) {

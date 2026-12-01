@@ -1,5 +1,6 @@
 import type {
   JournalEntry,
+  ProfitLeftReason,
   StopAdjustment,
   StopAdjustmentKind,
   StopAdjustmentMove,
@@ -27,6 +28,19 @@ export const STOP_REASON_OPTIONS: StopReasonOption[] = [
   { key: "widen-room", label: "Gave more room", hint: "Widened stop beyond original invalidation.", tone: "bad" },
   { key: "other", label: "Other reason", hint: "Write a short note for your future self.", tone: "plain" },
 ];
+
+export const PROFIT_LEFT_REASON_OPTIONS: { key: ProfitLeftReason; label: string; tone: "good" | "bad" | "plain" }[] = [
+  { key: "trailed-tight", label: "Trailed SL too tight", tone: "bad" },
+  { key: "target-far", label: "Target too far", tone: "bad" },
+  { key: "held-reversal", label: "Held through reversal", tone: "bad" },
+  { key: "fear-exit", label: "Closed early on fear", tone: "bad" },
+  { key: "other", label: "Planned trail / other", tone: "plain" },
+];
+
+export function profitLeftReasonOption(key?: ProfitLeftReason | null) {
+  if (!key) return null;
+  return PROFIT_LEFT_REASON_OPTIONS.find((o) => o.key === key) ?? null;
+}
 
 export function stopReasonOption(key?: StopAdjustmentReason): StopReasonOption | null {
   if (!key) return null;
@@ -204,6 +218,7 @@ export interface TradingViewSnapshot {
   maxLoss?: number | null;
   maxLossPrice?: number | null;
   maxLossAt?: number | null;
+  stopHistory?: Array<{ kind?: "sl" | "tp"; price: number; at: number }>;
   isOpen?: boolean;
   closedAt?: number | null;
   sourceKind?: "position" | "order" | "ticket" | "header" | "bridge";
@@ -295,6 +310,7 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
   maxLoss: number | null;
   maxLossPrice: number | null;
   maxLossAt: number | null;
+  stopHistory: Array<{ kind: "sl" | "tp"; price: number; at: number }>;
   pendingStopLabel: string | null;
 } {
   const instrument = normalizeTvSymbol(snap.instrument);
@@ -357,6 +373,7 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
     maxLoss: snap.maxLoss ?? null,
     maxLossPrice: snap.maxLossPrice ?? null,
     maxLossAt: snap.maxLossAt ?? null,
+    stopHistory: (snap.stopHistory ?? []).map((h) => ({ kind: h.kind ?? "sl", price: h.price, at: h.at })),
     pendingStopLabel,
   };
 }

@@ -10,6 +10,7 @@ import {
   setupRules,
   type JournalEntry,
   type PlanRuleState,
+  type ProfitLeftReason,
   type StopAdjustment,
   type TradeDirection,
   type TradePlan,
@@ -28,7 +29,7 @@ import {
   subscribeSyncStatus,
   type SyncPhase,
 } from "@/lib/services/storage";
-import { currencySymbol, formatDateMedium, todayKey, weekdayLong } from "@/lib/format";
+import { currencySymbol, formatDateMedium, formatNyParts, todayKey, weekdayLong } from "@/lib/format";
 import { dayLimitFor } from "@/lib/risk";
 import { Modal } from "@/components/ui/modal";
 import { ShieldIcon } from "@/components/ui/icons";
@@ -48,6 +49,7 @@ import {
 } from "@/lib/embed-bridge";
 import {
   inferExitReason,
+  profitLeftReasonOption,
   recordPriceAdjustment,
   resolveSnapshotLevels,
   summarizeStopTrail,
@@ -344,10 +346,23 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   const [maxLossAt, setMaxLossAt] = useState<number | null>(null);
   const [exitReason, setExitReason] = useState<JournalEntry["exitReason"]>(null);
   const [exitLinkedStopId, setExitLinkedStopId] = useState<string | null>(null);
+  const [profitLeftReasonKey, setProfitLeftReasonKey] = useState<ProfitLeftReason | null>(null);
+  const [profitLeftReason, setProfitLeftReason] = useState("");
   const [levelsOpen, setLevelsOpen] = useState(false);
   const [quantity, setQuantity] = useState("1");
   const [pnlDone, setPnlDone] = useState(false);
   const pnlEditedManuallyRef = useRef(false);
+  const manualFieldEditsRef = useRef<{
+    instrument?: boolean;
+    direction?: boolean;
+    entryPrice?: boolean;
+    exitPrice?: boolean;
+    entryTime?: boolean;
+    exitTime?: boolean;
+    takeProfit?: boolean;
+    quantity?: boolean;
+    exitReason?: boolean;
+  }>({});
   const [tvSnapshot, setTvSnapshot] = useState<TradingViewSnapshot | null>(null);
   const [tvDismissed, setTvDismissed] = useState(false);
   const [importRows, setImportRows] = useState<ImportRow[] | null>(null);
@@ -624,6 +639,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setQuantity("1");
     setPnlDone(false);
     pnlEditedManuallyRef.current = false;
+    manualFieldEditsRef.current = {};
     setEntryPrice("");
     setExitPrice("");
     setStopLoss("");
@@ -637,6 +653,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setMaxLossAt(null);
     setExitReason(null);
     setExitLinkedStopId(null);
+    setProfitLeftReasonKey(null);
+    setProfitLeftReason("");
     setLevelsOpen(false);
     setTvDismissed(false);
     setImportRows(null);
@@ -730,7 +748,20 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       setMaxLossAt(null);
       setExitReason(cached.exitReason ?? null);
       setExitLinkedStopId(cached.exitLinkedStopId ?? null);
-      setLevelsOpen(Boolean(cached.entryPrice || cached.exitPrice || cached.stopLoss || cached.takeProfit));
+      setProfitLeftReasonKey(cached.profitLeftReasonKey ?? null);
+      setProfitLeftReason(cached.profitLeftReason ?? "");
+      setLevelsOpen(
+        Boolean(
+          cached.entryPrice ||
+            cached.exitPrice ||
+            cached.stopLoss ||
+            cached.takeProfit ||
+            cached.maxProfit ||
+            cached.maxLoss ||
+            cached.stopAdjustments?.length ||
+            cached.profitLeftReasonKey,
+        ),
+      );
       setQuantity(cached.quantity || "1");
       setPnlDone(Boolean(cached.pnl));
       setImages((cached.images ?? []).map((meta) => ({ meta, blob: null })));
@@ -834,37 +865,43 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   }, [embedded, open]);
 
   // Live TradingView snapshot sync: auto-fills Entry, Buy/Sell Stop, SL, TP, Qty, and tracks SL1 -> SL2 trails
-  const tvSyncStateRef = useRef({ instrument, direction, entryPrice, exitPrice, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason });
-  tvSyncStateRef.current = { instrument, direction, entryPrice, exitPrice, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason };
+  const tvSyncStateRef = useRef({ instrument, direction, entryPrice, exitPrice, entryTime, exitTime, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason });
+  tvSyncStateRef.current = { instrument, direction, entryPrice, exitPrice, entryTime, exitTime, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason };
 
   const applyTvSnapshotToFields = (snap: TradingViewSnapshot, { force = false }: { force?: boolean } = {}) => {
     const resolved = resolveSnapshotLevels(snap);
     const cur = tvSyncStateRef.current;
-    if (resolved.instrument && (force || cur.instrument === DEFAULT_INSTRUMENT || !cur.instrument.trim())) {
+    const ed = manualFieldEditsRef.current;
+    if (force) {
+      pnlEditedManuallyRef.current = false;
+      manualFieldEditsRef.current = {};
+    }
+
+    if (resolved.instrument && (force || !ed.instrument)) {
       setInstrument(resolved.instrument);
     }
-    if (resolved.direction && (force || cur.direction === null)) {
+    if (resolved.direction && (force || !ed.direction)) {
       setDirection(resolved.direction);
     }
-    if (resolved.entryPrice !== null && (force || !cur.entryPrice.trim())) {
+    if (resolved.entryPrice !== null && (force || !ed.entryPrice)) {
       setEntryPrice(String(resolved.entryPrice));
       setLevelsOpen(true);
     }
-    if (resolved.entryTime && (force || !entryTime || entryTime === "09:30")) {
+    if (resolved.entryTime && (force || !ed.entryTime)) {
       setEntryTime(resolved.entryTime);
     }
-    if (resolved.exitPrice !== null && (force || !cur.exitPrice.trim())) {
+    if (resolved.exitPrice !== null && (force || !ed.exitPrice)) {
       setExitPrice(String(resolved.exitPrice));
       setLevelsOpen(true);
     }
-    if (resolved.exitTime && (force || !exitTime || exitTime === "09:30")) {
+    if (resolved.exitTime && (force || !ed.exitTime)) {
       setExitTime(resolved.exitTime);
     }
-    if (resolved.takeProfit !== null && (force || !cur.takeProfit.trim())) {
+    if (resolved.takeProfit !== null && (force || !ed.takeProfit)) {
       setTakeProfit(String(resolved.takeProfit));
       setLevelsOpen(true);
     }
-    if (resolved.quantity !== null && (force || cur.quantity === "1")) {
+    if (resolved.quantity !== null && (force || !ed.quantity)) {
       setQuantity(String(resolved.quantity));
     }
     if (resolved.pnl !== null && (force || !pnlEditedManuallyRef.current)) {
@@ -886,34 +923,48 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         if (resolved.maxLossAt !== null) setMaxLossAt(resolved.maxLossAt);
       }
     }
-    if (resolved.stopLoss !== null) {
+    if (resolved.stopLoss !== null || resolved.stopHistory.length > 0) {
       setLevelsOpen(true);
-      const nextSlStr = String(resolved.stopLoss);
+      const latestSl = resolved.stopLoss ?? resolved.stopHistory[resolved.stopHistory.length - 1]?.price ?? null;
       const prevSlNum = parsePrice(cur.stopLoss);
-      if (force || !cur.stopLoss.trim() || (prevSlNum !== null && Math.abs(prevSlNum - resolved.stopLoss) > 1e-6)) {
-        setStopLoss(nextSlStr);
-        setStopAdjustments((prev) => {
-          let base = prev;
-          if (prev.filter((a) => a.kind === "sl").length === 0 && prevSlNum !== null && Math.abs(prevSlNum - resolved.stopLoss!) > 1e-6) {
-            base = recordPriceAdjustment(base, {
-              kind: "sl",
-              toPrice: prevSlNum,
-              direction: resolved.direction ?? cur.direction,
-              entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
-              source: "tradingview",
-            });
-          }
-          return recordPriceAdjustment(base, {
+      if (latestSl !== null && (force || !cur.stopLoss.trim() || (prevSlNum !== null && Math.abs(prevSlNum - latestSl) > 1e-6))) {
+        setStopLoss(String(latestSl));
+      }
+      setStopAdjustments((prev) => {
+        let base = prev;
+        const firstNewSl = resolved.stopHistory[0]?.price ?? latestSl;
+        if (prev.filter((a) => a.kind === "sl").length === 0 && prevSlNum !== null && firstNewSl !== null && Math.abs(prevSlNum - firstNewSl) > 1e-6) {
+          base = recordPriceAdjustment(base, {
             kind: "sl",
-            toPrice: resolved.stopLoss!,
+            toPrice: prevSlNum,
             direction: resolved.direction ?? cur.direction,
             entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
             source: "tradingview",
           });
-        });
-      }
+        }
+        for (const h of resolved.stopHistory) {
+          base = recordPriceAdjustment(base, {
+            kind: h.kind,
+            toPrice: h.price,
+            direction: resolved.direction ?? cur.direction,
+            entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
+            source: "tradingview",
+            at: h.at,
+          });
+        }
+        if (resolved.stopLoss !== null) {
+          base = recordPriceAdjustment(base, {
+            kind: "sl",
+            toPrice: resolved.stopLoss,
+            direction: resolved.direction ?? cur.direction,
+            entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
+            source: "tradingview",
+          });
+        }
+        return base;
+      });
     }
-    if (resolved.exitPrice !== null && !cur.exitReason) {
+    if (resolved.exitPrice !== null && (force || !ed.exitReason)) {
       const inferred = inferExitReason({
         exitPrice: resolved.exitPrice,
         entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
@@ -987,7 +1038,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         const blob = new Blob(chunks, { type: finalMime });
         if (blob.size > 0) {
           const ext = finalMime.includes("mp4") ? "mp4" : "webm";
-          void attachVideoRef.current(new File([blob], `Trade recording.${ext}`, { type: finalMime }), {
+          const ny = formatNyParts(startAt);
+          void attachVideoRef.current(new File([blob], `Trade recording ${ny.hh}.${ny.mm}.${ny.ss} NY.${ext}`, { type: finalMime }), {
             durationSec: dur,
             recordedAt: Date.now(),
           });
@@ -1069,6 +1121,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         maxLossPrice,
         exitReason,
         exitLinkedStopId,
+        profitLeftReasonKey,
+        profitLeftReason,
       });
     }, 150);
     return () => window.clearTimeout(timer);
@@ -1107,6 +1161,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     maxLossPrice,
     exitReason,
     exitLinkedStopId,
+    profitLeftReasonKey,
+    profitLeftReason,
   ]);
 
   // Mistakes worth watching today: AI Brain ranks silently in the background.
@@ -1167,18 +1223,20 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       : null,
   ].filter((x): x is { k: string; v: string; tone?: "profit" | "loss" } => x !== null);
   const manualR = rr.trim() !== "" && Number.isFinite(Number(rr)) ? Number(rr) : null;
-  const stepQuantity = (delta: number) =>
+  const stepQuantity = (delta: number) => {
+    manualFieldEditsRef.current.quantity = true;
     setQuantity((prev) => {
       const n = Number(prev);
       const base = Number.isFinite(n) ? n : 0;
       return String(Math.max(1, Math.round((base + delta) * 100) / 100));
     });
+  };
   useEffect(() => {
     if (manualReady) setPnlDone(true);
   }, [manualReady]);
   useEffect(() => {
-    if (entryPrice || exitPrice || stopLoss || takeProfit) setLevelsOpen(true);
-  }, [entryPrice, exitPrice, stopLoss, takeProfit]);
+    if (entryPrice || exitPrice || stopLoss || takeProfit || maxProfit || maxLoss || stopAdjustments.length > 0) setLevelsOpen(true);
+  }, [entryPrice, exitPrice, stopLoss, takeProfit, maxProfit, maxLoss, stopAdjustments.length]);
 
   const gate: { ok: boolean; hint: string | null } = (() => {
     switch (step) {
@@ -1249,6 +1307,42 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
 
   const challengeId = () => useApp.getState().settings.primaryChallengeId ?? challenges[0]?.id ?? undefined;
 
+  const draftFromEntry = (live: JournalEntry, patch: Partial<EntryDraft>): EntryDraft => ({
+    date: live.date,
+    pnl: live.pnl,
+    rr: live.rr,
+    instrument: live.instrument,
+    direction: live.direction,
+    setup: live.setup,
+    setupId: live.setupId,
+    notes: live.notes,
+    images: live.images,
+    videos: live.videos,
+    compareImage: live.compareImage,
+    challengeId: live.challengeId,
+    tradeNumber: live.tradeNumber ?? null,
+    entryTime: live.entryTime,
+    exitTime: live.exitTime,
+    entryPrice: live.entryPrice,
+    exitPrice: live.exitPrice,
+    stopLoss: live.stopLoss,
+    initialStopLoss: live.initialStopLoss,
+    stopAdjustments: live.stopAdjustments,
+    takeProfit: live.takeProfit,
+    maxProfit: live.maxProfit,
+    maxProfitPrice: live.maxProfitPrice,
+    maxProfitAt: live.maxProfitAt,
+    maxLoss: live.maxLoss,
+    maxLossPrice: live.maxLossPrice,
+    maxLossAt: live.maxLossAt,
+    exitReason: live.exitReason,
+    exitLinkedStopId: live.exitLinkedStopId,
+    profitLeftReasonKey: live.profitLeftReasonKey,
+    profitLeftReason: live.profitLeftReason,
+    quantity: live.quantity,
+    ...patch,
+  });
+
   const saveTrade = async () => {
     setSaving(true);
     setSaveError(null);
@@ -1263,6 +1357,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         for (const item of images) if (item.blob) blobs.set(item.meta.id, item.blob);
         for (const item of videos) if (item.blob) blobs.set(item.meta.id, item.blob);
         const trail = summarizeStopTrail(stopAdjustments, direction, entryN);
+        const leftOptLabel = profitLeftReasonKey ? profitLeftReasonOption(profitLeftReasonKey)?.label : null;
+        const leftCombinedReason = [leftOptLabel, profitLeftReason.trim() || null].filter(Boolean).join(" · ");
         const draft: EntryDraft = {
           date: tradeDate <= todayKey() ? tradeDate : todayKey(),
           pnl: Math.round(pnlValue * 100) / 100,
@@ -1293,15 +1389,21 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
           maxLossAt: maxLossAt ?? null,
           exitReason: exitReason ?? null,
           exitLinkedStopId: exitLinkedStopId ?? null,
+          profitLeftReasonKey: profitLeftReasonKey ?? null,
+          profitLeftReason: profitLeftReason.trim() || null,
           quantity: quantityValue,
-          ...(trail.movedCount > 0
+          ...(trail.movedCount > 0 || leftCombinedReason
             ? {
                 review: {
                   ...live?.review,
                   execution: {
                     ...live?.review?.execution,
-                    movedStop: true,
-                    movedStopReason: trail.summaryText ?? live?.review?.execution?.movedStopReason,
+                    ...(trail.movedCount > 0
+                      ? { movedStop: true, movedStopReason: trail.summaryText ?? live?.review?.execution?.movedStopReason }
+                      : {}),
+                    ...(leftCombinedReason
+                      ? { exitedEarly: true, exitedEarlyReason: leftCombinedReason }
+                      : {}),
                   },
                 },
               }
@@ -1399,38 +1501,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       for (const item of videos) if (item.blob) blobs.set(item.meta.id, item.blob);
       await useApp.getState().updateEntryFast(
         live.id,
-        {
-          date: live.date,
-          pnl: live.pnl,
-          rr: live.rr,
-          instrument: live.instrument,
-          direction: live.direction,
-          setup: live.setup,
-          setupId: live.setupId,
-          notes: live.notes,
-          images: images.map((i) => i.meta),
-          videos: videos.map((v) => v.meta),
-          compareImage: live.compareImage,
-          challengeId: live.challengeId,
-          tradeNumber: live.tradeNumber ?? null,
-          entryTime: live.entryTime,
-          exitTime: live.exitTime,
-          entryPrice: live.entryPrice,
-          exitPrice: live.exitPrice,
-          stopLoss: live.stopLoss,
-          initialStopLoss: live.initialStopLoss,
-          stopAdjustments: live.stopAdjustments,
-          takeProfit: live.takeProfit,
-          maxProfit: live.maxProfit,
-          maxProfitPrice: live.maxProfitPrice,
-          maxProfitAt: live.maxProfitAt,
-          maxLoss: live.maxLoss,
-          maxLossPrice: live.maxLossPrice,
-          maxLossAt: live.maxLossAt,
-          exitReason: live.exitReason,
-          exitLinkedStopId: live.exitLinkedStopId,
-          quantity: live.quantity,
-        },
+        draftFromEntry(live, { images: images.map((i) => i.meta), videos: videos.map((v) => v.meta) }),
         blobs,
       );
       go("autopsy");
@@ -1465,7 +1536,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
               setRecState({ active: false, elapsedSec: 0 });
               if (blob.size > 0) {
                 const ext = mime.includes("mp4") ? "mp4" : "webm";
-                resolve({ file: new File([blob], `Trade recording.${ext}`, { type: mime }), meta: { durationSec: dur, recordedAt: Date.now() } });
+                const ny = formatNyParts(active.startAt);
+                resolve({ file: new File([blob], `Trade recording ${ny.hh}.${ny.mm}.${ny.ss} NY.${ext}`, { type: mime }), meta: { durationSec: dur, recordedAt: Date.now() } });
               } else {
                 void origStop;
                 resolve(null);
@@ -1485,38 +1557,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
               const nextVids = [...(live.videos ?? []), processed.meta].slice(0, MAX_VIDEOS_PER_ENTRY);
               await useApp.getState().updateEntry(
                 live.id,
-                {
-                  date: live.date,
-                  pnl: live.pnl,
-                  rr: live.rr,
-                  instrument: live.instrument,
-                  direction: live.direction,
-                  setup: live.setup,
-                  setupId: live.setupId,
-                  notes: live.notes,
-                  images: live.images,
-                  videos: nextVids,
-                  compareImage: live.compareImage,
-                  challengeId: live.challengeId,
-                  tradeNumber: live.tradeNumber ?? null,
-                  entryTime: live.entryTime,
-                  exitTime: live.exitTime,
-                  entryPrice: live.entryPrice,
-                  exitPrice: live.exitPrice,
-                  stopLoss: live.stopLoss,
-                  initialStopLoss: live.initialStopLoss,
-                  stopAdjustments: live.stopAdjustments,
-                  takeProfit: live.takeProfit,
-                  maxProfit: live.maxProfit,
-                  maxProfitPrice: live.maxProfitPrice,
-                  maxProfitAt: live.maxProfitAt,
-                  maxLoss: live.maxLoss,
-                  maxLossPrice: live.maxLossPrice,
-                  maxLossAt: live.maxLossAt,
-                  exitReason: live.exitReason,
-                  exitLinkedStopId: live.exitLinkedStopId,
-                  quantity: live.quantity,
-                },
+                draftFromEntry(live, { videos: nextVids }),
                 new Map([[processed.meta.id, processed.blob]]),
               );
             } catch { /* keep cached in IDB if Drive transiently fails */ }
@@ -2077,7 +2118,10 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                           <TextBox
                             id="flow-instrument"
                             value={instrument}
-                            onChange={(e) => setInstrument(e.target.value.toUpperCase())}
+                            onChange={(e) => {
+                              manualFieldEditsRef.current.instrument = true;
+                              setInstrument(e.target.value.toUpperCase());
+                            }}
                             placeholder="MNQ"
                           />
                           {suggestedInstruments.length > 1 && (
@@ -2088,6 +2132,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                                   type="button"
                                   onClick={() => {
                                     haptic.selection();
+                                    manualFieldEditsRef.current.instrument = true;
                                     setInstrument(i);
                                   }}
                                   className={cn(
@@ -2234,6 +2279,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                     lv.entryPrice !== null ||
                     lv.stopLoss !== null ||
                     lv.takeProfit !== null ||
+                    lv.pnl !== null ||
                     lv.pendingStopLabel !== null ||
                     lv.quantity !== null ||
                     tvSnapshot.livePrice != null;
@@ -2241,6 +2287,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                   const parts = [
                     lv.instrument,
                     lv.direction ? (lv.direction === "long" ? "Long" : "Short") : null,
+                    lv.quantity !== null ? `${lv.quantity} qty` : null,
+                    lv.pnl !== null ? `${lv.pnl >= 0 ? "+" : "−"}${sym}${Math.abs(Math.round(lv.pnl * 100) / 100)}` : null,
                     lv.pendingStopLabel,
                     !lv.pendingStopLabel && lv.entryPrice !== null ? `Entry ${lv.entryPrice}` : null,
                     lv.stopLoss !== null ? `SL ${lv.stopLoss}` : null,
@@ -2325,7 +2373,14 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                       <Reveal>
                         <div className="space-y-3">
                           <Label done={direction !== null}>Direction</Label>
-                          <BinaryChoice value={direction === null ? null : direction === "long"} onChange={(v) => setDirection(v ? "long" : "short")} options={["Long", "Short"]} />
+                          <BinaryChoice
+                            value={direction === null ? null : direction === "long"}
+                            onChange={(v) => {
+                              manualFieldEditsRef.current.direction = true;
+                              setDirection(v ? "long" : "short");
+                            }}
+                            options={["Long", "Short"]}
+                          />
                         </div>
                       </Reveal>
                     )}
@@ -2333,7 +2388,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                     {direction !== null && (
                       <Reveal>
                         <div className="space-y-3">
-                          <Label hint="price & time · optional" done={entryN !== null && exitN !== null}>
+                          <Label hint="price & NY time · optional" done={entryN !== null && exitN !== null}>
                             Entry &amp; exit
                           </Label>
                           <div className="grid grid-cols-2 gap-3">
@@ -2343,9 +2398,15 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                               tile="bg-gradient-to-b from-gold-strong to-gold-deep"
                               glyph={<GlyphArrowIn />}
                               price={entryPrice}
-                              onPrice={(v) => setEntryPrice(cleanPrice(v))}
+                              onPrice={(v) => {
+                                manualFieldEditsRef.current.entryPrice = Boolean(v.trim());
+                                setEntryPrice(cleanPrice(v));
+                              }}
                               time={entryTime}
-                              onTime={setEntryTime}
+                              onTime={(t) => {
+                                manualFieldEditsRef.current.entryTime = true;
+                                setEntryTime(t);
+                              }}
                               timeId="flow-in"
                             />
                             <TicketCard
@@ -2354,7 +2415,10 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                               tile="bg-gradient-to-b from-[#8f99a8] to-[#667085]"
                               glyph={<GlyphArrowOut />}
                               price={exitPrice}
-                              onPrice={(v) => setExitPrice(cleanPrice(v))}
+                              onPrice={(v) => {
+                                manualFieldEditsRef.current.exitPrice = Boolean(v.trim());
+                                setExitPrice(cleanPrice(v));
+                              }}
                               onBlur={() => {
                                 if (exitN !== null && !exitReason) {
                                   const inf = inferExitReason({
@@ -2371,7 +2435,10 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                                 }
                               }}
                               time={exitTime}
-                              onTime={setExitTime}
+                              onTime={(t) => {
+                                manualFieldEditsRef.current.exitTime = true;
+                                setExitTime(t);
+                              }}
                               timeId="flow-out"
                               foot={
                                 movePts !== null || heldMin !== null ? (
@@ -2455,7 +2522,10 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                               tile="bg-profit"
                               glyph={<GlyphTarget />}
                               price={takeProfit}
-                              onPrice={(v) => setTakeProfit(cleanPrice(v))}
+                              onPrice={(v) => {
+                                manualFieldEditsRef.current.takeProfit = Boolean(v.trim());
+                                setTakeProfit(cleanPrice(v));
+                              }}
                               invalid={levelNote !== null && targetN !== null && entryN !== null && (isLong ? targetN <= entryN : targetN >= entryN)}
                               foot={rewardPts !== null ? `${fmtPts(rewardPts)} pts from entry` : ""}
                             />
@@ -2484,27 +2554,37 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                             currentStopPrice={stopN}
                             onCurrentStopChange={(s) => setStopLoss(cleanPrice(s))}
                           />
-                          {(pnlDone || maxProfit.trim() !== "" || maxLoss.trim() !== "" || exitN !== null) && (
-                            <PeakProfitLinkCard
-                              maxProfit={maxProfit}
-                              onMaxProfitChange={setMaxProfit}
-                              maxProfitPrice={maxProfitPrice}
-                              onMaxProfitPriceChange={setMaxProfitPrice}
-                              maxLoss={maxLoss}
-                              onMaxLossChange={setMaxLoss}
-                              maxLossPrice={maxLossPrice}
-                              onMaxLossPriceChange={setMaxLossPrice}
-                              closedPnl={Number.isFinite(pnlValue) ? pnlValue : null}
-                              exitPrice={exitN}
-                              exitReason={exitReason}
-                              onExitReasonChange={setExitReason}
-                              exitLinkedStopId={exitLinkedStopId}
-                              onExitLinkedStopIdChange={setExitLinkedStopId}
-                              stopAdjustments={stopAdjustments}
-                              sym={sym}
-                            />
-                          )}
                         </div>
+                      </Reveal>
+                    )}
+
+                    {direction !== null && (pnlDone || maxProfit.trim() !== "" || maxLoss.trim() !== "" || exitN !== null) && (
+                      <Reveal>
+                        <PeakProfitLinkCard
+                          maxProfit={maxProfit}
+                          onMaxProfitChange={setMaxProfit}
+                          maxProfitPrice={maxProfitPrice}
+                          onMaxProfitPriceChange={setMaxProfitPrice}
+                          maxLoss={maxLoss}
+                          onMaxLossChange={setMaxLoss}
+                          maxLossPrice={maxLossPrice}
+                          onMaxLossPriceChange={setMaxLossPrice}
+                          closedPnl={Number.isFinite(pnlValue) ? pnlValue : null}
+                          exitPrice={exitN}
+                          exitReason={exitReason}
+                          onExitReasonChange={(r) => {
+                            manualFieldEditsRef.current.exitReason = true;
+                            setExitReason(r);
+                          }}
+                          exitLinkedStopId={exitLinkedStopId}
+                          onExitLinkedStopIdChange={setExitLinkedStopId}
+                          profitLeftReasonKey={profitLeftReasonKey}
+                          onProfitLeftReasonKeyChange={setProfitLeftReasonKey}
+                          profitLeftReason={profitLeftReason}
+                          onProfitLeftReasonChange={setProfitLeftReason}
+                          stopAdjustments={stopAdjustments}
+                          sym={sym}
+                        />
                       </Reveal>
                     )}
 
@@ -2525,7 +2605,10 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                                 enterKeyHint="done"
                                 autoComplete="off"
                                 value={quantity}
-                                onChange={(e) => setQuantity(e.target.value.replace(/[^\d.]/g, ""))}
+                                onChange={(e) => {
+                                  manualFieldEditsRef.current.quantity = true;
+                                  setQuantity(e.target.value.replace(/[^\d.]/g, ""));
+                                }}
                                 placeholder="1"
                                 className="w-full min-w-0 border-0 bg-transparent p-0 text-[26px] font-semibold tracking-tight text-ink tabular-nums !shadow-none !outline-none !ring-0 placeholder:text-faint/60"
                               />

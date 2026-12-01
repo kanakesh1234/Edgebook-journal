@@ -53,6 +53,39 @@ export function todayKey(): string {
   return dateKey(new Date());
 }
 
+const NY_TIME_FMT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  hour12: false,
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+/** Extract 24h `{ hh, mm, ss }` clock parts in America/New_York trading time. */
+export function formatNyParts(ts: number | Date = Date.now()): { hh: string; mm: string; ss: string } {
+  const parts = NY_TIME_FMT.formatToParts(typeof ts === "number" ? new Date(ts) : ts);
+  const get = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? "00";
+  let hh = get("hour");
+  if (hh === "24") hh = "00";
+  return {
+    hh: hh.padStart(2, "0"),
+    mm: get("minute").padStart(2, "0"),
+    ss: get("second").padStart(2, "0"),
+  };
+}
+
+/** Format timestamp as `"HH:MM"` in America/New_York trading time. */
+export function nyHhmm(ts: number | Date = Date.now()): string {
+  const { hh, mm } = formatNyParts(ts);
+  return `${hh}:${mm}`;
+}
+
+/** Format timestamp as `"HH:MM:SS"` in America/New_York trading time. */
+export function nyHhmmss(ts: number | Date = Date.now()): string {
+  const { hh, mm, ss } = formatNyParts(ts);
+  return `${hh}:${mm}:${ss}`;
+}
+
 const WEEKDAYS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS_LONG = [

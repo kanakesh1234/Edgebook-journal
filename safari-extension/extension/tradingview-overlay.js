@@ -276,7 +276,7 @@
         const txt = raw.replace(/\s+/g, " ").trim();
         if (!txt || txt.length > 260) continue;
 
-        const execMatch = /(?:Market|Limit|Stop)\s+order\s+executed(?:\s+on\s+([A-Z0-9_:.-]+))?.*?(Buy|Sell)\s*([\d.,]+)\s*@\s*([\d.,]+)/i.exec(txt);
+        const execMatch = /(?:(?:Market|Limit|Stop(?:\s*loss)?|Take\s*profit)\s+)?order\s+executed(?:\s+on\s+([A-Z0-9_:.-]+))?.*?(Buy|Sell)\s*([\d.,]+)\s*@\s*([\d.,]+)/i.exec(txt);
         if (execMatch) {
           const sig = `${execMatch[1] || ""}:${execMatch[2]}:${execMatch[3]}:${execMatch[4]}`;
           if (sig === toastState.lastToastSig) continue;
@@ -285,7 +285,8 @@
           const qty = parseTvNum(execMatch[3]);
           const price = parseTvNum(execMatch[4]);
           const sym = execMatch[1] || toastState.instrument || readTvSymbol();
-          if (toastState.isOpen && toastState.direction && toastState.direction !== dir && price !== null) {
+          const activeDir = toastState.isOpen ? toastState.direction : (peakTracker.wasOpen ? peakTracker.direction : null);
+          if (activeDir && activeDir !== dir && price !== null) {
             toastState.exitPrice = price;
             toastState.exitTime = hhmmNow();
             toastState.isOpen = false;
@@ -306,7 +307,7 @@
         }
 
         const closeMatch = /position\s+closed.*?(?:@|at)\s*([\d.,]+)/i.exec(txt);
-        if (closeMatch && toastState.isOpen) {
+        if (closeMatch && (toastState.isOpen || peakTracker.wasOpen)) {
           toastState.exitPrice = parseTvNum(closeMatch[1]);
           toastState.exitTime = hhmmNow();
           toastState.isOpen = false;
@@ -318,19 +319,56 @@
     key: "",
     entryTime: null,
     exitTime: null,
+    entryPrice: null,
+    direction: null,
+    quantity: null,
+    pnl: null,
     maxProfit: null,
     maxProfitPrice: null,
     maxProfitAt: null,
     maxLoss: null,
     maxLossPrice: null,
     maxLossAt: null,
+    stopHistory: [],
+    lastStopLoss: null,
     wasOpen: false,
     lastLivePrice: null,
   };
+  let bridgePongReceived = false;
+  let bridgeRetryTimer = 0;
 
-  function hhmmNow() {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const FUTURES_TICK = {
+    MNQ: 0.25, NQ: 0.25, MES: 0.25, ES: 0.25, MYM: 1, YM: 1, M2K: 0.1, RTY: 0.1, MGC: 0.1, GC: 0.1, MCL: 0.01, CL: 0.01,
+  };
+  function roundToTick(price, sym) {
+    if (!Number.isFinite(price)) return null;
+    const clean = String(sym || "").split(":").pop().toUpperCase().replace(/[FGHJKMNQUVXZ]\d{1,4}$/, "").replace(/[12]!$/, "");
+    const tick = FUTURES_TICK[clean];
+    if (tick) return Math.round((Math.round(price / tick) * tick) * 10000) / 10000;
+    return price < 10 ? Math.round(price * 10000) / 10000 : Math.round(price * 100) / 100;
+  }
+
+  const NY_TIME_FMT = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  function nyTimeParts(ts = Date.now()) {
+    const parts = NY_TIME_FMT.formatToParts(typeof ts === "number" ? new Date(ts) : ts);
+    const get = (t) => parts.find((p) => p.type === t)?.value ?? "00";
+    let hh = get("hour");
+    if (hh === "24") hh = "00";
+    return {
+      hh: hh.padStart(2, "0"),
+      mm: get("minute").padStart(2, "0"),
+      ss: get("second").padStart(2, "0"),
+    };
+  }
+  function hhmmNow(ts = Date.now()) {
+    const { hh, mm } = nyTimeParts(ts);
+    return `${hh}:${mm}`;
   }
 
   const saveWindow = debounce(() => storageSet({ [KEYS.windowState]: { ...win } }), 200);
@@ -513,6 +551,14 @@
       document.querySelector('[class*="bottom-widgetbar-content"]') ||
       document.querySelector('[data-name="trading-panel"]');
 
+    const safePnl = (v, refPrices = []) => {
+      if (v === null || !Number.isFinite(v)) return null;
+      for (const rp of refPrices) {
+        if (rp != null && rp > 100 && Math.abs(v - rp) < 1e-4) return null;
+      }
+      return v;
+    };
+
     if (panel) {
       // Read table headers (supports both <th>/[role="columnheader"] AND modern TV div header rows)
       const rows = Array.from(panel.querySelectorAll('tr, [role="row"], [class*="row-"], [class*="Row-"]')).slice(0, 50);
@@ -523,27 +569,38 @@
           return /\bsymbol\b/.test(t) && (/\bside\b/.test(t) || /\bqty\b|\bquantity\b/.test(t));
         });
       }
-      const headerCells = headerRow
-        ? Array.from(headerRow.querySelectorAll('th, [role="columnheader"], [class*="cell"], td, > div'))
+      let headerCells = headerRow
+        ? Array.from(headerRow.querySelectorAll('th, [role="columnheader"], [class*="cell"], td'))
         : [];
-      const cols = headerCells.map((c) => (c.textContent || "").trim().toLowerCase());
-
-      const findCol = (re) => cols.findIndex((c) => re.test(c));
-      const symCol = findCol(/symbol|instrument|contract/);
-      const sideCol = findCol(/side|direction/);
-      const typeCol = findCol(/type/);
-      const qtyCol = findCol(/qty|quantity|size|units/);
-      const priceCol = findCol(/avg|fill|entry|trigger|\bprice\b/);
-      const slCol = findCol(/stop\s*loss|\bsl\b/);
-      const tpCol = findCol(/take\s*profit|\btp\b/);
-      const pnlCol = findCol(/unrealized\s*p&?l|p&l|pnl|profit/);
-
-      // Also read top account summary bar ("Unrealized PnL -27.00")
-      const panelText = (panel.innerText || panel.textContent || "").replace(/\s+/g, " ");
-      const summaryPnlMatch = /Unrealized\s*P&?n?L\s*([−\-+]?[\d,]+(?:\.\d+)?)/i.exec(panelText);
-      if (summaryPnlMatch && snap.pnl === null) {
-        snap.pnl = parseTvNum(summaryPnlMatch[1]);
+      if (headerRow && headerCells.length < 2) {
+        headerCells = Array.from(headerRow.children);
       }
+      const cols = headerCells.map((c) => (c.textContent || "").replace(/\s+/g, " ").trim().toLowerCase());
+
+      const findBestCol = (patterns, excludeRe = null) => {
+        for (const re of patterns) {
+          const idx = cols.findIndex((c) => re.test(c) && (!excludeRe || !excludeRe.test(c)));
+          if (idx >= 0) return idx;
+        }
+        return -1;
+      };
+
+      const symCol = findBestCol([/symbol|instrument|contract/]);
+      const sideCol = findBestCol([/side|direction/]);
+      const typeCol = findBestCol([/\btype\b/]);
+      const qtyCol = findBestCol([/^qty$|^quantity$|units|size/]);
+      // Prioritize Avg Fill Price and never mistake "Last price" / "Take profit" / "Stop loss" for Entry
+      const priceCol = findBestCol(
+        [/avg.*fill|avg.*price|fill\s*price|entry\s*price/, /trigger|stop\s*price|limit\s*price/, /^\s*price\s*$/],
+        /last\s*price|market\s*price|current\s*price|take\s*profit|stop\s*loss/,
+      );
+      const slCol = findBestCol([/stop\s*loss|\bsl\b/], /take\s*profit/);
+      const tpCol = findBestCol([/take\s*profit|\btp\b/], /stop\s*loss/);
+      // Strict PnL column matching: NEVER match "Take profit" or "Unrealized PnL %"
+      const pnlCol = findBestCol(
+        [/^unrealized\s*p&?n?l$/, /^realized\s*p&?n?l$/, /^net\s*p&?n?l$/, /^p&?n?l$/, /(?:unrealized|realized|open|net).*(?:p&?n?l|profit)/],
+        /take\s*profit|stop\s*loss|%/,
+      );
 
       for (const r of rows) {
         if (r === headerRow) continue;
@@ -564,7 +621,8 @@
         const rowPrice = priceCol >= 0 ? parseTvNum(cells[priceCol]) : null;
         const rowSl = slCol >= 0 ? parseTvNum(cells[slCol]) : null;
         const rowTp = tpCol >= 0 ? parseTvNum(cells[tpCol]) : null;
-        const rowPnl = pnlCol >= 0 ? parseTvNum(cells[pnlCol]) : null;
+        const rawRowPnl = pnlCol >= 0 ? parseTvNum(cells[pnlCol]) : null;
+        const rowPnl = safePnl(rawRowPnl, [rowTp, rowSl, rowPrice]);
 
         const isBuy = /\b(buy|long)\b/.test(sideText);
         const isSell = /\b(sell|short)\b/.test(sideText);
@@ -572,7 +630,7 @@
         const isSlOrder = /\b(stop\s*loss|sl)\b/.test(typeText) || /\bstop\s*loss\b/.test(rowText);
         const isTpOrder = /\b(take\s*profit|tp|limit)\b/.test(typeText);
 
-        // Active position row typically has P&L or Avg Fill Price
+        // Active position row typically has P&L or Avg Fill Price / Side = Long|Short
         if ((pnlCol >= 0 && rowPnl !== null) || /\b(long|short)\b/.test(sideText)) {
           if (isBuy && !snap.direction) snap.direction = "long";
           if (isSell && !snap.direction) snap.direction = "short";
@@ -605,6 +663,15 @@
           snap.takeProfit = rowPrice;
         }
       }
+
+      // Account summary bar fallback ("Unrealized PnL +26.00") — exclude table percentages
+      if (snap.pnl === null) {
+        const panelText = (panel.innerText || panel.textContent || "").replace(/\s+/g, " ");
+        const summaryPnlMatch = /Unrealized\s*P&?n?L\s+([−\-+]?[\d,]+(?:\.\d+)?)(?!\s*%)/i.exec(panelText);
+        if (summaryPnlMatch) {
+          snap.pnl = safePnl(parseTvNum(summaryPnlMatch[1]), [snap.takeProfit, snap.stopLoss, snap.entryPrice]);
+        }
+      }
     }
 
     // Order Panel fallback (Buy/Sell ticket when open on the right)
@@ -632,65 +699,338 @@
     return snap;
   }
 
+  const CHART_PILL_TEXT_RE = /(?:USD|EUR|GBP|INR|JPY|CAD|AUD|CHF|USDT|USDC)\b|\b(?:Buy|Sell)\s+(?:Stop|Limit)\b|\b(?:Take\s*Profit|Stop\s*Loss)\b/i;
+
+  function collectChartPills() {
+    const out = [];
+    try {
+      const scope =
+        document.querySelector('[class*="chart-markup-table"]') ||
+        document.querySelector('[class*="chart-container"]') ||
+        document.querySelector('.layout__area--center');
+      if (!scope) return out;
+
+      const candidates = [];
+      const nodes = scope.querySelectorAll('div, span');
+      for (const el of nodes) {
+        if (el.closest(".eb-qp-root, [data-name='bottom-area'], [data-name='legend-series-item'], [class*='legend']")) continue;
+        const raw = el.textContent || "";
+        if (!raw || raw.length > 85 || !CHART_PILL_TEXT_RE.test(raw)) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 40 || rect.width > 420 || rect.height < 14 || rect.height > 54) continue;
+        if (rect.top < 42) continue;
+        candidates.push({ el, rect, text: raw.replace(/\s+/g, " ").trim() });
+      }
+
+      // Keep the outermost compact pill wrapper (holds both qty badge and USD/order badge)
+      const candSet = new Set(candidates.map((c) => c.el));
+      const seenY = new Set();
+      for (const c of candidates) {
+        if (c.el.parentElement && candSet.has(c.el.parentElement)) continue;
+        const centerY = Math.round(c.rect.top + c.rect.height / 2);
+        if (seenY.has(centerY)) continue;
+        seenY.add(centerY);
+        out.push({
+          el: c.el,
+          id: `y_${centerY}`,
+          centerY,
+          text: c.text,
+        });
+      }
+      out.sort((a, b) => a.centerY - b.centerY);
+    } catch { /* ignore */ }
+    return out;
+  }
+
+  function classifyPillColor(el) {
+    try {
+      const nodes = [el, ...Array.from(el.children).slice(0, 4)];
+      for (const n of nodes) {
+        const st = getComputedStyle(n);
+        for (const prop of [st.color, st.borderColor, st.backgroundColor]) {
+          const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(prop || "");
+          if (!m) continue;
+          const r = +m[1], g = +m[2], b = +m[3];
+          if (r === 255 && g === 255 && b === 255) continue;
+          if (r < 40 && g < 40 && b < 40) continue;
+          if (g > r + 25 && g > b + 15) return "green";
+          if (r > g + 35 && g < 170) return "red";
+          if (b > r + 40 && b >= g) return "blue";
+        }
+      }
+    } catch { /* ignore */ }
+    return "neutral";
+  }
+
+  function hasSolidBadgeFill(el) {
+    try {
+      const children = Array.from(el.children).slice(0, 3);
+      for (const ch of children) {
+        const bg = getComputedStyle(ch).backgroundColor || "";
+        const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/.exec(bg);
+        if (!m) continue;
+        const r = +m[1], g = +m[2], b = +m[3], a = m[4] !== undefined ? +m[4] : 1;
+        if (a < 0.3) continue;
+        // White/light gray badge fills are TP/SL bracket outlines; solid blue/red/green is the active Position pill
+        if (r > 235 && g > 235 && b > 235) continue;
+        if (b > r + 40 || r > g + 40) return true;
+      }
+    } catch { /* ignore */ }
+    return false;
+  }
+
+  function readTvChartPills(pills, coordPrices) {
+    const out = {
+      isOpen: false,
+      direction: null,
+      quantity: null,
+      pnl: null,
+      entryPrice: null,
+      stopLoss: null,
+      takeProfit: null,
+      buyStop: null,
+      sellStop: null,
+      buyLimit: null,
+      sellLimit: null,
+      posCenterY: null,
+      brackets: [],
+    };
+    if (!pills.length) return out;
+
+    const parsed = pills.map((p) => {
+      const hintEl = [p.el, ...Array.from(p.el.querySelectorAll('[title], [aria-label], [data-name]'))];
+      const hintStr = hintEl.map((x) => `${x.getAttribute("title") || ""} ${x.getAttribute("aria-label") || ""} ${x.getAttribute("data-name") || ""}`).join(" ").toLowerCase();
+      const usdMatch = /([−\-+]?[\d,]+(?:\.\d+)?)\s*(?:USD|EUR|GBP|INR|JPY|CAD|AUD|CHF|USDT|USDC)\b/i.exec(p.text);
+      const usd = usdMatch ? parseTvNum(usdMatch[1]) : null;
+      const beforeUsd = usdMatch ? p.text.slice(0, usdMatch.index).trim() : p.text;
+      const qtyMatch = /([−\-+]?\d+(?:\.\d+)?)\b/.exec(beforeUsd);
+      const rawQtyStr = qtyMatch ? qtyMatch[1] : "";
+      const qtyVal = qtyMatch ? parseTvNum(rawQtyStr) : null;
+      const hasReverse = /reverse|invert/.test(hintStr);
+      const hasClosePos = /close\s*position/.test(hintStr);
+      const solidQty = hasSolidBadgeFill(p.el);
+      const tone = classifyPillColor(p.el);
+      const coordPrice = coordPrices && coordPrices[p.id] != null ? coordPrices[p.id] : null;
+      return { ...p, hintStr, usd, rawQtyStr, qtyVal, hasReverse, hasClosePos, solidQty, tone, coordPrice };
+    });
+
+    // Pending Stop / Limit order pills on chart
+    for (const item of parsed) {
+      if (/\bbuy\s*stop\b/i.test(item.text)) {
+        if (item.coordPrice != null) out.buyStop = item.coordPrice;
+        if (item.qtyVal) out.quantity = out.quantity ?? Math.abs(item.qtyVal);
+        out.direction = out.direction ?? "long";
+      } else if (/\bsell\s*stop\b/i.test(item.text)) {
+        if (item.coordPrice != null) out.sellStop = item.coordPrice;
+        if (item.qtyVal) out.quantity = out.quantity ?? Math.abs(item.qtyVal);
+        out.direction = out.direction ?? "short";
+      } else if (/\bbuy\s*limit\b/i.test(item.text)) {
+        if (item.coordPrice != null) out.buyLimit = item.coordPrice;
+        if (item.qtyVal) out.quantity = out.quantity ?? Math.abs(item.qtyVal);
+      } else if (/\bsell\s*limit\b/i.test(item.text)) {
+        if (item.coordPrice != null) out.sellLimit = item.coordPrice;
+        if (item.qtyVal) out.quantity = out.quantity ?? Math.abs(item.qtyVal);
+      }
+    }
+
+    // Identify Active Position pill (Reverse button / Close position / negative qty / solid qty chip / middle of 3 pills)
+    const moneyPills = parsed.filter((x) => x.usd !== null && !/\bbuy\s*stop|\bsell\s*stop|\bbuy\s*limit|\bsell\s*limit/i.test(x.text));
+    let posPill =
+      moneyPills.find((x) => x.hasReverse || x.hasClosePos || /position/.test(x.hintStr)) ||
+      moneyPills.find((x) => x.rawQtyStr.startsWith("-") || x.rawQtyStr.startsWith("−")) ||
+      moneyPills.find((x) => x.solidQty) ||
+      (moneyPills.length === 3 ? moneyPills[1] : moneyPills.length === 1 && !/\b(?:tp|sl|take\s*profit|stop\s*loss)\b/i.test(moneyPills[0].hintStr + " " + moneyPills[0].text) ? moneyPills[0] : null);
+
+    if (posPill) {
+      out.isOpen = true;
+      out.posCenterY = posPill.centerY;
+      out.pnl = posPill.usd;
+      if (posPill.qtyVal !== null && posPill.qtyVal !== 0) {
+        out.quantity = Math.abs(posPill.qtyVal);
+        if (posPill.qtyVal < 0 || posPill.rawQtyStr.startsWith("-") || posPill.rawQtyStr.startsWith("−")) {
+          out.direction = "short";
+        } else if (posPill.tone === "blue") {
+          out.direction = "long";
+        }
+      }
+      if (posPill.coordPrice !== null) out.entryPrice = posPill.coordPrice;
+
+      for (const br of moneyPills) {
+        if (br === posPill) continue;
+        out.brackets.push(br);
+      }
+    }
+
+    return out;
+  }
+
   function pollTvState() {
-    window.postMessage({ source: "edgebook-quick-plan-content", type: "poll-tv" }, "*");
+    const pills = collectChartPills();
+    const pillYs = pills.map((p) => ({ id: p.id, centerY: p.centerY }));
+    window.postMessage({ source: "edgebook-quick-plan-content", type: "poll-tv", pillYs }, "*");
+
     scanExecutionToasts();
     const domSnap = readTvPanelSnapshot();
     const domMetrics = readTvDomQuickMetrics();
     const b = bridgeSnapshot || {};
+    const chartPills = readTvChartPills(pills, b.coordPrices);
 
-    // Merge MAIN-world bridge + Execution Toasts + DOM fallback (works even when Paper Trading drawer is collapsed)
+    const safePnl = (v, refs) => {
+      if (v === null || !Number.isFinite(v)) return null;
+      for (const rp of refs) {
+        if (rp != null && rp > 100 && Math.abs(v - rp) < 1e-4) return null;
+      }
+      return v;
+    };
+
+    const refInstrument = b.instrument || toastState.instrument || domSnap.instrument || readTvSymbol();
+    const isOpen = Boolean(b.isOpen || toastState.isOpen || domSnap.sourceKind === "position" || chartPills.isOpen);
+    let direction = b.direction || chartPills.direction || toastState.direction || domSnap.direction;
+    const quantity = b.quantity ?? chartPills.quantity ?? toastState.quantity ?? domSnap.quantity ?? domMetrics.qty;
+    const livePrice = b.livePrice ?? domMetrics.livePrice;
+
+    // Infer direction from chart pill geometry if bracket pills exist and direction isn't explicit yet
+    if (!direction && isOpen && chartPills.posCenterY != null && chartPills.brackets.length > 0) {
+      const tpCand = chartPills.brackets.find((br) => br.tone === "green" || (br.usd !== null && br.usd > 0));
+      const slCand = chartPills.brackets.find((br) => br.tone === "red" || (br.usd !== null && br.usd < 0));
+      if (tpCand) direction = tpCand.centerY < chartPills.posCenterY ? "long" : "short";
+      else if (slCand) direction = slCand.centerY > chartPills.posCenterY ? "long" : "short";
+    }
+
+    let entryPrice = b.entryPrice ?? chartPills.entryPrice ?? toastState.entryPrice ?? domSnap.entryPrice;
+    let stopLoss = b.stopLoss ?? chartPills.stopLoss ?? toastState.stopLoss ?? domSnap.stopLoss;
+    let takeProfit = b.takeProfit ?? chartPills.takeProfit ?? toastState.takeProfit ?? domSnap.takeProfit;
+    const buyStop = b.buyStop ?? chartPills.buyStop ?? domSnap.buyStop;
+    const sellStop = b.sellStop ?? chartPills.sellStop ?? domSnap.sellStop;
+    const buyLimit = b.buyLimit ?? chartPills.buyLimit ?? domSnap.buyLimit;
+    const sellLimit = b.sellLimit ?? chartPills.sellLimit ?? domSnap.sellLimit;
+
+    // Live P&L: prefer Chart Active Position pill / Broker / Table PnL, always rejecting raw price-level leaks
+    let pnl =
+      safePnl(chartPills.pnl, [takeProfit, stopLoss, entryPrice]) ??
+      safePnl(b.pnl, [takeProfit, stopLoss, entryPrice]) ??
+      safePnl(domSnap.pnl, [takeProfit, stopLoss, entryPrice]);
+
+    // If Paper Trading panel is closed & coordinateToPrice unavailable, reconstruct Entry from LivePrice + Chart Pill P&L
+    const ptVal = pointValueFor(refInstrument);
+    if (isOpen && entryPrice === null && livePrice !== null && pnl !== null && direction && quantity) {
+      const ptsFromEntry = pnl / (quantity * ptVal);
+      const rawEntry = direction === "long" ? (livePrice - ptsFromEntry) : (livePrice + ptsFromEntry);
+      entryPrice = roundToTick(rawEntry, refInstrument);
+    }
+
+    // Resolve SL & TP from chart bracket pills even when Paper Trading bottom panel is CLOSED (handles trailed SL into profit too!)
+    if (isOpen && chartPills.brackets.length > 0) {
+      for (const br of chartPills.brackets) {
+        const aboveEntry = chartPills.posCenterY != null && br.centerY < chartPills.posCenterY;
+        const isLongDir = direction === "long";
+        const favorableSide = isLongDir ? aboveEntry : !aboveEntry;
+        const inferredPrice =
+          br.coordPrice ??
+          (entryPrice !== null && br.usd !== null && direction && quantity
+            ? roundToTick(
+                entryPrice + (isLongDir ? 1 : -1) * (br.usd / (quantity * ptVal)),
+                refInstrument,
+              )
+            : null);
+
+        if (br.tone === "red" || (!favorableSide && br.usd !== null && br.usd < 0) || /stop\s*loss|\bsl\b/.test(br.hintStr)) {
+          if (stopLoss === null && inferredPrice !== null) stopLoss = inferredPrice;
+          else if (br.usd !== null && stopLoss === null && br.coordPrice !== null) stopLoss = br.coordPrice;
+        } else if (br.tone === "green" || /take\s*profit|\btp\b/.test(br.hintStr)) {
+          if (takeProfit === null && inferredPrice !== null) takeProfit = inferredPrice;
+        } else if (favorableSide && br.usd !== null) {
+          // If trailed SL moved into profit on same favorable side as TP, closer pill is SL and farther is TP
+          const sameSideOthers = chartPills.brackets.filter((o) => o !== br && ((chartPills.posCenterY != null && o.centerY < chartPills.posCenterY) === aboveEntry));
+          const closerThanOther = sameSideOthers.some((o) => Math.abs(o.centerY - chartPills.posCenterY) > Math.abs(br.centerY - chartPills.posCenterY));
+          if (closerThanOther) {
+            if (stopLoss === null && inferredPrice !== null) stopLoss = inferredPrice;
+          } else if (takeProfit === null && inferredPrice !== null) {
+            takeProfit = inferredPrice;
+          }
+        }
+      }
+    }
+
     const snap = {
-      instrument: b.instrument || toastState.instrument || domSnap.instrument || readTvSymbol(),
-      direction: b.direction || toastState.direction || domSnap.direction,
-      entryPrice: b.entryPrice ?? toastState.entryPrice ?? domSnap.entryPrice,
-      exitPrice: b.exitPrice ?? toastState.exitPrice ?? domSnap.exitPrice,
-      stopLoss: b.stopLoss ?? toastState.stopLoss ?? domSnap.stopLoss,
-      takeProfit: b.takeProfit ?? toastState.takeProfit ?? domSnap.takeProfit,
-      buyStop: b.buyStop ?? domSnap.buyStop,
-      sellStop: b.sellStop ?? domSnap.sellStop,
-      buyLimit: b.buyLimit ?? domSnap.buyLimit,
-      sellLimit: b.sellLimit ?? domSnap.sellLimit,
-      quantity: b.quantity ?? toastState.quantity ?? domSnap.quantity ?? domMetrics.qty,
-      pnl: b.pnl ?? domSnap.pnl,
-      livePrice: b.livePrice ?? domMetrics.livePrice,
-      isOpen: Boolean(b.isOpen || toastState.isOpen || domSnap.sourceKind === "position"),
-      sourceKind: b.sourceKind && b.sourceKind !== "bridge" ? b.sourceKind : toastState.isOpen ? "position" : domSnap.sourceKind,
+      instrument: refInstrument,
+      direction,
+      entryPrice,
+      exitPrice: isOpen ? null : (b.exitPrice ?? toastState.exitPrice ?? domSnap.exitPrice),
+      stopLoss,
+      takeProfit,
+      buyStop,
+      sellStop,
+      buyLimit,
+      sellLimit,
+      quantity,
+      pnl,
+      livePrice,
+      isOpen,
+      sourceKind: b.sourceKind && b.sourceKind !== "bridge" ? b.sourceKind : (toastState.isOpen || chartPills.isOpen) ? "position" : domSnap.sourceKind,
       maxProfit: null,
       maxProfitPrice: null,
       maxProfitAt: null,
-      closedAt: b.closedAt ?? null,
+      maxLoss: null,
+      maxLossPrice: null,
+      maxLossAt: null,
+      stopHistory: [],
+      closedAt: isOpen ? null : (b.closedAt ?? null),
       capturedAt: Date.now(),
     };
 
     if (snap.livePrice !== null) peakTracker.lastLivePrice = snap.livePrice;
 
-    // Live P&L fallback from Entry + Live/Exit price + Qty + Instrument multiplier when Paper Trading drawer is collapsed
+    // Live P&L fallback from Entry + Live/Exit price + Qty + Instrument multiplier
     const markPrice = snap.isOpen ? snap.livePrice : (snap.exitPrice ?? snap.livePrice);
     if (snap.pnl === null && snap.entryPrice !== null && markPrice !== null && snap.direction && snap.quantity) {
       const diff = snap.direction === "long" ? (markPrice - snap.entryPrice) : (snap.entryPrice - markPrice);
-      snap.pnl = Math.round(diff * snap.quantity * pointValueFor(snap.instrument) * 100) / 100;
+      snap.pnl = Math.round(diff * snap.quantity * ptVal * 100) / 100;
     }
 
-    // Track Peak Profit (MFE) & Max Loss (MAE) while a position is open, and preserve on close
+    // Track Peak Profit (MFE), Max Loss (MAE), and SL1->SL2->SL3 trails while position is open, preserving on close
     const posKey = `${snap.instrument || ""}:${snap.direction || ""}:${snap.entryPrice ?? ""}`;
-    if (snap.isOpen && snap.entryPrice !== null) {
-      if (peakTracker.key !== posKey) {
+    if (snap.isOpen && (snap.entryPrice !== null || snap.pnl !== null)) {
+      if (peakTracker.key !== posKey && snap.entryPrice !== null) {
+        if (toastState.exitPrice != null) {
+          toastState.exitPrice = null;
+          toastState.exitTime = null;
+        }
+        const initStops = [];
+        if (snap.stopLoss !== null) initStops.push({ kind: "sl", price: snap.stopLoss, at: Date.now() });
         peakTracker = {
           key: posKey,
-          entryTime: hhmmNow(),
+          entryTime: toastState.entryTime || hhmmNow(),
           exitTime: null,
+          entryPrice: snap.entryPrice,
+          direction: snap.direction,
+          quantity: snap.quantity,
+          pnl: snap.pnl,
           maxProfit: snap.pnl !== null && snap.pnl > 0 ? Math.round(snap.pnl * 100) / 100 : null,
           maxProfitPrice: snap.pnl !== null && snap.pnl > 0 ? (snap.livePrice ?? snap.entryPrice) : null,
           maxProfitAt: snap.pnl !== null && snap.pnl > 0 ? Date.now() : null,
           maxLoss: snap.pnl !== null && snap.pnl < 0 ? Math.round(Math.abs(snap.pnl) * 100) / 100 : null,
           maxLossPrice: snap.pnl !== null && snap.pnl < 0 ? (snap.livePrice ?? snap.entryPrice) : null,
           maxLossAt: snap.pnl !== null && snap.pnl < 0 ? Date.now() : null,
+          stopHistory: initStops,
+          lastStopLoss: snap.stopLoss,
           wasOpen: true,
           lastLivePrice: snap.livePrice ?? peakTracker.lastLivePrice,
         };
       } else {
         peakTracker.wasOpen = true;
+        if (snap.entryPrice !== null) peakTracker.entryPrice = snap.entryPrice;
+        if (snap.direction) peakTracker.direction = snap.direction;
+        if (snap.quantity) peakTracker.quantity = snap.quantity;
+        if (snap.pnl !== null) peakTracker.pnl = snap.pnl;
+        if (snap.stopLoss !== null) {
+          const prevSl = peakTracker.lastStopLoss;
+          const slEps = Math.max(1e-4, Math.abs(snap.stopLoss) * 1e-6);
+          if (prevSl === null || Math.abs(prevSl - snap.stopLoss) > slEps) {
+            peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "sl", price: snap.stopLoss, at: Date.now() }];
+            peakTracker.lastStopLoss = snap.stopLoss;
+          }
+        }
         if (snap.pnl !== null && snap.pnl > 0 && (peakTracker.maxProfit === null || snap.pnl > peakTracker.maxProfit)) {
           peakTracker.maxProfit = Math.round(snap.pnl * 100) / 100;
           peakTracker.maxProfitPrice = snap.livePrice ?? peakTracker.lastLivePrice ?? snap.entryPrice;
@@ -703,13 +1043,30 @@
         }
       }
     } else if (!snap.isOpen && peakTracker.wasOpen) {
-      // Position just closed! Keep peak profit + max loss & fill exitPrice / exitTime
+      // Position just closed! Keep peak profit, max loss, stop trails, entry, and compute final exit/PnL
       peakTracker.wasOpen = false;
       peakTracker.exitTime = hhmmNow();
+      if (snap.entryPrice === null && peakTracker.entryPrice !== null) snap.entryPrice = peakTracker.entryPrice;
+      if (!snap.direction && peakTracker.direction) snap.direction = peakTracker.direction;
+      if (!snap.quantity && peakTracker.quantity) snap.quantity = peakTracker.quantity;
+      if (snap.stopLoss === null && peakTracker.lastStopLoss !== null) snap.stopLoss = peakTracker.lastStopLoss;
       if (snap.exitPrice === null && peakTracker.lastLivePrice !== null) {
         snap.exitPrice = peakTracker.lastLivePrice;
       }
+      if (snap.pnl === null && snap.entryPrice !== null && snap.exitPrice !== null && snap.direction && snap.quantity) {
+        const diff = snap.direction === "long" ? (snap.exitPrice - snap.entryPrice) : (snap.entryPrice - snap.exitPrice);
+        snap.pnl = Math.round(diff * snap.quantity * ptVal * 100) / 100;
+      } else if (snap.pnl === null && peakTracker.pnl !== null) {
+        snap.pnl = peakTracker.pnl;
+      }
       if (!snap.closedAt) snap.closedAt = Date.now();
+    } else if (!snap.isOpen && !peakTracker.wasOpen && peakTracker.key) {
+      // Keep last closed trade context so opening the popup AFTER closing still auto-fills all trade data
+      if (snap.entryPrice === null && peakTracker.entryPrice !== null) snap.entryPrice = peakTracker.entryPrice;
+      if (!snap.direction && peakTracker.direction) snap.direction = peakTracker.direction;
+      if (!snap.quantity && peakTracker.quantity) snap.quantity = peakTracker.quantity;
+      if (snap.stopLoss === null && peakTracker.lastStopLoss !== null) snap.stopLoss = peakTracker.lastStopLoss;
+      if (snap.pnl === null && peakTracker.pnl !== null) snap.pnl = peakTracker.pnl;
     }
 
     snap.entryTime = toastState.entryTime || peakTracker.entryTime;
@@ -720,6 +1077,7 @@
     snap.maxLoss = peakTracker.maxLoss;
     snap.maxLossPrice = peakTracker.maxLossPrice;
     snap.maxLossAt = peakTracker.maxLossAt;
+    snap.stopHistory = peakTracker.stopHistory;
 
     const { capturedAt: _ts, livePrice: _lp, ...comparable } = snap;
     const hash = JSON.stringify(comparable);
@@ -733,26 +1091,37 @@
 
   // Ask background worker to inject MAIN-world bridge via scripting.executeScript (CSP-safe in Safari)
   void send({ type: "EDGEBOOK_ENSURE_PAGE_BRIDGE" });
+  bridgeRetryTimer = setTimeout(() => {
+    if (!bridgePongReceived) void send({ type: "EDGEBOOK_ENSURE_PAGE_BRIDGE" });
+  }, 1500);
 
   window.addEventListener("message", (ev) => {
     if (ev.source !== window || !ev.data || ev.data.source !== "edgebook-tv-page-bridge") return;
-    if (ev.data.type === "tv-state" && ev.data.snapshot) {
+    if (ev.data.type === "bridge-pong") {
+      bridgePongReceived = true;
+      clearTimeout(bridgeRetryTimer);
+    } else if (ev.data.type === "tv-state" && ev.data.snapshot) {
+      bridgePongReceived = true;
       bridgeSnapshot = ev.data.snapshot;
       pollTvState();
     }
   });
 
-  const scheduleTvPoll = debounce(pollTvState, 200);
+  const scheduleTvPoll = debounce(pollTvState, 180);
   const tvObserver = new MutationObserver(() => {
     scanExecutionToasts();
-    if (win.open || mediaRecorder || toastState.isOpen) scheduleTvPoll();
+    if (win.open || mediaRecorder || toastState.isOpen || peakTracker.wasOpen || /^\/chart/.test(location.pathname)) {
+      scheduleTvPoll();
+    }
   });
   if (document.body) {
     tvObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
   setInterval(() => {
-    if (win.open || mediaRecorder) pollTvState();
-  }, 1500);
+    if (win.open || mediaRecorder || peakTracker.wasOpen || /^\/chart/.test(location.pathname)) {
+      pollTvState();
+    }
+  }, 1000);
 
   /* =====================================================================
    * Screen recorder (button + shortcut -> attached to active trade)
@@ -869,10 +1238,9 @@
         emitRecorderState();
 
         if (blob.size > 0) {
-          const d = new Date();
-          const pad = (n) => String(n).padStart(2, "0");
+          const ny = nyTimeParts(recStartAt || Date.now());
           const ext = finalMime.includes("mp4") ? "mp4" : "webm";
-          const fileName = `TradingView ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}.${ext}`;
+          const fileName = `TradingView ${ny.hh}.${ny.mm}.${ny.ss} NY.${ext}`;
           pendingVideos.push({ blob, fileName, mimeType: finalMime, durationSec, recordedAt: Date.now() });
           if (!finishAfterStop) {
             createWindow();
@@ -895,7 +1263,7 @@
         emitRecorderState();
       }, 1000);
       emitRecorderState();
-      toast(voiceStream ? "Recording screen + voice" : "Recording screen (mic off)");
+      toast(voiceStream ? `Recording screen + voice · ${hhmmNow()} NY` : `Recording screen (mic off) · ${hhmmNow()} NY`);
     } catch (err) {
       stopMediaTracks();
       mediaRecorder = null;
@@ -1214,17 +1582,18 @@
     if (!active) {
       return iconButton("record", `Record screen (${kbdLabel("toggle-screen-recording")})`, toggleRecording);
     }
+    const ny = nyTimeParts();
     return h(
       "button",
       {
         type: "button",
         class: "eb-qp-rec-pill",
-        title: `Stop & attach recording (${kbdLabel("toggle-screen-recording")})`,
-        "aria-label": `Stop screen recording (${fmtRecTimer(recElapsedSec)})`,
+        title: `Stop & attach recording (${kbdLabel("toggle-screen-recording")}) · ${ny.hh}:${ny.mm}:${ny.ss} NY`,
+        "aria-label": `Stop screen recording (${fmtRecTimer(recElapsedSec)} · ${ny.hh}:${ny.mm} NY)`,
         onClick: toggleRecording,
       },
       h("span", { class: "eb-qp-rec-dot", "aria-hidden": "true" }),
-      h("span", { text: fmtRecTimer(recElapsedSec) }),
+      h("span", { text: `${fmtRecTimer(recElapsedSec)} · ${ny.hh}:${ny.mm} NY` }),
     );
   }
 
@@ -1707,9 +2076,8 @@
         layout();
         saveWindow();
         if (msg.dataUrl) {
-          const d = new Date();
-          const pad = (n) => String(n).padStart(2, "0");
-          pendingCaptures.push({ dataUrl: msg.dataUrl, fileName: `TradingView ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}.png` });
+          const ny = nyTimeParts();
+          pendingCaptures.push({ dataUrl: msg.dataUrl, fileName: `TradingView ${ny.hh}.${ny.mm}.${ny.ss} NY.png` });
           flushCaptures();
           toast("Clean chart attached");
         }

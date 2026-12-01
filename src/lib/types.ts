@@ -56,6 +56,13 @@ export type StopAdjustmentReason =
   | "widen-room"
   | "other";
 
+export type ProfitLeftReason =
+  | "trailed-tight"
+  | "target-far"
+  | "held-reversal"
+  | "fear-exit"
+  | "other";
+
 /** One tracked SL or TP placement/trail step (e.g. SL1 -> SL2 -> SL3), with the trader's "why". */
 export interface StopAdjustment {
   id: string;
@@ -140,6 +147,9 @@ export interface JournalEntry {
   exitReason?: "tp" | "sl" | "trailed-sl" | "breakeven" | "manual" | null;
   /** Links the exit directly to a StopAdjustment step id (e.g. SL2) when trailed out. */
   exitLinkedStopId?: string | null;
+  /** Quick reason & explanation for why realized profit fell short of peak profit. */
+  profitLeftReasonKey?: ProfitLeftReason | null;
+  profitLeftReason?: string | null;
   /** Trade quantity — contracts, shares, or lots. */
   quantity?: number | null;
   /** Human-readable hold duration imported from CSV (e.g. "16 seconds"). */

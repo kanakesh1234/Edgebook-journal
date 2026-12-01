@@ -724,6 +724,8 @@ export function EntryFormModal({
       maxLossAt: editing?.maxLossAt,
       exitReason: editing?.exitReason,
       exitLinkedStopId: editing?.exitLinkedStopId,
+      profitLeftReasonKey: editing?.profitLeftReasonKey,
+      profitLeftReason: editing?.profitLeftReason,
       quantity: quantityValue,
       holdDuration: autoHoldDuration,
       preTradeChecklist,

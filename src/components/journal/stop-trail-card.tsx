@@ -2,19 +2,26 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import type { EntryVideo, JournalEntry, StopAdjustment, StopAdjustmentReason, TradeDirection } from "@/lib/types";
+import type { EntryVideo, JournalEntry, ProfitLeftReason, StopAdjustment, StopAdjustmentReason, TradeDirection } from "@/lib/types";
 import {
+  PROFIT_LEFT_REASON_OPTIONS,
   STOP_REASON_OPTIONS,
   computePeakCapture,
   favorableMovePts,
+  profitLeftReasonOption,
   recordPriceAdjustment,
   stopMoveLabel,
   stopReasonOption,
   summarizeStopTrail,
 } from "@/lib/stop-trail";
 import { formatVideoDuration } from "@/lib/videos";
-import { bytesToSize, formatSignedMoney } from "@/lib/format";
+import { bytesToSize, formatSignedMoney, nyHhmm, nyHhmmss } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
+
+const fmtAtTime = (ts?: number) => {
+  if (!ts || !Number.isFinite(ts)) return null;
+  return `${nyHhmm(ts)} NY`;
+};
 import { cn } from "@/lib/utils";
 import { Chip, FLOW_EXPAND, FLOW_FADE, IconCheck, IconTile, TextBox } from "./flow-ui";
 import { Sym } from "./symbols";
@@ -249,8 +256,11 @@ export function StopTrailInteractive({
                         TV
                       </span>
                     )}
+                    {fmtAtTime(s.at) && (
+                      <span className="text-[11px] text-faint tabular-nums">{fmtAtTime(s.at)}</span>
+                    )}
                   </div>
-                  <span className="truncate text-[12px] text-muted">
+                  <span className={cn("truncate text-[12px]", s.fromPrice !== null && !opt && !s.note?.trim() ? "font-medium text-gold" : "text-muted")}>
                     {s.note?.trim() || opt?.label || (s.fromPrice !== null ? "Tap to explain why" : stopMoveLabel(s.move))}
                   </span>
                 </button>
@@ -358,14 +368,14 @@ export function VideoRecorderPanel({
           </IconTile>
           <span>
             <span className="block text-[13px] font-semibold text-ink">
-              {recording ? `Recording screen · ${fmt}` : "Record trade screen"}
+              {recording ? `Recording screen · ${fmt} · ${nyHhmmss()} NY` : "Record trade screen"}
             </span>
             <span className="block text-[11px] text-muted">
               {recording
-                ? "Click to stop and tag recording to this trade"
+                ? "New York time synced · Click to stop & attach"
                 : embedded
-                  ? "Captures TradingView & auto-plays in your Journal"
-                  : "Record your screen & auto-play it inside this trade"}
+                  ? "Captures TradingView in NY time & auto-plays in Journal"
+                  : "Record your screen in NY time & auto-play inside this trade"}
             </span>
           </span>
         </span>
@@ -521,6 +531,10 @@ export function PeakProfitLinkCard({
   onExitReasonChange,
   exitLinkedStopId,
   onExitLinkedStopIdChange,
+  profitLeftReasonKey,
+  onProfitLeftReasonKeyChange,
+  profitLeftReason,
+  onProfitLeftReasonChange,
   stopAdjustments,
   sym,
 }: {
@@ -538,12 +552,17 @@ export function PeakProfitLinkCard({
   onExitReasonChange: (v: JournalEntry["exitReason"]) => void;
   exitLinkedStopId: string | null;
   onExitLinkedStopIdChange: (id: string | null) => void;
+  profitLeftReasonKey?: ProfitLeftReason | null;
+  onProfitLeftReasonKeyChange?: (v: ProfitLeftReason | null) => void;
+  profitLeftReason?: string;
+  onProfitLeftReasonChange?: (v: string) => void;
   stopAdjustments: StopAdjustment[];
   sym: string;
 }) {
   const maxP = maxProfit.trim() === "" ? null : Number(maxProfit);
   const capture = computePeakCapture(maxP, closedPnl);
   const slSteps = stopAdjustments.filter((a) => a.kind === "sl");
+  const showProfitLeftPrompt = Boolean((capture && capture.gaveBack > 0) || profitLeftReasonKey || profitLeftReason?.trim());
 
   return (
     <div className="overflow-hidden rounded-[22px] border border-line bg-raised shadow-panel">
@@ -671,6 +690,37 @@ export function PeakProfitLinkCard({
           </div>
         )}
       </div>
+
+      {showProfitLeftPrompt && onProfitLeftReasonKeyChange && onProfitLeftReasonChange && (
+        <div className="space-y-2.5 border-t border-line-soft px-4 py-3">
+          <p className="text-[12px] font-medium text-muted">
+            {capture && capture.gaveBack > 0
+              ? `Why was ${formatSignedMoney(capture.gaveBack)} left on the table?`
+              : "Why did you exit here?"}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {PROFIT_LEFT_REASON_OPTIONS.map((o) => (
+              <Chip
+                key={o.key}
+                selected={profitLeftReasonKey === o.key}
+                tone={o.tone === "good" ? "profit" : "gold"}
+                onClick={() => {
+                  haptic.selection();
+                  onProfitLeftReasonKeyChange(profitLeftReasonKey === o.key ? null : o.key);
+                }}
+              >
+                {o.label}
+              </Chip>
+            ))}
+          </div>
+          <TextBox
+            value={profitLeftReason ?? ""}
+            maxLength={180}
+            onChange={(e) => onProfitLeftReasonChange(e.target.value)}
+            placeholder="Optional note — e.g. Trailed under 1m swing before news spike"
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -679,7 +729,9 @@ export function PeakProfitLinkCard({
 export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
   const capture = computePeakCapture(entry.maxProfit, entry.pnl);
   const hasMaxLoss = entry.maxLoss != null && entry.maxLoss > 0;
-  if (!capture && !hasMaxLoss && !entry.exitReason) return null;
+  const leftOpt = profitLeftReasonOption(entry.profitLeftReasonKey);
+  const leftNote = entry.profitLeftReason?.trim() || "";
+  if (!capture && !hasMaxLoss && !entry.exitReason && !leftOpt && !leftNote) return null;
 
   const exitMap: Record<NonNullable<JournalEntry["exitReason"]>, string> = {
     tp: "Closed at TP",
@@ -762,11 +814,22 @@ export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
             />
           </div>
         )}
-        {(entry.exitReason || linkedStop) && (
-          <p className="text-[13px] text-muted">
-            {entry.exitReason ? <span className="font-medium text-ink">{exitMap[entry.exitReason]}</span> : null}
-            {linkedStop ? ` · Linked to ${linkedStop.label} (${linkedStop.toPrice})` : null}
-          </p>
+        {(entry.exitReason || linkedStop || leftOpt || leftNote) && (
+          <div className="space-y-1 text-[13px] text-muted">
+            {(entry.exitReason || linkedStop) && (
+              <p>
+                {entry.exitReason ? <span className="font-medium text-ink">{exitMap[entry.exitReason]}</span> : null}
+                {linkedStop ? ` · Linked to ${linkedStop.label} (${linkedStop.toPrice})` : null}
+              </p>
+            )}
+            {(leftOpt || leftNote) && (
+              <p>
+                {leftOpt ? <span className="font-medium text-gold">{leftOpt.label}</span> : null}
+                {leftOpt && leftNote ? " · " : null}
+                {leftNote || null}
+              </p>
+            )}
+          </div>
         )}
       </div>
     </section>

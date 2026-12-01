@@ -349,6 +349,8 @@ export interface CachedPlanDraft {
   maxLossPrice?: string;
   exitReason?: JournalEntry["exitReason"];
   exitLinkedStopId?: string | null;
+  profitLeftReasonKey?: JournalEntry["profitLeftReasonKey"];
+  profitLeftReason?: string;
 }
 
 const PLAN_DRAFT_KEY = "edgebook:active-plan-draft:v1";

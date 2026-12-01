@@ -57,6 +57,8 @@ export interface EntryDraft {
   maxLossAt?: number | null;
   exitReason?: JournalEntry["exitReason"];
   exitLinkedStopId?: string | null;
+  profitLeftReasonKey?: JournalEntry["profitLeftReasonKey"];
+  profitLeftReason?: string | null;
   quantity?: number | null;
   holdDuration?: string | null;
   checklist?: JournalEntry["checklist"];

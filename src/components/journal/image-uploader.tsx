@@ -6,7 +6,7 @@ import type { EntryImage } from "@/lib/types";
 import { MAX_IMAGES_PER_ENTRY } from "@/lib/types";
 import { ImageError, processImageFile } from "@/lib/images";
 import { useImageUrls } from "@/lib/hooks";
-import { bytesToSize } from "@/lib/format";
+import { bytesToSize, formatNyParts } from "@/lib/format";
 import { toast, useToasts } from "@/components/ui/toast";
 import { EyeIcon, ImageIcon, PlusIcon, XIcon } from "@/components/ui/icons";
 import { Spinner } from "@/components/ui/button";
@@ -58,11 +58,9 @@ function imagesFromClipboard(data: DataTransfer | null): File[] {
 /** Clipboard screenshots arrive as a generic "image.png" — give them a readable name. */
 function nameClipboardFile(file: File, index: number): File {
   if (file.name && !/^image\.(png|jpe?g|gif|webp)$/i.test(file.name)) return file;
-  const d = new Date();
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
+  const { hh, mm } = formatNyParts(Date.now());
   const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
-  return new File([file], `Pasted screenshot ${hh}.${mm}${index ? `-${index + 1}` : ""}.${ext}`, { type: file.type });
+  return new File([file], `Pasted screenshot ${hh}.${mm} NY${index ? `-${index + 1}` : ""}.${ext}`, { type: file.type });
 }
 
 interface PendingItem {

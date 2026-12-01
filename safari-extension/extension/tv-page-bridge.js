@@ -12,6 +12,7 @@
 
   const MSG_SOURCE = "edgebook-tv-page-bridge";
   let lastEmitHash = "";
+  let brokerSourceWithPos = null;
   let cachedState = {
     instrument: null,
     direction: null,
@@ -42,6 +43,16 @@
     return null;
   }
 
+  /** Reject impossible P&L values that are actually instrument price levels (e.g. Take Profit 27123.25). */
+  function safePnlNum(v, refPrices = []) {
+    const n = num(v);
+    if (n === null) return null;
+    for (const rp of refPrices) {
+      if (rp != null && rp > 100 && Math.abs(n - rp) < 1e-4) return null;
+    }
+    return n;
+  }
+
   function emit(next) {
     const merged = { ...cachedState, ...next, capturedAt: Date.now() };
     const { capturedAt: _ts, ...comp } = merged;
@@ -61,7 +72,7 @@
     return null;
   }
 
-  function ingestOrdersAndPositions(positions, orders, executions) {
+  function ingestOrdersAndPositions(positions, orders, executions, sourceOwner = null) {
     const patch = {};
     let hasPos = false;
 
@@ -69,12 +80,17 @@
       const active = positions.find((p) => p && (num(p.qty) ?? num(p.size) ?? num(p.quantity) ?? 0) !== 0) || positions[0];
       if (active && (num(active.qty) ?? num(active.size) ?? num(active.quantity) ?? 1) !== 0) {
         hasPos = true;
+        if (sourceOwner) brokerSourceWithPos = sourceOwner;
         const q = num(active.qty) ?? num(active.size) ?? num(active.quantity);
         const dir = sideToDir(active.side) || (q !== null && q < 0 ? "short" : q !== null && q > 0 ? "long" : null);
-        const entry = num(active.avgPrice) ?? num(active.avg_price) ?? num(active.entryPrice) ?? num(active.price);
+        const entry = num(active.avgPrice) ?? num(active.avg_price) ?? num(active.avgFillPrice) ?? num(active.entryPrice) ?? num(active.price);
         const sl = num(active.stopLoss) ?? num(active.stop_loss) ?? num(active.sl);
         const tp = num(active.takeProfit) ?? num(active.take_profit) ?? num(active.tp);
-        const pl = num(active.unrealizedPl) ?? num(active.unrealized_pl) ?? num(active.pl) ?? num(active.pnl) ?? num(active.profit);
+        // Never use ambiguous `.profit` alone as P&L when it matches TP/entry price
+        const pl = safePnlNum(
+          active.unrealizedPl ?? active.unrealized_pl ?? active.unrealizedPnl ?? active.realizedPl ?? active.pl ?? active.pnl,
+          [tp, sl, entry],
+        );
         const sym = active.symbol || active.instrument || active.ticker;
         if (sym) patch.instrument = String(sym);
         if (dir) patch.direction = dir;
@@ -84,11 +100,19 @@
         if (q !== null && q !== 0) patch.quantity = Math.abs(q);
         if (pl !== null) patch.pnl = pl;
         patch.isOpen = true;
+        patch.exitPrice = null;
+        patch.closedAt = null;
         patch.sourceKind = "position";
+      } else if (cachedState.isOpen && positions.length === 0 && ((sourceOwner && sourceOwner === brokerSourceWithPos) || (Array.isArray(executions) && executions.length > 0))) {
+        patch.isOpen = false;
+        patch.closedAt = Date.now();
+        brokerSourceWithPos = null;
       }
     }
 
     if (Array.isArray(orders)) {
+      const activeDir = patch.direction ?? cachedState.direction;
+      const isActiveOpen = hasPos || cachedState.isOpen;
       for (const o of orders) {
         if (!o || typeof o !== "object") continue;
         const status = String(o.status || o.state || "").toLowerCase();
@@ -118,9 +142,10 @@
         if (q !== null && q > 0 && patch.quantity == null) patch.quantity = q;
         if (o.symbol && !patch.instrument) patch.instrument = String(o.symbol);
 
-        if (/stop_loss|stoploss|\bsl\b/.test(type) || (o.parentId && /stop/.test(type))) {
+        const isOppositeSide = Boolean(isActiveOpen && activeDir && dir && dir !== activeDir);
+        if (/stop_loss|stoploss|\bsl\b/.test(type) || ((o.parentId || isOppositeSide) && /stop/.test(type))) {
           if (stopP !== null && patch.stopLoss == null) patch.stopLoss = stopP;
-        } else if (/take_profit|takeprofit|\btp\b/.test(type) || (o.parentId && /limit/.test(type))) {
+        } else if (/take_profit|takeprofit|\btp\b/.test(type) || ((o.parentId || isOppositeSide) && /limit/.test(type))) {
           if (limitP !== null && patch.takeProfit == null) patch.takeProfit = limitP;
         } else if (/stop/.test(type) && stopP !== null) {
           if (dir === "long" && patch.buyStop == null) patch.buyStop = stopP;
@@ -135,7 +160,7 @@
     if (!hasPos && cachedState.isOpen && Array.isArray(executions) && executions.length > 0) {
       const lastExec = executions[executions.length - 1];
       const exPrice = num(lastExec?.price) ?? num(lastExec?.avgPrice);
-      const exPl = num(lastExec?.pl) ?? num(lastExec?.realizedPl) ?? num(lastExec?.pnl);
+      const exPl = safePnlNum(lastExec?.pl ?? lastExec?.realizedPl ?? lastExec?.pnl, [exPrice]);
       patch.isOpen = false;
       if (exPrice !== null) patch.exitPrice = exPrice;
       if (exPl !== null) patch.pnl = exPl;
@@ -146,13 +171,30 @@
   }
 
   function inspectJsonPayload(data, depth = 0) {
-    if (!data || typeof data !== "object" || depth > 3) return;
+    if (!data || depth > 4) return;
+    if (typeof data === "string") {
+      if ((data.startsWith("{") || data.startsWith("[")) && data.length < 250000) {
+        try { inspectJsonPayload(JSON.parse(data), depth + 1); } catch { /* ignore */ }
+      }
+      return;
+    }
+    if (typeof data !== "object") return;
+
+    // TradingView WebSocket real-time quote packet: { m: "qsd", p: ["qs_...", { n: "SYM", v: { lp: 27149 } }] }
+    if (data.m === "qsd" && Array.isArray(data.p) && data.p[1]?.v) {
+      const lp = num(data.p[1].v.lp);
+      if (lp !== null && (!cachedState.instrument || !data.p[1].n || String(data.p[1].n).includes(cachedState.instrument.split(":").pop()))) {
+        emit({ livePrice: lp });
+      }
+      return;
+    }
+
     const d = data.d && typeof data.d === "object" ? data.d : data.result && typeof data.result === "object" ? data.result : data;
     const positions = Array.isArray(d.positions) ? d.positions : Array.isArray(data.positions) ? data.positions : null;
     const orders = Array.isArray(d.orders) ? d.orders : Array.isArray(data.orders) ? data.orders : null;
     const executions = Array.isArray(d.executions) ? d.executions : Array.isArray(data.executions) ? data.executions : null;
     if (positions || orders || executions) {
-      ingestOrdersAndPositions(positions, orders, executions);
+      ingestOrdersAndPositions(positions, orders, executions, "net");
       return;
     }
     if (d.avgPrice != null || d.avg_price != null || d.unrealizedPl != null || d.unrealized_pl != null) {
@@ -165,8 +207,16 @@
       } else if (d[0].stopPrice != null || d[0].limitPrice != null || d[0].stopLoss != null || d[0].takeProfit != null) {
         ingestOrdersAndPositions(null, d, null);
       }
-    } else if (depth < 2 && data.d && typeof data.d === "object") {
-      inspectJsonPayload(data.d, depth + 1);
+    } else if (depth < 4) {
+      for (const k of ["d", "result", "content", "text", "payload", "data", "p"]) {
+        if (k in data && data[k] != null) {
+          if (Array.isArray(data[k])) {
+            for (const item of data[k].slice(0, 6)) inspectJsonPayload(item, depth + 1);
+          } else {
+            inspectJsonPayload(data[k], depth + 1);
+          }
+        }
+      }
     }
   }
 
@@ -209,7 +259,27 @@
     return origSend.apply(this, args);
   };
 
-  // 3. Passive WebSocket tap (captures realtime Paper Trading pushstream updates)
+  // 3. Passive WebSocket tap (handles ~m~LEN~m~ framed pushstream updates + real-time quotes)
+  function parsePushStreamFrames(raw) {
+    if (typeof raw !== "string") return [];
+    const out = [];
+    if (raw.startsWith("~m~")) {
+      const parts = raw.split(/~m~\d+~m~/);
+      for (const part of parts) {
+        const s = part.trim();
+        if (s.startsWith("{") || s.startsWith("[")) {
+          try { out.push(JSON.parse(s)); } catch { /* ignore */ }
+        }
+      }
+      return out;
+    }
+    const idx = raw.indexOf("{");
+    if (idx >= 0) {
+      try { out.push(JSON.parse(raw.slice(idx))); } catch { /* ignore */ }
+    }
+    return out;
+  }
+
   try {
     const OrigWS = window.WebSocket;
     if (typeof OrigWS === "function") {
@@ -217,9 +287,10 @@
         const ws = new OrigWS(...wsArgs);
         ws.addEventListener("message", (ev) => {
           try {
-            if (typeof ev.data === "string" && /position|order|execution|avgPrice|avg_price|unrealizedPl|stopLoss|takeProfit/i.test(ev.data)) {
-              const idx = ev.data.indexOf("{");
-              if (idx >= 0) inspectJsonPayload(JSON.parse(ev.data.slice(idx)));
+            if (typeof ev.data !== "string") return;
+            if (!/position|order|execution|avgPrice|avg_price|unrealizedPl|stopLoss|takeProfit|"qsd"/i.test(ev.data)) return;
+            for (const msg of parsePushStreamFrames(ev.data)) {
+              inspectJsonPayload(msg);
             }
           } catch { /* ignore */ }
         });
@@ -230,7 +301,7 @@
     }
   } catch { /* ignore */ }
 
-  // 4. React Fiber / TradingView global probe (supports sync arrays, WatchedValue, and Promise Broker APIs)
+  // 4. React Fiber / TradingView global probe (supports sync arrays, WatchedValue, hooks/contexts, Promise Broker APIs)
   function unwrapVal(v) {
     try {
       if (!v) return v;
@@ -246,15 +317,18 @@
     return null;
   }
 
+  const BROKER_KEY_RE = /^(?:_?broker|_?activeBroker|_?trading(?:Controller)?|_?accountManager|_?paperTrading|_?adapter|_?service|_?manager|_?store|_?state|_?model|_?value|activeChartWidget|chartWidget|widget|props|memoizedProps|memoizedState|stateNode|current|next|firstContext|dependencies|memoizedValue|_value|positions|orders|executions)$/i;
+
   function probeBrokerObject(obj, depth = 0, seen = new Set(), stats = { count: 0 }) {
-    if (!obj || typeof obj !== "object" || depth > 4 || stats.count > 260 || seen.has(obj)) return;
+    if (!obj || typeof obj !== "object" || depth > 5 || stats.count > 420 || seen.has(obj)) return;
+    if (obj === window || obj === document || (typeof Node !== "undefined" && obj instanceof Node)) return;
     seen.add(obj);
     stats.count++;
 
     const rawPos = unwrapVal(obj.positions) || unwrapVal(obj._positions) || unwrapVal(obj.positionsWV);
     const rawOrd = unwrapVal(obj.orders) || unwrapVal(obj._orders) || unwrapVal(obj.ordersWV);
     if (rawPos || rawOrd) {
-      ingestOrdersAndPositions(rawPos, rawOrd, unwrapVal(obj.executions));
+      ingestOrdersAndPositions(rawPos, rawOrd, unwrapVal(obj.executions) || unwrapVal(obj._executions), obj);
     }
 
     if (typeof obj.positions === "function" || typeof obj.orders === "function") {
@@ -263,24 +337,46 @@
         const ordP = typeof obj.orders === "function" ? Promise.resolve(obj.orders()).catch(() => null) : Promise.resolve(null);
         Promise.all([posP, ordP]).then(([pos, ord]) => {
           if (Array.isArray(pos) || Array.isArray(ord)) {
-            ingestOrdersAndPositions(Array.isArray(pos) ? pos : null, Array.isArray(ord) ? ord : null, null);
+            ingestOrdersAndPositions(Array.isArray(pos) ? pos : null, Array.isArray(ord) ? ord : null, null, obj);
           }
         }).catch(() => {});
       } catch { /* ignore */ }
     }
 
-    for (const k of [
-      "broker", "activeBroker", "trading", "accountManager", "paperTrading",
-      "model", "value", "props", "memoizedProps", "stateNode", "_broker", "_adapter", "_tradingController",
-    ]) {
+    let keys = [];
+    try { keys = Object.keys(obj); } catch { return; }
+    for (const k of keys) {
+      if (!BROKER_KEY_RE.test(k) && !/broker|trading|paper|account|position|order/i.test(k)) continue;
       try {
-        if (k in obj && obj[k] && typeof obj[k] === "object") {
-          probeBrokerObject(obj[k], depth + 1, seen, stats);
-        } else if (typeof obj[k] === "function" && (k === "activeBroker" || k === "broker" || k === "value")) {
-          const b = obj[k]();
+        const val = obj[k];
+        if (val && typeof val === "object") {
+          probeBrokerObject(val, depth + 1, seen, stats);
+        } else if (typeof val === "function" && (k === "activeBroker" || k === "broker" || k === "value" || k === "activeChartWidget" || k === "tradingController")) {
+          const b = val.call(obj);
           if (b && typeof b === "object") probeBrokerObject(b, depth + 1, seen, stats);
         }
       } catch { /* ignore */ }
+    }
+  }
+
+  function walkReactHooksAndContext(cur, seen, stats) {
+    let hook = cur.memoizedState;
+    let hCount = 0;
+    while (hook && hCount < 16) {
+      if (hook.memoizedState && typeof hook.memoizedState === "object") {
+        probeBrokerObject(hook.memoizedState, 0, seen, stats);
+      }
+      hook = hook.next;
+      hCount++;
+    }
+    let ctx = cur.dependencies?.firstContext;
+    let cCount = 0;
+    while (ctx && cCount < 16) {
+      if (ctx.memoizedValue && typeof ctx.memoizedValue === "object") {
+        probeBrokerObject(ctx.memoizedValue, 0, seen, stats);
+      }
+      ctx = ctx.next;
+      cCount++;
     }
   }
 
@@ -292,16 +388,17 @@
       if (window._exposed_chartWidgetCollection) probeBrokerObject(window._exposed_chartWidgetCollection, 0, seen, stats);
 
       const roots = document.querySelectorAll(
-        '#bottom-area, [data-name="bottom-area"], [class*="bottom-widgetbar"], [class*="trading"], [class*="chart-gui-wrapper"], [class*="buySell"]',
+        '#bottom-area, [data-name="bottom-area"], [class*="bottom-widgetbar"], [class*="trading"], [class*="chart-gui-wrapper"], [class*="buySell"], [class*="layout"], #root > div, body > div',
       );
       for (const el of roots) {
         const fiberKey = Object.keys(el).find((k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"));
         if (!fiberKey) continue;
         let cur = el[fiberKey];
         let steps = 0;
-        while (cur && steps < 20) {
+        while (cur && steps < 65) {
           if (cur.memoizedProps) probeBrokerObject(cur.memoizedProps, 0, seen, stats);
           if (cur.memoizedState) probeBrokerObject(cur.memoizedState, 0, seen, stats);
+          walkReactHooksAndContext(cur, seen, stats);
           cur = cur.return;
           steps++;
         }
@@ -309,12 +406,53 @@
     } catch { /* ignore */ }
   }
 
-  function probeChartModel() {
+  function resolveActiveWidget() {
+    const coll = window._exposed_chartWidgetCollection;
+    if (!coll) return null;
+    try {
+      if (typeof coll.activeChartWidget === "function") {
+        const w = coll.activeChartWidget();
+        return w?.value?.() ?? w;
+      }
+      const raw = coll.activeChartWidget?.value?.() ?? coll.activeChartWidget;
+      if (raw) return raw;
+      if (typeof coll.getAll === "function") {
+        const all = coll.getAll();
+        if (Array.isArray(all) && all[0]) return all[0];
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  function mapClientYToChartPrice(clientY, model) {
+    try {
+      if (!Number.isFinite(clientY) || !model) return null;
+      const pane = model.mainPane?.() ?? model.panes?.()?.[0];
+      const ps = pane?.defaultPriceScale?.() ?? model.mainSeries?.()?.priceScale?.();
+      const firstVal = model.mainSeries?.()?.firstValue?.();
+      if (!ps || typeof ps.coordinateToPrice !== "function" || firstVal == null) return null;
+      const paneEl =
+        document.querySelector('[class*="chart-markup-table"] [class*="pane"] canvas') ||
+        document.querySelector('[class*="chart-gui-wrapper"] canvas');
+      if (!paneEl) return null;
+      const rect = paneEl.getBoundingClientRect();
+      if (!rect || rect.height <= 0) return null;
+      const price = num(ps.coordinateToPrice(clientY - rect.top, firstVal));
+      return price !== null && price > 0 ? Math.round(price * 10000) / 10000 : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function probeChartModel(pillYs) {
     try {
       const patch = {};
-      const coll = window._exposed_chartWidgetCollection;
-      const widget = coll?.activeChartWidget?.value?.() ?? coll?.activeChartWidget;
-      const model = widget?.model?.();
+      const widget = resolveActiveWidget();
+      const model = widget?.model?.() ?? widget?._model;
+      if (widget) {
+        const seen = new Set();
+        probeBrokerObject(widget, 0, seen, { count: 0 });
+      }
       if (model) {
         const mainSeries = model.mainSeries?.();
         const sym = mainSeries?.symbol?.() || mainSeries?.actualSymbol?.();
@@ -322,6 +460,16 @@
         const lastBar = mainSeries?.bars?.()?.last?.();
         const closeP = num(lastBar?.value?.[4] ?? lastBar?.close);
         if (closeP !== null) patch.livePrice = closeP;
+
+        if (Array.isArray(pillYs) && pillYs.length > 0) {
+          const mapped = {};
+          for (const item of pillYs) {
+            if (!item || item.id == null || !Number.isFinite(item.centerY)) continue;
+            const pr = mapClientYToChartPrice(item.centerY, model);
+            if (pr !== null) mapped[item.id] = pr;
+          }
+          if (Object.keys(mapped).length > 0) patch.coordPrices = mapped;
+        }
 
         const sources = [...(model.lineDataSources?.() || []), ...(model.dataSources?.() || [])];
         const panes = model.panes?.() || [];
@@ -334,17 +482,20 @@
         for (const src of sources) {
           if (!src || typeof src !== "object") continue;
           const ctor = String(src.constructor?.name || src._sourceType || "");
+          // Never treat static Risk/Reward drawing tools as live executed broker positions
+          if (/riskreward|linetool/i.test(ctor) && !/order|exec|positionline|traded/i.test(ctor)) continue;
           const title = typeof src.title === "function" ? String(src.title() || "") : String(src._title || "");
           const data = src._data || src._position || src._order || null;
           if (/position|order|execution/i.test(ctor) || /position|order|stop|profit/i.test(title) || data) {
             const d = data || src;
-            const entry = num(d.avgPrice ?? d.entryPrice ?? d.price ?? src.price?.());
+            const entry = num(d.avgPrice ?? d.avg_price ?? d.entryPrice ?? d.price ?? src.price?.() ?? d._points?.[0]?.price ?? src.points?.()?.[0]?.price);
             const qty = num(d.qty ?? d.quantity);
-            const pl = num(d.pl ?? d.unrealizedPl ?? d.profit);
             const sl = num(d.stopLoss ?? d.sl);
             const tp = num(d.takeProfit ?? d.tp);
+            // NEVER read `.profit` here because drawing/order objects store TP price in `.profit`
+            const pl = safePnlNum(d.unrealizedPl ?? d.unrealized_pl ?? d.unrealizedPnl ?? d.pl ?? d.pnl, [tp, sl, entry]);
             const dir = sideToDir(d.side) || (qty !== null && qty < 0 ? "short" : qty !== null && qty > 0 ? "long" : null);
-            if (/position/i.test(ctor) || pl !== null) {
+            if ((/position/i.test(ctor) || pl !== null) && !/order/i.test(ctor)) {
               foundPos = true;
               patch.isOpen = true;
               if (entry !== null && patch.entryPrice == null) patch.entryPrice = entry;
@@ -373,7 +524,8 @@
 
   window.addEventListener("message", (ev) => {
     if (ev.data && ev.data.source === "edgebook-quick-plan-content" && ev.data.type === "poll-tv") {
-      probeChartModel();
+      window.postMessage({ source: MSG_SOURCE, type: "bridge-pong" }, "*");
+      probeChartModel(ev.data.pillYs);
       probeReactBrokerState();
       if (Object.values(cachedState).some((v) => v !== null && v !== false && v !== "bridge")) {
         window.postMessage({ source: MSG_SOURCE, type: "tv-state", snapshot: { ...cachedState, capturedAt: Date.now() } }, "*");
@@ -393,5 +545,5 @@
   setInterval(() => {
     probeChartModel();
     probeReactBrokerState();
-  }, 1200);
+  }, 1000);
 })();

@@ -1,3 +1,4 @@
+import { formatNyParts } from "./format";
 import type { EntryVideo } from "./types";
 import { uid } from "./utils";
 
@@ -80,12 +81,11 @@ export async function processVideoFile(
   }
 
   const probed = await readVideoDims(file);
-  const d = new Date(opts?.recordedAt ?? Date.now());
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ts = opts?.recordedAt ?? Date.now();
+  const { hh, mm, ss } = formatNyParts(ts);
   const ext = mimeType === "video/mp4" ? "mp4" : mimeType === "video/quicktime" ? "mov" : "webm";
   const rawName = "name" in file && typeof file.name === "string" && file.name ? file.name : opts?.name;
-  const name = rawName || `Trade recording ${hh}.${mm}.${ext}`;
+  const name = rawName || `Trade recording ${hh}.${mm}.${ss} NY.${ext}`;
 
   return {
     blob: file,
@@ -97,7 +97,7 @@ export async function processVideoFile(
       width: probed.width,
       height: probed.height,
       size: file.size,
-      recordedAt: opts?.recordedAt ?? Date.now(),
+      recordedAt: ts,
     },
   };
 }
