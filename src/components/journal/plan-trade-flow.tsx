@@ -1798,7 +1798,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                 <div className="pt-6">
                   <Disclosure
                     label="Add more"
-                    defaultOpen={images.length > 0 || instrument.trim().length > 0 || draw.trim().length > 0}
+                    defaultOpen={false}
                   >
                     <div className="space-y-6 pt-1">
                       {/* Chart snapshot */}
