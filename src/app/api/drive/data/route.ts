@@ -6,6 +6,7 @@ import type { DriveError } from "@/lib/server/drive";
 import type { JournalPayload } from "@/lib/services/storage";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 /** Cap journal payload size at 8 MB to prevent memory exhaustion on Vercel. */
 const MAX_JOURNAL_BYTES = 8 * 1024 * 1024;

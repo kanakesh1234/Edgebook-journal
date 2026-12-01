@@ -3,6 +3,7 @@ import { getAuthedDrive, newRequestId, withDrive } from "@/lib/server/authed-dri
 import { deleteFile, getFile, putFile, screenshotFileName } from "@/lib/server/drive";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const IMAGE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 

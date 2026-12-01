@@ -10,6 +10,7 @@ import {
 } from "@/lib/server/drive";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const ALLOWED_MIME_RE = /^video\/(webm|mp4|quicktime|x-matroska)(;.*)?$/i;

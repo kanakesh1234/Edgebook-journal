@@ -292,11 +292,14 @@ async function persistNow(
   } catch (err) {
     const syncError = err instanceof DriveSyncError ? err : null;
     const status = syncError?.status || (err instanceof Error && err.message.includes(":") ? err.message.split(":")[1] : "");
+    const detailMsg = syncError?.message || (err instanceof Error ? err.message : "");
     recordDriveFailure(
       userId,
-      status
-        ? `${syncError?.message ?? `Drive error ${status}`}. Pending write is preserved locally and will retry automatically.`
-        : "Saved safely in browser cache. Drive sync will retry automatically.",
+      detailMsg
+        ? `${detailMsg}. Pending write is preserved locally and will retry automatically.`
+        : status
+          ? `Drive error ${status}. Pending write is preserved locally and will retry automatically.`
+          : "Saved safely in browser cache. Drive sync will retry automatically.",
       opts?.silent,
     );
   }

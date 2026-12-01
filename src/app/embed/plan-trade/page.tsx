@@ -16,6 +16,7 @@ import {
   getEmbedToken,
   postToEmbedHost,
   requestEmbedTokenRefresh,
+  setEmbedToken,
   subscribeEmbedToken,
 } from "@/lib/embed-bridge";
 import { PlanTradeFlow } from "@/components/journal/plan-trade-flow";
@@ -65,6 +66,14 @@ function EmbedPlanTradeShell() {
 
   useEffect(() => {
     postToEmbedHost("edgebook:bridge-ready");
+    if (!getEmbedToken()) {
+      fetch("/api/embed/session", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { loggedIn?: boolean; token?: string } | null) => {
+          if (d?.loggedIn && d.token && !getEmbedToken()) setEmbedToken(d.token);
+        })
+        .catch(() => undefined);
+    }
   }, []);
 
   useEffect(() => {
