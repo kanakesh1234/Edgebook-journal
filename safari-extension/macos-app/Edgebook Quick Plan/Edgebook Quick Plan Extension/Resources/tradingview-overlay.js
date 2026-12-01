@@ -260,6 +260,7 @@
     entryTime: null,
     exitTime: null,
     isOpen: false,
+    openedAt: 0,
     lastToastSig: "",
   };
   const FUTURES_PT_VAL = {
@@ -279,7 +280,7 @@
         const txt = raw.replace(/\s+/g, " ").trim();
         if (!txt || txt.length > 260) continue;
 
-        const execMatch = /(?:(?:Market|Limit|Stop(?:\s*loss)?|Take\s*profit)\s+)?order\s+executed(?:\s+on\s+([A-Z0-9_:.-]+))?.*?(Buy|Sell)\s*([\d.,]+)\s*@\s*([\d.,]+)/i.exec(txt);
+        const execMatch = /(?:(?:Market|Limit|Stop(?:\s*loss)?|Take\s*profit)\s+)?order\s+(?:executed|filled)(?:\s+on\s+([A-Z0-9_:.-]+))?.*?(Buy|Sell)\s*([\d.,]+)\s*@\s*([\d.,]+)/i.exec(txt);
         if (execMatch) {
           const sig = `${execMatch[1] || ""}:${execMatch[2]}:${execMatch[3]}:${execMatch[4]}`;
           if (sig === toastState.lastToastSig) continue;
@@ -304,6 +305,7 @@
               entryTime: hhmmNow(),
               exitTime: null,
               isOpen: true,
+              openedAt: Date.now(),
             };
           }
           continue;
@@ -323,6 +325,7 @@
     entryTime: null,
     exitTime: null,
     entryPrice: null,
+    exitPrice: null,
     direction: null,
     quantity: null,
     pnl: null,
@@ -915,6 +918,15 @@
     };
 
     const refInstrument = b.instrument || toastState.instrument || domSnap.instrument || readTvSymbol();
+    if (
+      toastState.isOpen &&
+      !b.isOpen &&
+      !chartPills.isOpen &&
+      domSnap.sourceKind !== "position" &&
+      ((b.closedAt && b.closedAt >= toastState.openedAt) || (bridgeSnapshot && Date.now() - toastState.openedAt > 2000))
+    ) {
+      toastState.isOpen = false;
+    }
     const isOpen = Boolean(b.isOpen || toastState.isOpen || domSnap.sourceKind === "position" || chartPills.isOpen);
     let direction = b.direction || chartPills.direction || toastState.direction || domSnap.direction;
     const quantity = b.quantity ?? chartPills.quantity ?? toastState.quantity ?? domSnap.quantity ?? domMetrics.qty;
@@ -1042,6 +1054,7 @@
           entryTime: toastState.entryTime || hhmmNow(),
           exitTime: null,
           entryPrice: snap.entryPrice,
+          exitPrice: null,
           direction: snap.direction,
           quantity: snap.quantity,
           pnl: snap.pnl,
@@ -1114,7 +1127,7 @@
       }
       peakTracker.pendingSl = null;
       peakTracker.wasOpen = false;
-      peakTracker.exitTime = hhmmNow();
+      peakTracker.exitTime = toastState.exitTime || hhmmNow();
       if (snap.entryPrice === null && peakTracker.entryPrice !== null) snap.entryPrice = peakTracker.entryPrice;
       if (!snap.direction && peakTracker.direction) snap.direction = peakTracker.direction;
       if (!snap.quantity && peakTracker.quantity) snap.quantity = peakTracker.quantity;
@@ -1128,6 +1141,11 @@
       } else if (snap.pnl === null && peakTracker.pnl !== null) {
         snap.pnl = peakTracker.pnl;
       }
+      if (snap.exitPrice === null && snap.pnl !== null && snap.entryPrice !== null && snap.direction && snap.quantity) {
+        const rawExit = snap.entryPrice + (snap.direction === "long" ? 1 : -1) * (snap.pnl / (snap.quantity * ptVal));
+        snap.exitPrice = roundToTick(rawExit, refInstrument);
+      }
+      if (snap.exitPrice !== null) peakTracker.exitPrice = snap.exitPrice;
       if (!snap.closedAt) snap.closedAt = Date.now();
     } else if (!snap.isOpen && !peakTracker.wasOpen && peakTracker.key) {
       // Keep last closed trade context so opening the popup AFTER closing still auto-fills all trade data
@@ -1135,7 +1153,25 @@
       if (!snap.direction && peakTracker.direction) snap.direction = peakTracker.direction;
       if (!snap.quantity && peakTracker.quantity) snap.quantity = peakTracker.quantity;
       if (snap.stopLoss === null && peakTracker.lastStopLoss !== null) snap.stopLoss = peakTracker.lastStopLoss;
+      if (snap.exitPrice !== null) {
+        peakTracker.exitPrice = snap.exitPrice;
+      } else if (peakTracker.exitPrice !== null) {
+        snap.exitPrice = peakTracker.exitPrice;
+      } else if (peakTracker.lastLivePrice !== null) {
+        snap.exitPrice = peakTracker.lastLivePrice;
+        peakTracker.exitPrice = peakTracker.lastLivePrice;
+      }
+      if (toastState.exitTime && !peakTracker.exitTime) peakTracker.exitTime = toastState.exitTime;
       if (snap.pnl === null && peakTracker.pnl !== null) snap.pnl = peakTracker.pnl;
+      if (snap.exitPrice === null && snap.pnl !== null && snap.entryPrice !== null && snap.direction && snap.quantity) {
+        const rawExit = snap.entryPrice + (snap.direction === "long" ? 1 : -1) * (snap.pnl / (snap.quantity * ptVal));
+        snap.exitPrice = roundToTick(rawExit, refInstrument);
+        peakTracker.exitPrice = snap.exitPrice;
+      }
+      if (snap.pnl === null && snap.entryPrice !== null && snap.exitPrice !== null && snap.direction && snap.quantity) {
+        const diff = snap.direction === "long" ? (snap.exitPrice - snap.entryPrice) : (snap.entryPrice - snap.exitPrice);
+        snap.pnl = Math.round(diff * snap.quantity * ptVal * 100) / 100;
+      }
     }
 
     snap.entryTime = toastState.entryTime || peakTracker.entryTime;

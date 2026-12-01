@@ -13,6 +13,8 @@
   const MSG_SOURCE = "edgebook-tv-page-bridge";
   let lastEmitHash = "";
   let brokerSourceWithPos = null;
+  let posSeenByBroker = false;
+  let posSeenByChart = false;
   let cachedState = {
     instrument: null,
     direction: null,
@@ -80,6 +82,7 @@
       const active = positions.find((p) => p && (num(p.qty) ?? num(p.size) ?? num(p.quantity) ?? 0) !== 0) || positions[0];
       if (active && (num(active.qty) ?? num(active.size) ?? num(active.quantity) ?? 1) !== 0) {
         hasPos = true;
+        posSeenByBroker = true;
         if (sourceOwner) brokerSourceWithPos = sourceOwner;
         const q = num(active.qty) ?? num(active.size) ?? num(active.quantity);
         const dir = sideToDir(active.side) || (q !== null && q < 0 ? "short" : q !== null && q > 0 ? "long" : null);
@@ -103,10 +106,18 @@
         patch.exitPrice = null;
         patch.closedAt = null;
         patch.sourceKind = "position";
-      } else if (cachedState.isOpen && positions.length === 0 && ((sourceOwner && sourceOwner === brokerSourceWithPos) || (Array.isArray(executions) && executions.length > 0))) {
+      } else if (
+        cachedState.isOpen &&
+        !hasPos &&
+        ((sourceOwner && sourceOwner === brokerSourceWithPos) ||
+          sourceOwner === "net" ||
+          !brokerSourceWithPos ||
+          (Array.isArray(executions) && executions.length > 0))
+      ) {
         patch.isOpen = false;
         patch.closedAt = Date.now();
         brokerSourceWithPos = null;
+        posSeenByBroker = false;
       }
     }
 
@@ -159,12 +170,19 @@
 
     if (!hasPos && cachedState.isOpen && Array.isArray(executions) && executions.length > 0) {
       const lastExec = executions[executions.length - 1];
-      const exPrice = num(lastExec?.price) ?? num(lastExec?.avgPrice);
+      const exPrice =
+        num(lastExec?.price) ??
+        num(lastExec?.avgPrice) ??
+        num(lastExec?.avgFillPrice) ??
+        num(lastExec?.execPrice) ??
+        num(lastExec?.fillPrice);
       const exPl = safePnlNum(lastExec?.pl ?? lastExec?.realizedPl ?? lastExec?.pnl, [exPrice]);
       patch.isOpen = false;
       if (exPrice !== null) patch.exitPrice = exPrice;
       if (exPl !== null) patch.pnl = exPl;
       patch.closedAt = Date.now();
+      brokerSourceWithPos = null;
+      posSeenByBroker = false;
     }
 
     if (Object.keys(patch).length > 0) emit(patch);
@@ -335,9 +353,10 @@
       try {
         const posP = typeof obj.positions === "function" ? Promise.resolve(obj.positions()).catch(() => null) : Promise.resolve(null);
         const ordP = typeof obj.orders === "function" ? Promise.resolve(obj.orders()).catch(() => null) : Promise.resolve(null);
-        Promise.all([posP, ordP]).then(([pos, ord]) => {
-          if (Array.isArray(pos) || Array.isArray(ord)) {
-            ingestOrdersAndPositions(Array.isArray(pos) ? pos : null, Array.isArray(ord) ? ord : null, null, obj);
+        const exP = typeof obj.executions === "function" ? Promise.resolve(obj.executions()).catch(() => null) : Promise.resolve(null);
+        Promise.all([posP, ordP, exP]).then(([pos, ord, ex]) => {
+          if (Array.isArray(pos) || Array.isArray(ord) || Array.isArray(ex)) {
+            ingestOrdersAndPositions(Array.isArray(pos) ? pos : null, Array.isArray(ord) ? ord : null, Array.isArray(ex) ? ex : null, obj);
           }
         }).catch(() => {});
       } catch { /* ignore */ }
@@ -515,7 +534,17 @@
             }
           }
         }
-        if (foundPos) patch.sourceKind = "position";
+        if (foundPos) {
+          patch.sourceKind = "position";
+          patch.isOpen = true;
+          patch.exitPrice = null;
+          patch.closedAt = null;
+          posSeenByChart = true;
+        } else if (cachedState.isOpen && posSeenByChart && !posSeenByBroker) {
+          patch.isOpen = false;
+          patch.closedAt = Date.now();
+          posSeenByChart = false;
+        }
       }
 
       if (Object.keys(patch).length > 0) emit(patch);
