@@ -982,11 +982,13 @@
     const buyLimit = b.buyLimit ?? chartPills.buyLimit ?? domSnap.buyLimit;
     const sellLimit = b.sellLimit ?? chartPills.sellLimit ?? domSnap.sellLimit;
 
-    // Live P&L: prefer Chart Active Position pill / Broker / Table PnL, always rejecting raw price-level leaks
-    let pnl =
-      safePnl(chartPills.pnl, [takeProfit, stopLoss, entryPrice]) ??
-      safePnl(b.pnl, [takeProfit, stopLoss, entryPrice]) ??
-      safePnl(domSnap.pnl, [takeProfit, stopLoss, entryPrice]);
+    // Only keep P&L when a trade is actually active or tracked in peakTracker (never leak account Realized PnL into a fresh popup)
+    const hasTrackedTrade = isOpen || Boolean(peakTracker.key) || Boolean(b.entryPrice != null || b.exitPrice != null || toastState.entryPrice != null || toastState.exitPrice != null);
+    let pnl = hasTrackedTrade
+      ? safePnl(chartPills.pnl, [takeProfit, stopLoss, entryPrice]) ??
+        safePnl(b.pnl, [takeProfit, stopLoss, entryPrice]) ??
+        safePnl(domSnap.pnl, [takeProfit, stopLoss, entryPrice])
+      : null;
 
     // If Paper Trading panel is closed & coordinateToPrice unavailable, reconstruct Entry from LivePrice + Chart Pill P&L
     const ptVal = pointValueFor(refInstrument);
@@ -1779,7 +1781,7 @@
     setOpen(!win.open);
   }
 
-  function discardAndClose() {
+  function clearTradeTrackingState() {
     lastTvHash = "";
     lastTvSnapshot = null;
     if (bridgeSnapshot && !bridgeSnapshot.isOpen) bridgeSnapshot = null;
@@ -1827,6 +1829,11 @@
       wasOpen: false,
       lastLivePrice: null,
     };
+    window.postMessage({ source: "edgebook-quick-plan-content", type: "reset-tv-trade" }, "*");
+  }
+
+  function discardAndClose() {
+    clearTradeTrackingState();
     pendingCaptures = [];
     pendingVideos = [];
     if (iframeReady) postToEmbed({ type: "edgebook:discard-and-reset" });
@@ -2524,6 +2531,9 @@
         }
         break;
       case "edgebook:finish-and-collapse":
+        clearTradeTrackingState();
+        pendingCaptures = [];
+        pendingVideos = [];
         setOpen(false);
         toast("Trade & recording saved to Drive");
         break;

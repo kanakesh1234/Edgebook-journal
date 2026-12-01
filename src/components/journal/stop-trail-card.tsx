@@ -690,7 +690,7 @@ export function PeakProfitLinkCard({
             <p className="text-[11.5px] text-faint">
               {capture && capture.gaveBack > 0
                 ? `Left ${formatSignedMoney(capture.gaveBack)} on table`
-                : "Max profit, max loss & where you exited"}
+                : "Maximum favorable profit, adverse loss & exit"}
             </p>
           </div>
         </div>
@@ -712,7 +712,7 @@ export function PeakProfitLinkCard({
 
       <div className="grid grid-cols-2 gap-3 border-t border-line-soft px-4 py-3">
         <label className="block">
-          <span className="text-[11.5px] font-medium text-muted">Max profit ({sym})</span>
+          <span className="text-[11.5px] font-medium text-muted">Maximum favorable profit ({sym})</span>
           <input
             inputMode="decimal"
             value={maxProfit}
@@ -732,7 +732,7 @@ export function PeakProfitLinkCard({
           />
         </label>
         <label className="block">
-          <span className="text-[11.5px] font-medium text-muted">Max loss ({sym})</span>
+          <span className="text-[11.5px] font-medium text-muted">Maximum adverse loss ({sym})</span>
           <input
             inputMode="decimal"
             value={maxLoss}
@@ -876,7 +876,7 @@ export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
           <div className="grid grid-cols-2 gap-4">
             {capture && (
               <div>
-                <p className="text-[12px] text-faint">Max profit</p>
+                <p className="text-[12px] text-faint">Maximum favorable profit</p>
                 <p className="num mt-0.5 text-[15.5px] font-semibold text-profit">
                   {formatSignedMoney(capture.maxProfit)}
                   {entry.maxProfitPrice != null && (
@@ -887,7 +887,7 @@ export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
             )}
             {hasMaxLoss && (
               <div>
-                <p className="text-[12px] text-faint">Max loss</p>
+                <p className="text-[12px] text-faint">Maximum adverse loss</p>
                 <p className="num mt-0.5 text-[15.5px] font-semibold text-loss">
                   {formatSignedMoney(-Math.abs(entry.maxLoss!))}
                   {entry.maxLossPrice != null && (

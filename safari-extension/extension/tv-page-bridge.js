@@ -21,6 +21,7 @@
   let tradeOriginalQty = null;
   let tradeExits = [];
   let seenExecIds = new Set();
+  const dismissedExecIds = new Set();
   let cachedState = {
     instrument: null,
     direction: null,
@@ -239,7 +240,7 @@
         const exAt = rawTime != null ? (rawTime < 1e12 ? rawTime * 1000 : rawTime) : Date.now();
         if (minExecAt > 0 && rawTime != null && exAt < minExecAt) continue;
         const exId = String(ex.id ?? ex.execId ?? ex.executionId ?? `${ex.orderId || ""}:${exAt}:${exPrice}:${exQty}`);
-        if (seenExecIds.has(exId)) continue;
+        if (seenExecIds.has(exId) || dismissedExecIds.has(exId)) continue;
         seenExecIds.add(exId);
         const exPl = safePnlNum(ex.pl ?? ex.realizedPl ?? ex.pnl, [exPrice]);
         const rawKind = String(ex.orderType ?? ex.type ?? ex.exitReason ?? ex.reason ?? "").toLowerCase();
@@ -666,7 +667,40 @@
   }
 
   window.addEventListener("message", (ev) => {
-    if (ev.data && ev.data.source === "edgebook-quick-plan-content" && ev.data.type === "poll-tv") {
+    if (!ev.data || ev.data.source !== "edgebook-quick-plan-content") return;
+    if (ev.data.type === "reset-tv-trade") {
+      for (const id of seenExecIds) dismissedExecIds.add(id);
+      seenExecIds = new Set();
+      tradeExits = [];
+      tradeOriginalQty = null;
+      lastClosedTrade = null;
+      if (!cachedState.isOpen) {
+        activeTradeKey = "";
+        tradeOpenedAt = 0;
+        lastEmitHash = "";
+        cachedState = {
+          instrument: cachedState.instrument,
+          direction: null,
+          entryPrice: null,
+          exitPrice: null,
+          exitOrderType: null,
+          exitQty: null,
+          stopLoss: null,
+          takeProfit: null,
+          buyStop: null,
+          sellStop: null,
+          buyLimit: null,
+          sellLimit: null,
+          quantity: null,
+          pnl: null,
+          livePrice: cachedState.livePrice,
+          isOpen: false,
+          sourceKind: "bridge",
+        };
+      }
+      return;
+    }
+    if (ev.data.type === "poll-tv") {
       window.postMessage({ source: MSG_SOURCE, type: "bridge-pong" }, "*");
       probeChartModel(ev.data.pillYs);
       probeReactBrokerState();
