@@ -10,6 +10,7 @@ import {
   hasPendingDriveSync,
   isCloudWriteActive,
   loadJournalMirror,
+  loadLocalJournalFallback,
   markPendingDriveSync,
   mergeJournalPayloads,
   saveJournalMirror,
@@ -338,7 +339,7 @@ export const useApp = create<AppState>((set, get) => ({
       payload = await dataStore.loadJournal(user.id);
       _loadFailed = false;
     } catch {
-      const mirror = loadJournalMirror(user.id);
+      const mirror = await loadLocalJournalFallback(user.id);
       if (mirror) {
         // Offline or Drive temporarily unreachable, but we have the browser cache mirror!
         // Allow full offline operation using the local cache mirror and auto-sync when online.
@@ -940,8 +941,10 @@ export const useApp = create<AppState>((set, get) => ({
               dayLogs: st.dayLogs,
               plans: st.plans,
               version: 2,
+              ...(Object.keys(_deletedEntryIds).length > 0 ? { deletedEntryIds: pruneTombstones(_deletedEntryIds) } : {}),
             };
             const merged = mergeJournalPayloads(local, cloud);
+            _deletedEntryIds = pruneTombstones(merged.deletedEntryIds);
             const mergedSettings = { ...defaultSettings(), ...merged.settings };
             set({
               entries: merged.entries ?? [],
@@ -970,6 +973,7 @@ export const useApp = create<AppState>((set, get) => ({
         const nextEntries = cloud.entries ?? [];
         const nextPlans = cloud.plans ?? [];
         const nextDayLogs = cloud.dayLogs ?? [];
+        _deletedEntryIds = pruneTombstones(cloud.deletedEntryIds);
         const baseSettings = { ...defaultSettings(), ...(cloud.settings ?? {}) };
         const syncedSettings: JournalSettings = {
           ...baseSettings,

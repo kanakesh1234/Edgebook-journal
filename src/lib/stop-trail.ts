@@ -270,6 +270,9 @@ export interface TradingViewSnapshot {
   direction?: TradeDirection | null;
   entryPrice?: number | null;
   exitPrice?: number | null;
+  exitOrderType?: "sl" | "tp" | "trailed-sl" | "partial" | "manual" | "unknown" | null;
+  exitQty?: number | null;
+  partialExits?: Array<{ price: number; qty: number; pnl: number | null; at: number; kind?: string | null }>;
   stopLoss?: number | null;
   takeProfit?: number | null;
   buyStop?: number | null;
@@ -294,26 +297,37 @@ export interface TradingViewSnapshot {
   capturedAt?: number;
 }
 
-/** Infer exit reason (TP, Trailed SL, SL, Breakeven, Manual) from exit price vs levels. */
+/** Infer exit reason (TP, Trailed SL, SL, Breakeven, Manual) from exit price vs levels and source execution reason. */
 export function inferExitReason(args: {
   exitPrice: number | null;
   entryPrice: number | null;
   stopLoss: number | null;
   takeProfit: number | null;
   stopAdjustments?: StopAdjustment[];
+  sourceReason?: string | null;
 }): { exitReason: NonNullable<JournalEntry["exitReason"]>; exitLinkedStopId: string | null } | null {
-  const { exitPrice, entryPrice, stopLoss, takeProfit, stopAdjustments } = args;
+  const { exitPrice, entryPrice, stopLoss, takeProfit, stopAdjustments, sourceReason } = args;
   if (exitPrice == null || !Number.isFinite(exitPrice)) return null;
 
   const ref = Math.max(1, Math.abs(exitPrice));
   const tol = Math.max(0.25, ref * 0.0008); // ~0.08% or 0.25 pt fill slippage tolerance
+  const slSteps = (stopAdjustments ?? []).filter((a) => a.kind === "sl");
+  const lastSl = slSteps[slSteps.length - 1] ?? null;
+
+  if (sourceReason === "tp") {
+    return { exitReason: "tp", exitLinkedStopId: null };
+  }
+  if (sourceReason === "trailed-sl") {
+    return { exitReason: slSteps.length > 1 ? "trailed-sl" : "sl", exitLinkedStopId: lastSl?.id ?? null };
+  }
+  if (sourceReason === "sl") {
+    return { exitReason: slSteps.length > 1 ? "trailed-sl" : "sl", exitLinkedStopId: lastSl?.id ?? null };
+  }
 
   if (takeProfit != null && Math.abs(exitPrice - takeProfit) <= tol) {
     return { exitReason: "tp", exitLinkedStopId: null };
   }
 
-  const slSteps = (stopAdjustments ?? []).filter((a) => a.kind === "sl");
-  const lastSl = slSteps[slSteps.length - 1] ?? null;
   if (lastSl && Math.abs(exitPrice - lastSl.toPrice) <= tol) {
     return {
       exitReason: slSteps.length > 1 ? "trailed-sl" : "sl",
@@ -367,6 +381,9 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
   direction: TradeDirection | null;
   entryPrice: number | null;
   exitPrice: number | null;
+  exitOrderType: "sl" | "tp" | "trailed-sl" | "partial" | "manual" | "unknown" | null;
+  exitQty: number | null;
+  partialExits: Array<{ price: number; qty: number; pnl: number | null; at: number; kind?: string | null }>;
   entryTime: string | null;
   exitTime: string | null;
   stopLoss: number | null;
@@ -435,6 +452,9 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
     direction,
     entryPrice,
     exitPrice: snap.exitPrice ?? null,
+    exitOrderType: snap.exitOrderType ?? null,
+    exitQty: snap.exitQty ?? null,
+    partialExits: snap.partialExits ?? [],
     entryTime: snap.entryTime ?? null,
     exitTime: snap.exitTime ?? null,
     stopLoss,

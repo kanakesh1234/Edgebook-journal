@@ -356,9 +356,9 @@ async function resolveImpl(session: AppSession, config: GoogleConfig): Promise<R
   return { ok: true, drive: { session, handle, accessToken: tok.token, folders } };
 }
 
-/** Ensure the 5 subfolders exist under a known root. Does NOT recreate the root. */
+/** Ensure the 6 subfolders exist under a known root. Does NOT recreate the root. */
 async function ensureSubfolders(accessToken: string, rootId: string, requestId: string, handle: string): Promise<EdgeBookFolders> {
-  const subs = ["trades", "journals", "screenshots", "challenges", "exports"] as const;
+  const subs = ["trades", "journals", "screenshots", "recordings", "challenges", "exports"] as const;
   const result: Record<string, string> = { root: rootId };
 
   // ONE list call returns every existing subfolder (was 5 sequential find calls on every cold start).

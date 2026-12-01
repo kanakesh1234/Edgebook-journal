@@ -259,8 +259,11 @@
     quantity: null,
     entryTime: null,
     exitTime: null,
+    exitOrderType: null,
+    exitQty: null,
     isOpen: false,
     openedAt: 0,
+    closedAt: 0,
     lastToastSig: "",
   };
   const FUTURES_PT_VAL = {
@@ -280,20 +283,38 @@
         const txt = raw.replace(/\s+/g, " ").trim();
         if (!txt || txt.length > 260) continue;
 
-        const execMatch = /(?:(?:Market|Limit|Stop(?:\s*loss)?|Take\s*profit)\s+)?order\s+(?:executed|filled)(?:\s+on\s+([A-Z0-9_:.-]+))?.*?(Buy|Sell)\s*([\d.,]+)\s*@\s*([\d.,]+)/i.exec(txt);
+        const execMatch = /((?:Market|Limit|Trailing\s*stop|Stop(?:\s*loss)?|Take\s*profit)\s+)?order\s+(?:executed|filled)(?:\s+(?:on|for)\s+([A-Z0-9_:.-]+))?.*?\b(Buy|Sell|Bought|Sold)\s+([\d.,]+)(?:\s+[A-Z0-9_:.-]+)?\s*(?:@|at)\s*([\d.,]+)/i.exec(txt);
         if (execMatch) {
-          const sig = `${execMatch[1] || ""}:${execMatch[2]}:${execMatch[3]}:${execMatch[4]}`;
+          const kindRaw = (execMatch[1] || txt).toLowerCase();
+          const symMatch = execMatch[2] || "";
+          const sideWord = execMatch[3].toLowerCase();
+          const dir = sideWord === "buy" || sideWord === "bought" ? "long" : "short";
+          const qty = parseTvNum(execMatch[4]);
+          const price = parseTvNum(execMatch[5]);
+          const sig = `${symMatch}:${dir}:${qty ?? ""}:${price ?? ""}`;
           if (sig === toastState.lastToastSig) continue;
           toastState.lastToastSig = sig;
-          const dir = execMatch[2].toLowerCase() === "buy" ? "long" : "short";
-          const qty = parseTvNum(execMatch[3]);
-          const price = parseTvNum(execMatch[4]);
-          const sym = execMatch[1] || toastState.instrument || readTvSymbol();
-          const activeDir = toastState.isOpen ? toastState.direction : (peakTracker.wasOpen ? peakTracker.direction : null);
+          const sym = symMatch || toastState.instrument || peakTracker.instrument || readTvSymbol();
+          const recentClosed = Boolean(peakTracker.key && Date.now() - (peakTracker.closedAt || 0) < 60_000);
+          const activeDir = toastState.isOpen ? toastState.direction : (peakTracker.wasOpen || recentClosed ? peakTracker.direction : null);
+          const activeQty = toastState.quantity ?? peakTracker.quantity ?? null;
           if (activeDir && activeDir !== dir && price !== null) {
+            const toastReason = /trailing\s*stop/i.test(kindRaw)
+              ? "trailed-sl"
+              : /stop(?:\s*loss)?/i.test(kindRaw)
+                ? "sl"
+                : /take\s*profit|\btp\b/i.test(kindRaw)
+                  ? "tp"
+                  : /market|manual|close/i.test(kindRaw)
+                    ? "manual"
+                    : null;
+            const isPartial = Boolean(qty && activeQty && qty < activeQty && toastState.isOpen);
             toastState.exitPrice = price;
             toastState.exitTime = hhmmNow();
-            toastState.isOpen = false;
+            toastState.exitOrderType = isPartial ? "partial" : toastReason;
+            toastState.exitQty = qty ?? activeQty;
+            toastState.closedAt = Date.now();
+            if (!isPartial) toastState.isOpen = false;
           } else if (price !== null) {
             toastState = {
               ...toastState,
@@ -301,20 +322,24 @@
               direction: dir,
               entryPrice: price,
               exitPrice: null,
+              exitOrderType: null,
+              exitQty: null,
               quantity: qty ?? toastState.quantity,
               entryTime: hhmmNow(),
               exitTime: null,
               isOpen: true,
               openedAt: Date.now(),
+              closedAt: 0,
             };
           }
           continue;
         }
 
         const closeMatch = /position\s+closed.*?(?:@|at)\s*([\d.,]+)/i.exec(txt);
-        if (closeMatch && (toastState.isOpen || peakTracker.wasOpen)) {
+        if (closeMatch && (toastState.isOpen || peakTracker.wasOpen || (peakTracker.key && Date.now() - (peakTracker.closedAt || 0) < 60_000))) {
           toastState.exitPrice = parseTvNum(closeMatch[1]);
           toastState.exitTime = hhmmNow();
+          toastState.closedAt = Date.now();
           toastState.isOpen = false;
         }
       }
@@ -340,6 +365,10 @@
     pendingSl: null,
     lastTakeProfit: null,
     pendingTp: null,
+    exitOrderType: null,
+    exitQty: null,
+    closedAt: 0,
+    instrument: null,
     wasOpen: false,
     lastLivePrice: null,
   };
@@ -931,7 +960,8 @@
     ) {
       toastState.isOpen = false;
     }
-    const isOpen = Boolean(b.isOpen || toastState.isOpen || domSnap.sourceKind === "position" || chartPills.isOpen);
+    const toastClosedNow = Boolean(!toastState.isOpen && toastState.exitPrice != null && toastState.closedAt > 0 && toastState.closedAt >= toastState.openedAt && !chartPills.isOpen && domSnap.sourceKind !== "position");
+    const isOpen = toastClosedNow ? false : Boolean(b.isOpen || toastState.isOpen || domSnap.sourceKind === "position" || chartPills.isOpen);
     let direction = b.direction || chartPills.direction || toastState.direction || domSnap.direction;
     const quantity = b.quantity ?? chartPills.quantity ?? toastState.quantity ?? domSnap.quantity ?? domMetrics.qty;
     const livePrice = b.livePrice ?? domMetrics.livePrice;
@@ -1004,6 +1034,9 @@
       direction,
       entryPrice,
       exitPrice: isOpen ? null : (b.exitPrice ?? toastState.exitPrice ?? domSnap.exitPrice),
+      exitOrderType: isOpen ? null : (b.exitOrderType ?? toastState.exitOrderType ?? null),
+      exitQty: isOpen ? null : (b.exitQty ?? toastState.exitQty ?? null),
+      partialExits: Array.isArray(b.partialExits) ? b.partialExits : undefined,
       stopLoss,
       takeProfit,
       buyStop,
@@ -1074,6 +1107,10 @@
           pendingSl: null,
           lastTakeProfit: snap.takeProfit,
           pendingTp: null,
+          exitOrderType: null,
+          exitQty: null,
+          closedAt: 0,
+          instrument: snap.instrument,
           wasOpen: true,
           lastLivePrice: snap.livePrice ?? peakTracker.lastLivePrice,
         };
@@ -1181,7 +1218,10 @@
         snap.pnl = peakTracker.pnl;
       }
       if (snap.exitPrice !== null) peakTracker.exitPrice = snap.exitPrice;
+      if (snap.exitOrderType) peakTracker.exitOrderType = snap.exitOrderType;
+      if (snap.exitQty != null) peakTracker.exitQty = snap.exitQty;
       if (!snap.closedAt) snap.closedAt = Date.now();
+      peakTracker.closedAt = snap.closedAt;
     } else if (!snap.isOpen && !peakTracker.wasOpen && peakTracker.key) {
       // Keep last closed trade context so opening the popup AFTER closing still auto-fills all trade data
       if (snap.entryPrice === null && peakTracker.entryPrice !== null) snap.entryPrice = peakTracker.entryPrice;
@@ -1194,7 +1234,13 @@
       } else if (peakTracker.exitPrice !== null) {
         snap.exitPrice = peakTracker.exitPrice;
       }
-      if (toastState.exitTime && !peakTracker.exitTime) peakTracker.exitTime = toastState.exitTime;
+      if (snap.exitOrderType) peakTracker.exitOrderType = snap.exitOrderType;
+      else if (peakTracker.exitOrderType) snap.exitOrderType = peakTracker.exitOrderType;
+      if (snap.exitQty != null) peakTracker.exitQty = snap.exitQty;
+      else if (peakTracker.exitQty != null) snap.exitQty = peakTracker.exitQty;
+      if (toastState.exitTime && (!peakTracker.exitTime || toastState.closedAt >= (peakTracker.closedAt || 0) - 5000)) {
+        peakTracker.exitTime = toastState.exitTime;
+      }
       if (snap.pnl === null && peakTracker.pnl !== null) snap.pnl = peakTracker.pnl;
       if (snap.pnl === null && snap.entryPrice !== null && snap.exitPrice !== null && snap.direction && snap.quantity) {
         const diff = snap.direction === "long" ? (snap.exitPrice - snap.entryPrice) : (snap.entryPrice - snap.exitPrice);
@@ -1221,6 +1267,27 @@
       postToEmbed({ type: "edgebook:tv-trade-state", snapshot: snap });
     }
   }
+
+  // React immediately when TradingView renders an execution toast/notification (before auto-dismiss)
+  try {
+    let toastObsTimer = 0;
+    const toastObs = new MutationObserver((muts) => {
+      for (const m of muts) {
+        for (const n of m.addedNodes) {
+          if (!(n instanceof Element) || n.closest(".eb-qp-root")) continue;
+          const cls = String(n.className || "");
+          const role = n.getAttribute("role") || "";
+          if (/toast|notification/i.test(cls) || role === "alert" || role === "status" || n.querySelector?.('[class*="toast"], [role="alert"], [role="status"], [class*="notification"]')) {
+            clearTimeout(toastObsTimer);
+            toastObsTimer = setTimeout(() => pollTvState(), 25);
+            return;
+          }
+        }
+      }
+    });
+    const obsTarget = document.body || document.documentElement;
+    if (obsTarget) toastObs.observe(obsTarget, { childList: true, subtree: true });
+  } catch { /* ignore */ }
 
   // Ask background worker to inject MAIN-world bridge via scripting.executeScript (CSP-safe in Safari)
   void send({ type: "EDGEBOOK_ENSURE_PAGE_BRIDGE" });

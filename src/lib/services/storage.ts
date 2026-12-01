@@ -693,7 +693,7 @@ export async function flushPendingDeletes(): Promise<{ remaining: number; lastSt
   let lastStatus = 0;
   for (const item of pending) {
     const res = await deleteMediaFromDrive(item.kind, item.id);
-    if (!res.ok) {
+    if (!res.ok && res.status !== 400) {
       remaining.push(item);
       lastStatus = res.status;
       if (res.status === 401) _authRequiredListeners.forEach((fn) => fn());
@@ -716,7 +716,8 @@ async function uploadVideoToDriveOnce(videoId: string, blob: Blob): Promise<{ ok
   if (!blob || blob.size <= 0) {
     return { ok: false, status: 400, message: "Recording file is empty" };
   }
-  const mimeType = (blob.type || "video/webm").split(";")[0]!.trim() || "video/webm";
+  const rawMime = (blob.type || "video/webm").split(";")[0]!.trim().toLowerCase();
+  const mimeType = /^video\/(webm|mp4|quicktime|x-matroska)$/.test(rawMime) ? rawMime : "video/webm";
   try {
     if (blob.size <= VIDEO_CHUNK_BYTES) {
       const res = await fetchWithAuthRetry(`/api/drive/video/${encodeURIComponent(videoId)}`, {
@@ -862,7 +863,7 @@ export class GoogleDriveDataStore implements DataStore {
       const storedAt = await journalWriteQueue.enqueue(userId, payload);
       setLastKnownStoredAt(storedAt);
 
-      if (imgResult.remaining > 0 || vidResult.remaining > 0 || imageError) {
+      if (imgResult.remaining > 0 || vidResult.remaining > 0) {
         const msg = imageError?.message ?? "Pending chart media upload failed";
         setSyncPhase("failed", { pendingCount: imgResult.remaining + vidResult.remaining, message: msg });
         throw new DriveSyncError(imageError?.status ?? 502, msg, "image_upload_failed");
@@ -1098,9 +1099,30 @@ function mirrorKey(userId: string) {
 export function saveJournalMirror(userId: string, payload: JournalPayload): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(mirrorKey(userId), JSON.stringify({ savedAt: Date.now(), payload }));
+    const serialized = JSON.stringify({ savedAt: Date.now(), payload });
+    if (serialized.length > 1_800_000) {
+      // Keep localStorage under quota so sync flags remain writable; IndexedDB stores the full payload
+      window.localStorage.removeItem(mirrorKey(userId));
+      return;
+    }
+    window.localStorage.setItem(mirrorKey(userId), serialized);
   } catch (err) {
-    console.warn("[DRIVE] local journal mirror failed", err);
+    try {
+      window.localStorage.removeItem(mirrorKey(userId));
+    } catch {
+      /* ignore */
+    }
+    console.warn("[DRIVE] local journal mirror skipped (storage quota)", err);
+  }
+}
+
+export async function loadLocalJournalFallback(userId: string): Promise<JournalPayload | null> {
+  const mirror = loadJournalMirror(userId);
+  if (mirror) return mirror;
+  try {
+    return (await get<JournalPayload>(journalKey(userId))) ?? null;
+  } catch {
+    return null;
   }
 }
 

@@ -16,6 +16,8 @@
   let posSeenByBroker = false;
   let posSeenByChart = false;
   let activeTradeKey = "";
+  let tradeOpenedAt = 0;
+  let lastClosedTrade = null;
   let tradeOriginalQty = null;
   let tradeExits = [];
   let seenExecIds = new Set();
@@ -24,6 +26,8 @@
     direction: null,
     entryPrice: null,
     exitPrice: null,
+    exitOrderType: null,
+    exitQty: null,
     stopLoss: null,
     takeProfit: null,
     buyStop: null,
@@ -112,6 +116,8 @@
           const nextKey = `${sym || cachedState.instrument || ""}:${dir || cachedState.direction || ""}:${entry ?? cachedState.entryPrice ?? ""}`;
           if (nextKey && nextKey !== activeTradeKey) {
             activeTradeKey = nextKey;
+            tradeOpenedAt = Date.now();
+            lastClosedTrade = null;
             tradeOriginalQty = absQ;
             tradeExits = [];
             seenExecIds = new Set();
@@ -124,6 +130,8 @@
         if (pl !== null) patch.pnl = pl;
         patch.isOpen = true;
         patch.exitPrice = null;
+        patch.exitOrderType = null;
+        patch.exitQty = null;
         patch.closedAt = null;
         patch.sourceKind = "position";
       } else if (
@@ -134,8 +142,17 @@
           !brokerSourceWithPos ||
           (Array.isArray(executions) && executions.length > 0))
       ) {
+        const closedAt = Date.now();
+        lastClosedTrade = {
+          key: activeTradeKey,
+          instrument: cachedState.instrument,
+          direction: cachedState.direction,
+          entryPrice: cachedState.entryPrice,
+          openedAt: tradeOpenedAt,
+          closedAt,
+        };
         patch.isOpen = false;
-        patch.closedAt = Date.now();
+        patch.closedAt = closedAt;
         brokerSourceWithPos = null;
         posSeenByBroker = false;
       }
@@ -202,10 +219,13 @@
       }
     }
 
-    // Track actual closing/reducing executions (supports partial exits + weighted average exit price)
-    if ((hasPos || cachedState.isOpen) && Array.isArray(executions) && executions.length > 0) {
-      const activeDir = patch.direction ?? cachedState.direction;
-      const activeInst = patch.instrument ?? cachedState.instrument;
+    // Track actual closing/reducing executions (supports partial exits, late fills arriving after position closes, and weighted average exit price)
+    const canMatchRecentClose = Boolean(!hasPos && !cachedState.isOpen && lastClosedTrade && Date.now() - lastClosedTrade.closedAt < 60_000);
+    if ((hasPos || cachedState.isOpen || canMatchRecentClose) && Array.isArray(executions) && executions.length > 0) {
+      const activeDir = patch.direction ?? cachedState.direction ?? lastClosedTrade?.direction ?? null;
+      const activeInst = patch.instrument ?? cachedState.instrument ?? lastClosedTrade?.instrument ?? null;
+      const minExecAt = (tradeOpenedAt || lastClosedTrade?.openedAt || 0) - 5_000;
+      let addedExit = false;
       for (const ex of executions) {
         if (!ex || typeof ex !== "object") continue;
         const exSide = sideToDir(ex.side);
@@ -215,32 +235,48 @@
         const exPrice = num(ex.price) ?? num(ex.avgPrice) ?? num(ex.avgFillPrice) ?? num(ex.execPrice) ?? num(ex.fillPrice);
         if (exPrice === null) continue;
         const exQty = Math.abs(num(ex.qty) ?? num(ex.quantity) ?? 1) || 1;
-        const exAt = num(ex.time) ?? num(ex.timestamp) ?? Date.now();
+        const rawTime = num(ex.time) ?? num(ex.timestamp);
+        const exAt = rawTime != null ? (rawTime < 1e12 ? rawTime * 1000 : rawTime) : Date.now();
+        if (minExecAt > 0 && rawTime != null && exAt < minExecAt) continue;
         const exId = String(ex.id ?? ex.execId ?? ex.executionId ?? `${ex.orderId || ""}:${exAt}:${exPrice}:${exQty}`);
         if (seenExecIds.has(exId)) continue;
         seenExecIds.add(exId);
         const exPl = safePnlNum(ex.pl ?? ex.realizedPl ?? ex.pnl, [exPrice]);
-        tradeExits.push({ price: exPrice, qty: exQty, pnl: exPl, at: exAt });
+        const rawKind = String(ex.orderType ?? ex.type ?? ex.exitReason ?? ex.reason ?? "").toLowerCase();
+        const exitKind = /trail/.test(rawKind)
+          ? "trailed-sl"
+          : /stop_loss|stoploss|\bsl\b|stop/.test(rawKind)
+            ? "sl"
+            : /take_profit|takeprofit|\btp\b|limit/.test(rawKind)
+              ? "tp"
+              : /market|manual/.test(rawKind)
+                ? "manual"
+                : null;
+        tradeExits.push({ id: exId, orderId: ex.orderId ?? null, price: exPrice, qty: exQty, pnl: exPl, at: exAt, kind: exitKind });
+        addedExit = true;
       }
-      if (tradeExits.length > 0) {
+      if (tradeExits.length > 0 && addedExit) {
         patch.partialExits = tradeExits.slice();
       }
     }
 
-    if (!hasPos && cachedState.isOpen) {
+    if (!hasPos && (cachedState.isOpen || canMatchRecentClose)) {
       if (tradeExits.length > 0) {
         const totalQty = tradeExits.reduce((s, e) => s + e.qty, 0);
         const weighted = totalQty > 0 ? tradeExits.reduce((s, e) => s + e.price * e.qty, 0) / totalQty : tradeExits[tradeExits.length - 1].price;
+        const lastExit = tradeExits[tradeExits.length - 1];
         patch.exitPrice = Math.round(weighted * 10000) / 10000;
+        patch.exitQty = totalQty;
+        if (lastExit?.kind) patch.exitOrderType = lastExit.kind;
         const plSum = tradeExits.reduce((s, e) => (e.pnl != null ? s + e.pnl : s), 0);
         if (tradeExits.some((e) => e.pnl != null)) patch.pnl = Math.round(plSum * 100) / 100;
         patch.partialExits = tradeExits.slice();
         patch.remainingQuantity = 0;
-        patch.closedAt = Date.now();
+        patch.closedAt = lastExit?.at || patch.closedAt || Date.now();
         patch.isOpen = false;
         brokerSourceWithPos = null;
         posSeenByBroker = false;
-      } else if (Array.isArray(executions) && executions.length > 0) {
+      } else if (cachedState.isOpen && Array.isArray(executions) && executions.length > 0) {
         const lastExec = executions[executions.length - 1];
         const exPrice =
           num(lastExec?.price) ??
@@ -423,11 +459,15 @@
       ingestOrdersAndPositions(rawPos, rawOrd, unwrapVal(obj.executions) || unwrapVal(obj._executions), obj);
     }
 
-    if (typeof obj.positions === "function" || typeof obj.orders === "function") {
+    if (typeof obj.positions === "function" || typeof obj.orders === "function" || typeof obj.executions === "function") {
       try {
         const posP = typeof obj.positions === "function" ? Promise.resolve(obj.positions()).catch(() => null) : Promise.resolve(null);
         const ordP = typeof obj.orders === "function" ? Promise.resolve(obj.orders()).catch(() => null) : Promise.resolve(null);
-        const exP = typeof obj.executions === "function" ? Promise.resolve(obj.executions()).catch(() => null) : Promise.resolve(null);
+        const exP =
+          typeof obj.executions === "function"
+            ? Promise.resolve(cachedState.instrument ? obj.executions(cachedState.instrument) : obj.executions())
+                .catch(() => (typeof obj.executions === "function" ? Promise.resolve(obj.executions()).catch(() => null) : null))
+            : Promise.resolve(null);
         Promise.all([posP, ordP, exP]).then(([pos, ord, ex]) => {
           if (Array.isArray(pos) || Array.isArray(ord) || Array.isArray(ex)) {
             ingestOrdersAndPositions(Array.isArray(pos) ? pos : null, Array.isArray(ord) ? ord : null, Array.isArray(ex) ? ex : null, obj);

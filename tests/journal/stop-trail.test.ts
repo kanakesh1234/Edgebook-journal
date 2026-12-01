@@ -286,7 +286,51 @@ assert.deepEqual(
 const bridgeSrc = fs.readFileSync(path.resolve("safari-extension/extension/tv-page-bridge.js"), "utf8");
 assert.ok(bridgeSrc.includes("partialExits"), "tv-page-bridge must track partial exits");
 assert.ok(bridgeSrc.includes("posSeenByChart"), "tv-page-bridge must clear isOpen when chart position closes");
+assert.ok(bridgeSrc.includes("canMatchRecentClose"), "tv-page-bridge must capture late closing executions after position disappears");
 assert.ok(overlaySrc.includes("peakTracker.exitPrice"), "overlay must persist exitPrice across post-close ticks");
 assert.ok(!overlaySrc.includes("if (snap.exitPrice === null && peakTracker.lastLivePrice !== null)"), "overlay must not substitute livePrice for execution exitPrice");
+assert.ok(overlaySrc.includes("MutationObserver"), "overlay must immediately capture execution toasts via MutationObserver");
+
+// 15. Screenshot regression fixture: MNQZ2026 SHORT @ 27199.75 closed by Stop Loss Buy 1 @ 27264.00
+const mnqShortSl = resolveSnapshotLevels({
+  instrument: "CME_MINI:MNQZ2026",
+  direction: "short",
+  entryPrice: 27199.75,
+  exitPrice: 27264.0,
+  exitTime: "09:45",
+  exitOrderType: "sl",
+  exitQty: 1,
+  stopLoss: 27260.0, // even with 4pt fill slippage beyond trigger, sourceReason="sl" classifies as SL
+  quantity: 1,
+  isOpen: false,
+});
+assert.equal(mnqShortSl.instrument, "MNQZ2026");
+assert.equal(mnqShortSl.exitPrice, 27264.0);
+assert.equal(mnqShortSl.exitTime, "09:45");
+assert.equal(mnqShortSl.exitQty, 1);
+const mnqReason = inferExitReason({
+  exitPrice: mnqShortSl.exitPrice,
+  entryPrice: mnqShortSl.entryPrice,
+  stopLoss: mnqShortSl.stopLoss,
+  takeProfit: mnqShortSl.takeProfit,
+  stopAdjustments: [],
+  sourceReason: mnqShortSl.exitOrderType,
+});
+assert.equal(mnqReason?.exitReason, "sl");
+
+// Original SL execution must NOT become Trailed SL without chronological stop adjustment history;
+// Trailed SL ONLY when stopAdjustments has >= 2 SL steps
+const mnqTrailedReason = inferExitReason({
+  exitPrice: 27220,
+  entryPrice: 27199.75,
+  stopLoss: 27220,
+  takeProfit: null,
+  stopAdjustments: [
+    { id: "sl1", kind: "sl", label: "SL1", fromPrice: null, toPrice: 27260, move: "initial", at: 1000, source: "tradingview" },
+    { id: "sl2", kind: "sl", label: "SL2", fromPrice: 27260, toPrice: 27220, move: "tighten", at: 2000, source: "tradingview" },
+  ],
+  sourceReason: "sl",
+});
+assert.equal(mnqTrailedReason?.exitReason, "trailed-sl");
 
 console.log("stop-trail tests passed");

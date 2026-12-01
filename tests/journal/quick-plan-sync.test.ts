@@ -152,4 +152,15 @@ const mkPlan = (id: string, thesis: string, updatedAt: number): TradePlan =>
   assert.equal(merged.deletedEntryIds?.["e-del"], 2000);
 }
 
+// 4. Server Drive folder resolution must include `recordings` subfolder
+{
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const authedDriveSrc = fs.readFileSync(path.resolve("src/lib/server/authed-drive.ts"), "utf8");
+  assert.ok(
+    authedDriveSrc.includes('"recordings"'),
+    "authed-drive ensureSubfolders must include 'recordings' so video uploads have a valid folderId",
+  );
+}
+
 console.log("[TEST] quick-plan-sync.test.ts passed");

@@ -978,6 +978,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         stopLoss: resolved.stopLoss ?? parsePrice(cur.stopLoss),
         takeProfit: resolved.takeProfit ?? parsePrice(cur.takeProfit),
         stopAdjustments: cur.stopAdjustments,
+        sourceReason: resolved.exitOrderType,
       });
       if (inferred) {
         setExitReason(inferred.exitReason);
@@ -2469,7 +2470,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                               }}
                               timeId="flow-out"
                               foot={
-                                movePts !== null || heldMin !== null ? (
+                                movePts !== null || heldMin !== null || exitReason ? (
                                   <>
                                     {movePts !== null && (
                                       <span className={cn("font-medium", movePts > 0 && "text-profit", movePts < 0 && "text-loss")}>
@@ -2479,6 +2480,22 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                                     )}
                                     {movePts !== null && heldMin !== null && " · "}
                                     {heldMin !== null && `held ${fmtHeld(heldMin)}`}
+                                    {exitReason && (
+                                      <>
+                                        {(movePts !== null || heldMin !== null) && " · "}
+                                        <span className="font-semibold uppercase tracking-[0.04em] text-muted">
+                                          {exitReason === "sl"
+                                            ? "STOP LOSS"
+                                            : exitReason === "trailed-sl"
+                                              ? "TRAILED SL"
+                                              : exitReason === "tp"
+                                                ? "TAKE PROFIT"
+                                                : exitReason === "breakeven"
+                                                  ? "BREAKEVEN"
+                                                  : "MANUAL"}
+                                        </span>
+                                      </>
+                                    )}
                                   </>
                                 ) : undefined
                               }
