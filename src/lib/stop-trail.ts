@@ -1,4 +1,5 @@
 import type {
+  JournalEntry,
   StopAdjustment,
   StopAdjustmentKind,
   StopAdjustmentMove,
@@ -193,13 +194,59 @@ export interface TradingViewSnapshot {
   quantity?: number | null;
   pnl?: number | null;
   livePrice?: number | null;
+  entryTime?: string | null;
+  exitTime?: string | null;
   maxProfit?: number | null;
   maxProfitPrice?: number | null;
   maxProfitAt?: number | null;
+  maxLoss?: number | null;
+  maxLossPrice?: number | null;
+  maxLossAt?: number | null;
   isOpen?: boolean;
   closedAt?: number | null;
   sourceKind?: "position" | "order" | "ticket" | "header" | "bridge";
   capturedAt?: number;
+}
+
+/** Infer exit reason (TP, Trailed SL, SL, Breakeven, Manual) from exit price vs levels. */
+export function inferExitReason(args: {
+  exitPrice: number | null;
+  entryPrice: number | null;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  stopAdjustments?: StopAdjustment[];
+}): { exitReason: NonNullable<JournalEntry["exitReason"]>; exitLinkedStopId: string | null } | null {
+  const { exitPrice, entryPrice, stopLoss, takeProfit, stopAdjustments } = args;
+  if (exitPrice == null || !Number.isFinite(exitPrice)) return null;
+
+  const ref = Math.max(1, Math.abs(exitPrice));
+  const tol = Math.max(0.25, ref * 0.0008); // ~0.08% or 0.25 pt fill slippage tolerance
+
+  if (takeProfit != null && Math.abs(exitPrice - takeProfit) <= tol) {
+    return { exitReason: "tp", exitLinkedStopId: null };
+  }
+
+  const slSteps = (stopAdjustments ?? []).filter((a) => a.kind === "sl");
+  const lastSl = slSteps[slSteps.length - 1] ?? null;
+  if (lastSl && Math.abs(exitPrice - lastSl.toPrice) <= tol) {
+    return {
+      exitReason: slSteps.length > 1 ? "trailed-sl" : "sl",
+      exitLinkedStopId: lastSl.id,
+    };
+  }
+
+  if (stopLoss != null && Math.abs(exitPrice - stopLoss) <= tol) {
+    return {
+      exitReason: slSteps.length > 1 ? "trailed-sl" : "sl",
+      exitLinkedStopId: lastSl?.id ?? null,
+    };
+  }
+
+  if (entryPrice != null && Math.abs(exitPrice - entryPrice) <= tol) {
+    return { exitReason: "breakeven", exitLinkedStopId: null };
+  }
+
+  return { exitReason: "manual", exitLinkedStopId: null };
 }
 
 /** Compare peak unrealized profit achieved vs. realized closed P&L. */
@@ -234,6 +281,8 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
   direction: TradeDirection | null;
   entryPrice: number | null;
   exitPrice: number | null;
+  entryTime: string | null;
+  exitTime: string | null;
   stopLoss: number | null;
   takeProfit: number | null;
   quantity: number | null;
@@ -241,6 +290,9 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
   maxProfit: number | null;
   maxProfitPrice: number | null;
   maxProfitAt: number | null;
+  maxLoss: number | null;
+  maxLossPrice: number | null;
+  maxLossAt: number | null;
   pendingStopLabel: string | null;
 } {
   const instrument = normalizeTvSymbol(snap.instrument);
@@ -270,6 +322,8 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
     direction,
     entryPrice,
     exitPrice: snap.exitPrice ?? null,
+    entryTime: snap.entryTime ?? null,
+    exitTime: snap.exitTime ?? null,
     stopLoss: snap.stopLoss ?? null,
     takeProfit: snap.takeProfit ?? null,
     quantity: snap.quantity ?? null,
@@ -277,6 +331,9 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
     maxProfit: snap.maxProfit ?? null,
     maxProfitPrice: snap.maxProfitPrice ?? null,
     maxProfitAt: snap.maxProfitAt ?? null,
+    maxLoss: snap.maxLoss ?? null,
+    maxLossPrice: snap.maxLossPrice ?? null,
+    maxLossAt: snap.maxLossAt ?? null,
     pendingStopLabel,
   };
 }

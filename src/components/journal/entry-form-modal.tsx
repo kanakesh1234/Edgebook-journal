@@ -719,6 +719,9 @@ export function EntryFormModal({
       maxProfit: editing?.maxProfit,
       maxProfitPrice: editing?.maxProfitPrice,
       maxProfitAt: editing?.maxProfitAt,
+      maxLoss: editing?.maxLoss,
+      maxLossPrice: editing?.maxLossPrice,
+      maxLossAt: editing?.maxLossAt,
       exitReason: editing?.exitReason,
       exitLinkedStopId: editing?.exitLinkedStopId,
       quantity: quantityValue,
@@ -1494,7 +1497,7 @@ export function EntryFormModal({
               <div className="pt-6">
                 <Disclosure
                   label="Add more"
-                  defaultOpen={watch.length > 0 || draw.trim().length > 0}
+                  defaultOpen={false}
                 >
                   <div className="space-y-6 pt-1">
                     {/* Guard against */}

@@ -44,6 +44,7 @@ import {
   subscribeEmbedVideos,
 } from "@/lib/embed-bridge";
 import {
+  inferExitReason,
   recordPriceAdjustment,
   resolveSnapshotLevels,
   summarizeStopTrail,
@@ -334,6 +335,9 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   const [maxProfit, setMaxProfit] = useState("");
   const [maxProfitPrice, setMaxProfitPrice] = useState("");
   const [maxProfitAt, setMaxProfitAt] = useState<number | null>(null);
+  const [maxLoss, setMaxLoss] = useState("");
+  const [maxLossPrice, setMaxLossPrice] = useState("");
+  const [maxLossAt, setMaxLossAt] = useState<number | null>(null);
   const [exitReason, setExitReason] = useState<JournalEntry["exitReason"]>(null);
   const [exitLinkedStopId, setExitLinkedStopId] = useState<string | null>(null);
   const [levelsOpen, setLevelsOpen] = useState(false);
@@ -621,6 +625,9 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setMaxProfit("");
     setMaxProfitPrice("");
     setMaxProfitAt(null);
+    setMaxLoss("");
+    setMaxLossPrice("");
+    setMaxLossAt(null);
     setExitReason(null);
     setExitLinkedStopId(null);
     setLevelsOpen(false);
@@ -711,6 +718,9 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       setMaxProfit(cached.maxProfit ?? "");
       setMaxProfitPrice(cached.maxProfitPrice ?? "");
       setMaxProfitAt(null);
+      setMaxLoss(cached.maxLoss ?? "");
+      setMaxLossPrice(cached.maxLossPrice ?? "");
+      setMaxLossAt(null);
       setExitReason(cached.exitReason ?? null);
       setExitLinkedStopId(cached.exitLinkedStopId ?? null);
       setLevelsOpen(Boolean(cached.entryPrice || cached.exitPrice || cached.stopLoss || cached.takeProfit));
@@ -817,8 +827,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   }, [embedded, open]);
 
   // Live TradingView snapshot sync: auto-fills Entry, Buy/Sell Stop, SL, TP, Qty, and tracks SL1 -> SL2 trails
-  const tvSyncStateRef = useRef({ instrument, direction, entryPrice, exitPrice, stopLoss, takeProfit, quantity, pnl, maxProfit });
-  tvSyncStateRef.current = { instrument, direction, entryPrice, exitPrice, stopLoss, takeProfit, quantity, pnl, maxProfit };
+  const tvSyncStateRef = useRef({ instrument, direction, entryPrice, exitPrice, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason });
+  tvSyncStateRef.current = { instrument, direction, entryPrice, exitPrice, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason };
 
   const applyTvSnapshotToFields = (snap: TradingViewSnapshot, { force = false }: { force?: boolean } = {}) => {
     const resolved = resolveSnapshotLevels(snap);
@@ -833,9 +843,15 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       setEntryPrice(String(resolved.entryPrice));
       setLevelsOpen(true);
     }
+    if (resolved.entryTime && (force || !entryTime || entryTime === "09:30")) {
+      setEntryTime(resolved.entryTime);
+    }
     if (resolved.exitPrice !== null && (force || !cur.exitPrice.trim())) {
       setExitPrice(String(resolved.exitPrice));
       setLevelsOpen(true);
+    }
+    if (resolved.exitTime && (force || !exitTime || exitTime === "09:30")) {
+      setExitTime(resolved.exitTime);
     }
     if (resolved.takeProfit !== null && (force || !cur.takeProfit.trim())) {
       setTakeProfit(String(resolved.takeProfit));
@@ -853,6 +869,14 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         setMaxProfit(String(Math.round(resolved.maxProfit * 100) / 100));
         if (resolved.maxProfitPrice !== null) setMaxProfitPrice(String(resolved.maxProfitPrice));
         if (resolved.maxProfitAt !== null) setMaxProfitAt(resolved.maxProfitAt);
+      }
+    }
+    if (resolved.maxLoss !== null && resolved.maxLoss > 0) {
+      const prevLoss = cur.maxLoss.trim() ? Number(cur.maxLoss) : 0;
+      if (force || resolved.maxLoss > prevLoss) {
+        setMaxLoss(String(Math.round(resolved.maxLoss * 100) / 100));
+        if (resolved.maxLossPrice !== null) setMaxLossPrice(String(resolved.maxLossPrice));
+        if (resolved.maxLossAt !== null) setMaxLossAt(resolved.maxLossAt);
       }
     }
     if (resolved.stopLoss !== null) {
@@ -880,6 +904,19 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
             source: "tradingview",
           });
         });
+      }
+    }
+    if (resolved.exitPrice !== null && !cur.exitReason) {
+      const inferred = inferExitReason({
+        exitPrice: resolved.exitPrice,
+        entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
+        stopLoss: resolved.stopLoss ?? parsePrice(cur.stopLoss),
+        takeProfit: resolved.takeProfit ?? parsePrice(cur.takeProfit),
+        stopAdjustments: cur.stopAdjustments,
+      });
+      if (inferred) {
+        setExitReason(inferred.exitReason);
+        setExitLinkedStopId(inferred.exitLinkedStopId);
       }
     }
   };
@@ -1004,6 +1041,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         stopAdjustments,
         maxProfit,
         maxProfitPrice,
+        maxLoss,
+        maxLossPrice,
         exitReason,
         exitLinkedStopId,
       });
@@ -1040,6 +1079,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     stopAdjustments,
     maxProfit,
     maxProfitPrice,
+    maxLoss,
+    maxLossPrice,
     exitReason,
     exitLinkedStopId,
   ]);
@@ -1223,6 +1264,9 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
           maxProfit: maxProfit.trim() ? Number(maxProfit) : null,
           maxProfitPrice: maxProfitPrice.trim() ? Number(maxProfitPrice) : null,
           maxProfitAt: maxProfitAt ?? null,
+          maxLoss: maxLoss.trim() ? Number(maxLoss) : null,
+          maxLossPrice: maxLossPrice.trim() ? Number(maxLossPrice) : null,
+          maxLossAt: maxLossAt ?? null,
           exitReason: exitReason ?? null,
           exitLinkedStopId: exitLinkedStopId ?? null,
           quantity: quantityValue,
@@ -1356,6 +1400,9 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
           maxProfit: live.maxProfit,
           maxProfitPrice: live.maxProfitPrice,
           maxProfitAt: live.maxProfitAt,
+          maxLoss: live.maxLoss,
+          maxLossPrice: live.maxLossPrice,
+          maxLossAt: live.maxLossAt,
           exitReason: live.exitReason,
           exitLinkedStopId: live.exitLinkedStopId,
           quantity: live.quantity,
@@ -2181,6 +2228,21 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                               glyph={<GlyphArrowOut />}
                               price={exitPrice}
                               onPrice={(v) => setExitPrice(cleanPrice(v))}
+                              onBlur={() => {
+                                if (exitN !== null && !exitReason) {
+                                  const inf = inferExitReason({
+                                    exitPrice: exitN,
+                                    entryPrice: entryN,
+                                    stopLoss: stopN,
+                                    takeProfit: targetN,
+                                    stopAdjustments,
+                                  });
+                                  if (inf) {
+                                    setExitReason(inf.exitReason);
+                                    setExitLinkedStopId(inf.exitLinkedStopId);
+                                  }
+                                }
+                              }}
                               time={exitTime}
                               onTime={setExitTime}
                               timeId="flow-out"
@@ -2295,12 +2357,16 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                             currentStopPrice={stopN}
                             onCurrentStopChange={(s) => setStopLoss(cleanPrice(s))}
                           />
-                          {(pnlDone || maxProfit.trim() !== "" || exitN !== null) && (
+                          {(pnlDone || maxProfit.trim() !== "" || maxLoss.trim() !== "" || exitN !== null) && (
                             <PeakProfitLinkCard
                               maxProfit={maxProfit}
                               onMaxProfitChange={setMaxProfit}
                               maxProfitPrice={maxProfitPrice}
                               onMaxProfitPriceChange={setMaxProfitPrice}
+                              maxLoss={maxLoss}
+                              onMaxLossChange={setMaxLoss}
+                              maxLossPrice={maxLossPrice}
+                              onMaxLossPriceChange={setMaxLossPrice}
                               closedPnl={Number.isFinite(pnlValue) ? pnlValue : null}
                               exitPrice={exitN}
                               exitReason={exitReason}

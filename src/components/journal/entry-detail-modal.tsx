@@ -765,7 +765,7 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                   </div>
                 )}
 
-                {(entry.maxProfit != null || entry.exitReason) && (
+                {(entry.maxProfit != null || (entry.maxLoss != null && entry.maxLoss > 0) || entry.exitReason) && (
                   <div className="mb-6">
                     <PeakProfitSummary entry={entry} />
                   </div>

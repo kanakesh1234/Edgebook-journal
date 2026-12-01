@@ -125,7 +125,7 @@ export function StopTrailInteractive({
               Stop trail
               {trail.movedCount > 0 && (
                 <span className="ml-2 text-[12px] font-medium text-muted tabular-nums">
-                  {trail.slSteps.length} stops
+                  Trailed {trail.movedCount} {trail.movedCount === 1 ? "time" : "times"}
                   {trail.trailedPts !== null && (
                     <span className={cn("ml-1.5", trail.trailedPts >= 0 ? "text-profit" : "text-loss")}>
                       ({trail.trailedPts >= 0 ? "+" : "−"}
@@ -137,7 +137,7 @@ export function StopTrailInteractive({
             </p>
             <p className="text-[11.5px] text-faint">
               {slSteps.length > 0
-                ? "Track SL1 → SL2 moves & why you adjusted"
+                ? "SL1 → SL2 prices & your justification"
                 : "Log if you trail or move your stop to SL2"}
             </p>
           </div>
@@ -511,6 +511,10 @@ export function PeakProfitLinkCard({
   onMaxProfitChange,
   maxProfitPrice,
   onMaxProfitPriceChange,
+  maxLoss,
+  onMaxLossChange,
+  maxLossPrice,
+  onMaxLossPriceChange,
   closedPnl,
   exitPrice,
   exitReason,
@@ -524,6 +528,10 @@ export function PeakProfitLinkCard({
   onMaxProfitChange: (v: string) => void;
   maxProfitPrice: string;
   onMaxProfitPriceChange: (v: string) => void;
+  maxLoss: string;
+  onMaxLossChange: (v: string) => void;
+  maxLossPrice: string;
+  onMaxLossPriceChange: (v: string) => void;
   closedPnl: number | null;
   exitPrice: number | null;
   exitReason: JournalEntry["exitReason"];
@@ -546,10 +554,12 @@ export function PeakProfitLinkCard({
           </IconTile>
           <div className="min-w-0">
             <p className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink">
-              Peak profit &amp; close
+              Peak profit, drawdown &amp; exit
             </p>
             <p className="text-[11.5px] text-faint">
-              Link highest profit reached to where you exited
+              {capture && capture.gaveBack > 0
+                ? `Left ${formatSignedMoney(capture.gaveBack)} on table`
+                : "Max profit, max loss & where you exited"}
             </p>
           </div>
         </div>
@@ -586,6 +596,26 @@ export function PeakProfitLinkCard({
             inputMode="decimal"
             value={maxProfitPrice}
             onChange={(e) => onMaxProfitPriceChange(e.target.value.replace(/[^\d.]/g, ""))}
+            placeholder="Optional"
+            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-ink outline-none focus:border-gold/60"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[11.5px] font-medium text-muted">Max loss ({sym})</span>
+          <input
+            inputMode="decimal"
+            value={maxLoss}
+            onChange={(e) => onMaxLossChange(e.target.value.replace(/[^\d.]/g, ""))}
+            placeholder="0.00"
+            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-loss outline-none focus:border-gold/60"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[11.5px] font-medium text-muted">Worst price</span>
+          <input
+            inputMode="decimal"
+            value={maxLossPrice}
+            onChange={(e) => onMaxLossPriceChange(e.target.value.replace(/[^\d.]/g, ""))}
             placeholder="Optional"
             className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-ink outline-none focus:border-gold/60"
           />
@@ -645,10 +675,11 @@ export function PeakProfitLinkCard({
   );
 }
 
-/** Read-only Apple inset card in Journal showing Peak Profit Achieved -> Closed At link. */
+/** Read-only Apple inset card in Journal showing Peak Profit Achieved, Max Loss, Left on Table -> Closed At link. */
 export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
   const capture = computePeakCapture(entry.maxProfit, entry.pnl);
-  if (!capture && !entry.exitReason) return null;
+  const hasMaxLoss = entry.maxLoss != null && entry.maxLoss > 0;
+  if (!capture && !hasMaxLoss && !entry.exitReason) return null;
 
   const exitMap: Record<NonNullable<JournalEntry["exitReason"]>, string> = {
     tp: "Closed at TP",
@@ -662,9 +693,9 @@ export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
     : null;
 
   return (
-    <section aria-label="Peak profit and close" className="space-y-2.5">
+    <section aria-label="Excursion and exit" className="space-y-2.5">
       <div className="flex items-center justify-between px-1">
-        <h3 className="text-[13px] font-medium text-muted">Peak vs. close</h3>
+        <h3 className="text-[13px] font-medium text-muted">Excursion &amp; exit</h3>
         {capture?.capturePct != null && (
           <span
             className={cn(
@@ -677,44 +708,64 @@ export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
         )}
       </div>
       <div className="overflow-hidden rounded-[18px] bg-ink/[0.035] p-4 space-y-3">
-        {capture && (
-          <>
-            <div className="grid grid-cols-2 gap-4">
+        {(capture || hasMaxLoss) && (
+          <div className="grid grid-cols-2 gap-4">
+            {capture && (
               <div>
-                <p className="text-[12px] text-faint">Max profit reached</p>
-                <p className="num mt-0.5 text-[16px] font-semibold text-profit">
+                <p className="text-[12px] text-faint">Max profit</p>
+                <p className="num mt-0.5 text-[15.5px] font-semibold text-profit">
                   {formatSignedMoney(capture.maxProfit)}
                   {entry.maxProfitPrice != null && (
-                    <span className="ml-1.5 text-[12.5px] font-medium text-muted">@ {entry.maxProfitPrice}</span>
+                    <span className="ml-1.5 text-[12px] font-medium text-muted">@ {entry.maxProfitPrice}</span>
                   )}
                 </p>
               </div>
+            )}
+            {hasMaxLoss && (
               <div>
-                <p className="text-[12px] text-faint">Closed at</p>
-                <p className={cn("num mt-0.5 text-[16px] font-semibold", entry.pnl >= 0 ? "text-ink" : "text-loss")}>
-                  {formatSignedMoney(entry.pnl)}
-                  {entry.exitPrice != null && (
-                    <span className="ml-1.5 text-[12.5px] font-medium text-muted">@ {entry.exitPrice}</span>
+                <p className="text-[12px] text-faint">Max loss</p>
+                <p className="num mt-0.5 text-[15.5px] font-semibold text-loss">
+                  {formatSignedMoney(-Math.abs(entry.maxLoss!))}
+                  {entry.maxLossPrice != null && (
+                    <span className="ml-1.5 text-[12px] font-medium text-muted">@ {entry.maxLossPrice}</span>
                   )}
                 </p>
               </div>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-ink/[0.08]">
-              <div
-                className={cn(
-                  "h-full rounded-full transition-all",
-                  (capture.capturePct ?? 0) >= 75 ? "bg-profit" : (capture.capturePct ?? 0) >= 40 ? "bg-gold-strong" : "bg-loss",
+            )}
+            {capture && capture.gaveBack > 0 && (
+              <div>
+                <p className="text-[12px] text-faint">Left on table</p>
+                <p className="num mt-0.5 text-[15.5px] font-semibold text-gold">
+                  {formatSignedMoney(capture.gaveBack)}
+                </p>
+              </div>
+            )}
+            <div>
+              <p className="text-[12px] text-faint">Closed at</p>
+              <p className={cn("num mt-0.5 text-[15.5px] font-semibold", entry.pnl >= 0 ? "text-ink" : "text-loss")}>
+                {formatSignedMoney(entry.pnl)}
+                {entry.exitPrice != null && (
+                  <span className="ml-1.5 text-[12px] font-medium text-muted">@ {entry.exitPrice}</span>
                 )}
-                style={{ width: `${capture.capturePct ?? 0}%` }}
-              />
+              </p>
             </div>
-          </>
+          </div>
+        )}
+        {capture && (
+          <div className="h-1.5 overflow-hidden rounded-full bg-ink/[0.08]">
+            <div
+              className={cn(
+                "h-full rounded-full transition-all",
+                (capture.capturePct ?? 0) >= 75 ? "bg-profit" : (capture.capturePct ?? 0) >= 40 ? "bg-gold-strong" : "bg-loss",
+              )}
+              style={{ width: `${capture.capturePct ?? 0}%` }}
+            />
+          </div>
         )}
         {(entry.exitReason || linkedStop) && (
           <p className="text-[13px] text-muted">
             {entry.exitReason ? <span className="font-medium text-ink">{exitMap[entry.exitReason]}</span> : null}
             {linkedStop ? ` · Linked to ${linkedStop.label} (${linkedStop.toPrice})` : null}
-            {capture && capture.gaveBack > 0 ? ` · ${formatSignedMoney(-capture.gaveBack)} from peak` : null}
           </p>
         )}
       </div>

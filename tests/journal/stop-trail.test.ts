@@ -3,6 +3,7 @@ import {
   classifyStopMove,
   computePeakCapture,
   favorableMovePts,
+  inferExitReason,
   normalizeTvSymbol,
   recordPriceAdjustment,
   resolveSnapshotLevels,
@@ -100,5 +101,14 @@ assert.ok(cap);
 assert.equal(cap.gaveBack, 380);
 assert.equal(cap.capturePct, 62);
 assert.equal(computePeakCapture(0, 100), null);
+
+// 5. Infer exit reason (TP vs Trailed SL vs SL vs Manual)
+const infTp = inferExitReason({ exitPrice: 21470, entryPrice: 21400, stopLoss: 21400, takeProfit: 21470, stopAdjustments: list });
+assert.equal(infTp?.exitReason, "tp");
+const infTrailed = inferExitReason({ exitPrice: 21400, entryPrice: 21400, stopLoss: 21400, takeProfit: 21470, stopAdjustments: list });
+assert.equal(infTrailed?.exitReason, "trailed-sl");
+assert.equal(infTrailed?.exitLinkedStopId, list[1]!.id);
+const infManual = inferExitReason({ exitPrice: 21442, entryPrice: 21400, stopLoss: 21400, takeProfit: 21470, stopAdjustments: list });
+assert.equal(infManual?.exitReason, "manual");
 
 console.log("stop-trail tests passed");

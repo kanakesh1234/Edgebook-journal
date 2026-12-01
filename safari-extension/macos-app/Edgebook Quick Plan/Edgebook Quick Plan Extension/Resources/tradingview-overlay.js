@@ -247,12 +247,22 @@
   let bridgeSnapshot = null;
   let peakTracker = {
     key: "",
+    entryTime: null,
+    exitTime: null,
     maxProfit: null,
     maxProfitPrice: null,
     maxProfitAt: null,
+    maxLoss: null,
+    maxLossPrice: null,
+    maxLossAt: null,
     wasOpen: false,
     lastLivePrice: null,
   };
+
+  function hhmmNow() {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
 
   const saveWindow = debounce(() => storageSet({ [KEYS.windowState]: { ...win } }), 200);
   const saveSettings = debounce(() => storageSet({ [KEYS.settings]: { ...settings } }), 160);
@@ -558,38 +568,54 @@
 
     if (snap.livePrice !== null) peakTracker.lastLivePrice = snap.livePrice;
 
-    // Track Peak Profit (MFE) while a position is open, and preserve it when the position closes
+    // Track Peak Profit (MFE) & Max Loss (MAE) while a position is open, and preserve on close
     const posKey = `${snap.instrument || ""}:${snap.direction || ""}:${snap.entryPrice ?? ""}`;
     if (snap.isOpen && snap.entryPrice !== null) {
       if (peakTracker.key !== posKey) {
         peakTracker = {
           key: posKey,
-          maxProfit: snap.pnl !== null && snap.pnl > 0 ? snap.pnl : null,
+          entryTime: hhmmNow(),
+          exitTime: null,
+          maxProfit: snap.pnl !== null && snap.pnl > 0 ? Math.round(snap.pnl * 100) / 100 : null,
           maxProfitPrice: snap.pnl !== null && snap.pnl > 0 ? (snap.livePrice ?? snap.entryPrice) : null,
           maxProfitAt: snap.pnl !== null && snap.pnl > 0 ? Date.now() : null,
+          maxLoss: snap.pnl !== null && snap.pnl < 0 ? Math.round(Math.abs(snap.pnl) * 100) / 100 : null,
+          maxLossPrice: snap.pnl !== null && snap.pnl < 0 ? (snap.livePrice ?? snap.entryPrice) : null,
+          maxLossAt: snap.pnl !== null && snap.pnl < 0 ? Date.now() : null,
           wasOpen: true,
           lastLivePrice: snap.livePrice ?? peakTracker.lastLivePrice,
         };
       } else {
         peakTracker.wasOpen = true;
-        if (snap.pnl !== null && (peakTracker.maxProfit === null || snap.pnl > peakTracker.maxProfit)) {
+        if (snap.pnl !== null && snap.pnl > 0 && (peakTracker.maxProfit === null || snap.pnl > peakTracker.maxProfit)) {
           peakTracker.maxProfit = Math.round(snap.pnl * 100) / 100;
           peakTracker.maxProfitPrice = snap.livePrice ?? peakTracker.lastLivePrice ?? snap.entryPrice;
           peakTracker.maxProfitAt = Date.now();
         }
+        if (snap.pnl !== null && snap.pnl < 0 && (peakTracker.maxLoss === null || Math.abs(snap.pnl) > peakTracker.maxLoss)) {
+          peakTracker.maxLoss = Math.round(Math.abs(snap.pnl) * 100) / 100;
+          peakTracker.maxLossPrice = snap.livePrice ?? peakTracker.lastLivePrice ?? snap.entryPrice;
+          peakTracker.maxLossAt = Date.now();
+        }
       }
     } else if (!snap.isOpen && peakTracker.wasOpen) {
-      // Position just closed! Keep peak profit & fill exitPrice if missing
+      // Position just closed! Keep peak profit + max loss & fill exitPrice / exitTime
       peakTracker.wasOpen = false;
+      peakTracker.exitTime = hhmmNow();
       if (snap.exitPrice === null && peakTracker.lastLivePrice !== null) {
         snap.exitPrice = peakTracker.lastLivePrice;
       }
       if (!snap.closedAt) snap.closedAt = Date.now();
     }
 
+    snap.entryTime = peakTracker.entryTime;
+    snap.exitTime = peakTracker.exitTime;
     snap.maxProfit = peakTracker.maxProfit;
     snap.maxProfitPrice = peakTracker.maxProfitPrice;
     snap.maxProfitAt = peakTracker.maxProfitAt;
+    snap.maxLoss = peakTracker.maxLoss;
+    snap.maxLossPrice = peakTracker.maxLossPrice;
+    snap.maxLossAt = peakTracker.maxLossAt;
 
     const { capturedAt: _ts, livePrice: _lp, ...comparable } = snap;
     const hash = JSON.stringify(comparable);

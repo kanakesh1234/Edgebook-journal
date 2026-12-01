@@ -345,6 +345,8 @@ export interface CachedPlanDraft {
   stopAdjustments?: StopAdjustment[];
   maxProfit?: string;
   maxProfitPrice?: string;
+  maxLoss?: string;
+  maxLossPrice?: string;
   exitReason?: JournalEntry["exitReason"];
   exitLinkedStopId?: string | null;
 }

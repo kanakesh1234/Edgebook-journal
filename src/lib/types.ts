@@ -130,6 +130,12 @@ export interface JournalEntry {
   maxProfitPrice?: number | null;
   /** Timestamp when peak profit was reached. */
   maxProfitAt?: number | null;
+  /** Maximum unrealized loss (drawdown magnitude) experienced during the trade (account currency). */
+  maxLoss?: number | null;
+  /** Worst adverse price reached during the trade. */
+  maxLossPrice?: number | null;
+  /** Timestamp when worst drawdown was reached. */
+  maxLossAt?: number | null;
   /** How/where the trade was closed, linking peak profit -> SL trail -> exit. */
   exitReason?: "tp" | "sl" | "trailed-sl" | "breakeven" | "manual" | null;
   /** Links the exit directly to a StopAdjustment step id (e.g. SL2) when trailed out. */
