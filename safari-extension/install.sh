@@ -35,6 +35,11 @@ echo "Built: $DIST_APP"
 echo "Installing to /Applications/Edgebook Quick Plan.app..."
 rm -rf "/Applications/Edgebook Quick Plan.app"
 cp -R "$DIST_APP" "/Applications/Edgebook Quick Plan.app"
+
+# Remove duplicate pluginkit registrations from build/ and dist/ so Safari only shows 1 extension
+pluginkit -r "$BUILT_APP/Contents/PlugIns/Edgebook Quick Plan Extension.appex" >/dev/null 2>&1 || true
+pluginkit -r "$DIST_APP/Contents/PlugIns/Edgebook Quick Plan Extension.appex" >/dev/null 2>&1 || true
+rm -rf "$BUILT_APP" "$DIST_APP"
 pluginkit -a "/Applications/Edgebook Quick Plan.app/Contents/PlugIns/Edgebook Quick Plan Extension.appex" >/dev/null 2>&1 || true
 echo "Installed cleanly. Opening Edgebook Quick Plan to finish Safari setup..."
 open "/Applications/Edgebook Quick Plan.app" || true

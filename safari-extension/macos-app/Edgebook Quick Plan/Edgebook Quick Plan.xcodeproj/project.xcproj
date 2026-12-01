@@ -63,6 +63,7 @@
           "name": "Resources",
           "children": [
             { "path": "<PROJECT>/Edgebook Quick Plan Extension/Resources/tradingview-overlay.js", "target-membership": [ "Edgebook Quick Plan Extension/resources" ] },
+            { "path": "<PROJECT>/Edgebook Quick Plan Extension/Resources/tv-page-bridge.js", "target-membership": [ "Edgebook Quick Plan Extension/resources" ] },
             { "path": "<PROJECT>/Edgebook Quick Plan Extension/Resources/edgebook-sync.js", "target-membership": [ "Edgebook Quick Plan Extension/resources" ] },
             { "path": "<PROJECT>/Edgebook Quick Plan Extension/Resources/tradingview-overlay.css", "target-membership": [ "Edgebook Quick Plan Extension/resources" ] },
             { "path": "<PROJECT>/Edgebook Quick Plan Extension/Resources/background.js", "target-membership": [ "Edgebook Quick Plan Extension/resources" ] },
