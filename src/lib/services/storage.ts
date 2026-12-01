@@ -947,11 +947,11 @@ export class GoogleDriveDataStore implements DataStore {
       /* fall through */
     }
     if (typeof navigator !== "undefined" && navigator.onLine === false) return undefined;
-    let res = await fetchWithTimeout(`/api/drive/image/${encodeURIComponent(imageId)}`, { cache: "no-store" });
+    let res = await fetchWithTimeout(`/api/drive/image/${encodeURIComponent(imageId)}`);
     if (res.status === 401 && _authSessionRefreshHandler) {
       const refreshed = await _authSessionRefreshHandler().catch(() => false);
       if (refreshed) {
-        res = await fetchWithTimeout(`/api/drive/image/${encodeURIComponent(imageId)}`, { cache: "no-store" });
+        res = await fetchWithTimeout(`/api/drive/image/${encodeURIComponent(imageId)}`);
       }
     }
     if (!res.ok) return undefined;

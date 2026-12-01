@@ -6,7 +6,7 @@ import { resolveVideoUrl } from "./videos";
 import { dataStore } from "./services/storage";
 
 /** Resolve object URLs for stored image ids (memoized module-level). */
-export function useImageUrls(ids: string[]): Record<string, string | null> {
+export function useImageUrls(ids: string[], retryNonce = 0): Record<string, string | null> {
   const key = ids.join("|");
   const [urls, setUrls] = useState<Record<string, string | null>>({});
 
@@ -17,6 +17,13 @@ export function useImageUrls(ids: string[]): Record<string, string | null> {
       setUrls({});
       return;
     }
+    setUrls((prev) => {
+      const next: Record<string, string | null> = {};
+      for (const id of list) {
+        if (typeof prev[id] === "string") next[id] = prev[id];
+      }
+      return next;
+    });
     Promise.all(
       list.map(async (id) => [id, await resolveImageUrl(id, (i) => dataStore.getImage(i))] as const),
     ).then((pairs) => {
@@ -26,13 +33,13 @@ export function useImageUrls(ids: string[]): Record<string, string | null> {
     return () => {
       alive = false;
     };
-  }, [key]);
+  }, [key, retryNonce]);
 
   return urls;
 }
 
 /** Resolve object URLs for stored screen-recording video ids (memoized module-level). */
-export function useVideoUrls(ids: string[]): Record<string, string | null> {
+export function useVideoUrls(ids: string[], retryNonce = 0): Record<string, string | null> {
   const key = ids.join("|");
   const [urls, setUrls] = useState<Record<string, string | null>>({});
 
@@ -43,6 +50,13 @@ export function useVideoUrls(ids: string[]): Record<string, string | null> {
       setUrls({});
       return;
     }
+    setUrls((prev) => {
+      const next: Record<string, string | null> = {};
+      for (const id of list) {
+        if (typeof prev[id] === "string") next[id] = prev[id];
+      }
+      return next;
+    });
     Promise.all(
       list.map(async (id) => [id, await resolveVideoUrl(id, (i) => dataStore.getVideo(i))] as const),
     ).then((pairs) => {
@@ -52,7 +66,7 @@ export function useVideoUrls(ids: string[]): Record<string, string | null> {
     return () => {
       alive = false;
     };
-  }, [key]);
+  }, [key, retryNonce]);
 
   return urls;
 }

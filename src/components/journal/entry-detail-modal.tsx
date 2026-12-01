@@ -61,8 +61,9 @@ export function EntryDetailModal({
   const [lessonSheet, setLessonSheet] = useState<{ kind: "pick" } | { kind: "peek"; id: string } | null>(null);
   const [mounted, setMounted] = useState(false);
   const [page, setPage] = useState<Page>("main");
-  const urls = useImageUrls(entry?.images.map((i) => i.id) ?? []);
-  const videoUrls = useVideoUrls(entry?.videos?.map((v) => v.id) ?? []);
+  const [mediaRetry, setMediaRetry] = useState(0);
+  const urls = useImageUrls(entry?.images.map((i) => i.id) ?? [], mediaRetry);
+  const videoUrls = useVideoUrls(entry?.videos?.map((v) => v.id) ?? [], mediaRetry);
   const visible = open && !!entry;
   const covered = !!zoomed || reflecting;
   useEffect(() => setMounted(true), []);
@@ -144,7 +145,7 @@ export function EntryDetailModal({
                 transition={{ type: "spring", stiffness: 420, damping: 38 }}
                 className={cn("min-h-0 flex-1 overflow-y-auto lg:overflow-hidden", hasImg && "lg:grid lg:grid-cols-[minmax(0,1.6fr)_minmax(380px,1fr)] lg:grid-rows-[minmax(0,1fr)]")}
               >
-                {hasImg && <Stage entry={entry} urls={urls} videoUrls={videoUrls} onZoom={setZoomed} replay={replay} />}
+                {hasImg && <Stage entry={entry} urls={urls} videoUrls={videoUrls} onZoom={setZoomed} onRetryMedia={() => setMediaRetry((n) => n + 1)} replay={replay} />}
                 <Story
                   entry={entry} page={page} onPage={setPage} scroll={hasImg} replay={replay} canEdit={!!onEdit}
                   showReplayRow={!hasImg}
@@ -184,12 +185,14 @@ function Stage({
   urls,
   videoUrls,
   onZoom,
+  onRetryMedia,
   replay,
 }: {
   entry: JournalEntry;
   urls: Record<string, string | null>;
   videoUrls: Record<string, string | null>;
   onZoom: (target: { url: string; kind: "image" | "video" }) => void;
+  onRetryMedia: () => void;
   replay: Replay;
 }) {
   const media: StageMedia[] = useMemo(
@@ -243,6 +246,17 @@ function Stage({
                 className="max-h-full max-w-full rounded-[16px] bg-black object-contain shadow-[0_24px_56px_-22px_rgb(0_0_0/0.4),0_0_0_0.5px_rgb(0_0_0/0.08)]"
               />
             </AnimatePresence>
+          ) : url === null ? (
+            <div className="flex flex-col items-center gap-2 text-center text-[12.5px] text-faint">
+              <span>Recording unavailable in Drive</span>
+              <button
+                type="button"
+                onClick={onRetryMedia}
+                className="rounded-full border border-line-strong bg-surface/80 px-3 py-1 text-[11.5px] font-medium text-ink hover:bg-ink/[0.06]"
+              >
+                Retry
+              </button>
+            </div>
           ) : (
             <span className="h-5 w-5 animate-spin rounded-full border-2 border-ink/15 border-t-ink/60" />
           )}
@@ -269,6 +283,19 @@ function Stage({
                 className="max-h-full max-w-full rounded-[16px] object-contain shadow-[0_24px_56px_-22px_rgb(0_0_0/0.4),0_0_0_0.5px_rgb(0_0_0/0.08)]"
               />
             </AnimatePresence>
+          ) : url === null ? (
+            <div className="flex flex-col items-center gap-2 text-center text-[12.5px] text-faint">
+              <span>Chart unavailable in Drive</span>
+              <span
+                role="button"
+                tabIndex={0}
+                onClick={(e) => { e.stopPropagation(); onRetryMedia(); }}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); onRetryMedia(); } }}
+                className="cursor-pointer rounded-full border border-line-strong bg-surface/80 px-3 py-1 text-[11.5px] font-medium text-ink hover:bg-ink/[0.06]"
+              >
+                Retry
+              </span>
+            </div>
           ) : (
             <span className="h-5 w-5 animate-spin rounded-full border-2 border-ink/15 border-t-ink/60" />
           )}
