@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "@/lib/store";
 import { useBootstrap } from "@/lib/bootstrap";
 import {
+  clearAllDraftCaches,
   GoogleDriveDataStore,
   registerAuthRefreshHandler,
   setActiveStore,
@@ -13,6 +14,7 @@ import {
 import { useUi } from "@/lib/ui-store";
 import {
   bootstrapEmbedBridge,
+  clearLatestTvSnapshot,
   getEmbedToken,
   postToEmbedHost,
   requestEmbedTokenRefresh,
@@ -42,6 +44,18 @@ function EmbedPlanTradeShell() {
   useBootstrap();
   const status = useApp((s) => s.status);
   const [retrying, setRetrying] = useState(false);
+  const [flowKey, setFlowKey] = useState(0);
+
+  useEffect(() => {
+    if (status === "authenticated") return;
+    const onDiscardWhenIdle = () => {
+      clearAllDraftCaches();
+      clearLatestTvSnapshot();
+      postToEmbedHost("edgebook:discard-done");
+    };
+    window.addEventListener("edgebook:discard-trade-draft", onDiscardWhenIdle);
+    return () => window.removeEventListener("edgebook:discard-trade-draft", onDiscardWhenIdle);
+  }, [status]);
 
   // If Safari extension delivers a fresh token after initial mount while signed out, retry bootstrap cleanly
   useEffect(() => {
@@ -159,9 +173,14 @@ function EmbedPlanTradeShell() {
   return (
     <div className="eb-embed-flow h-dvh w-full overflow-hidden bg-surface text-ink">
       <PlanTradeFlow
+        key={flowKey}
         open={true}
         embedded={true}
         onClose={() => postToEmbedHost("edgebook:close")}
+        onResetFlow={(reason) => {
+          setFlowKey((k) => k + 1);
+          if (reason === "discard") postToEmbedHost("edgebook:discard-done");
+        }}
       />
       <MinatoReminderPopup />
     </div>

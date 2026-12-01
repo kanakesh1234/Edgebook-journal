@@ -408,6 +408,11 @@ export function clearPlanDraftCache(): void {
   }
 }
 
+export function clearAllDraftCaches(): void {
+  clearPlanDraftCache();
+  clearAddTradeDraftCache();
+}
+
 /* -------------------- In-Progress Add Trade Draft Cache (Local Only) -------------------- */
 
 export interface CachedAddTradeDraft {
@@ -496,6 +501,7 @@ let _prefetchedJournal: { at: number; promise: Promise<Response> } | null = null
 const _inflightImageUploads = new Map<string, Promise<void>>();
 const _inflightVideoUploads = new Map<string, Promise<void>>();
 const _uploadedVideoIds = new Set<string>();
+const _deletedMediaIds = new Set<string>();
 
 export function invalidatePrefetchJournal(): void {
   _prefetchedJournal = null;
@@ -892,8 +898,13 @@ export class GoogleDriveDataStore implements DataStore {
   }
 
   async putImage(imageId: string, blob: Blob): Promise<void> {
+    if (_deletedMediaIds.has(imageId)) return;
     // 1. Always store image binary in local IndexedDB first so it is safe offline and renders immediately
     await set(imageKey(imageId), blob).catch(() => undefined);
+    if (_deletedMediaIds.has(imageId)) {
+      await del(imageKey(imageId)).catch(() => undefined);
+      return;
+    }
 
     if (_uploadedImageIds.has(imageId)) return;
 
@@ -902,17 +913,25 @@ export class GoogleDriveDataStore implements DataStore {
 
     const task = (async () => {
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        await queueOfflineImage(imageId);
-        setSyncPhase("saved", { pendingCount: Math.max(1, _pendingImagesCount), message: "Chart cached locally (offline)" });
+        if (!_deletedMediaIds.has(imageId)) {
+          await queueOfflineImage(imageId);
+          setSyncPhase("saved", { pendingCount: Math.max(1, _pendingImagesCount), message: "Chart cached locally (offline)" });
+        }
         return;
       }
 
       let lastStatus = 0;
       let lastMessage = "Image sync failed";
       for (let attempt = 0; attempt < 3; attempt++) {
+        if (_deletedMediaIds.has(imageId)) return;
         if (attempt > 0) await new Promise((r) => setTimeout(r, 500 * attempt));
+        if (_deletedMediaIds.has(imageId)) return;
         const res = await uploadImageToDriveOnce(imageId, blob);
         if (res.ok) {
+          if (_deletedMediaIds.has(imageId)) {
+            void deleteMediaFromDrive("image", imageId);
+            return;
+          }
           _uploadedImageIds.add(imageId);
           await removeQueuedOfflineImage(imageId);
           return;
@@ -922,6 +941,7 @@ export class GoogleDriveDataStore implements DataStore {
         if (!RETRYABLE_STATUSES.has(res.status)) break;
       }
 
+      if (_deletedMediaIds.has(imageId)) return;
       if (lastStatus === 400) {
         throw new DriveSyncError(400, lastMessage, "invalid_image");
       }
@@ -939,6 +959,7 @@ export class GoogleDriveDataStore implements DataStore {
   }
 
   async getImage(imageId: string): Promise<Blob | undefined> {
+    if (_deletedMediaIds.has(imageId)) return undefined;
     // 1. Serve from local IndexedDB cache first (instant & works offline)
     try {
       const cached = await get<Blob>(imageKey(imageId));
@@ -956,14 +977,19 @@ export class GoogleDriveDataStore implements DataStore {
     }
     if (!res.ok) return undefined;
     const blob = await res.blob();
-    void set(imageKey(imageId), blob).catch(() => undefined);
+    if (!_deletedMediaIds.has(imageId)) {
+      void set(imageKey(imageId), blob).catch(() => undefined);
+    }
     return blob;
   }
 
   async deleteImage(imageId: string): Promise<void> {
+    _deletedMediaIds.add(imageId);
     _uploadedImageIds.delete(imageId);
     await removeQueuedOfflineImage(imageId);
     await del(imageKey(imageId)).catch(() => undefined);
+    const inflight = _inflightImageUploads.get(imageId);
+    if (inflight) await inflight.catch(() => undefined);
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
       await queuePendingDelete("image", imageId);
       return;
@@ -977,26 +1003,39 @@ export class GoogleDriveDataStore implements DataStore {
   }
 
   async putVideo(videoId: string, blob: Blob): Promise<void> {
+    if (_deletedMediaIds.has(videoId)) return;
     if (!blob || blob.size <= 0) {
       throw new DriveSyncError(400, "Recording file is empty", "invalid_video");
     }
     await set(videoKey(videoId), blob).catch(() => undefined);
+    if (_deletedMediaIds.has(videoId)) {
+      await del(videoKey(videoId)).catch(() => undefined);
+      return;
+    }
     if (_uploadedVideoIds.has(videoId)) return;
     const existing = _inflightVideoUploads.get(videoId);
     if (existing) return existing;
 
     const task = (async () => {
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        await queueOfflineVideo(videoId);
-        setSyncPhase("saved", { pendingCount: Math.max(1, _pendingImagesCount), message: "Recording cached locally (offline)" });
+        if (!_deletedMediaIds.has(videoId)) {
+          await queueOfflineVideo(videoId);
+          setSyncPhase("saved", { pendingCount: Math.max(1, _pendingImagesCount), message: "Recording cached locally (offline)" });
+        }
         return;
       }
       let lastStatus = 0;
       let lastMessage = "Recording sync failed";
       for (let attempt = 0; attempt < 3; attempt++) {
+        if (_deletedMediaIds.has(videoId)) return;
         if (attempt > 0) await new Promise((r) => setTimeout(r, 600 * 2 ** (attempt - 1)));
+        if (_deletedMediaIds.has(videoId)) return;
         const res = await uploadVideoToDriveOnce(videoId, blob);
         if (res.ok) {
+          if (_deletedMediaIds.has(videoId)) {
+            void deleteMediaFromDrive("video", videoId);
+            return;
+          }
           _uploadedVideoIds.add(videoId);
           await removeQueuedOfflineVideo(videoId);
           return;
@@ -1005,6 +1044,7 @@ export class GoogleDriveDataStore implements DataStore {
         lastMessage = res.message;
         if (!RETRYABLE_STATUSES.has(res.status)) break;
       }
+      if (_deletedMediaIds.has(videoId)) return;
       if (lastStatus === 400) {
         throw new DriveSyncError(400, lastMessage, "invalid_video");
       }
@@ -1020,6 +1060,7 @@ export class GoogleDriveDataStore implements DataStore {
   }
 
   async getVideo(videoId: string): Promise<Blob | undefined> {
+    if (_deletedMediaIds.has(videoId)) return undefined;
     try {
       const cached = await get<Blob>(videoKey(videoId));
       if (cached) return cached;
@@ -1030,14 +1071,19 @@ export class GoogleDriveDataStore implements DataStore {
     const res = await fetchWithAuthRetry(`/api/drive/video/${encodeURIComponent(videoId)}`, { cache: "no-store" });
     if (!res.ok) return undefined;
     const blob = await res.blob();
-    void set(videoKey(videoId), blob).catch(() => undefined);
+    if (!_deletedMediaIds.has(videoId)) {
+      void set(videoKey(videoId), blob).catch(() => undefined);
+    }
     return blob;
   }
 
   async deleteVideo(videoId: string): Promise<void> {
+    _deletedMediaIds.add(videoId);
     _uploadedVideoIds.delete(videoId);
     await removeQueuedOfflineVideo(videoId);
     await del(videoKey(videoId)).catch(() => undefined);
+    const inflight = _inflightVideoUploads.get(videoId);
+    if (inflight) await inflight.catch(() => undefined);
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
       await queuePendingDelete("video", videoId);
       return;

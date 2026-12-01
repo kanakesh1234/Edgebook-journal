@@ -244,11 +244,19 @@
   let tabRecActive = false;
   let tabRecB64Parts = [];
   let micRelay = null;
+  let needsFreshEmbedBoot = false;
+  let discardAckTimer = 0;
+  let discardRecording = false;
 
   // TradingView live trade reader state + Peak Profit (MFE) tracker
+  const OVERLAY_DISMISS_KEY = "eb_overlay_dismiss_v1";
   let lastTvHash = "";
   let lastTvSnapshot = null;
   let bridgeSnapshot = null;
+  let tvDismissedAt = 0;
+  const dismissedToastSigs = new Set();
+  const dismissedDomPosSigs = new Set();
+  const knownToastSigs = new Set();
   let toastState = {
     instrument: null,
     direction: null,
@@ -265,7 +273,31 @@
     openedAt: 0,
     closedAt: 0,
     lastToastSig: "",
+    lastCloseSig: "",
   };
+  function loadOverlayDismissState() {
+    try {
+      const raw = window.sessionStorage.getItem(OVERLAY_DISMISS_KEY);
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (p && typeof p.at === "number") tvDismissedAt = p.at;
+      if (Array.isArray(p?.toasts)) for (const s of p.toasts) if (typeof s === "string") dismissedToastSigs.add(s);
+      if (Array.isArray(p?.doms)) for (const s of p.doms) if (typeof s === "string") dismissedDomPosSigs.add(s);
+    } catch { /* ignore */ }
+  }
+  function saveOverlayDismissState() {
+    try {
+      window.sessionStorage.setItem(
+        OVERLAY_DISMISS_KEY,
+        JSON.stringify({
+          at: tvDismissedAt,
+          toasts: Array.from(dismissedToastSigs).slice(-80),
+          doms: Array.from(dismissedDomPosSigs).slice(-40),
+        }),
+      );
+    } catch { /* ignore */ }
+  }
+  loadOverlayDismissState();
   const FUTURES_PT_VAL = {
     MNQ: 2, NQ: 20, MES: 5, ES: 50, MYM: 0.5, YM: 5, M2K: 5, RTY: 50, MGC: 10, GC: 100, MCL: 100, CL: 1000,
   };
@@ -273,6 +305,33 @@
     if (!sym) return 1;
     const clean = String(sym).split(":").pop().toUpperCase().replace(/[FGHJKMNQUVXZ]\d{1,4}$/, "").replace(/[12]!$/, "");
     return FUTURES_PT_VAL[clean] ?? 1;
+  }
+  function collectVisibleToastSigs() {
+    const sigs = [];
+    try {
+      const nodes = document.querySelectorAll('[class*="toast"], [role="alert"], [role="status"], [class*="notification"]');
+      for (const el of nodes) {
+        if (el.closest(".eb-qp-root")) continue;
+        const raw = typeof el.innerText === "string" && el.innerText ? el.innerText : (el.textContent || "");
+        const txt = raw.replace(/\s+/g, " ").trim();
+        if (!txt || txt.length > 260) continue;
+        sigs.push(txt);
+        const execMatch = /((?:Market|Limit|Trailing\s*stop|Stop(?:\s*loss)?|Take\s*profit)\s+)?order\s+(?:executed|filled)(?:\s+(?:on|for)\s+([A-Z0-9_:.-]+))?.*?\b(Buy|Sell|Bought|Sold)\s+([\d.,]+)(?:\s+[A-Z0-9_:.-]+)?\s*(?:@|at)\s*([\d.,]+)/i.exec(txt);
+        if (execMatch) {
+          const symMatch = execMatch[2] || "";
+          const sideWord = execMatch[3].toLowerCase();
+          const dir = sideWord === "buy" || sideWord === "bought" ? "long" : "short";
+          const qty = parseTvNum(execMatch[4]);
+          const price = parseTvNum(execMatch[5]);
+          sigs.push(`${symMatch}:${dir}:${qty ?? ""}:${price ?? ""}`);
+        }
+        const closeMatch = /position\s+closed.*?(?:@|at)\s*([\d.,]+)/i.exec(txt);
+        if (closeMatch) {
+          sigs.push(`close:${parseTvNum(closeMatch[1]) ?? ""}:${txt}`);
+        }
+      }
+    } catch { /* ignore */ }
+    return sigs;
   }
   function scanExecutionToasts() {
     try {
@@ -282,6 +341,7 @@
         const raw = typeof el.innerText === "string" && el.innerText ? el.innerText : (el.textContent || "");
         const txt = raw.replace(/\s+/g, " ").trim();
         if (!txt || txt.length > 260) continue;
+        if (dismissedToastSigs.has(txt)) continue;
 
         const execMatch = /((?:Market|Limit|Trailing\s*stop|Stop(?:\s*loss)?|Take\s*profit)\s+)?order\s+(?:executed|filled)(?:\s+(?:on|for)\s+([A-Z0-9_:.-]+))?.*?\b(Buy|Sell|Bought|Sold)\s+([\d.,]+)(?:\s+[A-Z0-9_:.-]+)?\s*(?:@|at)\s*([\d.,]+)/i.exec(txt);
         if (execMatch) {
@@ -292,7 +352,9 @@
           const qty = parseTvNum(execMatch[4]);
           const price = parseTvNum(execMatch[5]);
           const sig = `${symMatch}:${dir}:${qty ?? ""}:${price ?? ""}`;
-          if (sig === toastState.lastToastSig) continue;
+          knownToastSigs.add(txt);
+          knownToastSigs.add(sig);
+          if (sig === toastState.lastToastSig || dismissedToastSigs.has(sig)) continue;
           toastState.lastToastSig = sig;
           const sym = symMatch || toastState.instrument || peakTracker.instrument || readTvSymbol();
           const recentClosed = Boolean(peakTracker.key && Date.now() - (peakTracker.closedAt || 0) < 60_000);
@@ -336,11 +398,18 @@
         }
 
         const closeMatch = /position\s+closed.*?(?:@|at)\s*([\d.,]+)/i.exec(txt);
-        if (closeMatch && (toastState.isOpen || peakTracker.wasOpen || (peakTracker.key && Date.now() - (peakTracker.closedAt || 0) < 60_000))) {
-          toastState.exitPrice = parseTvNum(closeMatch[1]);
-          toastState.exitTime = hhmmNow();
-          toastState.closedAt = Date.now();
-          toastState.isOpen = false;
+        if (closeMatch) {
+          const closeSig = `close:${parseTvNum(closeMatch[1]) ?? ""}:${txt}`;
+          knownToastSigs.add(txt);
+          knownToastSigs.add(closeSig);
+          if (closeSig === toastState.lastCloseSig || dismissedToastSigs.has(closeSig)) continue;
+          if (toastState.isOpen || peakTracker.wasOpen || (peakTracker.key && Date.now() - (peakTracker.closedAt || 0) < 60_000)) {
+            toastState.lastCloseSig = closeSig;
+            toastState.exitPrice = parseTvNum(closeMatch[1]);
+            toastState.exitTime = hhmmNow();
+            toastState.closedAt = Date.now();
+            toastState.isOpen = false;
+          }
         }
       }
     } catch { /* ignore */ }
@@ -493,6 +562,7 @@
     const p = new URLSearchParams();
     if (token) p.set("eb_token", token);
     p.set("eb_theme", embedThemeChoice());
+    if (needsFreshEmbedBoot) p.set("eb_fresh", "1");
     return `${ORIGIN}/embed/plan-trade#${p.toString()}`;
   }
 
@@ -627,112 +697,136 @@
     };
 
     if (panel) {
-      // Read table headers (supports both <th>/[role="columnheader"] AND modern TV div header rows)
-      const rows = Array.from(panel.querySelectorAll('tr, [role="row"], [class*="row-"], [class*="Row-"]')).slice(0, 50);
-      let headerRow = rows.find((r) => r.querySelector('th, [role="columnheader"]'));
-      if (!headerRow) {
-        headerRow = rows.find((r) => {
-          const t = (r.textContent || "").toLowerCase();
-          return /\bsymbol\b/.test(t) && (/\bside\b/.test(t) || /\bqty\b|\bquantity\b/.test(t));
-        });
+      const activeTabText = (
+        panel.querySelector('[role="tab"][aria-selected="true"], [data-active="true"], [class*="tab"][class*="active"]')?.textContent || ""
+      ).toLowerCase();
+      const containers = [];
+      const tableCandidates = Array.from(panel.querySelectorAll('table, [role="grid"], [role="table"]'));
+      for (const tbl of tableCandidates) {
+        if (tbl.closest('[hidden], [aria-hidden="true"], [data-name*="history"], [data-name*="execution"], [data-name*="journal"], [id*="history"], [class*="history"]')) continue;
+        containers.push(tbl);
       }
-      let headerCells = headerRow
-        ? Array.from(headerRow.querySelectorAll('th, [role="columnheader"], [class*="cell"], td'))
-        : [];
-      if (headerRow && headerCells.length < 2) {
-        headerCells = Array.from(headerRow.children);
+      if (containers.length === 0 && (!activeTabText || !/history|execution|journal|balance|notification/.test(activeTabText))) {
+        containers.push(panel);
       }
-      const cols = headerCells.map((c) => (c.textContent || "").replace(/\s+/g, " ").trim().toLowerCase());
 
-      const findBestCol = (patterns, excludeRe = null) => {
-        for (const re of patterns) {
-          const idx = cols.findIndex((c) => re.test(c) && (!excludeRe || !excludeRe.test(c)));
-          if (idx >= 0) return idx;
+      for (const box of containers) {
+        const rows = Array.from(box.querySelectorAll('tr, [role="row"], [class*="row-"], [class*="Row-"]')).slice(0, 50);
+        let headerRow = rows.find((r) => r.querySelector('th, [role="columnheader"]'));
+        if (!headerRow) {
+          headerRow = rows.find((r) => {
+            const t = (r.textContent || "").toLowerCase();
+            return /\bsymbol\b/.test(t) && (/\bside\b/.test(t) || /\bqty\b|\bquantity\b/.test(t));
+          });
         }
-        return -1;
-      };
-
-      const symCol = findBestCol([/symbol|instrument|contract/]);
-      const sideCol = findBestCol([/side|direction/]);
-      const typeCol = findBestCol([/\btype\b/]);
-      const qtyCol = findBestCol([/^qty$|^quantity$|units|size/]);
-      // Prioritize Avg Fill Price and never mistake "Last price" / "Take profit" / "Stop loss" for Entry
-      const priceCol = findBestCol(
-        [/avg.*fill|avg.*price|fill\s*price|entry\s*price/, /trigger|stop\s*price|limit\s*price/, /^\s*price\s*$/],
-        /last\s*price|market\s*price|current\s*price|take\s*profit|stop\s*loss/,
-      );
-      const slCol = findBestCol([/stop\s*loss|\bsl\b/], /take\s*profit/);
-      const tpCol = findBestCol([/take\s*profit|\btp\b/], /stop\s*loss/);
-      // Strict PnL column matching: NEVER match "Take profit" or "Unrealized PnL %"
-      const pnlCol = findBestCol(
-        [/^unrealized\s*p&?n?l$/, /^realized\s*p&?n?l$/, /^net\s*p&?n?l$/, /^p&?n?l$/, /(?:unrealized|realized|open|net).*(?:p&?n?l|profit)/],
-        /take\s*profit|stop\s*loss|%/,
-      );
-
-      for (const r of rows) {
-        if (r === headerRow) continue;
-        let cells = Array.from(r.querySelectorAll('td, [role="gridcell"]')).map((c) => (c.textContent || "").trim());
-        if (cells.length < 2) {
-          cells = Array.from(r.children).map((c) => (c.textContent || "").trim());
+        let headerCells = headerRow
+          ? Array.from(headerRow.querySelectorAll('th, [role="columnheader"], [class*="cell"], td'))
+          : [];
+        if (headerRow && headerCells.length < 2) {
+          headerCells = Array.from(headerRow.children);
         }
-        if (cells.length < 2) continue;
-        const rowText = cells.join(" ").toLowerCase();
-        if (!rowText || /no\s+(open\s+)?(positions|orders)/.test(rowText) || /\bsymbol\b.*\bside\b/.test(rowText)) continue;
+        const cols = headerCells.map((c) => (c.textContent || "").replace(/\s+/g, " ").trim().toLowerCase());
 
-        const rowSym = symCol >= 0 ? cells[symCol] : null;
-        if (rowSym && !snap.instrument) snap.instrument = rowSym;
+        const findBestCol = (patterns, excludeRe = null) => {
+          for (const re of patterns) {
+            const idx = cols.findIndex((c) => re.test(c) && (!excludeRe || !excludeRe.test(c)));
+            if (idx >= 0) return idx;
+          }
+          return -1;
+        };
 
-        const sideText = ((sideCol >= 0 ? cells[sideCol] : rowText) || "").toLowerCase();
-        const typeText = ((typeCol >= 0 ? cells[typeCol] : rowText) || "").toLowerCase();
-        const rowQty = qtyCol >= 0 ? parseTvNum(cells[qtyCol]) : null;
-        const rowPrice = priceCol >= 0 ? parseTvNum(cells[priceCol]) : null;
-        const rowSl = slCol >= 0 ? parseTvNum(cells[slCol]) : null;
-        const rowTp = tpCol >= 0 ? parseTvNum(cells[tpCol]) : null;
-        const rawRowPnl = pnlCol >= 0 ? parseTvNum(cells[pnlCol]) : null;
-        const rowPnl = safePnl(rawRowPnl, [rowTp, rowSl, rowPrice]);
+        const symCol = findBestCol([/symbol|instrument|contract/]);
+        const sideCol = findBestCol([/side|direction/]);
+        const typeCol = findBestCol([/\btype\b/]);
+        const statusCol = findBestCol([/^status$|^state$/]);
+        const closeCol = findBestCol([/close\s*time|closing\s*time|exit\s*time|exec.*time|execution\s*id|order\s*id|realized\s*p/]);
+        const qtyCol = findBestCol([/^qty$|^quantity$|units|size/]);
+        // Prioritize Avg Fill Price and never mistake "Last price" / "Take profit" / "Stop loss" for Entry
+        const priceCol = findBestCol(
+          [/avg.*fill|avg.*price|fill\s*price|entry\s*price/, /trigger|stop\s*price|limit\s*price/, /^\s*price\s*$/],
+          /last\s*price|market\s*price|current\s*price|take\s*profit|stop\s*loss/,
+        );
+        const slCol = findBestCol([/stop\s*loss|\bsl\b/], /take\s*profit/);
+        const tpCol = findBestCol([/take\s*profit|\btp\b/], /stop\s*loss/);
+        // Strict PnL column matching: NEVER match "Take profit" or "Unrealized PnL %"
+        const pnlCol = findBestCol(
+          [/^unrealized\s*p&?n?l$/, /^open\s*p&?n?l$/, /^net\s*p&?n?l$/, /^p&?n?l$/, /(?:unrealized|open|net).*(?:p&?n?l|profit)/],
+          /realized|take\s*profit|stop\s*loss|%/,
+        );
 
-        const isBuy = /\b(buy|long)\b/.test(sideText);
-        const isSell = /\b(sell|short)\b/.test(sideText);
-        const isStopOrder = /\bstop\b/.test(typeText) && !/\bstop\s*loss\b/.test(typeText);
-        const isSlOrder = /\b(stop\s*loss|sl)\b/.test(typeText) || /\bstop\s*loss\b/.test(rowText);
-        const isTpOrder = /\b(take\s*profit|tp|limit)\b/.test(typeText);
+        // Skip explicit History / Closed Orders / Execution log tables
+        if (closeCol >= 0) continue;
 
-        // Active position row typically has P&L or Avg Fill Price / Side = Long|Short
-        if ((pnlCol >= 0 && rowPnl !== null) || /\b(long|short)\b/.test(sideText)) {
-          if (isBuy && !snap.direction) snap.direction = "long";
-          if (isSell && !snap.direction) snap.direction = "short";
-          if (rowPrice !== null && snap.entryPrice === null) snap.entryPrice = rowPrice;
-          if (rowSl !== null && snap.stopLoss === null) snap.stopLoss = rowSl;
-          if (rowTp !== null && snap.takeProfit === null) snap.takeProfit = rowTp;
-          if (rowQty !== null && snap.quantity === null) snap.quantity = Math.abs(rowQty);
-          if (rowPnl !== null && snap.pnl === null) snap.pnl = rowPnl;
-          snap.sourceKind = "position";
-          continue;
-        }
+        for (const r of rows) {
+          if (r === headerRow) continue;
+          if (r.closest('[hidden], [aria-hidden="true"], [data-name*="history"], [data-name*="execution"], [data-name*="journal"], [id*="history"], [class*="history"]')) continue;
+          let cells = Array.from(r.querySelectorAll('td, [role="gridcell"]')).map((c) => (c.textContent || "").trim());
+          if (cells.length < 2) {
+            cells = Array.from(r.children).map((c) => (c.textContent || "").trim());
+          }
+          if (cells.length < 2) continue;
+          const rowText = cells.join(" ").toLowerCase();
+          if (!rowText || /no\s+(open\s+)?(positions|orders)/.test(rowText) || /\bsymbol\b.*\bside\b/.test(rowText)) continue;
 
-        // Working Buy Stop / Sell Stop / Limit / SL / TP orders
-        const isLimitOrder = /\blimit\b/.test(typeText) && !/\btake\s*profit\b/.test(typeText);
-        if (isStopOrder && rowPrice !== null) {
-          if (isBuy && snap.buyStop === null) snap.buyStop = rowPrice;
-          else if (isSell && snap.sellStop === null) snap.sellStop = rowPrice;
-          if (rowQty !== null && snap.quantity === null) snap.quantity = Math.abs(rowQty);
-          if (snap.sourceKind === "header") snap.sourceKind = "order";
-        }
-        if (isLimitOrder && rowPrice !== null) {
-          if (isBuy && snap.buyLimit === null) snap.buyLimit = rowPrice;
-          else if (isSell && snap.sellLimit === null) snap.sellLimit = rowPrice;
-          if (snap.sourceKind === "header") snap.sourceKind = "order";
-        }
-        if (isSlOrder && rowPrice !== null && snap.stopLoss === null) {
-          snap.stopLoss = rowPrice;
-        }
-        if (isTpOrder && rowPrice !== null && snap.takeProfit === null) {
-          snap.takeProfit = rowPrice;
+          const statusText = ((statusCol >= 0 ? cells[statusCol] : "") || "").toLowerCase();
+          if (statusText && /filled|cancel|reject|inactive|closed|executed/.test(statusText)) continue;
+          if (/\b(?:filled|cancelled|canceled|rejected|inactive|closed|executed)\b/.test(rowText)) continue;
+
+          const rowSym = symCol >= 0 ? cells[symCol] : null;
+          if (rowSym && !snap.instrument) snap.instrument = rowSym;
+
+          const sideText = ((sideCol >= 0 ? cells[sideCol] : rowText) || "").toLowerCase();
+          const typeText = ((typeCol >= 0 ? cells[typeCol] : rowText) || "").toLowerCase();
+          const rowQty = qtyCol >= 0 ? parseTvNum(cells[qtyCol]) : null;
+          const rowPrice = priceCol >= 0 ? parseTvNum(cells[priceCol]) : null;
+          const rowSl = slCol >= 0 ? parseTvNum(cells[slCol]) : null;
+          const rowTp = tpCol >= 0 ? parseTvNum(cells[tpCol]) : null;
+          const rawRowPnl = pnlCol >= 0 ? parseTvNum(cells[pnlCol]) : null;
+          const rowPnl = safePnl(rawRowPnl, [rowTp, rowSl, rowPrice]);
+
+          const isBuy = /\b(buy|long)\b/.test(sideText);
+          const isSell = /\b(sell|short)\b/.test(sideText);
+          const isStopOrder = /\bstop\b/.test(typeText) && !/\bstop\s*loss\b/.test(typeText);
+          const isSlOrder = /\b(stop\s*loss|sl)\b/.test(typeText) || /\bstop\s*loss\b/.test(rowText);
+          const isTpOrder = /\b(take\s*profit|tp|limit)\b/.test(typeText);
+
+          // Active position row typically has Unrealized P&L or Side = Long|Short
+          if ((pnlCol >= 0 && rowPnl !== null) || /\b(long|short)\b/.test(sideText)) {
+            if (isBuy && !snap.direction) snap.direction = "long";
+            if (isSell && !snap.direction) snap.direction = "short";
+            if (rowPrice !== null && snap.entryPrice === null) snap.entryPrice = rowPrice;
+            if (rowSl !== null && snap.stopLoss === null) snap.stopLoss = rowSl;
+            if (rowTp !== null && snap.takeProfit === null) snap.takeProfit = rowTp;
+            if (rowQty !== null && snap.quantity === null) snap.quantity = Math.abs(rowQty);
+            if (rowPnl !== null && snap.pnl === null) snap.pnl = rowPnl;
+            snap.sourceKind = "position";
+            continue;
+          }
+
+          // Working Buy Stop / Sell Stop / Limit / SL / TP orders
+          const isLimitOrder = /\blimit\b/.test(typeText) && !/\btake\s*profit\b/.test(typeText);
+          if (isStopOrder && rowPrice !== null) {
+            if (isBuy && snap.buyStop === null) snap.buyStop = rowPrice;
+            else if (isSell && snap.sellStop === null) snap.sellStop = rowPrice;
+            if (rowQty !== null && snap.quantity === null) snap.quantity = Math.abs(rowQty);
+            if (snap.sourceKind === "header") snap.sourceKind = "order";
+          }
+          if (isLimitOrder && rowPrice !== null) {
+            if (isBuy && snap.buyLimit === null) snap.buyLimit = rowPrice;
+            else if (isSell && snap.sellLimit === null) snap.sellLimit = rowPrice;
+            if (snap.sourceKind === "header") snap.sourceKind = "order";
+          }
+          if (isSlOrder && rowPrice !== null && snap.stopLoss === null) {
+            snap.stopLoss = rowPrice;
+          }
+          if (isTpOrder && rowPrice !== null && snap.takeProfit === null) {
+            snap.takeProfit = rowPrice;
+          }
         }
       }
 
       // Account summary bar fallback ("Unrealized PnL +26.00") — exclude table percentages
-      if (snap.pnl === null) {
+      if (snap.pnl === null && (!activeTabText || !/history|execution|journal/.test(activeTabText))) {
         const panelText = (panel.innerText || panel.textContent || "").replace(/\s+/g, " ");
         const summaryPnlMatch = /Unrealized\s*P&?n?L\s+([−\-+]?[\d,]+(?:\.\d+)?)(?!\s*%)/i.exec(panelText);
         if (summaryPnlMatch) {
@@ -931,10 +1025,10 @@
     return out;
   }
 
-  function pollTvState() {
+  function pollTvState({ force = false } = {}) {
     const pills = collectChartPills();
     const pillYs = pills.map((p) => ({ id: p.id, centerY: p.centerY }));
-    window.postMessage({ source: "edgebook-quick-plan-content", type: "poll-tv", pillYs }, "*");
+    window.postMessage({ source: "edgebook-quick-plan-content", type: "poll-tv", pillYs, force }, "*");
 
     scanExecutionToasts();
     const domSnap = readTvPanelSnapshot();
@@ -951,6 +1045,33 @@
     };
 
     const refInstrument = b.instrument || toastState.instrument || domSnap.instrument || readTvSymbol();
+    if (!force && !b.isOpen) {
+      if (domSnap.sourceKind === "position") {
+        const dSig = `dom:${domSnap.instrument || refInstrument || ""}:${domSnap.direction || ""}:${domSnap.entryPrice ?? ""}:${domSnap.pnl ?? ""}`;
+        if (dismissedDomPosSigs.has(dSig)) {
+          domSnap.sourceKind = "header";
+          domSnap.direction = null;
+          domSnap.entryPrice = null;
+          domSnap.exitPrice = null;
+          domSnap.stopLoss = null;
+          domSnap.takeProfit = null;
+          domSnap.quantity = null;
+          domSnap.pnl = null;
+        }
+      }
+      if (chartPills.isOpen) {
+        const cSig = `pill:${refInstrument || ""}:${chartPills.direction || ""}:${chartPills.entryPrice ?? ""}`;
+        if (dismissedDomPosSigs.has(cSig)) {
+          chartPills.isOpen = false;
+          chartPills.direction = null;
+          chartPills.entryPrice = null;
+          chartPills.pnl = null;
+          chartPills.stopLoss = null;
+          chartPills.takeProfit = null;
+          chartPills.brackets = [];
+        }
+      }
+    }
     const chartOrPanelNowOpen = Boolean(chartPills.isOpen || domSnap.sourceKind === "position");
     if (
       toastState.isOpen &&
@@ -1309,6 +1430,7 @@
       clearTimeout(bridgeRetryTimer);
     } else if (ev.data.type === "tv-state" && ev.data.snapshot) {
       bridgePongReceived = true;
+      if (tvDismissedAt && ev.data.snapshot.capturedAt && ev.data.snapshot.capturedAt <= tvDismissedAt) return;
       bridgeSnapshot = ev.data.snapshot;
       pollTvState();
     }
@@ -1454,6 +1576,8 @@
       stopRecording();
       return;
     }
+    discardRecording = false;
+    finishAfterStop = false;
     // In Brave/Chrome, prefer chrome.tabCapture + offscreen recorder (zero "Sharing this tab... Stop sharing" top bar)
     if (!IS_SAFARI) {
       tabRecB64Parts = [];
@@ -1526,6 +1650,11 @@
         stopMediaTracks();
         emitRecorderState();
 
+        if (discardRecording) {
+          discardRecording = false;
+          finishAfterStop = false;
+          return;
+        }
         if (blob.size > 0) {
           const ny = nyTimeParts(recStartAt || Date.now());
           const ext = finalMime.includes("mp4") ? "mp4" : "webm";
@@ -1767,6 +1896,8 @@
     createWindow();
     win.open = Boolean(next);
     if (next) {
+      clearTimeout(discardAckTimer);
+      discardAckTimer = 0;
       win.minimized = false;
       ensureIframe();
       renderTitlebar();
@@ -1793,10 +1924,28 @@
     setOpen(!win.open);
   }
 
-  function clearTradeTrackingState() {
+  function clearTradeTrackingState({ dismissCurrent = true } = {}) {
+    if (dismissCurrent) {
+      tvDismissedAt = Date.now();
+      for (const sig of knownToastSigs) dismissedToastSigs.add(sig);
+      for (const sig of collectVisibleToastSigs()) dismissedToastSigs.add(sig);
+      if (toastState.lastToastSig) dismissedToastSigs.add(toastState.lastToastSig);
+      if (toastState.lastCloseSig) dismissedToastSigs.add(toastState.lastCloseSig);
+      try {
+        const curDom = readTvPanelSnapshot();
+        if (curDom.sourceKind === "position") {
+          dismissedDomPosSigs.add(`dom:${curDom.instrument || ""}:${curDom.direction || ""}:${curDom.entryPrice ?? ""}:${curDom.pnl ?? ""}`);
+        }
+      } catch { /* ignore */ }
+      if (lastTvSnapshot?.instrument && (lastTvSnapshot.direction || lastTvSnapshot.entryPrice != null)) {
+        dismissedDomPosSigs.add(`pill:${lastTvSnapshot.instrument}:${lastTvSnapshot.direction || ""}:${lastTvSnapshot.entryPrice ?? ""}`);
+        dismissedDomPosSigs.add(`dom:${lastTvSnapshot.instrument}:${lastTvSnapshot.direction || ""}:${lastTvSnapshot.entryPrice ?? ""}:${lastTvSnapshot.pnl ?? ""}`);
+      }
+      saveOverlayDismissState();
+    }
     lastTvHash = "";
     lastTvSnapshot = null;
-    if (bridgeSnapshot && !bridgeSnapshot.isOpen) bridgeSnapshot = null;
+    bridgeSnapshot = null;
     toastState = {
       instrument: null,
       direction: null,
@@ -1813,6 +1962,7 @@
       openedAt: 0,
       closedAt: 0,
       lastToastSig: toastState.lastToastSig || "",
+      lastCloseSig: toastState.lastCloseSig || "",
     };
     peakTracker = {
       key: "",
@@ -1841,15 +1991,41 @@
       wasOpen: false,
       lastLivePrice: null,
     };
-    window.postMessage({ source: "edgebook-quick-plan-content", type: "reset-tv-trade" }, "*");
+    window.postMessage({ source: "edgebook-quick-plan-content", type: "reset-tv-trade", dismissCurrent }, "*");
   }
 
   function discardAndClose() {
-    clearTradeTrackingState();
+    if (isRecActive()) {
+      discardRecording = true;
+      finishAfterStop = false;
+      stopRecording();
+    }
+    clearTradeTrackingState({ dismissCurrent: true });
     pendingCaptures = [];
     pendingVideos = [];
-    if (iframeReady) postToEmbed({ type: "edgebook:discard-and-reset" });
+    attachedCount = 0;
+    updateBadge();
+    needsFreshEmbedBoot = true;
+    clearTimeout(discardAckTimer);
+    discardAckTimer = 0;
     setOpen(false);
+    win.minimized = false;
+    saveWindow.flush();
+    if (iframeReady) {
+      postToEmbed({ type: "edgebook:discard-and-reset" });
+      discardAckTimer = setTimeout(() => {
+        discardAckTimer = 0;
+        if (!win.open && iframeEl) {
+          iframeReady = false;
+          setLoad("idle");
+          iframeEl.removeAttribute("src");
+        }
+      }, 600);
+    } else if (iframeEl) {
+      iframeReady = false;
+      setLoad("idle");
+      iframeEl.removeAttribute("src");
+    }
   }
 
   function setMinimized(next) {
@@ -2484,6 +2660,11 @@
         emitRecorderState();
         const b64 = tabRecB64Parts.join("");
         tabRecB64Parts = [];
+        if (discardRecording) {
+          discardRecording = false;
+          finishAfterStop = false;
+          break;
+        }
         if (!msg.empty && b64) {
           const finalMime = msg.mimeType || "video/webm";
           const blob = base64ToBlob(b64, finalMime);
@@ -2521,7 +2702,16 @@
         iframeReady = true;
         setLoad("ready");
         postInit();
+        if (needsFreshEmbedBoot) {
+          needsFreshEmbedBoot = false;
+          postToEmbed({ type: "edgebook:discard-and-reset" });
+        }
         flushCaptures();
+        break;
+      case "edgebook:discard-done":
+        clearTimeout(discardAckTimer);
+        discardAckTimer = 0;
+        needsFreshEmbedBoot = false;
         break;
       case "edgebook:close":
         setOpen(false);
@@ -2543,15 +2733,22 @@
         }
         break;
       case "edgebook:finish-and-collapse":
-        clearTradeTrackingState();
+        clearTradeTrackingState({ dismissCurrent: true });
         pendingCaptures = [];
         pendingVideos = [];
+        attachedCount = 0;
+        updateBadge();
         setOpen(false);
         toast("Trade & recording saved to Drive");
         break;
       case "edgebook:request-tv-state":
-        if (data.force) lastTvHash = "";
-        pollTvState();
+        if (data.force) {
+          lastTvHash = "";
+          dismissedDomPosSigs.clear();
+          saveOverlayDismissState();
+          window.postMessage({ source: "edgebook-quick-plan-content", type: "clear-tv-dismiss" }, "*");
+        }
+        pollTvState({ force: Boolean(data.force) });
         if (lastTvSnapshot) postToEmbed({ type: "edgebook:tv-trade-state", snapshot: lastTvSnapshot });
         break;
       case "edgebook:hotkey":

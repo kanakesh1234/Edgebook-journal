@@ -16,6 +16,7 @@ import {
   type TradePlan,
 } from "@/lib/types";
 import {
+  clearAllDraftCaches,
   clearPlanDraftCache,
   dataStore,
   DriveSyncError,
@@ -36,10 +37,11 @@ import { ShieldIcon } from "@/components/ui/icons";
 import { Sym } from "@/components/journal/symbols";
 import { cn, uid } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
-import { processImageFile } from "@/lib/images";
-import { processVideoFile, primeVideoUrl } from "@/lib/videos";
+import { dropImageUrl, processImageFile } from "@/lib/images";
+import { dropVideoUrl, processVideoFile, primeVideoUrl } from "@/lib/videos";
 import { useVideoUrls } from "@/lib/hooks";
 import {
+  clearLatestTvSnapshot,
   postToEmbedHost,
   stopAndWaitForEmbedVideo,
   subscribeEmbedRecorderState,
@@ -280,7 +282,17 @@ function useDelayedFlag(flag: boolean, open: boolean, delayMs = REVEAL_AFTER_PIC
 const DEFAULT_SYNC_STATUS = { phase: "synced" as SyncPhase, message: null, pendingCount: 0, lastSyncedAt: null };
 const getSyncSnapshotServer = () => DEFAULT_SYNC_STATUS;
 
-export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boolean; onClose: () => void; embedded?: boolean }) {
+export function PlanTradeFlow({
+  open,
+  onClose,
+  embedded = false,
+  onResetFlow,
+}: {
+  open: boolean;
+  onClose: () => void;
+  embedded?: boolean;
+  onResetFlow?: (reason: "discard" | "finish") => void;
+}) {
   const entries = useApp((s) => s.entries);
   const plans = useApp((s) => s.plans);
   const settings = useApp((s) => s.settings);
@@ -294,10 +306,15 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   const desktopScreen = useIsDesktop();
   const desktop = embedded ? false : desktopScreen;
   const [step, setStep] = useState<StepId>("plan");
+  const stepRef = useRef<StepId>(step);
+  stepRef.current = step;
   const [dir, setDir] = useState<1 | -1>(1);
   const [resetSeq, setResetSeq] = useState(0);
   const [restoredFromCache, setRestoredFromCache] = useState(false);
   const discardingRef = useRef(false);
+  const draftSaveTimerRef = useRef<number | null>(null);
+  const onResetFlowRef = useRef(onResetFlow);
+  onResetFlowRef.current = onResetFlow;
 
   // Discipline gate: planning a 2nd (or later) trade after a loss stops at the plan until it is acknowledged.
   const today = todayKey();
@@ -372,6 +389,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
 
   // after the trade exists
   const [createdId, setCreatedId] = useState<string | null>(null);
+  const createdIdRef = useRef<string | null>(createdId);
+  createdIdRef.current = createdId;
   const [images, setImages] = useState<UploadItem[]>([]);
   const [videos, setVideos] = useState<VideoUploadItem[]>([]);
   const [recState, setRecState] = useState<{ active: boolean; elapsedSec: number }>({ active: false, elapsedSec: 0 });
@@ -607,7 +626,12 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setThoughts((list) => (list.length > 1 ? list.filter((t) => t.id !== id) : [{ id: list[0]!.id, text: "" }]));
 
   const resetFresh = () => {
-    clearPlanDraftCache();
+    if (draftSaveTimerRef.current !== null) {
+      window.clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    clearAllDraftCaches();
+    clearLatestTvSnapshot();
     setResetSeq((n) => n + 1);
     setRestoredFromCache(false);
     setStep("plan");
@@ -620,6 +644,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setEmotionReason("");
     setNewsAnswer(null);
     setNewsEvents([]);
+    setFfAutofilled(false);
     setThoughts([{ id: uid("th"), text: "" }]);
     setInstrument(DEFAULT_INSTRUMENT);
     setDraw("");
@@ -642,6 +667,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     pnlEditedManuallyRef.current = false;
     manualFieldEditsRef.current = {};
     activeTvTradeKeyRef.current = null;
+    pendingForceSyncRef.current = false;
+    setTvSnapshot(null);
     setEntryPrice("");
     setExitPrice("");
     setStopLoss("");
@@ -662,12 +689,70 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setImportRows(null);
     setImportError(null);
     setCreatedId(null);
+    imagesRef.current = [];
+    videosRef.current = [];
     setImages([]);
     setVideos([]);
+    setRecState({ active: false, elapsedSec: 0 });
     setSaving(false);
     setSaveError(null);
     planIdRef.current = null;
     planCreatedAtRef.current = null;
+  };
+
+  const abortLocalRecording = () => {
+    const active = localRecRef.current;
+    if (!active) return;
+    localRecRef.current = null;
+    window.clearInterval(active.timer);
+    active.recorder.onstop = null;
+    active.recorder.ondataavailable = null;
+    try {
+      if (active.recorder.state !== "inactive") active.recorder.stop();
+    } catch { /* ignore */ }
+    active.stream.getTracks().forEach((t) => t.stop());
+    active.micStream?.getTracks().forEach((t) => t.stop());
+    setRecState({ active: false, elapsedSec: 0 });
+  };
+
+  const discardSession = () => {
+    discardingRef.current = true;
+    if (draftSaveTimerRef.current !== null) {
+      window.clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    clearAllDraftCaches();
+    clearLatestTvSnapshot();
+    abortLocalRecording();
+
+    const curStep = stepRef.current;
+    const curCreatedId = createdIdRef.current;
+    const curPlanId = planIdRef.current;
+
+    if (curStep !== "done") {
+      const imgIds = new Set<string>(imagesRef.current.map((i) => i.meta.id));
+      const vidIds = new Set<string>(videosRef.current.map((v) => v.meta.id));
+      if (curCreatedId) {
+        const entry = useApp.getState().entries.find((e) => e.id === curCreatedId);
+        for (const img of entry?.images ?? []) imgIds.add(img.id);
+        if (entry?.compareImage) imgIds.add(entry.compareImage.id);
+        for (const vid of entry?.videos ?? []) vidIds.add(vid.id);
+        void useApp.getState().deleteEntry(curCreatedId).catch(() => undefined);
+      }
+      for (const id of imgIds) {
+        dropImageUrl(id);
+        void dataStore.deleteImage(id).catch(() => undefined);
+      }
+      for (const id of vidIds) {
+        dropVideoUrl(id);
+        void dataStore.deleteVideo(id).catch(() => undefined);
+      }
+      if (curPlanId) {
+        void useApp.getState().deletePlan(curPlanId).catch(() => undefined);
+      }
+    }
+
+    resetFresh();
   };
 
   /**
@@ -677,32 +762,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
    */
   const handleAbortAndClose = () => {
     haptic.selection();
-    discardingRef.current = true;
-
-    if (step !== "done") {
-      // 1. Clear browser draft cache
-      clearPlanDraftCache();
-
-      // 2. Delete any uploaded images & videos from IndexedDB & Drive
-      for (const item of images) {
-        void dataStore.deleteImage(item.meta.id).catch(() => undefined);
-      }
-      for (const item of videos) {
-        void dataStore.deleteVideo(item.meta.id).catch(() => undefined);
-      }
-
-      // 3. Delete any trade entry created during this unfinished flow (syncs to Drive & local mirror)
-      if (createdId) {
-        void useApp.getState().deleteEntry(createdId).catch(() => undefined);
-      }
-
-      // 4. Delete any TradePlan saved during this unfinished flow (syncs to Drive & local mirror)
-      if (planIdRef.current) {
-        void useApp.getState().deletePlan(planIdRef.current).catch(() => undefined);
-      }
-    }
-
-    resetFresh();
+    discardSession();
     onClose();
   };
 
@@ -991,20 +1051,19 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   useEffect(() => {
     if (!embedded) return;
     const onDiscard = () => {
-      if (!createdId) {
-        for (const item of imagesRef.current) void dataStore.deleteImage(item.meta.id).catch(() => undefined);
-        for (const item of videosRef.current) void dataStore.deleteVideo(item.meta.id).catch(() => undefined);
-      }
-      resetFresh();
+      discardSession();
+      onResetFlowRef.current?.("discard");
     };
     window.addEventListener("edgebook:discard-trade-draft", onDiscard);
     return () => window.removeEventListener("edgebook:discard-trade-draft", onDiscard);
-  }, [embedded, createdId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [embedded]);
 
   useEffect(() => {
-    if (!embedded || !open) return;
+    if (!embedded || !open || discardingRef.current) return;
     postToEmbedHost("edgebook:request-tv-state");
     return subscribeEmbedTvSnapshot((snap) => {
+      if (discardingRef.current) return;
       setTvSnapshot(snap);
       const forced = pendingForceSyncRef.current;
       if (forced) pendingForceSyncRef.current = false;
@@ -1109,7 +1168,9 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
 
   useEffect(() => {
     if (!open || discardingRef.current || createdId || step === "autopsy" || step === "done") return;
-    const timer = window.setTimeout(() => {
+    if (draftSaveTimerRef.current !== null) window.clearTimeout(draftSaveTimerRef.current);
+    draftSaveTimerRef.current = window.setTimeout(() => {
+      draftSaveTimerRef.current = null;
       if (discardingRef.current) return;
       savePlanDraftCache({
         date: todayKey(),
@@ -1150,7 +1211,12 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         profitLeftReason,
       });
     }, 150);
-    return () => window.clearTimeout(timer);
+    return () => {
+      if (draftSaveTimerRef.current !== null) {
+        window.clearTimeout(draftSaveTimerRef.current);
+        draftSaveTimerRef.current = null;
+      }
+    };
   }, [
     open,
     createdId,
@@ -1615,10 +1681,12 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       await Promise.allSettled([flushOfflineImages(), flushOfflineVideos()]);
       await useApp.getState().retryDriveSync({ silent: true }).catch(() => undefined);
 
-      clearPlanDraftCache();
+      clearAllDraftCaches();
       if (embedded) {
+        discardingRef.current = true;
         resetFresh();
         postToEmbedHost("edgebook:finish-and-collapse");
+        onResetFlowRef.current?.("finish");
       } else {
         go("done");
       }

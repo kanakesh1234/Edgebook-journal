@@ -1,7 +1,7 @@
 "use client";
 
 import { formatNyParts } from "./format";
-import { invalidatePrefetchJournal } from "./services/storage";
+import { clearAllDraftCaches, invalidatePrefetchJournal } from "./services/storage";
 import { setThemeChoice, type ThemeChoice } from "./theme";
 import type { TradingViewSnapshot } from "./stop-trail";
 
@@ -175,6 +175,13 @@ export function getLatestTvSnapshot(): TradingViewSnapshot | null {
   return _latestTvSnapshot;
 }
 
+export function clearLatestTvSnapshot(): void {
+  _latestTvSnapshot = null;
+  _queuedScreenshots.length = 0;
+  _queuedVideos.length = 0;
+  _recorderState = { active: false, elapsedSec: 0 };
+}
+
 export function subscribeEmbedRecorderState(fn: RecorderStateHandler): () => void {
   _recorderHandlers.add(fn);
   fn(_recorderState);
@@ -275,6 +282,11 @@ export function bootstrapEmbedBridge(): void {
     const params = new URLSearchParams(hash);
     const token = params.get("eb_token");
     const theme = params.get("eb_theme");
+    const fresh = params.get("eb_fresh");
+    if (fresh === "1") {
+      clearAllDraftCaches();
+      clearLatestTvSnapshot();
+    }
     if (token) {
       setEmbedToken(token);
       foundHashToken = true;
@@ -282,6 +294,7 @@ export function bootstrapEmbedBridge(): void {
     if (theme) applyThemeChoice(theme);
     params.delete("eb_token");
     params.delete("eb_theme");
+    params.delete("eb_fresh");
     const nextHash = params.toString();
     const cleanUrl =
       window.location.pathname +
@@ -333,9 +346,8 @@ export function bootstrapEmbedBridge(): void {
     } else if (data.type === "edgebook:refresh-journal" || data.type === "edgebook:window-opened") {
       window.dispatchEvent(new CustomEvent("edgebook:external-sync"));
     } else if (data.type === "edgebook:discard-and-reset") {
-      _latestTvSnapshot = null;
-      _queuedScreenshots.length = 0;
-      _queuedVideos.length = 0;
+      clearLatestTvSnapshot();
+      clearAllDraftCaches();
       window.dispatchEvent(new CustomEvent("edgebook:discard-trade-draft"));
     } else if (data.type === "edgebook:captured-screenshot" && data.dataUrl) {
       emitCapturedScreenshot(data.dataUrl, data.fileName);
