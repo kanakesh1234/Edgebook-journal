@@ -1265,7 +1265,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         if (!quantityOk) return { ok: false, hint: "Enter the quantity" };
         return { ok: true, hint: null };
       case "chart":
-        return images.length || videos.length ? { ok: true, hint: null } : { ok: false, hint: "Add a chart or recording, or skip for now" };
+        return images.length || videos.length || recState.active ? { ok: true, hint: null } : { ok: false, hint: "Add a chart or recording, or skip for now" };
       case "autopsy":
         return autopsy.ready ? { ok: true, hint: null } : { ok: false, hint: autopsy.hint };
       default:
@@ -1487,9 +1487,42 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     }
   };
 
+  const stopActiveRecordingFile = async (): Promise<{ file: File; meta?: { durationSec?: number; recordedAt?: number } } | null> => {
+    if (!recState.active) return null;
+    if (embedded) {
+      return stopAndWaitForEmbedVideo(6000);
+    }
+    const active = localRecRef.current;
+    if (!active) return null;
+    return new Promise((resolve) => {
+      const origStop = active.recorder.onstop;
+      active.recorder.onstop = () => {
+        const dur = Math.max(1, Math.round((Date.now() - active.startAt) / 1000));
+        const mime = active.recorder.mimeType || "video/webm";
+        const blob = new Blob(active.chunks, { type: mime });
+        window.clearInterval(active.timer);
+        active.stream.getTracks().forEach((t) => t.stop());
+        active.micStream?.getTracks().forEach((t) => t.stop());
+        localRecRef.current = null;
+        setRecState({ active: false, elapsedSec: 0 });
+        if (blob.size > 0) {
+          const ext = mime.includes("mp4") ? "mp4" : "webm";
+          const ny = formatNyParts(active.startAt);
+          resolve({ file: new File([blob], `Trade recording ${ny.hh}.${ny.mm}.${ny.ss} NY.${ext}`, { type: mime }), meta: { durationSec: dur, recordedAt: Date.now() } });
+        } else {
+          void origStop;
+          resolve(null);
+        }
+      };
+      if (active.recorder.state !== "inactive") active.recorder.stop();
+      else resolve(null);
+    });
+  };
+
   const saveCharts = async () => {
     const live = createdId ? useApp.getState().entries.find((e) => e.id === createdId) : undefined;
     if (!live) {
+      if (recState.active) await stopActiveRecordingFile();
       go("autopsy");
       return;
     }
@@ -1498,10 +1531,27 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     try {
       const blobs = new Map<string, Blob>();
       for (const item of images) if (item.blob) blobs.set(item.meta.id, item.blob);
-      for (const item of videos) if (item.blob) blobs.set(item.meta.id, item.blob);
+      let nextVideos = [...videos];
+      for (const item of nextVideos) if (item.blob) blobs.set(item.meta.id, item.blob);
+
+      // Automatically stop any running recording when moving from Charts -> Autopsy
+      if (recState.active && nextVideos.length < MAX_VIDEOS_PER_ENTRY) {
+        const recorded = await stopActiveRecordingFile();
+        if (recorded) {
+          try {
+            const processed = await processVideoFile(recorded.file, recorded.meta);
+            primeVideoUrl(processed.meta.id, processed.blob);
+            nextVideos = [...nextVideos, { meta: processed.meta, blob: processed.blob }].slice(0, MAX_VIDEOS_PER_ENTRY);
+            videosRef.current = nextVideos;
+            setVideos(nextVideos);
+            blobs.set(processed.meta.id, processed.blob);
+          } catch { /* keep proceeding if video processing fails */ }
+        }
+      }
+
       await useApp.getState().updateEntryFast(
         live.id,
-        draftFromEntry(live, { images: images.map((i) => i.meta), videos: videos.map((v) => v.meta) }),
+        draftFromEntry(live, { images: images.map((i) => i.meta), videos: nextVideos.map((v) => v.meta) }),
         blobs,
       );
       go("autopsy");
@@ -1516,38 +1566,9 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     if (!(await autopsy.submit())) return;
     setSaving(true);
     try {
-      // 1. If a screen recording is still running, stop it cleanly and attach to this trade
+      // 1. Safety fallback if a screen recording was still active during Autopsy
       if (recState.active) {
-        let recorded: { file: File; meta?: { durationSec?: number; recordedAt?: number } } | null = null;
-        if (embedded) {
-          recorded = await stopAndWaitForEmbedVideo(6000);
-        } else if (localRecRef.current) {
-          const active = localRecRef.current;
-          recorded = await new Promise((resolve) => {
-            const origStop = active.recorder.onstop;
-            active.recorder.onstop = () => {
-              const dur = Math.max(1, Math.round((Date.now() - active.startAt) / 1000));
-              const mime = active.recorder.mimeType || "video/webm";
-              const blob = new Blob(active.chunks, { type: mime });
-              window.clearInterval(active.timer);
-              active.stream.getTracks().forEach((t) => t.stop());
-              active.micStream?.getTracks().forEach((t) => t.stop());
-              localRecRef.current = null;
-              setRecState({ active: false, elapsedSec: 0 });
-              if (blob.size > 0) {
-                const ext = mime.includes("mp4") ? "mp4" : "webm";
-                const ny = formatNyParts(active.startAt);
-                resolve({ file: new File([blob], `Trade recording ${ny.hh}.${ny.mm}.${ny.ss} NY.${ext}`, { type: mime }), meta: { durationSec: dur, recordedAt: Date.now() } });
-              } else {
-                void origStop;
-                resolve(null);
-              }
-            };
-            if (active.recorder.state !== "inactive") active.recorder.stop();
-            else resolve(null);
-          });
-        }
-
+        const recorded = await stopActiveRecordingFile();
         if (recorded && createdId) {
           const live = useApp.getState().entries.find((e) => e.id === createdId);
           if (live && (live.videos?.length ?? 0) < MAX_VIDEOS_PER_ENTRY) {
