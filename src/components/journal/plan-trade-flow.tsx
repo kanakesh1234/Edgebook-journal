@@ -868,6 +868,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
 
   // Live TradingView snapshot sync: auto-fills Entry, Buy/Sell Stop, SL, TP, Qty, and tracks SL1 -> SL2 trails
   const activeTvTradeKeyRef = useRef<string | null>(null);
+  const pendingForceSyncRef = useRef(false);
   const tvSyncStateRef = useRef({ instrument, direction, entryPrice, exitPrice, entryTime, exitTime, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason });
   tvSyncStateRef.current = { instrument, direction, entryPrice, exitPrice, entryTime, exitTime, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason };
 
@@ -1005,7 +1006,10 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     postToEmbedHost("edgebook:request-tv-state");
     return subscribeEmbedTvSnapshot((snap) => {
       setTvSnapshot(snap);
-      applyTvSnapshotToFields(snap, { force: false });
+      const forced = pendingForceSyncRef.current;
+      if (forced) pendingForceSyncRef.current = false;
+      applyTvSnapshotToFields(snap, { force: forced });
+      if (forced) toast.success("Synced from TradingView");
     });
   }, [embedded, open, step]);
 
@@ -2327,6 +2331,30 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                       { id: "import", label: "Import CSV" },
                     ]}
                   />
+                )}
+
+                {embedded && mode === "manual" && (
+                  <div className="flex items-center justify-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptic.selection();
+                        pendingForceSyncRef.current = true;
+                        if (tvSnapshot) {
+                          applyTvSnapshotToFields(tvSnapshot, { force: true });
+                        }
+                        postToEmbedHost("edgebook:request-tv-state", { force: true });
+                      }}
+                      className="inline-flex h-8 items-center gap-2 rounded-full border border-line bg-raised px-3.5 text-[12px] font-medium text-ink shadow-[0_1px_2px_rgb(0_0_0/0.06)] transition-all hover:border-gold/45 hover:bg-ink/[0.04] active:scale-[0.97]"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-gold-strong" aria-hidden />
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="text-muted" aria-hidden>
+                        <path d="M13.5 8a5.5 5.5 0 1 1-1.38-3.65" />
+                        <path d="M13.5 2.5v2.75H10.75" />
+                      </svg>
+                      <span>Sync with TradingView</span>
+                    </button>
+                  </div>
                 )}
 
                 {mode === "manual" && (

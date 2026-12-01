@@ -374,7 +374,7 @@
   };
   let settleStopTimer = 0;
   let dragPointerDown = false;
-  const SL_SETTLE_MS = 1400;
+  const SL_SETTLE_MS = 450;
   document.addEventListener("pointerdown", (ev) => {
     if (!ev.target || !(ev.target instanceof Element) || !ev.target.closest(".eb-qp-root")) {
       dragPointerDown = true;
@@ -1307,7 +1307,7 @@
     }
   });
 
-  const scheduleTvPoll = debounce(pollTvState, 180);
+  const scheduleTvPoll = debounce(pollTvState, 50);
   const tvObserver = new MutationObserver(() => {
     scanExecutionToasts();
     if (win.open || isRecActive() || toastState.isOpen || peakTracker.wasOpen || /^\/chart/.test(location.pathname)) {
@@ -2528,6 +2528,7 @@
         toast("Trade & recording saved to Drive");
         break;
       case "edgebook:request-tv-state":
+        if (data.force) lastTvHash = "";
         pollTvState();
         if (lastTvSnapshot) postToEmbed({ type: "edgebook:tv-trade-state", snapshot: lastTvSnapshot });
         break;
