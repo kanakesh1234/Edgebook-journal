@@ -111,4 +111,25 @@ assert.equal(infTrailed?.exitLinkedStopId, list[1]!.id);
 const infManual = inferExitReason({ exitPrice: 21442, entryPrice: 21400, stopLoss: 21400, takeProfit: 21470, stopAdjustments: list });
 assert.equal(infManual?.exitReason, "manual");
 
+// 6. Separate Sell Stop / Buy Stop / Limit orders mapped to SL and TP when in a position
+const longWithSeparateOrders = resolveSnapshotLevels({
+  instrument: "MNQ",
+  direction: "long",
+  entryPrice: 27160,
+  sellStop: 27140,
+  sellLimit: 27220,
+});
+assert.equal(longWithSeparateOrders.stopLoss, 27140);
+assert.equal(longWithSeparateOrders.takeProfit, 27220);
+
+const shortWithSeparateOrders = resolveSnapshotLevels({
+  instrument: "MNQ",
+  direction: "short",
+  entryPrice: 27175,
+  buyStop: 27202.5,
+  buyLimit: 27123.75,
+});
+assert.equal(shortWithSeparateOrders.stopLoss, 27202.5);
+assert.equal(shortWithSeparateOrders.takeProfit, 27123.75);
+
 console.log("stop-trail tests passed");

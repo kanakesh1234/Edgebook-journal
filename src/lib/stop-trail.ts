@@ -191,6 +191,8 @@ export interface TradingViewSnapshot {
   takeProfit?: number | null;
   buyStop?: number | null;
   sellStop?: number | null;
+  buyLimit?: number | null;
+  sellLimit?: number | null;
   quantity?: number | null;
   pnl?: number | null;
   livePrice?: number | null;
@@ -317,6 +319,27 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
     pendingStopLabel = `Sell Stop ${snap.sellStop}`;
   }
 
+  // If an open position exists without bracket SL/TP, map separate Buy/Sell Stop & Limit orders to SL and TP
+  let stopLoss = snap.stopLoss ?? null;
+  let takeProfit = snap.takeProfit ?? null;
+  if (entryPrice != null) {
+    if (direction === "long") {
+      if (stopLoss == null && snap.sellStop != null && Number.isFinite(snap.sellStop)) {
+        stopLoss = snap.sellStop;
+      }
+      if (takeProfit == null && snap.sellLimit != null && Number.isFinite(snap.sellLimit)) {
+        takeProfit = snap.sellLimit;
+      }
+    } else if (direction === "short") {
+      if (stopLoss == null && snap.buyStop != null && Number.isFinite(snap.buyStop)) {
+        stopLoss = snap.buyStop;
+      }
+      if (takeProfit == null && snap.buyLimit != null && Number.isFinite(snap.buyLimit)) {
+        takeProfit = snap.buyLimit;
+      }
+    }
+  }
+
   return {
     instrument,
     direction,
@@ -324,8 +347,8 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
     exitPrice: snap.exitPrice ?? null,
     entryTime: snap.entryTime ?? null,
     exitTime: snap.exitTime ?? null,
-    stopLoss: snap.stopLoss ?? null,
-    takeProfit: snap.takeProfit ?? null,
+    stopLoss,
+    takeProfit,
     quantity: snap.quantity ?? null,
     pnl: snap.pnl ?? null,
     maxProfit: snap.maxProfit ?? null,

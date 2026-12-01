@@ -499,6 +499,8 @@
       takeProfit: null,
       buyStop: null,
       sellStop: null,
+      buyLimit: null,
+      sellLimit: null,
       quantity: null,
       pnl: null,
       sourceKind: "header",
@@ -565,11 +567,17 @@
           continue;
         }
 
-        // Working Buy Stop / Sell Stop / SL / TP orders
+        // Working Buy Stop / Sell Stop / Limit / SL / TP orders
+        const isLimitOrder = /\blimit\b/.test(typeText) && !/\btake\s*profit\b/.test(typeText);
         if (isStopOrder && rowPrice !== null) {
           if (isBuy && snap.buyStop === null) snap.buyStop = rowPrice;
           else if (isSell && snap.sellStop === null) snap.sellStop = rowPrice;
           if (rowQty !== null && snap.quantity === null) snap.quantity = Math.abs(rowQty);
+          if (snap.sourceKind === "header") snap.sourceKind = "order";
+        }
+        if (isLimitOrder && rowPrice !== null) {
+          if (isBuy && snap.buyLimit === null) snap.buyLimit = rowPrice;
+          else if (isSell && snap.sellLimit === null) snap.sellLimit = rowPrice;
           if (snap.sourceKind === "header") snap.sourceKind = "order";
         }
         if (isSlOrder && rowPrice !== null && snap.stopLoss === null) {
@@ -623,6 +631,8 @@
       takeProfit: b.takeProfit ?? toastState.takeProfit ?? domSnap.takeProfit,
       buyStop: b.buyStop ?? domSnap.buyStop,
       sellStop: b.sellStop ?? domSnap.sellStop,
+      buyLimit: b.buyLimit ?? domSnap.buyLimit,
+      sellLimit: b.sellLimit ?? domSnap.sellLimit,
       quantity: b.quantity ?? toastState.quantity ?? domSnap.quantity ?? domMetrics.qty,
       pnl: b.pnl ?? domSnap.pnl,
       livePrice: b.livePrice ?? domMetrics.livePrice,

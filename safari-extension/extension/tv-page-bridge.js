@@ -21,6 +21,8 @@
     takeProfit: null,
     buyStop: null,
     sellStop: null,
+    buyLimit: null,
+    sellLimit: null,
     quantity: null,
     pnl: null,
     livePrice: null,
@@ -90,8 +92,20 @@
       for (const o of orders) {
         if (!o || typeof o !== "object") continue;
         const status = String(o.status || o.state || "").toLowerCase();
-        if (status && /cancel|reject|inactive|filled/.test(status)) continue;
-        const type = String(o.type || o.orderType || "").toLowerCase();
+        // TradingView status enums: 1=Cancelled, 2=Filled, 3=Inactive, 5=Rejected, 6=Working
+        if (status && (/cancel|reject|inactive|filled/.test(status) || status === "1" || status === "2" || status === "3" || status === "5")) continue;
+        const rawType = o.type ?? o.orderType;
+        // TradingView Broker API numeric types: 1=Limit, 2=Market, 3=Stop, 4=StopLimit
+        const type =
+          rawType === 1 || rawType === "1"
+            ? "limit"
+            : rawType === 2 || rawType === "2"
+              ? "market"
+              : rawType === 3 || rawType === "3"
+                ? "stop"
+                : rawType === 4 || rawType === "4"
+                  ? "stoplimit"
+                  : String(rawType || "").toLowerCase();
         const dir = sideToDir(o.side);
         const stopP = num(o.stopPrice) ?? num(o.stop_price) ?? num(o.price);
         const limitP = num(o.limitPrice) ?? num(o.limit_price) ?? num(o.price);
@@ -111,6 +125,9 @@
         } else if (/stop/.test(type) && stopP !== null) {
           if (dir === "long" && patch.buyStop == null) patch.buyStop = stopP;
           else if (dir === "short" && patch.sellStop == null) patch.sellStop = stopP;
+        } else if (/limit/.test(type) && limitP !== null) {
+          if (dir === "long" && patch.buyLimit == null) patch.buyLimit = limitP;
+          else if (dir === "short" && patch.sellLimit == null) patch.sellLimit = limitP;
         }
       }
     }
