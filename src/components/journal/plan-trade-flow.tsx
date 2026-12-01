@@ -2300,53 +2300,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
             )}
 
             {step === "trade" && (
-              <div className="space-y-8">
-                <StepTitle title="Log the trade" subtitle={`Logging ${finalInstrument}`} />
-                {embedded && tvSnapshot && !tvDismissed && (() => {
-                  const lv = resolveSnapshotLevels(tvSnapshot);
-                  const hasAny =
-                    lv.entryPrice !== null ||
-                    lv.stopLoss !== null ||
-                    lv.takeProfit !== null ||
-                    lv.pnl !== null ||
-                    lv.pendingStopLabel !== null ||
-                    lv.quantity !== null ||
-                    tvSnapshot.livePrice != null;
-                  if (!hasAny) return null;
-                  const parts = [
-                    lv.instrument,
-                    lv.direction ? (lv.direction === "long" ? "Long" : "Short") : null,
-                    lv.quantity !== null ? `${lv.quantity} qty` : null,
-                    lv.pnl !== null ? `${lv.pnl >= 0 ? "+" : "−"}${sym}${Math.abs(Math.round(lv.pnl * 100) / 100)}` : null,
-                    lv.pendingStopLabel,
-                    !lv.pendingStopLabel && lv.entryPrice !== null ? `Entry ${lv.entryPrice}` : null,
-                    lv.stopLoss !== null ? `SL ${lv.stopLoss}` : null,
-                    lv.takeProfit !== null ? `TP ${lv.takeProfit}` : null,
-                    lv.entryPrice === null && tvSnapshot.livePrice != null ? `Last ${tvSnapshot.livePrice}` : null,
-                  ].filter(Boolean);
-                  return (
-                    <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[#0a84ff]/30 bg-[#0a84ff]/[0.07] px-3.5 py-2.5">
-                      <div className="min-w-0 flex-1">
-                        <p className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#0a84ff]">
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#0a84ff]" />
-                          TradingView live
-                        </p>
-                        <p className="mt-0.5 truncate text-[13px] font-medium tabular-nums text-ink">{parts.join(" · ")}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          haptic.selection();
-                          applyTvSnapshotToFields(tvSnapshot, { force: true });
-                          toast.success("Synced from TradingView");
-                        }}
-                        className="shrink-0 rounded-full bg-[#0a84ff] px-3 py-1.5 text-[12px] font-semibold text-white transition-transform active:scale-95"
-                      >
-                        Sync
-                      </button>
-                    </div>
-                  );
-                })()}
+              <div className="space-y-6">
                 {playbook.length === 0 && !createdId && <WinOddsCard draft={draftPlan} entries={entries} plans={plans} />}
                 {!createdId && (
                   <Segmented

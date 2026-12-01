@@ -208,15 +208,6 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
           {embedded ? (
             <div className="flex shrink-0 items-center gap-1.5">
               {headerRight}
-              <button
-                type="button"
-                aria-label="Discard draft and hide"
-                title="Discard draft and hide"
-                onClick={onClose}
-                className="grid h-7 w-7 place-items-center rounded-full text-faint transition-colors hover:bg-ink/[0.07] hover:text-ink active:scale-90"
-              >
-                <IconClose />
-              </button>
             </div>
           ) : (
             <GlassIconButton label="Close" onClick={onClose}><IconClose /></GlassIconButton>

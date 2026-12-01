@@ -189,7 +189,7 @@ export async function findFolder(accessToken: string, name: string, parentId: st
     `name = '${name.replace(/'/g, "\\'")}'`,
     ...(parentId ? [`'${parentId}' in parents`] : []),
   ];
-  const res = await driveFetch(accessToken, `/files?q=${encodeURIComponent(clauses.join(" and "))}&fields=files(id)&pageSize=5`, undefined, fetchImpl);
+  const res = await driveFetch(accessToken, `/files?q=${encodeURIComponent(clauses.join(" and "))}&orderBy=modifiedTime%20desc&fields=files(id)&pageSize=5`, undefined, fetchImpl);
   if (!res.ok) throw Object.assign(new Error(`findFolder(${name}) query failed`), { driveError: await captureDriveError(res), operation: `findFolder(${name})` });
   const json = (await res.json()) as { files?: { id: string }[] };
   return json.files?.[0]?.id ?? null;
@@ -210,7 +210,7 @@ export async function findAppRoot(accessToken: string, name: string = APP_FOLDER
     "trashed = false",
     `name = '${name.replace(/'/g, "\\'")}'`,
   ];
-  const res = await driveFetch(accessToken, `/files?q=${encodeURIComponent(clauses.join(" and "))}&fields=files(id)&pageSize=5`, undefined, fetchImpl);
+  const res = await driveFetch(accessToken, `/files?q=${encodeURIComponent(clauses.join(" and "))}&orderBy=modifiedTime%20desc&fields=files(id)&pageSize=5`, undefined, fetchImpl);
   if (!res.ok) throw Object.assign(new Error(`findAppRoot(${name}) query failed`), { driveError: await captureDriveError(res), operation: `findAppRoot(${name})` });
   const json = (await res.json()) as { files?: { id: string }[] };
   return json.files?.[0]?.id ?? null;
@@ -321,7 +321,7 @@ async function findFileId(accessToken: string, folderId: string, name: string, f
     `name = '${name.replace(/'/g, "\\'")}'`,
     `'${folderId}' in parents`,
   ];
-  const res = await driveFetch(accessToken, `/files?q=${encodeURIComponent(clauses.join(" and "))}&fields=files(id)&pageSize=5`, undefined, fetchImpl);
+  const res = await driveFetch(accessToken, `/files?q=${encodeURIComponent(clauses.join(" and "))}&orderBy=modifiedTime%20desc&fields=files(id)&pageSize=5`, undefined, fetchImpl);
   if (!res.ok) throw Object.assign(new Error(`findFileId(${name}) query failed`), { driveError: await captureDriveError(res), operation: `findFileId(${name})` });
   const json = (await res.json()) as { files?: { id: string }[] };
   return json.files?.[0]?.id ?? null;

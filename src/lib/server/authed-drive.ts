@@ -202,7 +202,9 @@ export async function getAuthedDrive(): Promise<Resolution> {
   const cookieToken = store.get(APP_SESSION_COOKIE)?.value;
   const hdrs = await headers();
   const bearerToken = readEmbedBearer(hdrs.get("authorization"));
-  const session = openAppSession(cookieToken ?? bearerToken, config.tokenSecret);
+  const session =
+    openAppSession(cookieToken, config.tokenSecret) ??
+    openAppSession(bearerToken, config.tokenSecret);
   if (!session) return { ok: false, status: 401, error: "not_logged_in" };
 
   return resolveDriveForSession(session, config);
