@@ -649,8 +649,8 @@
         const rowSym = symCol >= 0 ? cells[symCol] : null;
         if (rowSym && !snap.instrument) snap.instrument = rowSym;
 
-        const sideText = (sideCol >= 0 ? cells[sideCol] : rowText).toLowerCase();
-        const typeText = (typeCol >= 0 ? cells[typeCol] : rowText).toLowerCase();
+        const sideText = ((sideCol >= 0 ? cells[sideCol] : rowText) || "").toLowerCase();
+        const typeText = ((typeCol >= 0 ? cells[typeCol] : rowText) || "").toLowerCase();
         const rowQty = qtyCol >= 0 ? parseTvNum(cells[qtyCol]) : null;
         const rowPrice = priceCol >= 0 ? parseTvNum(cells[priceCol]) : null;
         const rowSl = slCol >= 0 ? parseTvNum(cells[slCol]) : null;

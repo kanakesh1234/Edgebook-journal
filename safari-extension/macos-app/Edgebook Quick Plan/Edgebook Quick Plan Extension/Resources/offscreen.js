@@ -132,18 +132,52 @@
         }
         if (micStream && micStream.getAudioTracks().length > 0) {
           mixCtx.createMediaStreamSource(micStream).connect(dest);
-        } else {
-          // Pull relayed Int16 PCM samples from the TradingView tab mic stream
-          const proc = mixCtx.createScriptProcessor(2048, 1, 1);
-          proc.onaudioprocess = (ev) => {
-            const out = ev.outputBuffer.getChannelData(0);
-            const n = out.length;
-            const take = Math.min(n, micQueue.length);
-            for (let i = 0; i < take; i++) out[i] = micQueue[i];
-            if (take > 0) micQueue.splice(0, take);
-            for (let i = take; i < n; i++) out[i] = 0;
-          };
-          proc.connect(dest);
+        } else if (mixCtx.audioWorklet) {
+          // Pull relayed Int16 PCM samples from the TradingView tab mic stream via AudioWorkletNode
+          const workletCode = `
+            class MicRelayProcessor extends AudioWorkletProcessor {
+              constructor() {
+                super();
+                this.q = [];
+                this.port.onmessage = (e) => {
+                  const arr = e.data;
+                  if (arr && arr.length) {
+                    for (let i = 0; i < arr.length; i++) this.q.push(arr[i]);
+                    if (this.q.length > 48000) this.q.splice(0, this.q.length - 48000);
+                  }
+                };
+              }
+              process(_inputs, outputs) {
+                const out = outputs[0]?.[0];
+                if (!out) return true;
+                const n = out.length;
+                const take = Math.min(n, this.q.length);
+                for (let i = 0; i < take; i++) out[i] = this.q[i];
+                if (take > 0) this.q.splice(0, take);
+                for (let i = take; i < n; i++) out[i] = 0;
+                return true;
+              }
+            }
+            registerProcessor("eb-mic-relay", MicRelayProcessor);
+          `;
+          const workletUrl = URL.createObjectURL(new Blob([workletCode], { type: "application/javascript" }));
+          try {
+            await mixCtx.audioWorklet.addModule(workletUrl);
+            const node = new AudioWorkletNode(mixCtx, "eb-mic-relay", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
+            const flushTimer = setInterval(() => {
+              if (!mixCtx || mixCtx.state === "closed") {
+                clearInterval(flushTimer);
+                return;
+              }
+              if (micQueue.length > 0) {
+                const batch = micQueue.splice(0, micQueue.length);
+                node.port.postMessage(batch);
+              }
+            }, 20);
+            node.connect(dest);
+          } finally {
+            URL.revokeObjectURL(workletUrl);
+          }
         }
         audioTracks.push(...dest.stream.getAudioTracks());
       }
