@@ -81,6 +81,7 @@ export async function middleware(request: NextRequest) {
   }
 
   const isEmbedPlanRoute = pathname === "/embed/plan-trade" || pathname.startsWith("/embed/plan-trade/");
+  const isEmbedSessionApi = pathname === "/api/embed/session";
   const res = NextResponse.next({ request: { headers: request.headers } });
 
   res.headers.set("X-Content-Type-Options", "nosniff");
@@ -92,7 +93,7 @@ export async function middleware(request: NextRequest) {
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
   res.headers.set("Cross-Origin-Opener-Policy", "same-origin");
-  res.headers.set("Cross-Origin-Resource-Policy", isEmbedPlanRoute ? "cross-origin" : "same-origin");
+  res.headers.set("Cross-Origin-Resource-Policy", isEmbedPlanRoute || isEmbedSessionApi ? "cross-origin" : "same-origin");
 
   if (!isDev) {
     res.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
