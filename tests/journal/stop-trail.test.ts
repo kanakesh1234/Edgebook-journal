@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   classifyStopMove,
+  computePeakCapture,
   favorableMovePts,
   normalizeTvSymbol,
   recordPriceAdjustment,
@@ -92,5 +93,12 @@ assert.equal(sellStopSnap.instrument, "ES");
 assert.equal(sellStopSnap.direction, "short");
 assert.equal(sellStopSnap.entryPrice, 5980);
 assert.equal(sellStopSnap.pendingStopLabel, "Sell Stop 5980");
+
+// 4. Peak profit vs close capture
+const cap = computePeakCapture(1000, 620);
+assert.ok(cap);
+assert.equal(cap.gaveBack, 380);
+assert.equal(cap.capturePct, 62);
+assert.equal(computePeakCapture(0, 100), null);
 
 console.log("stop-trail tests passed");

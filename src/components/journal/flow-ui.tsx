@@ -852,12 +852,12 @@ export function TimeField({ id, label, value, onChange }: { id: string; label: s
     }
   };
   return (
-    <div onClick={open} className="flex h-11 cursor-pointer items-center gap-2 px-3.5 transition-colors hover:bg-ink/[0.03]">
+    <div onClick={open} className="flex h-10 cursor-pointer items-center gap-1.5 px-2.5 transition-colors hover:bg-ink/[0.03]">
       <span className={cn("shrink-0 transition-colors", value ? "text-gold" : "text-faint")}>
         <GlyphTimer />
       </span>
-      <span className="text-[12.5px] font-medium text-muted">
-        {label} time
+      <span className="shrink-0 text-[11.5px] font-medium text-muted">
+        Time
       </span>
       <input
         ref={ref}
@@ -867,7 +867,7 @@ export function TimeField({ id, label, value, onChange }: { id: string; label: s
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={cn(
-          "min-w-0 flex-1 border-0 bg-transparent p-0 text-right text-[15px] font-medium tabular-nums !shadow-none !outline-none !ring-0 sm:text-[16px]",
+          "min-w-0 flex-1 border-0 bg-transparent p-0 text-right text-[13.5px] font-medium tabular-nums !shadow-none !outline-none !ring-0 sm:text-[14.5px]",
           value ? "text-ink" : "text-faint",
         )}
       />

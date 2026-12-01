@@ -42,9 +42,22 @@
         "mac": "Alt+Shift+E"
       },
       "description": "Hide Quick Plan, capture a clean TradingView chart and attach it"
+    },
+    "toggle-screen-recording": {
+      "suggested_key": {
+        "default": "Alt+Shift+R",
+        "mac": "Alt+Shift+R"
+      },
+      "description": "Start or stop screen recording and tag it to the trade"
     }
   },
   "content_scripts": [
+    {
+      "matches": ["https://*.tradingview.com/*"],
+      "js": ["tv-page-bridge.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
     {
       "matches": ["https://*.tradingview.com/*"],
       "js": ["tradingview-overlay.js"],
@@ -55,6 +68,12 @@
       "matches": ["https://edgebook-journal.vercel.app/*"],
       "js": ["edgebook-sync.js"],
       "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["tv-page-bridge.js"],
+      "matches": ["https://*.tradingview.com/*"]
     }
   ]
 }

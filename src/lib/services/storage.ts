@@ -343,6 +343,10 @@ export interface CachedPlanDraft {
   images: EntryImage[];
   videos?: EntryVideo[];
   stopAdjustments?: StopAdjustment[];
+  maxProfit?: string;
+  maxProfitPrice?: string;
+  exitReason?: JournalEntry["exitReason"];
+  exitLinkedStopId?: string | null;
 }
 
 const PLAN_DRAFT_KEY = "edgebook:active-plan-draft:v1";

@@ -11,7 +11,7 @@ import { dayRisk } from "@/lib/risk";
 import { reviewPlanForEntry } from "@/lib/plan-review";
 import { RiskMeter } from "./risk-meter";
 import { useImageUrls, useVideoUrls } from "@/lib/hooks";
-import { StopTrailSummary } from "./stop-trail-card";
+import { PeakProfitSummary, StopTrailSummary } from "./stop-trail-card";
 import { Lightbox } from "@/components/ui/lightbox";
 import { TradeReviewFlow } from "./trade-review-flow";
 import { Sym } from "./symbols";
@@ -762,6 +762,12 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                       direction={entry.direction}
                       entryPrice={entry.entryPrice ?? null}
                     />
+                  </div>
+                )}
+
+                {(entry.maxProfit != null || entry.exitReason) && (
+                  <div className="mb-6">
+                    <PeakProfitSummary entry={entry} />
                   </div>
                 )}
 

@@ -49,7 +49,7 @@ import {
   summarizeStopTrail,
   type TradingViewSnapshot,
 } from "@/lib/stop-trail";
-import { StopTrailInteractive, VideoRecorderPanel, type VideoUploadItem } from "./stop-trail-card";
+import { PeakProfitLinkCard, StopTrailInteractive, VideoRecorderPanel, type VideoUploadItem } from "./stop-trail-card";
 import { toast } from "@/components/ui/toast";
 import { ImageUploader, type UploadItem } from "./image-uploader";
 import { AutopsyBody, useAutopsy } from "./autopsy";
@@ -331,6 +331,11 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   const [stopLoss, setStopLoss] = useState("");
   const [takeProfit, setTakeProfit] = useState("");
   const [stopAdjustments, setStopAdjustments] = useState<StopAdjustment[]>([]);
+  const [maxProfit, setMaxProfit] = useState("");
+  const [maxProfitPrice, setMaxProfitPrice] = useState("");
+  const [maxProfitAt, setMaxProfitAt] = useState<number | null>(null);
+  const [exitReason, setExitReason] = useState<JournalEntry["exitReason"]>(null);
+  const [exitLinkedStopId, setExitLinkedStopId] = useState<string | null>(null);
   const [levelsOpen, setLevelsOpen] = useState(false);
   const [quantity, setQuantity] = useState("1");
   const [pnlDone, setPnlDone] = useState(false);
@@ -613,6 +618,11 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setStopLoss("");
     setTakeProfit("");
     setStopAdjustments([]);
+    setMaxProfit("");
+    setMaxProfitPrice("");
+    setMaxProfitAt(null);
+    setExitReason(null);
+    setExitLinkedStopId(null);
     setLevelsOpen(false);
     setTvDismissed(false);
     setImportRows(null);
@@ -698,6 +708,11 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       setStopLoss(cached.stopLoss ?? "");
       setTakeProfit(cached.takeProfit ?? "");
       setStopAdjustments(cached.stopAdjustments ?? []);
+      setMaxProfit(cached.maxProfit ?? "");
+      setMaxProfitPrice(cached.maxProfitPrice ?? "");
+      setMaxProfitAt(null);
+      setExitReason(cached.exitReason ?? null);
+      setExitLinkedStopId(cached.exitLinkedStopId ?? null);
       setLevelsOpen(Boolean(cached.entryPrice || cached.exitPrice || cached.stopLoss || cached.takeProfit));
       setQuantity(cached.quantity || "1");
       setPnlDone(Boolean(cached.pnl));
@@ -802,8 +817,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   }, [embedded, open]);
 
   // Live TradingView snapshot sync: auto-fills Entry, Buy/Sell Stop, SL, TP, Qty, and tracks SL1 -> SL2 trails
-  const tvSyncStateRef = useRef({ instrument, direction, entryPrice, stopLoss, takeProfit, quantity, pnl });
-  tvSyncStateRef.current = { instrument, direction, entryPrice, stopLoss, takeProfit, quantity, pnl };
+  const tvSyncStateRef = useRef({ instrument, direction, entryPrice, exitPrice, stopLoss, takeProfit, quantity, pnl, maxProfit });
+  tvSyncStateRef.current = { instrument, direction, entryPrice, exitPrice, stopLoss, takeProfit, quantity, pnl, maxProfit };
 
   const applyTvSnapshotToFields = (snap: TradingViewSnapshot, { force = false }: { force?: boolean } = {}) => {
     const resolved = resolveSnapshotLevels(snap);
@@ -816,17 +831,32 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     }
     if (resolved.entryPrice !== null && (force || !cur.entryPrice.trim())) {
       setEntryPrice(String(resolved.entryPrice));
+      setLevelsOpen(true);
+    }
+    if (resolved.exitPrice !== null && (force || !cur.exitPrice.trim())) {
+      setExitPrice(String(resolved.exitPrice));
+      setLevelsOpen(true);
     }
     if (resolved.takeProfit !== null && (force || !cur.takeProfit.trim())) {
       setTakeProfit(String(resolved.takeProfit));
+      setLevelsOpen(true);
     }
     if (resolved.quantity !== null && (force || cur.quantity === "1")) {
       setQuantity(String(resolved.quantity));
     }
-    if (resolved.pnl !== null && (force || !cur.pnl.trim())) {
+    if (resolved.pnl !== null && (force || !cur.pnl.trim() || snap.isOpen)) {
       setPnl(String(Math.round(resolved.pnl * 100) / 100));
     }
+    if (resolved.maxProfit !== null && resolved.maxProfit > 0) {
+      const prevMax = cur.maxProfit.trim() ? Number(cur.maxProfit) : 0;
+      if (force || resolved.maxProfit > prevMax) {
+        setMaxProfit(String(Math.round(resolved.maxProfit * 100) / 100));
+        if (resolved.maxProfitPrice !== null) setMaxProfitPrice(String(resolved.maxProfitPrice));
+        if (resolved.maxProfitAt !== null) setMaxProfitAt(resolved.maxProfitAt);
+      }
+    }
     if (resolved.stopLoss !== null) {
+      setLevelsOpen(true);
       const nextSlStr = String(resolved.stopLoss);
       const prevSlNum = parsePrice(cur.stopLoss);
       if (force || !cur.stopLoss.trim() || (prevSlNum !== null && Math.abs(prevSlNum - resolved.stopLoss) > 1e-6)) {
@@ -861,7 +891,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       setTvSnapshot(snap);
       applyTvSnapshotToFields(snap, { force: false });
     });
-  }, [embedded, open]);
+  }, [embedded, open, step]);
 
   const toggleRecording = async () => {
     if (embedded) {
@@ -972,6 +1002,10 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         images: images.map((i) => i.meta),
         videos: videos.map((v) => v.meta),
         stopAdjustments,
+        maxProfit,
+        maxProfitPrice,
+        exitReason,
+        exitLinkedStopId,
       });
     }, 150);
     return () => window.clearTimeout(timer);
@@ -1004,6 +1038,10 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     images,
     videos,
     stopAdjustments,
+    maxProfit,
+    maxProfitPrice,
+    exitReason,
+    exitLinkedStopId,
   ]);
 
   // Mistakes worth watching today: AI Brain ranks silently in the background.
@@ -1182,6 +1220,11 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
           initialStopLoss: trail.initialSl ?? stopN,
           stopAdjustments: stopAdjustments.length ? stopAdjustments : undefined,
           takeProfit: targetN,
+          maxProfit: maxProfit.trim() ? Number(maxProfit) : null,
+          maxProfitPrice: maxProfitPrice.trim() ? Number(maxProfitPrice) : null,
+          maxProfitAt: maxProfitAt ?? null,
+          exitReason: exitReason ?? null,
+          exitLinkedStopId: exitLinkedStopId ?? null,
           quantity: quantityValue,
           ...(trail.movedCount > 0
             ? {
@@ -1310,6 +1353,11 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
           initialStopLoss: live.initialStopLoss,
           stopAdjustments: live.stopAdjustments,
           takeProfit: live.takeProfit,
+          maxProfit: live.maxProfit,
+          maxProfitPrice: live.maxProfitPrice,
+          maxProfitAt: live.maxProfitAt,
+          exitReason: live.exitReason,
+          exitLinkedStopId: live.exitLinkedStopId,
           quantity: live.quantity,
         },
         blobs,
@@ -2247,6 +2295,22 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                             currentStopPrice={stopN}
                             onCurrentStopChange={(s) => setStopLoss(cleanPrice(s))}
                           />
+                          {(pnlDone || maxProfit.trim() !== "" || exitN !== null) && (
+                            <PeakProfitLinkCard
+                              maxProfit={maxProfit}
+                              onMaxProfitChange={setMaxProfit}
+                              maxProfitPrice={maxProfitPrice}
+                              onMaxProfitPriceChange={setMaxProfitPrice}
+                              closedPnl={Number.isFinite(pnlValue) ? pnlValue : null}
+                              exitPrice={exitN}
+                              exitReason={exitReason}
+                              onExitReasonChange={setExitReason}
+                              exitLinkedStopId={exitLinkedStopId}
+                              onExitLinkedStopIdChange={setExitLinkedStopId}
+                              stopAdjustments={stopAdjustments}
+                              sym={sym}
+                            />
+                          )}
                         </div>
                       </Reveal>
                     )}

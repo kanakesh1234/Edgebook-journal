@@ -49,6 +49,11 @@ export interface EntryDraft {
   initialStopLoss?: number | null;
   stopAdjustments?: JournalEntry["stopAdjustments"];
   takeProfit?: number | null;
+  maxProfit?: number | null;
+  maxProfitPrice?: number | null;
+  maxProfitAt?: number | null;
+  exitReason?: JournalEntry["exitReason"];
+  exitLinkedStopId?: string | null;
   quantity?: number | null;
   holdDuration?: string | null;
   checklist?: JournalEntry["checklist"];

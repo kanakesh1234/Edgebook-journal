@@ -54,6 +54,12 @@
   "content_scripts": [
     {
       "matches": ["https://*.tradingview.com/*"],
+      "js": ["tv-page-bridge.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://*.tradingview.com/*"],
       "js": ["tradingview-overlay.js"],
       "css": ["tradingview-overlay.css"],
       "run_at": "document_idle"
@@ -62,6 +68,12 @@
       "matches": ["https://edgebook-journal.vercel.app/*"],
       "js": ["edgebook-sync.js"],
       "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["tv-page-bridge.js"],
+      "matches": ["https://*.tradingview.com/*"]
     }
   ]
 }

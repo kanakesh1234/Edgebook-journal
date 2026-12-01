@@ -171,6 +171,9 @@ async function ensureOverlay(tab) {
   if (await isOverlayAlive(tab.id)) return true;
   if (!api.scripting) return false;
   try {
+    try {
+      await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: ["tv-page-bridge.js"] });
+    } catch { /* fallback handled by content script */ }
     await api.scripting.insertCSS({ target: { tabId: tab.id }, files: ["tradingview-overlay.css"] });
     await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["tradingview-overlay.js"] });
     await sleep(40);
@@ -189,6 +192,9 @@ async function injectIntoExistingTabs() {
       try {
         if (isTradingViewUrl(tab.url)) {
           if (await isOverlayAlive(tab.id)) continue;
+          try {
+            await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: ["tv-page-bridge.js"] });
+          } catch { /* ignore */ }
           await api.scripting.insertCSS({ target: { tabId: tab.id }, files: ["tradingview-overlay.css"] });
           await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["tradingview-overlay.js"] });
         } else if (isEdgebookUrl(tab.url)) {
@@ -311,6 +317,11 @@ if (api.commands?.onCommand) {
     if (shouldSkipDuplicate(target.id, command)) return;
     if (command === "toggle-quick-plan") await toggleOnTab(target);
     else if (command === "capture-clean-chart") await runCleanCaptureOnTab(target);
+    else if (command === "toggle-screen-recording") {
+      if (await ensureOverlay(target)) {
+        try { await sendToTab(target.id, { type: "EDGEBOOK_TOGGLE_RECORDING" }); } catch { /* ignore */ }
+      }
+    }
   });
 }
 
@@ -353,6 +364,10 @@ async function handle(msg, sender) {
       if (shouldSkipDuplicate(tab.id, msg.action)) return { ok: true, deduped: true };
       if (msg.action === "toggle-quick-plan") { await toggleOnTab(tab); return { ok: true }; }
       if (msg.action === "capture-clean-chart") return runCleanCaptureOnTab(tab);
+      if (msg.action === "toggle-screen-recording") {
+        if (!(await ensureOverlay(tab))) return { ok: false };
+        try { await sendToTab(tab.id, { type: "EDGEBOOK_TOGGLE_RECORDING" }); return { ok: true }; } catch { return { ok: false }; }
+      }
       return { ok: false };
     }
 

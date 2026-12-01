@@ -6,11 +6,11 @@
 	<dict>
 		<key>Resources/background.js</key>
 		<data>
-		/yT7t8D5r70uPaW2OO3RjiT27I4=
+		Y7lYmbwshHRJTAaUzaEKXPPbQtU=
 		</data>
 		<key>Resources/edgebook-sync.js</key>
 		<data>
-		2G4YZN4RHHBDcxSt8Sh4nih+puY=
+		Dc3s9biWexv2dVRyc3EGQylUCIw=
 		</data>
 		<key>Resources/icons/icon-128.png</key>
 		<data>
@@ -34,15 +34,15 @@
 		</data>
 		<key>Resources/manifest.json</key>
 		<data>
-		2fP7JYTToa1sx/BvdZE4qXmaing=
+		6brebiduTUUSk0Qm4XxC2mWLEZ8=
 		</data>
 		<key>Resources/tradingview-overlay.css</key>
 		<data>
-		GgqpF4RRIYgXGeQxWI2NVajwy0E=
+		arP/+56EKITeZN4Gs6vMCkK3JhM=
 		</data>
 		<key>Resources/tradingview-overlay.js</key>
 		<data>
-		HlFkNBlsImn5HqjpEZjspNmRSsY=
+		Xlw+B/4eSjC/AqXgR6TMaYyFb6I=
 		</data>
 	</dict>
 	<key>files2</key>
@@ -51,14 +51,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			iwDnhtSL69c0K0BcNhrJzOBeqJetw48BGy4RFsRB8Kc=
+			dA/1XWOR7/c5Et1/lymzCcPa74fvzehO15IUB0vh3nE=
 			</data>
 		</dict>
 		<key>Resources/edgebook-sync.js</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			gQz2KIdnY3QaqTeMeC4ApTdygXz6TcUnrynWrBHukMQ=
+			wv5NvVuXvg7hrFdrDi+Pv7VHO8CuUzOt0uW3GMLfeLg=
 			</data>
 		</dict>
 		<key>Resources/icons/icon-128.png</key>
@@ -100,21 +100,21 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			g0T4Si1kXm88EUG2tCkA1EzDOJKenIcwG647vqE8xXo=
+			bkbqDoDR0ay+MJ8JYOinOyTGklbAtYZhdsK0CkdrkCI=
 			</data>
 		</dict>
 		<key>Resources/tradingview-overlay.css</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			ZdxV+c4um7InTI7tYOKnJqwkf6OBMU4QRA/Fprz5rt4=
+			uihnvXKTpUjDuUNMR93+hBu0lxZehox2Yi2YhON3iuA=
 			</data>
 		</dict>
 		<key>Resources/tradingview-overlay.js</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			xnWvm4xAU2V+alOGiKGV3i+55Q/ZaCLtcCtNXiZIptI=
+			c0bIZc89KQlE2A1UD4UNrFJFN5J7qxwZywzv4J6NnCA=
 			</data>
 		</dict>
 	</dict>

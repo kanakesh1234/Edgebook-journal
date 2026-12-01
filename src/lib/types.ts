@@ -124,6 +124,16 @@ export interface JournalEntry {
   /** Ordered log of SL/TP placements and trails (SL1 -> SL2 -> ...), with interactive reasons. */
   stopAdjustments?: StopAdjustment[];
   takeProfit?: number | null;
+  /** Maximum unrealized profit achieved during the trade (account currency). */
+  maxProfit?: number | null;
+  /** Best favorable price reached during the trade. */
+  maxProfitPrice?: number | null;
+  /** Timestamp when peak profit was reached. */
+  maxProfitAt?: number | null;
+  /** How/where the trade was closed, linking peak profit -> SL trail -> exit. */
+  exitReason?: "tp" | "sl" | "trailed-sl" | "breakeven" | "manual" | null;
+  /** Links the exit directly to a StopAdjustment step id (e.g. SL2) when trailed out. */
+  exitLinkedStopId?: string | null;
   /** Trade quantity — contracts, shares, or lots. */
   quantity?: number | null;
   /** Human-readable hold duration imported from CSV (e.g. "16 seconds"). */

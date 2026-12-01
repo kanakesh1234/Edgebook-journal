@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import type { EntryVideo, StopAdjustment, StopAdjustmentReason, TradeDirection } from "@/lib/types";
+import type { EntryVideo, JournalEntry, StopAdjustment, StopAdjustmentReason, TradeDirection } from "@/lib/types";
 import {
   STOP_REASON_OPTIONS,
+  computePeakCapture,
   favorableMovePts,
   recordPriceAdjustment,
   stopMoveLabel,
@@ -12,7 +13,7 @@ import {
   summarizeStopTrail,
 } from "@/lib/stop-trail";
 import { formatVideoDuration } from "@/lib/videos";
-import { bytesToSize } from "@/lib/format";
+import { bytesToSize, formatSignedMoney } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 import { Chip, FLOW_EXPAND, FLOW_FADE, IconCheck, IconTile, TextBox } from "./flow-ui";
@@ -489,6 +490,233 @@ export function StopTrailSummary({
             </div>
           );
         })}
+      </div>
+    </section>
+  );
+}
+
+const EXIT_REASON_OPTIONS: { key: NonNullable<JournalEntry["exitReason"]>; label: string }[] = [
+  { key: "tp", label: "Hit TP" },
+  { key: "trailed-sl", label: "Trailed SL" },
+  { key: "sl", label: "Stop Loss" },
+  { key: "breakeven", label: "Breakeven" },
+  { key: "manual", label: "Manual close" },
+];
+
+/**
+ * Interactive card in Plan & Record linking Peak Profit Achieved -> Where You Closed (TP / Trailed SL / Manual).
+ */
+export function PeakProfitLinkCard({
+  maxProfit,
+  onMaxProfitChange,
+  maxProfitPrice,
+  onMaxProfitPriceChange,
+  closedPnl,
+  exitPrice,
+  exitReason,
+  onExitReasonChange,
+  exitLinkedStopId,
+  onExitLinkedStopIdChange,
+  stopAdjustments,
+  sym,
+}: {
+  maxProfit: string;
+  onMaxProfitChange: (v: string) => void;
+  maxProfitPrice: string;
+  onMaxProfitPriceChange: (v: string) => void;
+  closedPnl: number | null;
+  exitPrice: number | null;
+  exitReason: JournalEntry["exitReason"];
+  onExitReasonChange: (v: JournalEntry["exitReason"]) => void;
+  exitLinkedStopId: string | null;
+  onExitLinkedStopIdChange: (id: string | null) => void;
+  stopAdjustments: StopAdjustment[];
+  sym: string;
+}) {
+  const maxP = maxProfit.trim() === "" ? null : Number(maxProfit);
+  const capture = computePeakCapture(maxP, closedPnl);
+  const slSteps = stopAdjustments.filter((a) => a.kind === "sl");
+
+  return (
+    <div className="overflow-hidden rounded-[22px] border border-line bg-raised shadow-panel">
+      <div className="flex items-center justify-between gap-3 px-4 py-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <IconTile tile="bg-profit" className="h-7 w-7 rounded-[8px]">
+            <Sym name="arrowUpRight" className="h-[15px] w-[15px]" strokeWidth={2.2} />
+          </IconTile>
+          <div className="min-w-0">
+            <p className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink">
+              Peak profit &amp; close
+            </p>
+            <p className="text-[11.5px] text-faint">
+              Link highest profit reached to where you exited
+            </p>
+          </div>
+        </div>
+        {capture?.capturePct != null && (
+          <span
+            className={cn(
+              "shrink-0 rounded-full px-2.5 py-1 text-[11.5px] font-semibold tabular-nums",
+              capture.capturePct >= 75
+                ? "bg-profit/12 text-profit"
+                : capture.capturePct >= 40
+                  ? "bg-gold/15 text-gold"
+                  : "bg-loss/12 text-loss",
+            )}
+          >
+            {capture.capturePct}% kept
+          </span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 border-t border-line-soft px-4 py-3">
+        <label className="block">
+          <span className="text-[11.5px] font-medium text-muted">Max profit ({sym})</span>
+          <input
+            inputMode="decimal"
+            value={maxProfit}
+            onChange={(e) => onMaxProfitChange(e.target.value.replace(/[^\d.]/g, ""))}
+            placeholder="0.00"
+            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-profit outline-none focus:border-gold/60"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[11.5px] font-medium text-muted">Peak price</span>
+          <input
+            inputMode="decimal"
+            value={maxProfitPrice}
+            onChange={(e) => onMaxProfitPriceChange(e.target.value.replace(/[^\d.]/g, ""))}
+            placeholder="Optional"
+            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-ink outline-none focus:border-gold/60"
+          />
+        </label>
+      </div>
+
+      <div className="space-y-2.5 border-t border-line-soft px-4 py-3">
+        <p className="text-[12px] font-medium text-muted">
+          Where did you close?{exitPrice != null ? ` (${exitPrice})` : ""}
+        </p>
+        <div className="flex flex-wrap gap-1.5">
+          {EXIT_REASON_OPTIONS.map((o) => (
+            <Chip
+              key={o.key}
+              selected={exitReason === o.key}
+              tone={o.key === "tp" || o.key === "trailed-sl" ? "profit" : "gold"}
+              onClick={() => {
+                haptic.selection();
+                const next = exitReason === o.key ? null : o.key;
+                onExitReasonChange(next);
+                if (next !== "trailed-sl" && next !== "sl") onExitLinkedStopIdChange(null);
+                else if (slSteps.length > 0 && !exitLinkedStopId) {
+                  onExitLinkedStopIdChange(slSteps[slSteps.length - 1]!.id);
+                }
+              }}
+            >
+              {o.label}
+            </Chip>
+          ))}
+        </div>
+
+        {(exitReason === "trailed-sl" || exitReason === "sl") && slSteps.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-[11.5px] text-faint">Linked stop:</span>
+            {slSteps.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => {
+                  haptic.selection();
+                  onExitLinkedStopIdChange(exitLinkedStopId === s.id ? null : s.id);
+                }}
+                className={cn(
+                  "rounded-full px-2.5 py-1 text-[11.5px] font-semibold tabular-nums transition-colors",
+                  exitLinkedStopId === s.id
+                    ? "bg-gold-strong text-on-gold"
+                    : "bg-ink/[0.06] text-muted hover:text-ink",
+                )}
+              >
+                {s.label} ({s.toPrice})
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Read-only Apple inset card in Journal showing Peak Profit Achieved -> Closed At link. */
+export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
+  const capture = computePeakCapture(entry.maxProfit, entry.pnl);
+  if (!capture && !entry.exitReason) return null;
+
+  const exitMap: Record<NonNullable<JournalEntry["exitReason"]>, string> = {
+    tp: "Closed at TP",
+    "trailed-sl": "Closed on trailed SL",
+    sl: "Stopped out",
+    breakeven: "Closed at breakeven",
+    manual: "Manual close",
+  };
+  const linkedStop = entry.exitLinkedStopId
+    ? entry.stopAdjustments?.find((s) => s.id === entry.exitLinkedStopId)
+    : null;
+
+  return (
+    <section aria-label="Peak profit and close" className="space-y-2.5">
+      <div className="flex items-center justify-between px-1">
+        <h3 className="text-[13px] font-medium text-muted">Peak vs. close</h3>
+        {capture?.capturePct != null && (
+          <span
+            className={cn(
+              "text-[12.5px] font-semibold tabular-nums",
+              capture.capturePct >= 75 ? "text-profit" : capture.capturePct >= 40 ? "text-gold" : "text-loss",
+            )}
+          >
+            {capture.capturePct}% captured
+          </span>
+        )}
+      </div>
+      <div className="overflow-hidden rounded-[18px] bg-ink/[0.035] p-4 space-y-3">
+        {capture && (
+          <>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-[12px] text-faint">Max profit reached</p>
+                <p className="num mt-0.5 text-[16px] font-semibold text-profit">
+                  {formatSignedMoney(capture.maxProfit)}
+                  {entry.maxProfitPrice != null && (
+                    <span className="ml-1.5 text-[12.5px] font-medium text-muted">@ {entry.maxProfitPrice}</span>
+                  )}
+                </p>
+              </div>
+              <div>
+                <p className="text-[12px] text-faint">Closed at</p>
+                <p className={cn("num mt-0.5 text-[16px] font-semibold", entry.pnl >= 0 ? "text-ink" : "text-loss")}>
+                  {formatSignedMoney(entry.pnl)}
+                  {entry.exitPrice != null && (
+                    <span className="ml-1.5 text-[12.5px] font-medium text-muted">@ {entry.exitPrice}</span>
+                  )}
+                </p>
+              </div>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-ink/[0.08]">
+              <div
+                className={cn(
+                  "h-full rounded-full transition-all",
+                  (capture.capturePct ?? 0) >= 75 ? "bg-profit" : (capture.capturePct ?? 0) >= 40 ? "bg-gold-strong" : "bg-loss",
+                )}
+                style={{ width: `${capture.capturePct ?? 0}%` }}
+              />
+            </div>
+          </>
+        )}
+        {(entry.exitReason || linkedStop) && (
+          <p className="text-[13px] text-muted">
+            {entry.exitReason ? <span className="font-medium text-ink">{exitMap[entry.exitReason]}</span> : null}
+            {linkedStop ? ` · Linked to ${linkedStop.label} (${linkedStop.toPrice})` : null}
+            {capture && capture.gaveBack > 0 ? ` · ${formatSignedMoney(-capture.gaveBack)} from peak` : null}
+          </p>
+        )}
       </div>
     </section>
   );

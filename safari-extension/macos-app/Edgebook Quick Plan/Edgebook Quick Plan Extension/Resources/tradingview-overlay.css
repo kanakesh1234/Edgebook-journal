@@ -332,6 +332,40 @@
   background: color-mix(in srgb, var(--eb-accent) 16%, transparent);
   color: var(--eb-accent);
 }
+.eb-qp-rec-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--eb-loss) 16%, transparent);
+  color: var(--eb-loss);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 140ms ease, scale 160ms var(--eb-ease);
+}
+.eb-qp-rec-pill:hover {
+  background: color-mix(in srgb, var(--eb-loss) 24%, transparent);
+}
+.eb-qp-rec-pill:active {
+  scale: 0.94;
+}
+.eb-qp-rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--eb-loss);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--eb-loss) 25%, transparent);
+  animation: eb-qp-pulse 1.2s ease-in-out infinite;
+}
+@keyframes eb-qp-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
 
 .eb-qp-ico {
   display: block;

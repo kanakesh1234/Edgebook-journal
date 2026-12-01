@@ -241,9 +241,18 @@
   let recTimer = 0;
   let recElapsedSec = 0;
 
-  // TradingView live trade reader state
+  // TradingView live trade reader state + Peak Profit (MFE) tracker
   let lastTvHash = "";
   let lastTvSnapshot = null;
+  let bridgeSnapshot = null;
+  let peakTracker = {
+    key: "",
+    maxProfit: null,
+    maxProfitPrice: null,
+    maxProfitAt: null,
+    wasOpen: false,
+    lastLivePrice: null,
+  };
 
   const saveWindow = debounce(() => storageSet({ [KEYS.windowState]: { ...win } }), 200);
   const saveSettings = debounce(() => storageSet({ [KEYS.settings]: { ...settings } }), 160);
@@ -362,9 +371,9 @@
 
   function readTvSymbol() {
     const selectors = [
-      '[data-name="legend-source-title"]',
       '#header-toolbar-symbol-search [class*="js-button-text"]',
       '#header-toolbar-symbol-search',
+      '[data-name="legend-source-title"]',
       '[data-name="symbol-search-dialog-input"]',
     ];
     for (const sel of selectors) {
@@ -376,6 +385,30 @@
     }
     const titlePart = (document.title || "").split(/\s+/)[0]?.trim();
     return titlePart && /^[A-Z0-9._!:/-]{2,18}$/i.test(titlePart) ? titlePart : null;
+  }
+
+  function readTvDomQuickMetrics() {
+    const out = { livePrice: null, qty: null };
+    try {
+      // Top-left OHLC legend Close price (e.g. "C27,197.75")
+      const legend = document.querySelector('[data-name="legend-series-item"], [class*="valuesWrapper"]');
+      const legendText = legend?.textContent || "";
+      const cMatch = /\bC\s*([0-9,]+\.\d+|[0-9,]+)/i.exec(legendText);
+      if (cMatch) out.livePrice = parseTvNum(cMatch[1]);
+
+      // Top-left Buy/Sell quick buttons qty (visible in TradingView chart top-left: SELL | qty | BUY)
+      const qtyEl = document.querySelector('[data-name="buy-sell-buttons"] input, [class*="orderButton"] input, [data-name="quantity-input"]');
+      if (qtyEl && "value" in qtyEl) {
+        const q = parseTvNum(qtyEl.value);
+        if (q !== null && q > 0) out.qty = q;
+      } else {
+        const bsWrap = document.querySelector('[data-name="buy-sell-buttons"], [class*="buySellButtons"]');
+        const qtySpan = bsWrap?.querySelector('[class*="quantity"], [class*="qty"]');
+        const q = parseTvNum(qtySpan?.textContent);
+        if (q !== null && q > 0) out.qty = q;
+      }
+    } catch { /* ignore */ }
+    return out;
   }
 
   function readTvPanelSnapshot() {
@@ -496,8 +529,69 @@
   }
 
   function pollTvState() {
-    const snap = readTvPanelSnapshot();
-    const { capturedAt: _ts, ...comparable } = snap;
+    window.postMessage({ source: "edgebook-quick-plan-content", type: "poll-tv" }, "*");
+    const domSnap = readTvPanelSnapshot();
+    const domMetrics = readTvDomQuickMetrics();
+    const b = bridgeSnapshot || {};
+
+    // Merge MAIN-world bridge data (works even when Paper Trading panel is collapsed) + DOM fallback
+    const snap = {
+      instrument: b.instrument || domSnap.instrument || readTvSymbol(),
+      direction: b.direction || domSnap.direction,
+      entryPrice: b.entryPrice ?? domSnap.entryPrice,
+      exitPrice: b.exitPrice ?? domSnap.exitPrice,
+      stopLoss: b.stopLoss ?? domSnap.stopLoss,
+      takeProfit: b.takeProfit ?? domSnap.takeProfit,
+      buyStop: b.buyStop ?? domSnap.buyStop,
+      sellStop: b.sellStop ?? domSnap.sellStop,
+      quantity: b.quantity ?? domSnap.quantity ?? domMetrics.qty,
+      pnl: b.pnl ?? domSnap.pnl,
+      livePrice: b.livePrice ?? domMetrics.livePrice,
+      isOpen: Boolean(b.isOpen || domSnap.sourceKind === "position"),
+      sourceKind: b.sourceKind && b.sourceKind !== "bridge" ? b.sourceKind : domSnap.sourceKind,
+      maxProfit: null,
+      maxProfitPrice: null,
+      maxProfitAt: null,
+      closedAt: b.closedAt ?? null,
+      capturedAt: Date.now(),
+    };
+
+    if (snap.livePrice !== null) peakTracker.lastLivePrice = snap.livePrice;
+
+    // Track Peak Profit (MFE) while a position is open, and preserve it when the position closes
+    const posKey = `${snap.instrument || ""}:${snap.direction || ""}:${snap.entryPrice ?? ""}`;
+    if (snap.isOpen && snap.entryPrice !== null) {
+      if (peakTracker.key !== posKey) {
+        peakTracker = {
+          key: posKey,
+          maxProfit: snap.pnl !== null && snap.pnl > 0 ? snap.pnl : null,
+          maxProfitPrice: snap.pnl !== null && snap.pnl > 0 ? (snap.livePrice ?? snap.entryPrice) : null,
+          maxProfitAt: snap.pnl !== null && snap.pnl > 0 ? Date.now() : null,
+          wasOpen: true,
+          lastLivePrice: snap.livePrice ?? peakTracker.lastLivePrice,
+        };
+      } else {
+        peakTracker.wasOpen = true;
+        if (snap.pnl !== null && (peakTracker.maxProfit === null || snap.pnl > peakTracker.maxProfit)) {
+          peakTracker.maxProfit = Math.round(snap.pnl * 100) / 100;
+          peakTracker.maxProfitPrice = snap.livePrice ?? peakTracker.lastLivePrice ?? snap.entryPrice;
+          peakTracker.maxProfitAt = Date.now();
+        }
+      }
+    } else if (!snap.isOpen && peakTracker.wasOpen) {
+      // Position just closed! Keep peak profit & fill exitPrice if missing
+      peakTracker.wasOpen = false;
+      if (snap.exitPrice === null && peakTracker.lastLivePrice !== null) {
+        snap.exitPrice = peakTracker.lastLivePrice;
+      }
+      if (!snap.closedAt) snap.closedAt = Date.now();
+    }
+
+    snap.maxProfit = peakTracker.maxProfit;
+    snap.maxProfitPrice = peakTracker.maxProfitPrice;
+    snap.maxProfitAt = peakTracker.maxProfitAt;
+
+    const { capturedAt: _ts, livePrice: _lp, ...comparable } = snap;
     const hash = JSON.stringify(comparable);
     if (hash === lastTvHash) return;
     lastTvHash = hash;
@@ -506,6 +600,24 @@
       postToEmbed({ type: "edgebook:tv-trade-state", snapshot: snap });
     }
   }
+
+  // Inject MAIN-world bridge fallback if manifest MAIN world didn't attach yet
+  try {
+    if (!document.querySelector('script[data-eb-tv-bridge="1"]') && api.runtime?.getURL) {
+      const s = document.createElement("script");
+      s.src = api.runtime.getURL("tv-page-bridge.js");
+      s.dataset.ebTvBridge = "1";
+      (document.head || document.documentElement).appendChild(s);
+    }
+  } catch { /* ignore */ }
+
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window || !ev.data || ev.data.source !== "edgebook-tv-page-bridge") return;
+    if (ev.data.type === "tv-state" && ev.data.snapshot) {
+      bridgeSnapshot = ev.data.snapshot;
+      pollTvState();
+    }
+  });
 
   const scheduleTvPoll = debounce(pollTvState, 350);
   const tvObserver = new MutationObserver(() => {

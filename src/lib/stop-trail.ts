@@ -192,8 +192,26 @@ export interface TradingViewSnapshot {
   sellStop?: number | null;
   quantity?: number | null;
   pnl?: number | null;
-  sourceKind?: "position" | "order" | "ticket" | "header";
+  livePrice?: number | null;
+  maxProfit?: number | null;
+  maxProfitPrice?: number | null;
+  maxProfitAt?: number | null;
+  isOpen?: boolean;
+  closedAt?: number | null;
+  sourceKind?: "position" | "order" | "ticket" | "header" | "bridge";
   capturedAt?: number;
+}
+
+/** Compare peak unrealized profit achieved vs. realized closed P&L. */
+export function computePeakCapture(
+  maxProfit: number | null | undefined,
+  closedPnl: number | null | undefined,
+): { maxProfit: number; closedPnl: number; gaveBack: number; capturePct: number | null } | null {
+  if (maxProfit == null || !Number.isFinite(maxProfit) || maxProfit <= 0) return null;
+  const closed = closedPnl != null && Number.isFinite(closedPnl) ? closedPnl : 0;
+  const gaveBack = Math.max(0, Math.round((maxProfit - closed) * 100) / 100);
+  const capturePct = Math.round(Math.max(0, Math.min(100, (closed / maxProfit) * 100)));
+  return { maxProfit, closedPnl: closed, gaveBack, capturePct };
 }
 
 /** Normalize TradingView ticker text (e.g. "MNQ1!", "CME_MINI:MNQ1!", "NQH2026") to concise symbol. */
@@ -215,10 +233,14 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
   instrument: string | null;
   direction: TradeDirection | null;
   entryPrice: number | null;
+  exitPrice: number | null;
   stopLoss: number | null;
   takeProfit: number | null;
   quantity: number | null;
   pnl: number | null;
+  maxProfit: number | null;
+  maxProfitPrice: number | null;
+  maxProfitAt: number | null;
   pendingStopLabel: string | null;
 } {
   const instrument = normalizeTvSymbol(snap.instrument);
@@ -247,10 +269,14 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
     instrument,
     direction,
     entryPrice,
+    exitPrice: snap.exitPrice ?? null,
     stopLoss: snap.stopLoss ?? null,
     takeProfit: snap.takeProfit ?? null,
     quantity: snap.quantity ?? null,
     pnl: snap.pnl ?? null,
+    maxProfit: snap.maxProfit ?? null,
+    maxProfitPrice: snap.maxProfitPrice ?? null,
+    maxProfitAt: snap.maxProfitAt ?? null,
     pendingStopLabel,
   };
 }

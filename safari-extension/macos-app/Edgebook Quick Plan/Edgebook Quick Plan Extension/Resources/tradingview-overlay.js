@@ -74,6 +74,7 @@
   const SVG_NS = "http://www.w3.org/2000/svg";
   const ICONS = {
     camera: { els: [["path", { d: "M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.3-1.8a1.5 1.5 0 0 1 1.2-.6h2a1.5 1.5 0 0 1 1.2.6L15.5 6h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-9Z" }], ["circle", { cx: 12, cy: 12.5, r: 3.2 }]] },
+    record: { els: [["circle", { cx: 12, cy: 12, r: 8 }], ["circle", { cx: 12, cy: 12, r: 3.5, fill: "currentColor", stroke: "none" }]] },
     eye: { els: [["path", { d: "M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z" }], ["circle", { cx: 12, cy: 12, r: 2.5 }]] },
     sliders: { els: [["path", { d: "M4 7h8M20 7h0M4 17h0M12 17h8" }], ["circle", { cx: 16, cy: 7, r: 2.6 }], ["circle", { cx: 8, cy: 17, r: 2.6 }]] },
     check: { els: [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]] },
@@ -225,11 +226,33 @@
   let agoTimer = 0;
   let sizeAnimTimer = 0;
   let pendingCaptures = [];
+  let pendingVideos = [];
   let attachedCount = 0;
   let lastToggleAt = 0;
   let lastPingId = "";
   let lastPostedTheme = "";
   let lastPostedAccent = "";
+
+  // Screen recorder state
+  let mediaRecorder = null;
+  let recStream = null;
+  let recChunks = [];
+  let recStartAt = 0;
+  let recTimer = 0;
+  let recElapsedSec = 0;
+
+  // TradingView live trade reader state + Peak Profit (MFE) tracker
+  let lastTvHash = "";
+  let lastTvSnapshot = null;
+  let bridgeSnapshot = null;
+  let peakTracker = {
+    key: "",
+    maxProfit: null,
+    maxProfitPrice: null,
+    maxProfitAt: null,
+    wasOpen: false,
+    lastLivePrice: null,
+  };
 
   const saveWindow = debounce(() => storageSet({ [KEYS.windowState]: { ...win } }), 200);
   const saveSettings = debounce(() => storageSet({ [KEYS.settings]: { ...settings } }), 160);
@@ -313,10 +336,426 @@
   }
 
   function flushCaptures() {
-    if (!iframeReady || !pendingCaptures.length) return;
+    if (!iframeReady) return;
     for (const item of pendingCaptures.splice(0)) {
       postToEmbed({ type: "edgebook:captured-screenshot", dataUrl: item.dataUrl, fileName: item.fileName });
     }
+    for (const vid of pendingVideos.splice(0)) {
+      postToEmbed({
+        type: "edgebook:recorded-video",
+        blob: vid.blob,
+        fileName: vid.fileName,
+        mimeType: vid.mimeType,
+        durationSec: vid.durationSec,
+        recordedAt: vid.recordedAt,
+      });
+    }
+    if (lastTvSnapshot) {
+      postToEmbed({ type: "edgebook:tv-trade-state", snapshot: lastTvSnapshot });
+    }
+    postToEmbed({ type: "edgebook:recording-state", active: Boolean(mediaRecorder && mediaRecorder.state !== "inactive"), elapsedSec: recElapsedSec });
+  }
+
+  /* =====================================================================
+   * TradingView DOM reader (Entry, Buy Stop / Sell Stop, SL, TP, P&L)
+   * ===================================================================== */
+
+  function parseTvNum(raw) {
+    if (raw == null) return null;
+    const cleaned = String(raw).replace(/[,\s$€£₹¥]/g, "").replace(/−/g, "-");
+    const m = /-?\d+(?:\.\d+)?/.exec(cleaned);
+    if (!m) return null;
+    const n = Number(m[0]);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function readTvSymbol() {
+    const selectors = [
+      '#header-toolbar-symbol-search [class*="js-button-text"]',
+      '#header-toolbar-symbol-search',
+      '[data-name="legend-source-title"]',
+      '[data-name="symbol-search-dialog-input"]',
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      const txt = el?.textContent?.trim();
+      if (txt && txt.length <= 24) {
+        return txt.split(/[·\s]/)[0]?.trim() || txt;
+      }
+    }
+    const titlePart = (document.title || "").split(/\s+/)[0]?.trim();
+    return titlePart && /^[A-Z0-9._!:/-]{2,18}$/i.test(titlePart) ? titlePart : null;
+  }
+
+  function readTvDomQuickMetrics() {
+    const out = { livePrice: null, qty: null };
+    try {
+      // Top-left OHLC legend Close price (e.g. "C27,197.75")
+      const legend = document.querySelector('[data-name="legend-series-item"], [class*="valuesWrapper"]');
+      const legendText = legend?.textContent || "";
+      const cMatch = /\bC\s*([0-9,]+\.\d+|[0-9,]+)/i.exec(legendText);
+      if (cMatch) out.livePrice = parseTvNum(cMatch[1]);
+
+      // Top-left Buy/Sell quick buttons qty (visible in TradingView chart top-left: SELL | qty | BUY)
+      const qtyEl = document.querySelector('[data-name="buy-sell-buttons"] input, [class*="orderButton"] input, [data-name="quantity-input"]');
+      if (qtyEl && "value" in qtyEl) {
+        const q = parseTvNum(qtyEl.value);
+        if (q !== null && q > 0) out.qty = q;
+      } else {
+        const bsWrap = document.querySelector('[data-name="buy-sell-buttons"], [class*="buySellButtons"]');
+        const qtySpan = bsWrap?.querySelector('[class*="quantity"], [class*="qty"]');
+        const q = parseTvNum(qtySpan?.textContent);
+        if (q !== null && q > 0) out.qty = q;
+      }
+    } catch { /* ignore */ }
+    return out;
+  }
+
+  function readTvPanelSnapshot() {
+    const snap = {
+      instrument: readTvSymbol(),
+      direction: null,
+      entryPrice: null,
+      exitPrice: null,
+      stopLoss: null,
+      takeProfit: null,
+      buyStop: null,
+      sellStop: null,
+      quantity: null,
+      pnl: null,
+      sourceKind: "header",
+      capturedAt: Date.now(),
+    };
+
+    const panel =
+      document.querySelector('[data-name="bottom-area"]') ||
+      document.querySelector('[class*="bottom-widgetbar-content"]') ||
+      document.querySelector('[data-name="trading-panel"]');
+
+    if (panel) {
+      // Read table headers if present to map columns accurately
+      const rows = Array.from(panel.querySelectorAll('tr, [role="row"]')).slice(0, 40);
+      const headerRow = rows.find((r) => r.querySelector("th, [role='columnheader']"));
+      const cols = headerRow
+        ? Array.from(headerRow.querySelectorAll("th, [role='columnheader']")).map((c) => (c.textContent || "").trim().toLowerCase())
+        : [];
+
+      const findCol = (re) => cols.findIndex((c) => re.test(c));
+      const symCol = findCol(/symbol|instrument|contract/);
+      const sideCol = findCol(/side|direction/);
+      const typeCol = findCol(/type/);
+      const qtyCol = findCol(/qty|quantity|size|units/);
+      const priceCol = findCol(/avg|fill|price|entry/);
+      const slCol = findCol(/stop\s*loss|\bsl\b/);
+      const tpCol = findCol(/take\s*profit|\btp\b/);
+      const pnlCol = findCol(/p&l|pnl|profit/);
+
+      for (const r of rows) {
+        if (r === headerRow) continue;
+        const cells = Array.from(r.querySelectorAll('td, [role="gridcell"]')).map((c) => (c.textContent || "").trim());
+        if (cells.length < 2) continue;
+        const rowText = cells.join(" ").toLowerCase();
+        if (!rowText || /no\s+(open\s+)?(positions|orders)/.test(rowText)) continue;
+
+        const rowSym = symCol >= 0 ? cells[symCol] : null;
+        if (rowSym && !snap.instrument) snap.instrument = rowSym;
+
+        const sideText = (sideCol >= 0 ? cells[sideCol] : rowText).toLowerCase();
+        const typeText = (typeCol >= 0 ? cells[typeCol] : rowText).toLowerCase();
+        const rowQty = qtyCol >= 0 ? parseTvNum(cells[qtyCol]) : null;
+        const rowPrice = priceCol >= 0 ? parseTvNum(cells[priceCol]) : null;
+        const rowSl = slCol >= 0 ? parseTvNum(cells[slCol]) : null;
+        const rowTp = tpCol >= 0 ? parseTvNum(cells[tpCol]) : null;
+        const rowPnl = pnlCol >= 0 ? parseTvNum(cells[pnlCol]) : null;
+
+        const isBuy = /\b(buy|long)\b/.test(sideText);
+        const isSell = /\b(sell|short)\b/.test(sideText);
+        const isStopOrder = /\bstop\b/.test(typeText) && !/\bstop\s*loss\b/.test(typeText);
+        const isSlOrder = /\b(stop\s*loss|sl)\b/.test(typeText) || /\bstop\s*loss\b/.test(rowText);
+        const isTpOrder = /\b(take\s*profit|tp|limit)\b/.test(typeText);
+
+        // Active position row typically has P&L or Avg Fill Price
+        if ((pnlCol >= 0 && rowPnl !== null) || /\b(long|short)\b/.test(sideText)) {
+          if (isBuy && !snap.direction) snap.direction = "long";
+          if (isSell && !snap.direction) snap.direction = "short";
+          if (rowPrice !== null && snap.entryPrice === null) snap.entryPrice = rowPrice;
+          if (rowSl !== null && snap.stopLoss === null) snap.stopLoss = rowSl;
+          if (rowTp !== null && snap.takeProfit === null) snap.takeProfit = rowTp;
+          if (rowQty !== null && snap.quantity === null) snap.quantity = Math.abs(rowQty);
+          if (rowPnl !== null && snap.pnl === null) snap.pnl = rowPnl;
+          snap.sourceKind = "position";
+          continue;
+        }
+
+        // Working Buy Stop / Sell Stop / SL / TP orders
+        if (isStopOrder && rowPrice !== null) {
+          if (isBuy && snap.buyStop === null) snap.buyStop = rowPrice;
+          else if (isSell && snap.sellStop === null) snap.sellStop = rowPrice;
+          if (rowQty !== null && snap.quantity === null) snap.quantity = Math.abs(rowQty);
+          if (snap.sourceKind === "header") snap.sourceKind = "order";
+        }
+        if (isSlOrder && rowPrice !== null && snap.stopLoss === null) {
+          snap.stopLoss = rowPrice;
+        }
+        if (isTpOrder && rowPrice !== null && snap.takeProfit === null) {
+          snap.takeProfit = rowPrice;
+        }
+      }
+    }
+
+    // Order Panel fallback (Buy/Sell ticket when open on the right)
+    const ticket = document.querySelector('[data-name="order-panel"], [class*="orderPanel"]');
+    if (ticket) {
+      const inputs = Array.from(ticket.querySelectorAll("input"));
+      for (const inp of inputs) {
+        const ctx = (
+          (inp.getAttribute("aria-label") || "") +
+          " " +
+          (inp.closest("label, [class*='field'], [class*='row']")?.textContent || "")
+        ).toLowerCase();
+        const val = parseTvNum(inp.value);
+        if (val === null || val <= 0) continue;
+        if (/stop\s*loss|\bsl\b/.test(ctx) && snap.stopLoss === null) snap.stopLoss = val;
+        else if (/take\s*profit|\btp\b/.test(ctx) && snap.takeProfit === null) snap.takeProfit = val;
+        else if (/\bprice\b/.test(ctx) && snap.entryPrice === null) snap.entryPrice = val;
+        else if (/\b(qty|units|quantity)\b/.test(ctx) && snap.quantity === null) snap.quantity = val;
+      }
+      if (snap.sourceKind === "header" && (snap.stopLoss !== null || snap.takeProfit !== null)) {
+        snap.sourceKind = "ticket";
+      }
+    }
+
+    return snap;
+  }
+
+  function pollTvState() {
+    window.postMessage({ source: "edgebook-quick-plan-content", type: "poll-tv" }, "*");
+    const domSnap = readTvPanelSnapshot();
+    const domMetrics = readTvDomQuickMetrics();
+    const b = bridgeSnapshot || {};
+
+    // Merge MAIN-world bridge data (works even when Paper Trading panel is collapsed) + DOM fallback
+    const snap = {
+      instrument: b.instrument || domSnap.instrument || readTvSymbol(),
+      direction: b.direction || domSnap.direction,
+      entryPrice: b.entryPrice ?? domSnap.entryPrice,
+      exitPrice: b.exitPrice ?? domSnap.exitPrice,
+      stopLoss: b.stopLoss ?? domSnap.stopLoss,
+      takeProfit: b.takeProfit ?? domSnap.takeProfit,
+      buyStop: b.buyStop ?? domSnap.buyStop,
+      sellStop: b.sellStop ?? domSnap.sellStop,
+      quantity: b.quantity ?? domSnap.quantity ?? domMetrics.qty,
+      pnl: b.pnl ?? domSnap.pnl,
+      livePrice: b.livePrice ?? domMetrics.livePrice,
+      isOpen: Boolean(b.isOpen || domSnap.sourceKind === "position"),
+      sourceKind: b.sourceKind && b.sourceKind !== "bridge" ? b.sourceKind : domSnap.sourceKind,
+      maxProfit: null,
+      maxProfitPrice: null,
+      maxProfitAt: null,
+      closedAt: b.closedAt ?? null,
+      capturedAt: Date.now(),
+    };
+
+    if (snap.livePrice !== null) peakTracker.lastLivePrice = snap.livePrice;
+
+    // Track Peak Profit (MFE) while a position is open, and preserve it when the position closes
+    const posKey = `${snap.instrument || ""}:${snap.direction || ""}:${snap.entryPrice ?? ""}`;
+    if (snap.isOpen && snap.entryPrice !== null) {
+      if (peakTracker.key !== posKey) {
+        peakTracker = {
+          key: posKey,
+          maxProfit: snap.pnl !== null && snap.pnl > 0 ? snap.pnl : null,
+          maxProfitPrice: snap.pnl !== null && snap.pnl > 0 ? (snap.livePrice ?? snap.entryPrice) : null,
+          maxProfitAt: snap.pnl !== null && snap.pnl > 0 ? Date.now() : null,
+          wasOpen: true,
+          lastLivePrice: snap.livePrice ?? peakTracker.lastLivePrice,
+        };
+      } else {
+        peakTracker.wasOpen = true;
+        if (snap.pnl !== null && (peakTracker.maxProfit === null || snap.pnl > peakTracker.maxProfit)) {
+          peakTracker.maxProfit = Math.round(snap.pnl * 100) / 100;
+          peakTracker.maxProfitPrice = snap.livePrice ?? peakTracker.lastLivePrice ?? snap.entryPrice;
+          peakTracker.maxProfitAt = Date.now();
+        }
+      }
+    } else if (!snap.isOpen && peakTracker.wasOpen) {
+      // Position just closed! Keep peak profit & fill exitPrice if missing
+      peakTracker.wasOpen = false;
+      if (snap.exitPrice === null && peakTracker.lastLivePrice !== null) {
+        snap.exitPrice = peakTracker.lastLivePrice;
+      }
+      if (!snap.closedAt) snap.closedAt = Date.now();
+    }
+
+    snap.maxProfit = peakTracker.maxProfit;
+    snap.maxProfitPrice = peakTracker.maxProfitPrice;
+    snap.maxProfitAt = peakTracker.maxProfitAt;
+
+    const { capturedAt: _ts, livePrice: _lp, ...comparable } = snap;
+    const hash = JSON.stringify(comparable);
+    if (hash === lastTvHash) return;
+    lastTvHash = hash;
+    lastTvSnapshot = snap;
+    if (iframeReady) {
+      postToEmbed({ type: "edgebook:tv-trade-state", snapshot: snap });
+    }
+  }
+
+  // Inject MAIN-world bridge fallback if manifest MAIN world didn't attach yet
+  try {
+    if (!document.querySelector('script[data-eb-tv-bridge="1"]') && api.runtime?.getURL) {
+      const s = document.createElement("script");
+      s.src = api.runtime.getURL("tv-page-bridge.js");
+      s.dataset.ebTvBridge = "1";
+      (document.head || document.documentElement).appendChild(s);
+    }
+  } catch { /* ignore */ }
+
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window || !ev.data || ev.data.source !== "edgebook-tv-page-bridge") return;
+    if (ev.data.type === "tv-state" && ev.data.snapshot) {
+      bridgeSnapshot = ev.data.snapshot;
+      pollTvState();
+    }
+  });
+
+  const scheduleTvPoll = debounce(pollTvState, 350);
+  const tvObserver = new MutationObserver(() => {
+    if (win.open || mediaRecorder) scheduleTvPoll();
+  });
+  if (document.body) {
+    tvObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+  setInterval(() => {
+    if (win.open || mediaRecorder) pollTvState();
+  }, 1500);
+
+  /* =====================================================================
+   * Screen recorder (button + shortcut -> attached to active trade)
+   * ===================================================================== */
+
+  function fmtRecTimer(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function pickRecorderMime() {
+    if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) return "";
+    const candidates = [
+      "video/webm;codecs=vp9",
+      "video/webm;codecs=vp8",
+      "video/webm",
+      "video/mp4",
+    ];
+    return candidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+  }
+
+  function emitRecorderState() {
+    const active = Boolean(mediaRecorder && mediaRecorder.state !== "inactive");
+    renderTitlebar();
+    if (iframeReady) {
+      postToEmbed({ type: "edgebook:recording-state", active, elapsedSec: recElapsedSec });
+    }
+  }
+
+  function stopRecording() {
+    clearInterval(recTimer);
+    recTimer = 0;
+    if (mediaRecorder && mediaRecorder.state !== "inactive") {
+      try { mediaRecorder.stop(); } catch { /* ignore */ }
+    }
+    if (recStream) {
+      for (const t of recStream.getTracks()) t.stop();
+      recStream = null;
+    }
+  }
+
+  async function startRecording() {
+    if (mediaRecorder && mediaRecorder.state !== "inactive") {
+      stopRecording();
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === "undefined") {
+      toast("Screen recording isn’t supported in this browser", "error");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 15, max: 20 } },
+        audio: false,
+      });
+      recStream = stream;
+      recChunks = [];
+      recStartAt = Date.now();
+      recElapsedSec = 0;
+
+      const mime = pickRecorderMime();
+      const opts = mime ? { mimeType: mime, videoBitsPerSecond: 750_000 } : { videoBitsPerSecond: 750_000 };
+      const recorder = new MediaRecorder(stream, opts);
+      mediaRecorder = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recChunks.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        clearInterval(recTimer);
+        recTimer = 0;
+        const durationSec = Math.max(1, Math.round((Date.now() - recStartAt) / 1000));
+        const finalMime = recorder.mimeType || mime || "video/webm";
+        const blob = new Blob(recChunks, { type: finalMime });
+        recChunks = [];
+        mediaRecorder = null;
+        recElapsedSec = 0;
+        if (recStream) {
+          for (const t of recStream.getTracks()) t.stop();
+          recStream = null;
+        }
+        emitRecorderState();
+
+        if (blob.size > 0) {
+          const d = new Date();
+          const pad = (n) => String(n).padStart(2, "0");
+          const ext = finalMime.includes("mp4") ? "mp4" : "webm";
+          const fileName = `TradingView ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}.${ext}`;
+          pendingVideos.push({ blob, fileName, mimeType: finalMime, durationSec, recordedAt: Date.now() });
+          createWindow();
+          ensureIframe();
+          setOpen(true);
+          flushCaptures();
+          toast("Recording attached to trade");
+        }
+      };
+
+      for (const track of stream.getVideoTracks()) {
+        track.addEventListener("ended", () => stopRecording());
+      }
+
+      recorder.start(1000);
+      recTimer = setInterval(() => {
+        recElapsedSec = Math.max(0, Math.floor((Date.now() - recStartAt) / 1000));
+        emitRecorderState();
+      }, 1000);
+      emitRecorderState();
+      toast("Recording started — trade as usual");
+    } catch (err) {
+      if (recStream) {
+        for (const t of recStream.getTracks()) t.stop();
+        recStream = null;
+      }
+      mediaRecorder = null;
+      emitRecorderState();
+      const msg = String(err?.name || err?.message || "");
+      if (!/AbortError|NotAllowedError/i.test(msg)) {
+        toast("Couldn’t start screen recording", "error");
+      }
+    }
+  }
+
+  function toggleRecording() {
+    if (mediaRecorder && mediaRecorder.state !== "inactive") stopRecording();
+    else void startRecording();
   }
 
   function setLoad(state) {
@@ -608,12 +1047,31 @@
   function kbdLabel(name) {
     const c = commands[name];
     if (c?.shortcut) return c.shortcut;
-    const key = name === "toggle-quick-plan" ? "P" : "E";
+    const key = name === "toggle-quick-plan" ? "P" : name === "capture-clean-chart" ? "E" : "R";
     return MAC ? `⌥⇧${key}` : `Alt+Shift+${key}`;
   }
 
   function iconButton(name, label, onClick, extra = "") {
     return h("button", { type: "button", class: `eb-qp-btn ${extra}`.trim(), title: label, "aria-label": label, onClick }, icon(name));
+  }
+
+  function recordingControl() {
+    const active = Boolean(mediaRecorder && mediaRecorder.state !== "inactive");
+    if (!active) {
+      return iconButton("record", `Record screen (${kbdLabel("toggle-screen-recording")})`, toggleRecording);
+    }
+    return h(
+      "button",
+      {
+        type: "button",
+        class: "eb-qp-rec-pill",
+        title: `Stop & attach recording (${kbdLabel("toggle-screen-recording")})`,
+        "aria-label": `Stop screen recording (${fmtRecTimer(recElapsedSec)})`,
+        onClick: toggleRecording,
+      },
+      h("span", { class: "eb-qp-rec-dot", "aria-hidden": "true" }),
+      h("span", { text: fmtRecTimer(recElapsedSec) }),
+    );
   }
 
   function renderTitlebar() {
@@ -622,10 +1080,12 @@
     titlebarEl.classList.toggle("is-pill", Boolean(win.minimized));
     badgeEl = h("span", { class: "eb-qp-badge", hidden: true });
     statusEl = h("span", { class: "eb-qp-status", role: "img" });
+    const isRec = Boolean(mediaRecorder && mediaRecorder.state !== "inactive");
 
     if (win.minimized) {
       titlebarEl.append(
         h("div", { class: "eb-qp-pill" }, logo(), h("span", { class: "eb-qp-title", text: "Quick Plan" }), statusEl, badgeEl),
+        isRec ? recordingControl() : null,
         iconButton("expand", "Expand Quick Plan", () => setMinimized(false), "eb-qp-pill-btn"),
       );
     } else {
@@ -646,6 +1106,7 @@
       const actions = h(
         "div",
         { class: "eb-qp-side eb-qp-actions" },
+        recordingControl(),
         iconButton("camera", `Capture clean chart (${kbdLabel("capture-clean-chart")})`, () => void send({ type: "EDGEBOOK_CAPTURE_REQUEST" })),
         iconButton("eye", "Hide for 6 s to take a screenshot (⌘⇧4, then ⌘V)", hideTemporarilyForNativeCapture),
         iconButton("sliders", "Settings", () => (sheetEl?.classList.contains("is-open") ? closeSheet() : openSheet()), "eb-qp-settings-btn"),
@@ -852,8 +1313,15 @@
     c.statusText = { set: (s) => { statusDot.setAttribute("data-status", s.id); statusLabel.textContent = s.label; } };
     c.syncedText = h("span", { class: "eb-qp-muted" });
 
-    const shortcutRows = ["toggle-quick-plan", "capture-clean-chart"].map((name) =>
-      row(name === "toggle-quick-plan" ? "Show or hide" : "Capture clean chart", keycaps(kbdLabel(name))),
+    const shortcutRows = ["toggle-quick-plan", "capture-clean-chart", "toggle-screen-recording"].map((name) =>
+      row(
+        name === "toggle-quick-plan"
+          ? "Show or hide"
+          : name === "capture-clean-chart"
+            ? "Capture clean chart"
+            : "Record screen",
+        keycaps(kbdLabel(name)),
+      ),
     );
     const shortcutHelp = IS_SAFARI
       ? "Change these in Safari → Settings → Extensions → Edgebook Quick Plan → Shortcuts."
@@ -952,7 +1420,7 @@
     if (sheetBuilt && sheetEl.classList.contains("is-open")) {
       // Re-render shortcut keycaps with the real, user-assigned shortcuts.
       const rows = sheetEl.querySelectorAll(".eb-qp-keys");
-      ["toggle-quick-plan", "capture-clean-chart"].forEach((name, i) => rows[i]?.replaceWith(keycaps(kbdLabel(name))));
+      ["toggle-quick-plan", "capture-clean-chart", "toggle-screen-recording"].forEach((name, i) => rows[i]?.replaceWith(keycaps(kbdLabel(name))));
       syncSheet();
     }
     renderTitlebar();
@@ -1063,6 +1531,11 @@
         sendResponse({ ok: true, open: win.open });
         return false;
 
+      case "EDGEBOOK_TOGGLE_RECORDING":
+        toggleRecording();
+        sendResponse({ ok: true });
+        return false;
+
       case "EDGEBOOK_HIDE_FOR_CAPTURE": {
         const wasVisible = Boolean(rootEl && win.open && rootEl.classList.contains("is-open"));
         rootEl?.classList.add("is-capturing");
@@ -1138,9 +1611,17 @@
       case "edgebook:capture-request":
         void send({ type: "EDGEBOOK_CAPTURE_REQUEST" });
         break;
+      case "edgebook:toggle-recording":
+        toggleRecording();
+        break;
+      case "edgebook:request-tv-state":
+        pollTvState();
+        if (lastTvSnapshot) postToEmbed({ type: "edgebook:tv-trade-state", snapshot: lastTvSnapshot });
+        break;
       case "edgebook:hotkey":
         if (data.action === "toggle-quick-plan") toggleWindow();
         else if (data.action === "capture-clean-chart") void send({ type: "EDGEBOOK_PAGE_HOTKEY", action: data.action });
+        else if (data.action === "toggle-screen-recording") toggleRecording();
         break;
       case "edgebook:journal-synced": {
         const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -1178,6 +1659,9 @@
       } else if (e.code === "KeyE") {
         e.preventDefault();
         void send({ type: "EDGEBOOK_PAGE_HOTKEY", action: "capture-clean-chart" });
+      } else if (e.code === "KeyR") {
+        e.preventDefault();
+        toggleRecording();
       }
     },
     true,

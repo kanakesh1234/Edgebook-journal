@@ -171,6 +171,9 @@ async function ensureOverlay(tab) {
   if (await isOverlayAlive(tab.id)) return true;
   if (!api.scripting) return false;
   try {
+    try {
+      await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: ["tv-page-bridge.js"] });
+    } catch { /* fallback handled by content script */ }
     await api.scripting.insertCSS({ target: { tabId: tab.id }, files: ["tradingview-overlay.css"] });
     await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["tradingview-overlay.js"] });
     await sleep(40);
@@ -189,6 +192,9 @@ async function injectIntoExistingTabs() {
       try {
         if (isTradingViewUrl(tab.url)) {
           if (await isOverlayAlive(tab.id)) continue;
+          try {
+            await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: ["tv-page-bridge.js"] });
+          } catch { /* ignore */ }
           await api.scripting.insertCSS({ target: { tabId: tab.id }, files: ["tradingview-overlay.css"] });
           await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["tradingview-overlay.js"] });
         } else if (isEdgebookUrl(tab.url)) {
