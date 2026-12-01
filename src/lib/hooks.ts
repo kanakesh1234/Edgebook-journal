@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { resolveImageUrl } from "./images";
+import { resolveVideoUrl } from "./videos";
 import { dataStore } from "./services/storage";
 
 /** Resolve object URLs for stored image ids (memoized module-level). */
@@ -18,6 +19,32 @@ export function useImageUrls(ids: string[]): Record<string, string | null> {
     }
     Promise.all(
       list.map(async (id) => [id, await resolveImageUrl(id, (i) => dataStore.getImage(i))] as const),
+    ).then((pairs) => {
+      if (!alive) return;
+      setUrls(Object.fromEntries(pairs));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+
+  return urls;
+}
+
+/** Resolve object URLs for stored screen-recording video ids (memoized module-level). */
+export function useVideoUrls(ids: string[]): Record<string, string | null> {
+  const key = ids.join("|");
+  const [urls, setUrls] = useState<Record<string, string | null>>({});
+
+  useEffect(() => {
+    let alive = true;
+    const list = key ? key.split("|") : [];
+    if (list.length === 0) {
+      setUrls({});
+      return;
+    }
+    Promise.all(
+      list.map(async (id) => [id, await resolveVideoUrl(id, (i) => dataStore.getVideo(i))] as const),
     ).then((pairs) => {
       if (!alive) return;
       setUrls(Object.fromEntries(pairs));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { checklistItems, checklistScore, reviewStatusOf, type JournalEntry } from "@/lib/types";
@@ -10,7 +10,8 @@ import { mistakeOf as bucketOf } from "@/lib/mistakes";
 import { dayRisk } from "@/lib/risk";
 import { reviewPlanForEntry } from "@/lib/plan-review";
 import { RiskMeter } from "./risk-meter";
-import { useImageUrls } from "@/lib/hooks";
+import { useImageUrls, useVideoUrls } from "@/lib/hooks";
+import { StopTrailSummary } from "./stop-trail-card";
 import { Lightbox } from "@/components/ui/lightbox";
 import { TradeReviewFlow } from "./trade-review-flow";
 import { Sym } from "./symbols";
@@ -53,13 +54,14 @@ export function EntryDetailModal({
   onMove?: (entry: JournalEntry) => void;
   onDelete?: (entry: JournalEntry) => void;
 }) {
-  const [zoomed, setZoomed] = useState<string | null>(null);
+  const [zoomed, setZoomed] = useState<{ url: string; kind: "image" | "video" } | null>(null);
   const [reflecting, setReflecting] = useState(false);
   /** Lesson sheets stack on top of the trade sheet (it stays visible underneath, like iOS). */
   const [lessonSheet, setLessonSheet] = useState<{ kind: "pick" } | { kind: "peek"; id: string } | null>(null);
   const [mounted, setMounted] = useState(false);
   const [page, setPage] = useState<Page>("main");
   const urls = useImageUrls(entry?.images.map((i) => i.id) ?? []);
+  const videoUrls = useVideoUrls(entry?.videos?.map((v) => v.id) ?? []);
   const visible = open && !!entry;
   const covered = !!zoomed || reflecting;
   useEffect(() => setMounted(true), []);
@@ -87,7 +89,7 @@ export function EntryDetailModal({
     return () => window.removeEventListener("keydown", h);
   }, [visible, onStep, onClose, blocked, page]);
 
-  const hasImg = !!entry && entry.images.length > 0;
+  const hasImg = !!entry && (entry.images.length > 0 || (entry.videos?.length ?? 0) > 0);
   const stepper = !!position && !!onStep && position.total > 1;
 
   const sheet = (
@@ -141,7 +143,7 @@ export function EntryDetailModal({
                 transition={{ type: "spring", stiffness: 420, damping: 38 }}
                 className={cn("min-h-0 flex-1 overflow-y-auto lg:overflow-hidden", hasImg && "lg:grid lg:grid-cols-[minmax(0,1.6fr)_minmax(380px,1fr)] lg:grid-rows-[minmax(0,1fr)]")}
               >
-                {hasImg && <Stage entry={entry} urls={urls} onZoom={setZoomed} replay={replay} />}
+                {hasImg && <Stage entry={entry} urls={urls} videoUrls={videoUrls} onZoom={setZoomed} replay={replay} />}
                 <Story
                   entry={entry} page={page} onPage={setPage} scroll={hasImg} replay={replay} canEdit={!!onEdit}
                   showReplayRow={!hasImg}
@@ -159,7 +161,7 @@ export function EntryDetailModal({
   return (
     <>
       {mounted && createPortal(sheet, document.body)}
-      <Lightbox src={zoomed} onClose={() => setZoomed(null)} alt="Trade screenshot" />
+      <Lightbox src={zoomed?.url ?? null} kind={zoomed?.kind ?? "image"} onClose={() => setZoomed(null)} alt={zoomed?.kind === "video" ? "Trade screen recording" : "Trade screenshot"} />
       <TradeReviewFlow open={reflecting && !!entry} entry={entry} onClose={() => setReflecting(false)} />
       <LessonPicker open={lessonSheet?.kind === "pick" && !!entry} entry={entry} onClose={() => setLessonSheet(null)} />
       <LessonPeek
@@ -170,50 +172,157 @@ export function EntryDetailModal({
   );
 }
 
-/* ───────────── Left: the chart, and only the chart ───────────── */
+/* ───────────── Left: the chart & auto-playing recording stage ───────────── */
 const glass = "bg-surface/80 text-ink shadow-[0_1px_4px_rgb(0_0_0/0.12),0_0_0_0.5px_rgb(0_0_0/0.08)] backdrop-blur-xl hover:bg-surface/95 dark:shadow-[0_1px_4px_rgb(0_0_0/0.5),0_0_0_0.5px_rgb(255_255_255/0.14)]";
-function Stage({ entry, urls, onZoom, replay }: { entry: JournalEntry; urls: Record<string, string | null>; onZoom: (url: string) => void; replay: Replay }) {
+type StageMedia =
+  | { kind: "video"; id: string; name: string }
+  | { kind: "image"; id: string; name: string };
+
+function Stage({
+  entry,
+  urls,
+  videoUrls,
+  onZoom,
+  replay,
+}: {
+  entry: JournalEntry;
+  urls: Record<string, string | null>;
+  videoUrls: Record<string, string | null>;
+  onZoom: (target: { url: string; kind: "image" | "video" }) => void;
+  replay: Replay;
+}) {
+  const media: StageMedia[] = useMemo(
+    () => [
+      ...(entry.videos ?? []).map((v): StageMedia => ({ kind: "video", id: v.id, name: v.name })),
+      ...entry.images.map((im): StageMedia => ({ kind: "image", id: im.id, name: im.name })),
+    ],
+    [entry.videos, entry.images],
+  );
   const [active, setActive] = useState(0);
-  const n = entry.images.length;
-  const i = Math.min(active, n - 1);
-  const img = entry.images[i];
-  const url = img ? urls[img.id] : null;
+  const [muted, setMuted] = useState(true);
+  const [rate, setRate] = useState<1 | 1.5 | 2>(1);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    setActive(0);
+  }, [entry.id]);
+
+  const n = media.length;
+  const i = Math.min(active, Math.max(0, n - 1));
+  const item = media[i];
+  const url = item ? (item.kind === "video" ? videoUrls[item.id] : urls[item.id]) : null;
   const go = (d: 1 | -1) => setActive((a) => (Math.min(a, n - 1) + d + n) % n);
   const reveal = "opacity-0 transition-[opacity,transform] duration-200 focus-visible:opacity-100 group-hover/stage:opacity-100 [@media(hover:none)]:opacity-100";
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = rate;
+  }, [rate, item?.id, url]);
+
+  const cycleRate = () => setRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1));
+
   return (
-    <section aria-label="Chart" className="group/stage relative aspect-[16/10] overflow-hidden bg-ink/[0.03] lg:aspect-auto">
-      <button
-        type="button" onClick={() => url && onZoom(url)} disabled={!url} aria-label="Enlarge chart"
-        className="absolute inset-0 flex cursor-zoom-in items-center justify-center p-5 pb-16 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gold-strong/60 sm:p-7 sm:pb-16"
-      >
-        {url ? (
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.img
-              key={img.id} src={url} alt={img.name} draggable={false}
-              initial={{ opacity: 0, scale: 0.985 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.28, ease: [0.32, 0.72, 0, 1] }}
-              className="max-h-full max-w-full rounded-[16px] object-contain shadow-[0_24px_56px_-22px_rgb(0_0_0/0.4),0_0_0_0.5px_rgb(0_0_0/0.08)]"
-            />
-          </AnimatePresence>
-        ) : (
-          <span className="h-5 w-5 animate-spin rounded-full border-2 border-ink/15 border-t-ink/60" />
-        )}
-      </button>
+    <section aria-label="Chart and recording" className="group/stage relative aspect-[16/10] overflow-hidden bg-ink/[0.03] lg:aspect-auto">
+      {item?.kind === "video" ? (
+        <div className="absolute inset-0 flex items-center justify-center p-5 pb-16 sm:p-7 sm:pb-16">
+          {url ? (
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.video
+                ref={videoRef}
+                key={item.id}
+                src={url}
+                autoPlay
+                muted={muted}
+                loop
+                playsInline
+                controls
+                initial={{ opacity: 0, scale: 0.985 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.28, ease: [0.32, 0.72, 0, 1] }}
+                className="max-h-full max-w-full rounded-[16px] bg-black object-contain shadow-[0_24px_56px_-22px_rgb(0_0_0/0.4),0_0_0_0.5px_rgb(0_0_0/0.08)]"
+              />
+            </AnimatePresence>
+          ) : (
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-ink/15 border-t-ink/60" />
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => url && onZoom({ url, kind: "image" })}
+          disabled={!url}
+          aria-label="Enlarge chart"
+          className="absolute inset-0 flex cursor-zoom-in items-center justify-center p-5 pb-16 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gold-strong/60 sm:p-7 sm:pb-16"
+        >
+          {url && item ? (
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.img
+                key={item.id}
+                src={url}
+                alt={item.name}
+                draggable={false}
+                initial={{ opacity: 0, scale: 0.985 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.28, ease: [0.32, 0.72, 0, 1] }}
+                className="max-h-full max-w-full rounded-[16px] object-contain shadow-[0_24px_56px_-22px_rgb(0_0_0/0.4),0_0_0_0.5px_rgb(0_0_0/0.08)]"
+              />
+            </AnimatePresence>
+          ) : (
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-ink/15 border-t-ink/60" />
+          )}
+        </button>
+      )}
+
+      {item?.kind === "video" && url && (
+        <div className={cn("absolute left-4 top-4 z-20 flex items-center gap-1 rounded-full px-2 py-1 text-[11.5px] font-semibold", glass)}>
+          <span className="flex items-center gap-1 px-1.5 text-loss">
+            <span className="h-1.5 w-1.5 rounded-full bg-loss" />
+            Rec
+          </span>
+          <button
+            type="button"
+            onClick={cycleRate}
+            className="rounded-full px-2 py-0.5 tabular-nums text-ink hover:bg-ink/[0.08]"
+            title="Playback speed"
+          >
+            {rate}x
+          </button>
+          <button
+            type="button"
+            onClick={() => setMuted((m) => !m)}
+            className="rounded-full px-2 py-0.5 text-muted hover:bg-ink/[0.08] hover:text-ink"
+          >
+            {muted ? "Muted" : "Sound"}
+          </button>
+        </div>
+      )}
 
       {n > 1 && (
         <>
           {([-1, 1] as const).map((d) => (
             <button
-              key={d} type="button" onClick={() => go(d)} aria-label={d === 1 ? "Next chart" : "Previous chart"}
+              key={d} type="button" onClick={() => go(d)} aria-label={d === 1 ? "Next media" : "Previous media"}
               className={cn("absolute top-1/2 z-20 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full outline-none active:scale-90 focus-visible:ring-2 focus-visible:ring-gold-strong/60", glass, reveal, d === 1 ? "right-4" : "left-4")}
             >
               <Sym name={d === 1 ? "chevronRight" : "chevronLeft"} className="h-[18px] w-[18px]" strokeWidth={2.2} />
             </button>
           ))}
-          <div className={cn("absolute bottom-[22px] left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3 py-2", glass)} role="tablist" aria-label="Charts">
-            {entry.images.map((im, k) => (
+          <div className={cn("absolute bottom-[22px] left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3 py-2", glass)} role="tablist" aria-label="Trade media">
+            {media.map((m, k) => (
               <button
-                key={im.id} type="button" role="tab" aria-selected={k === i} aria-label={`Chart ${k + 1}`} onClick={() => setActive(k)}
-                className={cn("h-1.5 rounded-full bg-ink transition-all duration-300", k === i ? "w-4" : "w-1.5 opacity-30 hover:opacity-60")}
+                key={m.id}
+                type="button"
+                role="tab"
+                aria-selected={k === i}
+                aria-label={m.kind === "video" ? `Recording ${k + 1}` : `Chart ${k + 1}`}
+                onClick={() => setActive(k)}
+                className={cn(
+                  "flex items-center justify-center rounded-full transition-all duration-300",
+                  m.kind === "video"
+                    ? cn("h-2", k === i ? "w-5 bg-[#ff375f]" : "w-2 bg-[#ff375f]/45 hover:bg-[#ff375f]/75")
+                    : cn("h-1.5 bg-ink", k === i ? "w-4" : "w-1.5 opacity-30 hover:opacity-60"),
+                )}
               />
             ))}
           </div>
@@ -228,8 +337,13 @@ function Stage({ entry, urls, onZoom, replay }: { entry: JournalEntry; urls: Rec
           <Sym name="play" className="h-3.5 w-3.5" />{replay.busy ? "Opening…" : "Replay"}
         </button>
       )}
-      {url && (
-        <button type="button" onClick={() => onZoom(url)} aria-label="Full screen" className={cn("absolute bottom-4 right-4 z-20 grid h-10 w-10 place-items-center rounded-full outline-none active:scale-90 focus-visible:ring-2 focus-visible:ring-gold-strong/60", glass, reveal)}>
+      {url && item && (
+        <button
+          type="button"
+          onClick={() => onZoom({ url, kind: item.kind })}
+          aria-label="Full screen"
+          className={cn("absolute bottom-4 right-4 z-20 grid h-10 w-10 place-items-center rounded-full outline-none active:scale-90 focus-visible:ring-2 focus-visible:ring-gold-strong/60", glass, reveal)}
+        >
           <Sym name="expand" className="h-4 w-4" />
         </button>
       )}
@@ -639,6 +753,16 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                     </dl>
                     {facts.length > 0 && <p className="num mt-3 text-[13px] text-muted">{facts.join("  ·  ")}</p>}
                   </section>
+                )}
+
+                {entry.stopAdjustments && entry.stopAdjustments.length > 0 && (
+                  <div className="mb-6">
+                    <StopTrailSummary
+                      adjustments={entry.stopAdjustments}
+                      direction={entry.direction}
+                      entryPrice={entry.entryPrice ?? null}
+                    />
+                  </div>
                 )}
 
                 <nav aria-label="Details" className="divide-y divide-ink/[0.07] border-y border-ink/[0.07]">

@@ -34,6 +34,42 @@ export interface EntryImage {
   size: number; // bytes
 }
 
+/** Metadata for an attached trade screen recording. Binary lives in IndexedDB + Drive recordings/. */
+export interface EntryVideo {
+  id: string;
+  name: string;
+  mimeType: string;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  size: number; // bytes
+  recordedAt?: number;
+}
+
+export type StopAdjustmentKind = "sl" | "tp";
+export type StopAdjustmentMove = "initial" | "breakeven" | "trail" | "tighten" | "widen";
+export type StopAdjustmentReason =
+  | "breakeven"
+  | "trail-structure"
+  | "lock-profit"
+  | "tighten-fear"
+  | "widen-room"
+  | "other";
+
+/** One tracked SL or TP placement/trail step (e.g. SL1 -> SL2 -> SL3), with the trader's "why". */
+export interface StopAdjustment {
+  id: string;
+  kind: StopAdjustmentKind;
+  label: string;
+  fromPrice: number | null;
+  toPrice: number;
+  move?: StopAdjustmentMove;
+  reasonKey?: StopAdjustmentReason;
+  note?: string;
+  at: number;
+  source?: "tradingview" | "manual";
+}
+
 /**
  * Canonical PRE-TRADE execution checklist item — completed BEFORE the trade
  * is recorded, persisted as historical evidence on the entry itself.
@@ -58,6 +94,8 @@ export interface JournalEntry {
   setup: string;
   notes: string;
   images: EntryImage[]; // max MAX_IMAGES_PER_ENTRY
+  /** Optional trade screen recordings attached to this trade (max MAX_VIDEOS_PER_ENTRY). */
+  videos?: EntryVideo[];
   /** Optional chart for a related/compare symbol. Kept separate from the trade's own evidence. */
   compareImage?: EntryImage;
   /** Structured post-trade reflection (optional; older entries may not have one). */
@@ -81,6 +119,10 @@ export interface JournalEntry {
   entryPrice?: number | null;
   exitPrice?: number | null;
   stopLoss?: number | null;
+  /** Initial stop loss before any SL2/SL3 trailing or adjustments. */
+  initialStopLoss?: number | null;
+  /** Ordered log of SL/TP placements and trails (SL1 -> SL2 -> ...), with interactive reasons. */
+  stopAdjustments?: StopAdjustment[];
   takeProfit?: number | null;
   /** Trade quantity — contracts, shares, or lots. */
   quantity?: number | null;
@@ -809,6 +851,7 @@ export const CURRENCY_SYMBOLS: Record<CurrencyCode, string> = {
 };
 
 export const MAX_IMAGES_PER_ENTRY = 2;
+export const MAX_VIDEOS_PER_ENTRY = 2;
 
 export function defaultSettings(): JournalSettings {
   return {

@@ -5,6 +5,13 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT="$ROOT_DIR/macos-app/Edgebook Quick Plan/Edgebook Quick Plan.xcodeproj"
 BUILD_DIR="$ROOT_DIR/build"
 DIST_APP="$ROOT_DIR/dist/Edgebook Quick Plan.app"
+EXT_SRC="$ROOT_DIR/extension"
+EXT_DST="$ROOT_DIR/macos-app/Edgebook Quick Plan/Edgebook Quick Plan Extension/Resources"
+
+# Single source of truth: ./extension  ->  Xcode extension Resources (what Safari actually loads).
+echo "Syncing extension sources into the Xcode project..."
+mkdir -p "$EXT_DST"
+rsync -a --delete --exclude='.DS_Store' "$EXT_SRC/" "$EXT_DST/"
 
 echo "Building Edgebook Quick Plan for macOS Safari..."
 xcodebuild \

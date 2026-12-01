@@ -53,7 +53,7 @@ async function assertOk(res: Response, operation: string): Promise<Response> {
 }
 
 export const APP_FOLDER = "EdgeBook";
-export const SUBFOLDERS = ["trades", "journals", "screenshots", "challenges", "exports"] as const;
+export const SUBFOLDERS = ["trades", "journals", "screenshots", "recordings", "challenges", "exports"] as const;
 
 export interface DriveClient {
   fetch: typeof fetch;
@@ -250,6 +250,7 @@ export interface EdgeBookFolders {
   trades: string;
   journals: string;
   screenshots: string;
+  recordings: string;
   challenges: string;
   exports: string;
 }
@@ -377,6 +378,117 @@ export async function writeJournalDoc(accessToken: string, folders: EdgeBookFold
 /** Screenshot file naming — kept stable per image id. */
 export function screenshotFileName(imageId: string): string {
   return `${imageId}.jpg`;
+}
+
+/** Recording file naming — kept stable per video id (MIME type stored in Drive file metadata). */
+export function recordingFileName(videoId: string): string {
+  return videoId;
+}
+
+const RESUMABLE_URI_PREFIX = "https://www.googleapis.com/upload/drive/v3/";
+
+/** Initiate a Google Drive resumable upload session so large screen recordings upload in <=3 MB chunks. */
+export async function initResumableUpload(
+  accessToken: string,
+  folderId: string,
+  name: string,
+  mimeType: string,
+  totalBytes: number,
+  fetchImpl?: typeof fetch,
+): Promise<string> {
+  const existing = await findFileId(accessToken, folderId, name, fetchImpl);
+  const metadata = existing ? { name, mimeType } : { name, parents: [folderId], mimeType };
+  const path = existing
+    ? `/files/${existing}?uploadType=resumable&fields=id`
+    : `/files?uploadType=resumable&fields=id`;
+  const res = await driveUploadFetch(
+    accessToken,
+    path,
+    {
+      method: existing ? "PATCH" : "POST",
+      headers: {
+        "Content-Type": "application/json; charset=UTF-8",
+        "X-Upload-Content-Type": mimeType,
+        "X-Upload-Content-Length": String(totalBytes),
+      },
+      body: JSON.stringify(metadata),
+    },
+    fetchImpl,
+  );
+  await assertOk(res, `initResumableUpload(${name})`);
+  const loc = res.headers.get("location");
+  if (!loc || !loc.startsWith(RESUMABLE_URI_PREFIX)) {
+    throw Object.assign(new Error("Drive did not return a valid resumable upload URL"), {
+      driveError: { status: 502, reason: "invalid_resumable_location", message: "Missing Google resumable upload URI" },
+      operation: `initResumableUpload(${name})`,
+    });
+  }
+  return loc;
+}
+
+/** Upload one byte-range chunk to an active Google Drive resumable session. */
+export async function putResumableChunk(
+  accessToken: string,
+  uploadUri: string,
+  chunk: Buffer,
+  start: number,
+  end: number,
+  totalBytes: number,
+  mimeType: string,
+  fetchImpl?: typeof fetch,
+): Promise<{ complete: boolean }> {
+  if (!uploadUri.startsWith(RESUMABLE_URI_PREFIX)) {
+    throw Object.assign(new Error("Invalid Drive upload URI"), {
+      driveError: { status: 400, reason: "invalid_upload_uri", message: "Invalid resumable upload URI" },
+      operation: "putResumableChunk",
+    });
+  }
+  const doFetch = fetchImpl ?? fetch;
+  const res = await doFetch(uploadUri, {
+    signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": mimeType,
+      "Content-Length": String(chunk.byteLength),
+      "Content-Range": `bytes ${start}-${end}/${totalBytes}`,
+    },
+    body: new Uint8Array(chunk),
+  });
+  if (res.status === 308) return { complete: false };
+  await assertOk(res, "putResumableChunk");
+  return { complete: true };
+}
+
+/** Stream a file from Drive with optional HTTP Range forwarding for instant <video> seek & autoplay. */
+export async function getFileStream(
+  accessToken: string,
+  folderId: string,
+  name: string,
+  rangeHeader: string | null,
+  fetchImpl?: typeof fetch,
+): Promise<{ status: number; mimeType: string; contentLength: string | null; contentRange: string | null; body: ReadableStream<Uint8Array> | null } | null> {
+  const id = await findFileId(accessToken, folderId, name, fetchImpl);
+  if (!id) return null;
+  const metaRes = await driveFetch(accessToken, `/files/${id}?fields=mimeType,size`, undefined, fetchImpl);
+  const meta = metaRes.ok ? ((await metaRes.json().catch(() => ({}))) as { mimeType?: string; size?: string }) : {};
+  const headers: Record<string, string> = {};
+  if (rangeHeader) headers.Range = rangeHeader;
+  const res = await driveFetch(accessToken, `/files/${id}?alt=media`, { headers }, fetchImpl);
+  if (res.status === 404) return null;
+  if (!res.ok && res.status !== 206) {
+    throw Object.assign(new Error(`getFileStream(${name}) failed`), {
+      driveError: await captureDriveError(res),
+      operation: `getFileStream(${name})`,
+    });
+  }
+  return {
+    status: res.status,
+    mimeType: meta.mimeType || res.headers.get("content-type") || "video/webm",
+    contentLength: res.headers.get("content-length") ?? meta.size ?? null,
+    contentRange: res.headers.get("content-range"),
+    body: res.body,
+  };
 }
 
 /** Re-export for route handlers that need to align dates with NY trading days. */

@@ -898,6 +898,7 @@ export function TicketCard({
   glyph,
   price,
   onPrice,
+  onBlur,
   placeholder = "0.00",
   foot,
   invalid,
@@ -911,6 +912,7 @@ export function TicketCard({
   glyph: React.ReactNode;
   price: string;
   onPrice: (v: string) => void;
+  onBlur?: () => void;
   placeholder?: string;
   foot?: React.ReactNode;
   invalid?: boolean;
@@ -941,6 +943,7 @@ export function TicketCard({
           autoComplete="off"
           value={price}
           onChange={(e) => onPrice(e.target.value)}
+          onBlur={onBlur}
           placeholder={placeholder}
           aria-invalid={invalid || undefined}
           className={cn(

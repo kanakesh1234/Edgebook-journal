@@ -1,0 +1,256 @@
+import type {
+  StopAdjustment,
+  StopAdjustmentKind,
+  StopAdjustmentMove,
+  StopAdjustmentReason,
+  TradeDirection,
+} from "./types";
+import { uid } from "./utils";
+
+/* ------------------------------------------------------------------ */
+/*  Stop-loss & take-profit trail helpers (SL1 -> SL2 -> SL3...)       */
+/* ------------------------------------------------------------------ */
+
+export interface StopReasonOption {
+  key: StopAdjustmentReason;
+  label: string;
+  hint: string;
+  tone: "good" | "warn" | "bad" | "plain";
+}
+
+export const STOP_REASON_OPTIONS: StopReasonOption[] = [
+  { key: "breakeven", label: "Protected breakeven", hint: "Removed risk once price moved in your favor.", tone: "good" },
+  { key: "trail-structure", label: "Trailed structure", hint: "Moved behind a new swing high/low or FVG.", tone: "good" },
+  { key: "lock-profit", label: "Locked in profit", hint: "Secured realized gain near a key level.", tone: "good" },
+  { key: "tighten-fear", label: "Tightened out of fear", hint: "Pulled stop closer from discomfort, not structure.", tone: "bad" },
+  { key: "widen-room", label: "Gave more room", hint: "Widened stop beyond original invalidation.", tone: "bad" },
+  { key: "other", label: "Other reason", hint: "Write a short note for your future self.", tone: "plain" },
+];
+
+export function stopReasonOption(key?: StopAdjustmentReason): StopReasonOption | null {
+  if (!key) return null;
+  return STOP_REASON_OPTIONS.find((o) => o.key === key) ?? null;
+}
+
+/** Classify how a stop loss moved relative to entry and prior stop. */
+export function classifyStopMove(
+  direction: TradeDirection | null,
+  entryPrice: number | null,
+  fromPrice: number | null,
+  toPrice: number,
+): StopAdjustmentMove {
+  if (fromPrice === null) return "initial";
+  const eps = Math.max(1e-6, Math.abs(toPrice) * 1e-6);
+  if (entryPrice !== null && Math.abs(toPrice - entryPrice) <= eps) {
+    return "breakeven";
+  }
+  if (!direction) {
+    return toPrice > fromPrice ? "trail" : "widen";
+  }
+  const favorable = direction === "long" ? toPrice > fromPrice : toPrice < fromPrice;
+  if (!favorable) return "widen";
+  if (entryPrice !== null) {
+    const pastEntry = direction === "long" ? toPrice > entryPrice : toPrice < entryPrice;
+    return pastEntry ? "trail" : "tighten";
+  }
+  return "trail";
+}
+
+export function stopMoveLabel(move?: StopAdjustmentMove): string {
+  switch (move) {
+    case "initial":
+      return "Initial stop";
+    case "breakeven":
+      return "Moved to breakeven";
+    case "trail":
+      return "Trailed into profit";
+    case "tighten":
+      return "Tightened stop";
+    case "widen":
+      return "Widened stop";
+    default:
+      return "Adjusted";
+  }
+}
+
+/** Next label in sequence for a given kind ("SL1", "SL2", ... or "TP1", "TP2", ...). */
+export function nextAdjustmentLabel(list: StopAdjustment[], kind: StopAdjustmentKind): string {
+  const count = list.filter((a) => a.kind === kind).length;
+  return `${kind.toUpperCase()}${count + 1}`;
+}
+
+/** Append a new SL or TP adjustment cleanly, ignoring identical repeated prices. */
+export function recordPriceAdjustment(
+  list: StopAdjustment[],
+  args: {
+    kind: StopAdjustmentKind;
+    toPrice: number;
+    direction: TradeDirection | null;
+    entryPrice: number | null;
+    source?: "tradingview" | "manual";
+    at?: number;
+  },
+): StopAdjustment[] {
+  const { kind, toPrice, direction, entryPrice, source = "manual", at = Date.now() } = args;
+  if (!Number.isFinite(toPrice) || toPrice <= 0) return list;
+
+  const sameKind = list.filter((a) => a.kind === kind);
+  const last = sameKind[sameKind.length - 1] ?? null;
+  const eps = Math.max(1e-6, Math.abs(toPrice) * 1e-6);
+  if (last && Math.abs(last.toPrice - toPrice) <= eps) {
+    return list;
+  }
+
+  const fromPrice = last ? last.toPrice : null;
+  const move: StopAdjustmentMove =
+    kind === "sl"
+      ? classifyStopMove(direction, entryPrice, fromPrice, toPrice)
+      : fromPrice === null
+        ? "initial"
+        : "trail";
+
+  const entry: StopAdjustment = {
+    id: uid(kind),
+    kind,
+    label: nextAdjustmentLabel(list, kind),
+    fromPrice,
+    toPrice,
+    move,
+    at,
+    source,
+  };
+  return [...list, entry];
+}
+
+/** Points moved in trade-favorable direction (positive = tightened/trailed, negative = widened). */
+export function favorableMovePts(
+  direction: TradeDirection | null,
+  fromPrice: number | null,
+  toPrice: number,
+): number | null {
+  if (fromPrice === null) return null;
+  const raw = toPrice - fromPrice;
+  if (!direction) return Math.abs(raw);
+  return direction === "long" ? raw : -raw;
+}
+
+/** Summarize SL adjustments for journal display and ExecutionReview syncing. */
+export function summarizeStopTrail(
+  adjustments: StopAdjustment[] | undefined,
+  direction: TradeDirection | null,
+  entryPrice: number | null,
+): {
+  slSteps: StopAdjustment[];
+  tpSteps: StopAdjustment[];
+  initialSl: number | null;
+  finalSl: number | null;
+  movedCount: number;
+  trailedPts: number | null;
+  summaryText: string | null;
+} {
+  const all = adjustments ?? [];
+  const slSteps = all.filter((a) => a.kind === "sl");
+  const tpSteps = all.filter((a) => a.kind === "tp");
+  const initialSl = slSteps[0]?.toPrice ?? null;
+  const finalSl = slSteps[slSteps.length - 1]?.toPrice ?? null;
+  const movedCount = Math.max(0, slSteps.length - 1);
+  const trailedPts =
+    initialSl !== null && finalSl !== null && movedCount > 0
+      ? favorableMovePts(direction, initialSl, finalSl)
+      : null;
+
+  const trailReasons = slSteps
+    .slice(1)
+    .map((s) => {
+      const opt = stopReasonOption(s.reasonKey);
+      const reason = s.note?.trim() || opt?.label || stopMoveLabel(s.move);
+      return `${s.label} (${s.toPrice}): ${reason}`;
+    });
+
+  const summaryText =
+    trailReasons.length > 0
+      ? trailReasons.join(" · ")
+      : movedCount > 0 && initialSl !== null && finalSl !== null
+        ? `Moved stop from ${initialSl} to ${finalSl}${entryPrice !== null && Math.abs(finalSl - entryPrice) < 1e-4 ? " (breakeven)" : ""}`
+        : null;
+
+  return { slSteps, tpSteps, initialSl, finalSl, movedCount, trailedPts, summaryText };
+}
+
+/* ------------------------------------------------------------------ */
+/*  TradingView live snapshot parsing                                  */
+/* ------------------------------------------------------------------ */
+
+export interface TradingViewSnapshot {
+  instrument?: string | null;
+  direction?: TradeDirection | null;
+  entryPrice?: number | null;
+  exitPrice?: number | null;
+  stopLoss?: number | null;
+  takeProfit?: number | null;
+  buyStop?: number | null;
+  sellStop?: number | null;
+  quantity?: number | null;
+  pnl?: number | null;
+  sourceKind?: "position" | "order" | "ticket" | "header";
+  capturedAt?: number;
+}
+
+/** Normalize TradingView ticker text (e.g. "MNQ1!", "CME_MINI:MNQ1!", "NQH2026") to concise symbol. */
+export function normalizeTvSymbol(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let s = raw.trim().toUpperCase();
+  if (!s) return null;
+  if (s.includes(":")) s = s.split(":").pop() ?? s;
+  s = s.replace(/\s+/g, "");
+  // Strip continuous-contract suffix "1!" / "2!" cleanly
+  s = s.replace(/[12]!$/, "");
+  // Keep valid ticker characters only
+  s = s.replace(/[^A-Z0-9._/-]/g, "");
+  return s.length >= 1 && s.length <= 18 ? s : null;
+}
+
+/** Derive effective entry/SL/TP numbers from a TradingView snapshot (respecting Buy Stop / Sell Stop). */
+export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
+  instrument: string | null;
+  direction: TradeDirection | null;
+  entryPrice: number | null;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  quantity: number | null;
+  pnl: number | null;
+  pendingStopLabel: string | null;
+} {
+  const instrument = normalizeTvSymbol(snap.instrument);
+  let direction = snap.direction ?? null;
+  let entryPrice = snap.entryPrice ?? null;
+  let pendingStopLabel: string | null = null;
+
+  // If no active position entry yet, infer from Buy Stop / Sell Stop pending order
+  if (entryPrice == null) {
+    if (snap.buyStop != null && Number.isFinite(snap.buyStop)) {
+      entryPrice = snap.buyStop;
+      direction = direction ?? "long";
+      pendingStopLabel = `Buy Stop ${snap.buyStop}`;
+    } else if (snap.sellStop != null && Number.isFinite(snap.sellStop)) {
+      entryPrice = snap.sellStop;
+      direction = direction ?? "short";
+      pendingStopLabel = `Sell Stop ${snap.sellStop}`;
+    }
+  } else if (snap.buyStop != null && direction === "long") {
+    pendingStopLabel = `Buy Stop ${snap.buyStop}`;
+  } else if (snap.sellStop != null && direction === "short") {
+    pendingStopLabel = `Sell Stop ${snap.sellStop}`;
+  }
+
+  return {
+    instrument,
+    direction,
+    entryPrice,
+    stopLoss: snap.stopLoss ?? null,
+    takeProfit: snap.takeProfit ?? null,
+    quantity: snap.quantity ?? null,
+    pnl: snap.pnl ?? null,
+    pendingStopLabel,
+  };
+}

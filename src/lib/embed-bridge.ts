@@ -2,6 +2,7 @@
 
 import { invalidatePrefetchJournal } from "./services/storage";
 import { setThemeChoice, type ThemeChoice } from "./theme";
+import type { TradingViewSnapshot } from "./stop-trail";
 
 /**
  * Runtime bridge for `/embed/plan-trade` running inside the macOS Safari
@@ -19,14 +20,23 @@ import { setThemeChoice, type ThemeChoice } from "./theme";
  */
 
 type ScreenshotHandler = (file: File) => void;
+type VideoHandler = (file: File, meta?: { durationSec?: number; recordedAt?: number }) => void;
+type TvSnapshotHandler = (snap: TradingViewSnapshot) => void;
+type RecorderStateHandler = (state: { active: boolean; elapsedSec: number }) => void;
 type TokenChangeHandler = (token: string | null) => void;
 
 let _initialized = false;
 let _embedToken: string | null = null;
 let _fetchPatched = false;
 const _screenshotHandlers = new Set<ScreenshotHandler>();
+const _videoHandlers = new Set<VideoHandler>();
+const _tvHandlers = new Set<TvSnapshotHandler>();
+const _recorderHandlers = new Set<RecorderStateHandler>();
 const _tokenHandlers = new Set<TokenChangeHandler>();
 const _queuedScreenshots: File[] = [];
+const _queuedVideos: Array<{ file: File; meta?: { durationSec?: number; recordedAt?: number } }> = [];
+let _latestTvSnapshot: TradingViewSnapshot | null = null;
+let _recorderState: { active: boolean; elapsedSec: number } = { active: false, elapsedSec: 0 };
 const EMBED_TOKEN_STORAGE_KEY = "edgebook:embed:session";
 
 function readSessionToken(): string | null {
@@ -117,6 +127,56 @@ export function subscribeEmbedScreenshots(fn: ScreenshotHandler): () => void {
   return () => {
     _screenshotHandlers.delete(fn);
   };
+}
+
+export function subscribeEmbedVideos(fn: VideoHandler): () => void {
+  _videoHandlers.add(fn);
+  while (_queuedVideos.length > 0) {
+    const item = _queuedVideos.shift();
+    if (item) fn(item.file, item.meta);
+  }
+  return () => {
+    _videoHandlers.delete(fn);
+  };
+}
+
+export function subscribeEmbedTvSnapshot(fn: TvSnapshotHandler): () => void {
+  _tvHandlers.add(fn);
+  if (_latestTvSnapshot) fn(_latestTvSnapshot);
+  return () => {
+    _tvHandlers.delete(fn);
+  };
+}
+
+export function getLatestTvSnapshot(): TradingViewSnapshot | null {
+  return _latestTvSnapshot;
+}
+
+export function subscribeEmbedRecorderState(fn: RecorderStateHandler): () => void {
+  _recorderHandlers.add(fn);
+  fn(_recorderState);
+  return () => {
+    _recorderHandlers.delete(fn);
+  };
+}
+
+function emitRecordedVideo(
+  blobOrBuffer: Blob | ArrayBuffer,
+  opts?: { fileName?: string; mimeType?: string; durationSec?: number; recordedAt?: number },
+) {
+  const mime = opts?.mimeType || (blobOrBuffer instanceof Blob ? blobOrBuffer.type : "") || "video/webm";
+  const d = new Date(opts?.recordedAt ?? Date.now());
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ext = mime.includes("mp4") ? "mp4" : "webm";
+  const name = opts?.fileName || `TradingView recording ${hh}.${mm}.${ext}`;
+  const file = new File([blobOrBuffer], name, { type: mime });
+  const meta = { durationSec: opts?.durationSec, recordedAt: opts?.recordedAt };
+  if (_videoHandlers.size === 0) {
+    _queuedVideos.push({ file, meta });
+    return;
+  }
+  _videoHandlers.forEach((fn) => fn(file, meta));
 }
 
 function dataUrlToFile(dataUrl: string, fileName: string): File | null {
@@ -235,6 +295,14 @@ export function bootstrapEmbedBridge(): void {
       theme?: string | null;
       dataUrl?: string;
       fileName?: string;
+      blob?: Blob;
+      buffer?: ArrayBuffer;
+      mimeType?: string;
+      durationSec?: number;
+      recordedAt?: number;
+      snapshot?: TradingViewSnapshot;
+      active?: boolean;
+      elapsedSec?: number;
     } | null;
     if (!data || data.source !== "edgebook-quick-plan-host") return;
 
@@ -247,6 +315,19 @@ export function bootstrapEmbedBridge(): void {
       window.dispatchEvent(new CustomEvent("edgebook:external-sync"));
     } else if (data.type === "edgebook:captured-screenshot" && data.dataUrl) {
       emitCapturedScreenshot(data.dataUrl, data.fileName);
+    } else if (data.type === "edgebook:recorded-video" && (data.blob || data.buffer)) {
+      emitRecordedVideo(data.blob ?? data.buffer!, {
+        fileName: data.fileName,
+        mimeType: data.mimeType,
+        durationSec: data.durationSec,
+        recordedAt: data.recordedAt,
+      });
+    } else if (data.type === "edgebook:tv-trade-state" && data.snapshot) {
+      _latestTvSnapshot = data.snapshot;
+      _tvHandlers.forEach((fn) => fn(data.snapshot!));
+    } else if (data.type === "edgebook:recording-state") {
+      _recorderState = { active: Boolean(data.active), elapsedSec: Number(data.elapsedSec) || 0 };
+      _recorderHandlers.forEach((fn) => fn(_recorderState));
     }
   });
 
@@ -266,6 +347,9 @@ export function bootstrapEmbedBridge(): void {
       } else if (e.code === "KeyE") {
         e.preventDefault();
         postToEmbedHost("edgebook:hotkey", { action: "capture-clean-chart" });
+      } else if (e.code === "KeyR") {
+        e.preventDefault();
+        postToEmbedHost("edgebook:hotkey", { action: "toggle-screen-recording" });
       }
     },
     true,

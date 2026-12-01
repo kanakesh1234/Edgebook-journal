@@ -20,6 +20,7 @@ import "./journal/tagging.test.ts";
 import "./journal/outlook.test.ts";
 import "./journal/plan-intervention.test.ts";
 import "./journal/quick-plan-sync.test.ts";
+import "./journal/stop-trail.test.ts";
 import "../src/lib/csv-import.test.ts";
 import "../src/lib/practice/math/math.test.ts";
 import "./minato/mind-engine.test.ts";

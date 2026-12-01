@@ -19,6 +19,7 @@ import {
 } from "./services/storage";
 import { auth, AuthError, type User } from "./services/auth";
 import { dropImageUrl, primeImageUrl } from "./images";
+import { dropVideoUrl, primeVideoUrl } from "./videos";
 import { uid } from "./utils";
 import { purgeTradeTraces } from "./cleanup";
 import { syncAiBrainMemory } from "./ai-brain";
@@ -36,6 +37,7 @@ export interface EntryDraft {
   setupId?: string;
   notes: string;
   images: JournalEntry["images"];
+  videos?: JournalEntry["videos"];
   compareImage?: JournalEntry["compareImage"];
   challengeId?: string;
   tradeNumber?: 1 | 2 | null;
@@ -44,6 +46,8 @@ export interface EntryDraft {
   entryPrice?: number | null;
   exitPrice?: number | null;
   stopLoss?: number | null;
+  initialStopLoss?: number | null;
+  stopAdjustments?: JournalEntry["stopAdjustments"];
   takeProfit?: number | null;
   quantity?: number | null;
   holdDuration?: string | null;
@@ -270,12 +274,21 @@ async function persistNow(
 
 async function dropEntryImages(list: JournalEntry[]) {
   const imgs = list.flatMap((e) => [...e.images, ...(e.compareImage ? [e.compareImage] : [])]);
-  await Promise.all(
-    imgs.map(async (img) => {
+  const vids = list.flatMap((e) => e.videos ?? []);
+  await Promise.all([
+    ...imgs.map(async (img) => {
       try { await dataStore.deleteImage(img.id); } catch { /* orphaned blob is harmless */ }
       dropImageUrl(img.id);
     }),
-  );
+    ...vids.map(async (vid) => {
+      try { await dataStore.deleteVideo(vid.id); } catch { /* orphaned blob is harmless */ }
+      dropVideoUrl(vid.id);
+    }),
+  ]);
+}
+
+function isVideoBlob(id: string, blob: Blob, draft: EntryDraft): boolean {
+  return Boolean(draft.videos?.some((v) => v.id === id)) || blob.type.startsWith("video/") || id.startsWith("vid_");
 }
 
 export const useApp = create<AppState>((set, get) => ({
@@ -384,11 +397,15 @@ export const useApp = create<AppState>((set, get) => ({
     const { user } = get();
     if (!user) throw new Error("Not signed in");
     if (blobs && blobs.size > 0) {
-      for (const [imgId, blob] of blobs) primeImageUrl(imgId, blob);
+      for (const [id, blob] of blobs) {
+        if (isVideoBlob(id, blob, draft)) primeVideoUrl(id, blob);
+        else primeImageUrl(id, blob);
+      }
       await Promise.all(
         [...blobs].map(async ([id, blob]) => {
           try {
-            await dataStore.putImage(id, blob);
+            if (isVideoBlob(id, blob, draft)) await dataStore.putVideo(id, blob);
+            else await dataStore.putImage(id, blob);
           } catch (err) {
             if (err instanceof DriveSyncError && err.status === 400) throw err;
           }
@@ -442,11 +459,15 @@ export const useApp = create<AppState>((set, get) => ({
     if (!before) throw new Error("Entry not found");
 
     if (blobs && blobs.size > 0) {
-      for (const [imgId, blob] of blobs) primeImageUrl(imgId, blob);
+      for (const [mediaId, blob] of blobs) {
+        if (isVideoBlob(mediaId, blob, draft)) primeVideoUrl(mediaId, blob);
+        else primeImageUrl(mediaId, blob);
+      }
       await Promise.all(
-        [...blobs].map(async ([imgId, blob]) => {
+        [...blobs].map(async ([mediaId, blob]) => {
           try {
-            await dataStore.putImage(imgId, blob);
+            if (isVideoBlob(mediaId, blob, draft)) await dataStore.putVideo(mediaId, blob);
+            else await dataStore.putImage(mediaId, blob);
           } catch (err) {
             if (err instanceof DriveSyncError && err.status === 400) throw err;
           }
@@ -456,10 +477,17 @@ export const useApp = create<AppState>((set, get) => ({
 
     const detached = [...before.images, ...(before.compareImage ? [before.compareImage] : [])]
       .filter((img) => !draft.images.some((i) => i.id === img.id) && draft.compareImage?.id !== img.id);
-    await Promise.all(detached.map(async (img) => {
-      try { await dataStore.deleteImage(img.id); } catch { /* ignore */ }
-      dropImageUrl(img.id);
-    }));
+    const detachedVideos = (before.videos ?? []).filter((v) => !(draft.videos ?? []).some((x) => x.id === v.id));
+    await Promise.all([
+      ...detached.map(async (img) => {
+        try { await dataStore.deleteImage(img.id); } catch { /* ignore */ }
+        dropImageUrl(img.id);
+      }),
+      ...detachedVideos.map(async (vid) => {
+        try { await dataStore.deleteVideo(vid.id); } catch { /* ignore */ }
+        dropVideoUrl(vid.id);
+      }),
+    ]);
 
     const { entries, settings, dayLogs, plans } = get();
     const prev = entries.find((e) => e.id === id);
@@ -477,7 +505,12 @@ export const useApp = create<AppState>((set, get) => ({
     const before = get().entries.find((e) => e.id === id);
     if (!before) throw new Error("Entry not found");
 
-    if (blobs) for (const [imgId, blob] of blobs) primeImageUrl(imgId, blob);
+    if (blobs) {
+      for (const [mediaId, blob] of blobs) {
+        if (isVideoBlob(mediaId, blob, draft)) primeVideoUrl(mediaId, blob);
+        else primeImageUrl(mediaId, blob);
+      }
+    }
     const apply = (e: JournalEntry): JournalEntry => ({ ...e, ...draft, updatedAt: Date.now() });
     const updated = apply(before);
     set({ entries: get().entries.map((e) => (e.id === id ? apply(e) : e)) });
@@ -486,18 +519,23 @@ export const useApp = create<AppState>((set, get) => ({
       const invalid = new Set<string>();
       if (blobs) {
         await Promise.all(
-          [...blobs].map(async ([imgId, blob]) => {
+          [...blobs].map(async ([mediaId, blob]) => {
             try {
-              await dataStore.putImage(imgId, blob);
+              if (isVideoBlob(mediaId, blob, draft)) await dataStore.putVideo(mediaId, blob);
+              else await dataStore.putImage(mediaId, blob);
             } catch (err) {
-              if (err instanceof DriveSyncError && err.status === 400) invalid.add(imgId);
+              if (err instanceof DriveSyncError && err.status === 400) invalid.add(mediaId);
             }
           }),
         );
       }
       const detached = [...before.images, ...(before.compareImage ? [before.compareImage] : [])]
         .filter((img) => !draft.images.some((i) => i.id === img.id) && draft.compareImage?.id !== img.id);
-      await Promise.all(detached.map(async (img) => { try { await dataStore.deleteImage(img.id); } catch { /* ignore */ } dropImageUrl(img.id); }));
+      const detachedVideos = (before.videos ?? []).filter((v) => !(draft.videos ?? []).some((x) => x.id === v.id));
+      await Promise.all([
+        ...detached.map(async (img) => { try { await dataStore.deleteImage(img.id); } catch { /* ignore */ } dropImageUrl(img.id); }),
+        ...detachedVideos.map(async (vid) => { try { await dataStore.deleteVideo(vid.id); } catch { /* ignore */ } dropVideoUrl(vid.id); }),
+      ]);
       if (invalid.size > 0) {
         set({ entries: get().entries.map((e) => (e.id === id ? { ...e, images: e.images.filter((i) => !invalid.has(i.id)) } : e)) });
         toast.error("Invalid chart image", "One of the files could not be saved as JPEG.");

@@ -1,5 +1,16 @@
 import { get, set, del } from "idb-keyval";
-import type { EntryImage, JournalEntry, JournalSettings, NoTradeLog, PlanRuleState, TradeDirection, TradePlan } from "../types";
+import type {
+  EntryImage,
+  EntryVideo,
+  JournalEntry,
+  JournalSettings,
+  NoTradeLog,
+  PlanRuleState,
+  StopAdjustment,
+  TradeDirection,
+  TradePlan,
+} from "../types";
+import { VIDEO_CHUNK_BYTES } from "../videos";
 
 /* ------------------------------------------------------------------ */
 /*  Persistence layer (Offline-First + Google Drive Auto-Sync)         */
@@ -31,6 +42,9 @@ export interface DataStore {
   putImage(imageId: string, blob: Blob): Promise<void>;
   getImage(imageId: string): Promise<Blob | undefined>;
   deleteImage(imageId: string): Promise<void>;
+  putVideo(videoId: string, blob: Blob): Promise<void>;
+  getVideo(videoId: string): Promise<Blob | undefined>;
+  deleteVideo(videoId: string): Promise<void>;
   /** Best-effort total bytes used by this app (for storage meters). */
   estimateUsage(): Promise<number | null>;
 }
@@ -39,7 +53,9 @@ export interface DataStore {
 
 const journalKey = (userId: string) => `journal:${userId}`;
 const imageKey = (imageId: string) => `img:${imageId}`;
+const videoKey = (videoId: string) => `vid:${videoId}`;
 const pendingImagesKey = "edgebook:pending-drive-images";
+const pendingVideosKey = "edgebook:pending-drive-videos";
 
 export class IdbDataStore implements DataStore {
   readonly kind = "local" as const;
@@ -66,6 +82,18 @@ export class IdbDataStore implements DataStore {
 
   async deleteImage(imageId: string): Promise<void> {
     await del(imageKey(imageId));
+  }
+
+  async putVideo(videoId: string, blob: Blob): Promise<void> {
+    await set(videoKey(videoId), blob);
+  }
+
+  async getVideo(videoId: string): Promise<Blob | undefined> {
+    return await get<Blob>(videoKey(videoId));
+  }
+
+  async deleteVideo(videoId: string): Promise<void> {
+    await del(videoKey(videoId));
   }
 
   async estimateUsage(): Promise<number | null> {
@@ -313,6 +341,8 @@ export interface CachedPlanDraft {
   takeProfit: string;
   quantity: string;
   images: EntryImage[];
+  videos?: EntryVideo[];
+  stopAdjustments?: StopAdjustment[];
 }
 
 const PLAN_DRAFT_KEY = "edgebook:active-plan-draft:v1";
@@ -338,7 +368,8 @@ export function loadPlanDraftCache(today: string): CachedPlanDraft | null {
       Boolean(parsed.emotion) ||
       Boolean(parsed.thoughts?.some((t) => t.text?.trim())) ||
       Boolean(parsed.pnl?.trim()) ||
-      Boolean(parsed.images?.length);
+      Boolean(parsed.images?.length) ||
+      Boolean(parsed.videos?.length);
     return hasContent ? parsed : null;
   } catch {
     return null;
@@ -440,6 +471,8 @@ export async function deleteLocalDraftImage(imageId: string): Promise<void> {
 
 let _prefetchedJournal: { at: number; promise: Promise<Response> } | null = null;
 const _inflightImageUploads = new Map<string, Promise<void>>();
+const _inflightVideoUploads = new Map<string, Promise<void>>();
+const _uploadedVideoIds = new Set<string>();
 
 export function invalidatePrefetchJournal(): void {
   _prefetchedJournal = null;
@@ -568,6 +601,113 @@ export async function flushOfflineImages(): Promise<{ remaining: number; lastErr
   return { remaining: remaining.length, lastError };
 }
 
+async function readPendingVideos(): Promise<string[]> {
+  try {
+    return (await get<string[]>(pendingVideosKey)) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+async function writePendingVideos(ids: string[]): Promise<void> {
+  try {
+    await set(pendingVideosKey, ids);
+  } catch {
+    /* ignore */
+  }
+}
+
+async function queueOfflineVideo(videoId: string): Promise<void> {
+  const existing = await readPendingVideos();
+  if (!existing.includes(videoId)) await writePendingVideos([...existing, videoId]);
+}
+
+async function removeQueuedOfflineVideo(videoId: string): Promise<void> {
+  const existing = await readPendingVideos();
+  if (existing.includes(videoId)) await writePendingVideos(existing.filter((x) => x !== videoId));
+}
+
+async function fetchWithAuthRetry(input: string, init: RequestInit): Promise<Response> {
+  let res = await fetchWithTimeout(input, init);
+  if (res.status === 401 && _authSessionRefreshHandler) {
+    const refreshed = await _authSessionRefreshHandler().catch(() => false);
+    if (refreshed) res = await fetchWithTimeout(input, init);
+  }
+  return res;
+}
+
+async function uploadVideoToDriveOnce(videoId: string, blob: Blob): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  const mimeType = (blob.type || "video/webm").split(";")[0]!.trim() || "video/webm";
+  try {
+    if (blob.size <= VIDEO_CHUNK_BYTES) {
+      const res = await fetchWithAuthRetry(`/api/drive/video/${encodeURIComponent(videoId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": mimeType, "x-video-mime": mimeType },
+        body: blob,
+      });
+      if (res.ok) return { ok: true };
+      return { ok: false, status: res.status, message: `Recording sync failed (${res.status})` };
+    }
+
+    // Multi-chunk Google Drive resumable upload (bypasses Vercel's 4.5 MB body limit)
+    const initRes = await fetchWithAuthRetry(`/api/drive/video/${encodeURIComponent(videoId)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mimeType, size: blob.size }),
+    });
+    if (!initRes.ok) {
+      return { ok: false, status: initRes.status, message: `Recording init failed (${initRes.status})` };
+    }
+    const { uploadUri } = (await initRes.json()) as { uploadUri?: string };
+    if (!uploadUri) return { ok: false, status: 502, message: "Missing Drive resumable session" };
+
+    for (let start = 0; start < blob.size; start += VIDEO_CHUNK_BYTES) {
+      const end = Math.min(blob.size - 1, start + VIDEO_CHUNK_BYTES - 1);
+      const chunk = blob.slice(start, end + 1);
+      const putRes = await fetchWithAuthRetry(`/api/drive/video/${encodeURIComponent(videoId)}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "x-upload-uri": uploadUri,
+          "x-content-range": `bytes ${start}-${end}/${blob.size}`,
+          "x-video-mime": mimeType,
+        },
+        body: chunk,
+      });
+      if (!putRes.ok) {
+        return { ok: false, status: putRes.status, message: `Recording chunk failed (${putRes.status})` };
+      }
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, status: 0, message: err instanceof Error ? err.message : "Network error while uploading recording" };
+  }
+}
+
+export async function flushOfflineVideos(): Promise<{ remaining: number; lastError: { status: number; message: string } | null }> {
+  const pending = await readPendingVideos();
+  if (pending.length === 0) return { remaining: 0, lastError: null };
+  const remaining: string[] = [];
+  let lastError: { status: number; message: string } | null = null;
+  for (const videoId of pending) {
+    if (_uploadedVideoIds.has(videoId)) continue;
+    const blob = await get<Blob>(videoKey(videoId));
+    if (!blob) continue;
+    const result = await uploadVideoToDriveOnce(videoId, blob);
+    if (result.ok) {
+      _uploadedVideoIds.add(videoId);
+    } else if (result.status === 400) {
+      lastError = { status: result.status, message: result.message };
+    } else {
+      remaining.push(videoId);
+      lastError = { status: result.status, message: result.message };
+      if (result.status === 401) _authRequiredListeners.forEach((fn) => fn());
+    }
+  }
+  await writePendingVideos(remaining);
+  return { remaining: remaining.length, lastError };
+}
+
 export class GoogleDriveDataStore implements DataStore {
   readonly kind = "cloud" as const;
 
@@ -637,13 +777,14 @@ export class GoogleDriveDataStore implements DataStore {
     let imageError: { status: number; message: string } | null = null;
     try {
       const imgResult = await flushOfflineImages();
-      imageError = imgResult.lastError;
+      const vidResult = await flushOfflineVideos();
+      imageError = imgResult.lastError ?? vidResult.lastError;
       const storedAt = await journalWriteQueue.enqueue(userId, payload);
       setLastKnownStoredAt(storedAt);
 
-      if (imgResult.remaining > 0 || imageError) {
-        const msg = imageError?.message ?? "Pending chart screenshot upload failed";
-        setSyncPhase("failed", { pendingCount: imgResult.remaining, message: msg });
+      if (imgResult.remaining > 0 || vidResult.remaining > 0 || imageError) {
+        const msg = imageError?.message ?? "Pending chart media upload failed";
+        setSyncPhase("failed", { pendingCount: imgResult.remaining + vidResult.remaining, message: msg });
         throw new DriveSyncError(imageError?.status ?? 502, msg, "image_upload_failed");
       }
 
@@ -736,6 +877,67 @@ export class GoogleDriveDataStore implements DataStore {
     await del(imageKey(imageId)).catch(() => undefined);
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     await fetchWithTimeout(`/api/drive/image/${encodeURIComponent(imageId)}`, { method: "DELETE" }).catch(() => undefined);
+  }
+
+  async putVideo(videoId: string, blob: Blob): Promise<void> {
+    await set(videoKey(videoId), blob).catch(() => undefined);
+    if (_uploadedVideoIds.has(videoId)) return;
+    const existing = _inflightVideoUploads.get(videoId);
+    if (existing) return existing;
+
+    const task = (async () => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        await queueOfflineVideo(videoId);
+        return;
+      }
+      let lastStatus = 0;
+      let lastMessage = "Recording sync failed";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, 600));
+        const res = await uploadVideoToDriveOnce(videoId, blob);
+        if (res.ok) {
+          _uploadedVideoIds.add(videoId);
+          await removeQueuedOfflineVideo(videoId);
+          return;
+        }
+        lastStatus = res.status;
+        lastMessage = res.message;
+        if (!RETRYABLE_STATUSES.has(res.status)) break;
+      }
+      if (lastStatus === 400) {
+        throw new DriveSyncError(400, lastMessage, "invalid_video");
+      }
+      await queueOfflineVideo(videoId);
+      if (lastStatus === 401) _authRequiredListeners.forEach((fn) => fn());
+    })().finally(() => {
+      _inflightVideoUploads.delete(videoId);
+    });
+
+    _inflightVideoUploads.set(videoId, task);
+    return task;
+  }
+
+  async getVideo(videoId: string): Promise<Blob | undefined> {
+    try {
+      const cached = await get<Blob>(videoKey(videoId));
+      if (cached) return cached;
+    } catch {
+      /* fall through */
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return undefined;
+    const res = await fetchWithAuthRetry(`/api/drive/video/${encodeURIComponent(videoId)}`, { cache: "no-store" });
+    if (!res.ok) return undefined;
+    const blob = await res.blob();
+    void set(videoKey(videoId), blob).catch(() => undefined);
+    return blob;
+  }
+
+  async deleteVideo(videoId: string): Promise<void> {
+    _uploadedVideoIds.delete(videoId);
+    await removeQueuedOfflineVideo(videoId);
+    await del(videoKey(videoId)).catch(() => undefined);
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    await fetchWithTimeout(`/api/drive/video/${encodeURIComponent(videoId)}`, { method: "DELETE" }).catch(() => undefined);
   }
 
   async estimateUsage(): Promise<number | null> {
@@ -942,5 +1144,8 @@ export const dataStore: DataStore = {
   putImage: (imageId, blob) => impl.putImage(imageId, blob),
   getImage: (imageId) => impl.getImage(imageId),
   deleteImage: (imageId) => impl.deleteImage(imageId),
+  putVideo: (videoId, blob) => impl.putVideo(videoId, blob),
+  getVideo: (videoId) => impl.getVideo(videoId),
+  deleteVideo: (videoId) => impl.deleteVideo(videoId),
   estimateUsage: () => impl.estimateUsage(),
 };

@@ -1,42 +1,68 @@
-/* Background service worker for Edgebook Quick Plan (macOS Safari MV3).
+/* Edgebook Quick Plan — background service worker (MV3).
+ * Runs on Safari (macOS) and Chromium browsers (Brave, Chrome, Edge).
  *
- * Responsibilities:
- *  1. Handles toolbar clicks & Safari `commands` hotkeys (`Option+Shift+P`, `Option+Shift+E`).
- *  2. Coordinates clean TradingView screenshot capture (hide -> captureVisibleTab -> restore -> attach).
- *  3. Fetches HMAC-sealed Edgebook session tokens from the user's logged-in first-party session
- *     when Safari ITP blocks cookies inside TradingView's third-party iframe.
+ * Design rules that keep it fast and reliable:
+ *  - The hot path (toggle, theme, settings, session) never waits on the network.
+ *    Everything is read from storage.local; the session is revalidated in the background.
+ *  - Content scripts read/write storage.local directly and react to storage.onChanged,
+ *    so syncing keeps working even while this service worker is asleep.
+ *  - All listeners are registered synchronously at top level (required for MV3 wake-ups).
+ *  - onMessage uses sendResponse + `return true`, which works in Safari AND Chromium
+ *    (returning a Promise only works in Safari/Firefox).
  */
+"use strict";
 
 const EDGEBOOK_ORIGIN = "https://edgebook-journal.vercel.app";
 const api = globalThis.browser ?? globalThis.chrome;
 
-const STORAGE_KEYS = {
+const K = {
   token: "eb_session_token",
   user: "eb_session_user",
   theme: "eb_theme",
   windowState: "eb_window_state",
+  settings: "eb_settings",
+  syncedAt: "eb_synced_at",
+  ping: "eb_ping",
 };
 
-const lastCommandAt = new Map();
+const REFRESH_ALARM = "eb-session-refresh";
+const SESSION_MIN_GAP_MS = 15_000;
+const SEND_TIMEOUT_MS = 1500;
 const DEDUP_MS = 350;
+const SYNC_WHITELIST = new Set([K.theme, K.token, K.user, K.syncedAt]);
 
-function shouldSkipDuplicate(tabId, commandName) {
-  const key = `${tabId}:${commandName}`;
-  const now = Date.now();
-  const prev = lastCommandAt.get(key) ?? 0;
-  if (now - prev < DEDUP_MS) return true;
-  lastCommandAt.set(key, now);
-  return false;
+/* ---------- small utilities ---------- */
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const withTimeout = (p, ms) =>
+  Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+
+const storageGet = async (keys) => {
+  try { return (await api.storage.local.get(keys)) || {}; } catch { return {}; }
+};
+const storageSet = async (patch) => {
+  try { await api.storage.local.set(patch); return true; } catch { return false; }
+};
+
+function hostOf(url) {
+  try { return new URL(url); } catch { return null; }
+}
+function isTradingViewUrl(url) {
+  const u = hostOf(url);
+  return Boolean(u && u.protocol === "https:" && (u.hostname === "tradingview.com" || u.hostname.endsWith(".tradingview.com")));
+}
+function isEdgebookUrl(url) {
+  const u = hostOf(url);
+  return Boolean(u && u.origin === EDGEBOOK_ORIGIN);
 }
 
-function isTradingViewUrl(url) {
-  if (!url) return false;
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" && (u.hostname === "tradingview.com" || u.hostname.endsWith(".tradingview.com"));
-  } catch {
-    return false;
-  }
+const lastCommandAt = new Map();
+function shouldSkipDuplicate(tabId, name) {
+  const key = `${tabId}:${name}`;
+  const now = Date.now();
+  if (now - (lastCommandAt.get(key) ?? 0) < DEDUP_MS) return true;
+  lastCommandAt.set(key, now);
+  return false;
 }
 
 async function getActiveTab() {
@@ -44,41 +70,55 @@ async function getActiveTab() {
   return tabs[0] ?? null;
 }
 
-async function fetchFirstPartySession() {
-  try {
-    const res = await fetch(`${EDGEBOOK_ORIGIN}/api/embed/session`, {
-      method: "GET",
-      credentials: "include",
-      cache: "no-store",
-    });
-    if (res.ok) {
+function sendToTab(tabId, message) {
+  return withTimeout(Promise.resolve(api.tabs.sendMessage(tabId, message)), SEND_TIMEOUT_MS);
+}
+
+/* ---------- session (stale-while-revalidate) ---------- */
+
+let sessionInflight = null;
+let lastSessionAttempt = 0;
+
+function refreshSession({ force = false } = {}) {
+  if (sessionInflight) return sessionInflight;
+  if (!force && Date.now() - lastSessionAttempt < SESSION_MIN_GAP_MS) {
+    return Promise.resolve({ ok: true, skipped: true });
+  }
+  lastSessionAttempt = Date.now();
+  sessionInflight = (async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 7000);
+    try {
+      const res = await fetch(`${EDGEBOOK_ORIGIN}/api/embed/session`, {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return { ok: false, status: res.status };
       const data = await res.json();
       if (data && data.loggedIn && data.token) {
-        await api.storage.local.set({
-          [STORAGE_KEYS.token]: data.token,
-          [STORAGE_KEYS.user]: data.user ?? null,
-        });
-        return { loggedIn: true, token: data.token, user: data.user ?? null };
+        const cur = await storageGet([K.token]);
+        const patch = { [K.syncedAt]: Date.now() };
+        const changed = cur[K.token] !== data.token;
+        if (changed) {
+          patch[K.token] = data.token;
+          patch[K.user] = data.user ?? null;
+        }
+        await storageSet(patch);
+        return { ok: true, loggedIn: true, changed };
       }
+      // A background fetch can lack cookies (ITP / Brave Shields), so a "logged out"
+      // answer here is NOT proof of logout. Only the first-party site script may clear it.
+      return { ok: true, loggedIn: false };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    } finally {
+      clearTimeout(timer);
+      sessionInflight = null;
     }
-    if (res.status === 401) {
-      // Only clear if definitively unauthenticated cleanly
-      const stored = await api.storage.local.get([STORAGE_KEYS.token, STORAGE_KEYS.user]);
-      return {
-        loggedIn: false,
-        token: stored[STORAGE_KEYS.token] ?? null,
-        user: stored[STORAGE_KEYS.user] ?? null,
-      };
-    }
-  } catch {
-    /* ignore transient offline network error; fall back to cached state */
-  }
-  const stored = await api.storage.local.get([STORAGE_KEYS.token, STORAGE_KEYS.user]);
-  return {
-    loggedIn: Boolean(stored[STORAGE_KEYS.token]),
-    token: stored[STORAGE_KEYS.token] ?? null,
-    user: stored[STORAGE_KEYS.user] ?? null,
-  };
+  })();
+  return sessionInflight;
 }
 
 async function getCommandDiagnostics() {
@@ -89,7 +129,7 @@ async function getCommandDiagnostics() {
       byName[c.name] = {
         shortcut: c.shortcut || "",
         description: c.description || "",
-        accepted: Boolean(c.shortcut && c.shortcut.trim().length > 0),
+        accepted: Boolean(c.shortcut && c.shortcut.trim()),
       };
     }
     return byName;
@@ -98,175 +138,255 @@ async function getCommandDiagnostics() {
   }
 }
 
-async function getOverlayBootstrap() {
-  const [session, stored, commands] = await Promise.all([
-    fetchFirstPartySession(),
-    api.storage.local.get([STORAGE_KEYS.theme, STORAGE_KEYS.windowState]),
+/** Instant: storage only. Kicks off a background revalidation. */
+async function getBootstrap() {
+  const [stored, commands] = await Promise.all([
+    storageGet([K.token, K.theme, K.windowState, K.settings, K.syncedAt]),
     getCommandDiagnostics(),
   ]);
+  void refreshSession();
   return {
-    token: session.token,
-    user: session.user,
-    theme: stored[STORAGE_KEYS.theme] || "system",
-    windowState: stored[STORAGE_KEYS.windowState] || null,
+    token: stored[K.token] ?? null,
+    theme: stored[K.theme] || "system",
+    windowState: stored[K.windowState] || null,
+    settings: stored[K.settings] || null,
+    syncedAt: stored[K.syncedAt] || 0,
     commands,
   };
 }
 
+/* ---------- content-script injection (Chromium doesn't inject into already-open tabs) ---------- */
+
+async function isOverlayAlive(tabId) {
+  try {
+    const r = await sendToTab(tabId, { type: "EDGEBOOK_PING" });
+    return Boolean(r?.ok);
+  } catch {
+    return false;
+  }
+}
+
+async function ensureOverlay(tab) {
+  if (!tab?.id) return false;
+  if (await isOverlayAlive(tab.id)) return true;
+  if (!api.scripting) return false;
+  try {
+    await api.scripting.insertCSS({ target: { tabId: tab.id }, files: ["tradingview-overlay.css"] });
+    await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["tradingview-overlay.js"] });
+    await sleep(40);
+    return await isOverlayAlive(tab.id);
+  } catch {
+    return false;
+  }
+}
+
+async function injectIntoExistingTabs() {
+  if (!api.scripting || !api.tabs?.query) return;
+  try {
+    const tabs = await api.tabs.query({ url: ["https://*.tradingview.com/*", `${EDGEBOOK_ORIGIN}/*`] });
+    for (const tab of tabs) {
+      if (!tab.id) continue;
+      try {
+        if (isTradingViewUrl(tab.url)) {
+          if (await isOverlayAlive(tab.id)) continue;
+          await api.scripting.insertCSS({ target: { tabId: tab.id }, files: ["tradingview-overlay.css"] });
+          await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["tradingview-overlay.js"] });
+        } else if (isEdgebookUrl(tab.url)) {
+          await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["edgebook-sync.js"] });
+        }
+      } catch { /* tab not scriptable */ }
+    }
+  } catch { /* ignore */ }
+}
+
+/* ---------- actions ---------- */
+
+async function openEdgebook(path = "/dashboard") {
+  try {
+    const tabs = await api.tabs.query({ url: [`${EDGEBOOK_ORIGIN}/*`] });
+    if (tabs[0]?.id) {
+      await api.tabs.update(tabs[0].id, { active: true });
+      if (tabs[0].windowId != null) await api.windows?.update(tabs[0].windowId, { focused: true });
+      return;
+    }
+  } catch { /* fall through */ }
+  await api.tabs.create({ url: `${EDGEBOOK_ORIGIN}${path}` });
+}
+
 async function toggleOnTab(tab) {
   if (!tab?.id || !isTradingViewUrl(tab.url)) {
-    await api.tabs.create({ url: `${EDGEBOOK_ORIGIN}/dashboard` });
+    await openEdgebook("/dashboard");
     return;
   }
-  const bootstrap = await getOverlayBootstrap();
+  if (!(await ensureOverlay(tab))) return;
   try {
-    await api.tabs.sendMessage(tab.id, { type: "EDGEBOOK_TOGGLE", bootstrap });
-  } catch {
-    /* content script not injected on non-chart frame */
-  }
+    await sendToTab(tab.id, { type: "EDGEBOOK_TOGGLE" });
+  } catch { /* tab navigating */ }
+}
+
+const capturing = new Set();
+
+function friendlyCaptureError(err) {
+  const m = String(err?.message || err || "");
+  if (/MAX_CAPTURE|quota/i.test(m)) return "Capturing too fast — try again in a second";
+  if (/permission|activeTab|cannot access/i.test(m)) return "Allow Quick Plan on TradingView in your browser";
+  return "Couldn’t capture the chart";
 }
 
 async function runCleanCaptureOnTab(tab) {
   if (!tab?.id || !isTradingViewUrl(tab.url)) return { ok: false, error: "not_tradingview" };
-  const bootstrap = await getOverlayBootstrap();
+  if (capturing.has(tab.id)) return { ok: true, busy: true };
+  capturing.add(tab.id);
   let wasVisible = false;
   try {
-    const hideAck = await api.tabs.sendMessage(tab.id, { type: "EDGEBOOK_HIDE_FOR_CAPTURE" });
-    wasVisible = Boolean(hideAck?.wasVisible);
-    // Allow WebKit compositor an extra beat after opacity/display hidden commit
-    await new Promise((r) => setTimeout(r, 90));
+    if (!(await ensureOverlay(tab))) return { ok: false, error: "overlay_unavailable" };
+    const ack = await sendToTab(tab.id, { type: "EDGEBOOK_HIDE_FOR_CAPTURE" });
+    wasVisible = Boolean(ack?.wasVisible);
+    await sleep(50); // let the compositor commit the hidden frame
     const dataUrl = await api.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-    await api.tabs.sendMessage(tab.id, {
-      type: "EDGEBOOK_RESTORE_WITH_CAPTURE",
-      dataUrl,
-      wasVisible,
-      bootstrap,
-    });
+    await withTimeout(Promise.resolve(api.tabs.sendMessage(tab.id, { type: "EDGEBOOK_RESTORE_WITH_CAPTURE", dataUrl })), 8000);
     return { ok: true };
   } catch (err) {
     try {
-      await api.tabs.sendMessage(tab.id, {
-        type: "EDGEBOOK_RESTORE_AFTER_ERROR",
-        wasVisible,
-        message: err?.message || "Capture requires permission on TradingView.",
-      });
-    } catch {
-      /* ignore */
-    }
-    return { ok: false, error: err?.message || "capture_failed" };
+      await sendToTab(tab.id, { type: "EDGEBOOK_RESTORE_AFTER_ERROR", wasVisible, message: friendlyCaptureError(err) });
+    } catch { /* ignore */ }
+    return { ok: false, error: String(err?.message || err) };
+  } finally {
+    capturing.delete(tab.id);
   }
 }
 
-// Broadcast theme or token updates to all TradingView tabs immediately
-async function broadcastToTradingView(message) {
+/* ---------- broadcasts (fallback path; content scripts also listen to storage.onChanged) ---------- */
+
+async function broadcast(urlPatterns, message) {
   try {
-    const tabs = await api.tabs.query({ url: ["https://*.tradingview.com/*"] });
-    for (const tab of tabs) {
-      if (tab.id) {
-        api.tabs.sendMessage(tab.id, message).catch(() => {});
-      }
-    }
-  } catch {
-    /* ignore */
-  }
+    const tabs = await api.tabs.query({ url: urlPatterns });
+    await Promise.allSettled(tabs.filter((t) => t.id).map((t) => api.tabs.sendMessage(t.id, message)));
+  } catch { /* ignore */ }
 }
+const toTradingView = (m) => broadcast(["https://*.tradingview.com/*"], m);
+const toEdgebook = (m) => broadcast([`${EDGEBOOK_ORIGIN}/*`], m);
 
-async function broadcastToEdgebookSite(message) {
-  try {
-    const tabs = await api.tabs.query({ url: [`${EDGEBOOK_ORIGIN}/*`] });
-    for (const tab of tabs) {
-      if (tab.id) {
-        api.tabs.sendMessage(tab.id, message).catch(() => {});
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-}
-
-// Toolbar click toggles the persistent floating window on TradingView
-api.action.onClicked.addListener(async (tab) => {
-  await toggleOnTab(tab);
+api.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (changes[K.theme]) void toTradingView({ type: "EDGEBOOK_THEME_UPDATE", theme: changes[K.theme].newValue || "system" });
+  if (changes[K.token]) void toTradingView({ type: "EDGEBOOK_SESSION_UPDATE", token: changes[K.token].newValue ?? null });
+  if (changes[K.settings]) void toTradingView({ type: "EDGEBOOK_SETTINGS_UPDATE", settings: changes[K.settings].newValue ?? null });
 });
 
-// Registered macOS Safari commands API (`Option+Shift+P` and `Option+Shift+E`)
+/* ---------- alarms: keep the session warm without any open tab doing work ---------- */
+
+async function ensureAlarm() {
+  try {
+    if (!api.alarms) return;
+    const existing = await api.alarms.get(REFRESH_ALARM);
+    if (!existing) api.alarms.create(REFRESH_ALARM, { periodInMinutes: 15 });
+  } catch { /* ignore */ }
+}
+api.alarms?.onAlarm.addListener((alarm) => {
+  if (alarm.name === REFRESH_ALARM) void refreshSession({ force: true });
+});
+void ensureAlarm();
+
+api.runtime.onInstalled.addListener(() => {
+  void ensureAlarm();
+  void injectIntoExistingTabs();
+  void refreshSession({ force: true });
+});
+api.runtime.onStartup?.addListener(() => {
+  void ensureAlarm();
+  void refreshSession({ force: true });
+});
+
+/* ---------- toolbar + keyboard commands ---------- */
+
+api.action.onClicked.addListener((tab) => {
+  void toggleOnTab(tab);
+});
+
 if (api.commands?.onCommand) {
   api.commands.onCommand.addListener(async (command, tab) => {
-    const targetTab = tab?.id ? tab : await getActiveTab();
-    if (!targetTab?.id) return;
-    if (shouldSkipDuplicate(targetTab.id, command)) return;
-    if (command === "toggle-quick-plan") {
-      await toggleOnTab(targetTab);
-    } else if (command === "capture-clean-chart") {
-      await runCleanCaptureOnTab(targetTab);
-    }
+    const target = tab?.id ? tab : await getActiveTab();
+    if (!target?.id) return;
+    if (shouldSkipDuplicate(target.id, command)) return;
+    if (command === "toggle-quick-plan") await toggleOnTab(target);
+    else if (command === "capture-clean-chart") await runCleanCaptureOnTab(target);
   });
 }
 
-// Keep overlay synced when theme or session changes on Edgebook tab
-api.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local") return;
-  if (changes[STORAGE_KEYS.theme]) {
-    void broadcastToTradingView({
-      type: "EDGEBOOK_THEME_UPDATE",
-      theme: changes[STORAGE_KEYS.theme].newValue || "system",
-    });
-  }
-  if (changes[STORAGE_KEYS.token]) {
-    void broadcastToTradingView({
-      type: "EDGEBOOK_SESSION_UPDATE",
-      token: changes[STORAGE_KEYS.token].newValue ?? null,
-    });
-  }
-});
+/* ---------- messages ---------- */
 
-api.runtime.onMessage.addListener((msg, sender) => {
-  if (!msg || typeof msg !== "object") return undefined;
+async function handle(msg, sender) {
+  switch (msg.type) {
+    case "EDGEBOOK_GET_BOOTSTRAP":
+      return getBootstrap();
 
-  if (msg.type === "EDGEBOOK_GET_BOOTSTRAP") {
-    return getOverlayBootstrap();
+    case "EDGEBOOK_SYNC_NOW": {
+      try {
+        const sites = await api.tabs.query({ url: [`${EDGEBOOK_ORIGIN}/*`] });
+        await Promise.allSettled(sites.filter((t) => t.id).map((t) => sendToTab(t.id, { type: "EDGEBOOK_SYNC_REQUEST" })));
+      } catch { /* ignore */ }
+      const r = await refreshSession({ force: true });
+      const stored = await storageGet([K.token]);
+      return { ok: true, loggedIn: Boolean(stored[K.token]), result: r };
+    }
+
+    case "EDGEBOOK_SYNC_FROM_SITE": {
+      // Fallback path for contexts where the content script can't write storage itself.
+      const senderUrl = sender?.url || sender?.tab?.url;
+      if (!isEdgebookUrl(senderUrl)) return { ok: false, error: "forbidden" };
+      const patch = {};
+      for (const [k, v] of Object.entries(msg.patch || {})) if (SYNC_WHITELIST.has(k)) patch[k] = v;
+      await storageSet(patch);
+      return { ok: true };
+    }
+
+    case "EDGEBOOK_CAPTURE_REQUEST": {
+      const tab = sender?.tab;
+      if (tab?.id && shouldSkipDuplicate(tab.id, "capture-clean-chart")) return { ok: true, deduped: true };
+      return runCleanCaptureOnTab(tab?.id ? tab : await getActiveTab());
+    }
+
+    case "EDGEBOOK_PAGE_HOTKEY": {
+      const tab = sender?.tab;
+      if (!tab?.id) return { ok: false };
+      if (shouldSkipDuplicate(tab.id, msg.action)) return { ok: true, deduped: true };
+      if (msg.action === "toggle-quick-plan") { await toggleOnTab(tab); return { ok: true }; }
+      if (msg.action === "capture-clean-chart") return runCleanCaptureOnTab(tab);
+      return { ok: false };
+    }
+
+    case "EDGEBOOK_JOURNAL_CHANGED": {
+      const out = { type: "EDGEBOOK_REFRESH_JOURNAL", source: msg.origin, id: msg.id };
+      if (msg.origin === "quick-plan") await toEdgebook(out);
+      else if (msg.origin === "site") await toTradingView(out);
+      return { ok: true };
+    }
+
+    case "EDGEBOOK_OPEN_EDGEBOOK":
+      await openEdgebook(typeof msg.path === "string" && msg.path.startsWith("/") ? msg.path : "/dashboard");
+      return { ok: true };
+
+    case "EDGEBOOK_OPEN_SHORTCUTS":
+      try {
+        await api.tabs.create({ url: "chrome://extensions/shortcuts" });
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+
+    default:
+      return undefined;
   }
+}
 
-  if (msg.type === "EDGEBOOK_SYNC_FROM_SITE") {
-    const update = {};
-    if ("theme" in msg) update[STORAGE_KEYS.theme] = msg.theme || "system";
-    if ("token" in msg) {
-      update[STORAGE_KEYS.token] = msg.token || null;
-      update[STORAGE_KEYS.user] = msg.user || null;
-    }
-    return api.storage.local.set(update).then(() => ({ ok: true }));
-  }
-
-  if (msg.type === "EDGEBOOK_CAPTURE_REQUEST") {
-    const tab = sender?.tab;
-    if (tab?.id && shouldSkipDuplicate(tab.id, "capture-clean-chart")) {
-      return Promise.resolve({ ok: true, deduped: true });
-    }
-    return (tab?.id ? Promise.resolve(tab) : getActiveTab()).then((t) => runCleanCaptureOnTab(t));
-  }
-
-  if (msg.type === "EDGEBOOK_PAGE_HOTKEY") {
-    const tab = sender?.tab;
-    if (!tab?.id) return Promise.resolve({ ok: false });
-    if (shouldSkipDuplicate(tab.id, msg.action)) {
-      return Promise.resolve({ ok: true, deduped: true });
-    }
-    if (msg.action === "toggle-quick-plan") {
-      return toggleOnTab(tab).then(() => ({ ok: true }));
-    }
-    if (msg.action === "capture-clean-chart") {
-      return runCleanCaptureOnTab(tab);
-    }
-  }
-
-  if (msg.type === "EDGEBOOK_JOURNAL_CHANGED") {
-    if (msg.origin === "quick-plan") {
-      return broadcastToEdgebookSite({ type: "EDGEBOOK_REFRESH_JOURNAL", source: "quick-plan" }).then(() => ({ ok: true }));
-    }
-    if (msg.origin === "site") {
-      return broadcastToTradingView({ type: "EDGEBOOK_REFRESH_JOURNAL", source: "site" }).then(() => ({ ok: true }));
-    }
-  }
-
-  return undefined;
+api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || typeof msg !== "object" || typeof msg.type !== "string" || !msg.type.startsWith("EDGEBOOK_")) return false;
+  Promise.resolve()
+    .then(() => handle(msg, sender))
+    .then(
+      (out) => sendResponse(out === undefined ? { ok: true } : out),
+      (err) => sendResponse({ ok: false, error: String(err?.message || err) }),
+    );
+  return true; // keep the channel open for the async response (Safari + Chromium)
 });

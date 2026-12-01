@@ -4,6 +4,7 @@ import { motion, useReducedMotion } from "motion/react";
 import type { JournalEntry } from "@/lib/types";
 import { reviewStatusOf } from "@/lib/types";
 import { formatDateMedium, formatSignedMoney } from "@/lib/format";
+import { formatVideoDuration } from "@/lib/videos";
 import { useImageUrls } from "@/lib/hooks";
 import { CheckIcon, ImageIcon, TrendingDownIcon, TrendingUpIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
@@ -101,6 +102,12 @@ export function EntryCard({
           <div className={cn("grid h-full w-full place-items-center", entry.pnl >= 0 ? "bg-profit/[0.07] text-profit/70" : "bg-loss/[0.07] text-loss/70")}>
             <Dir className="h-5 w-5" />
           </div>
+        )}
+        {(entry.videos?.length ?? 0) > 0 && (
+          <span className="absolute left-1 top-1 flex items-center gap-0.5 rounded-full bg-black/65 px-1.5 py-px text-[10px] font-semibold text-white backdrop-blur">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#ff453a]" />
+            {entry.videos?.[0]?.durationSec != null ? formatVideoDuration(entry.videos[0].durationSec) : "Rec"}
+          </span>
         )}
         {entry.images.length > 1 && (
           <span className="absolute bottom-1 right-1 flex items-center gap-0.5 rounded-full bg-black/55 px-1.5 py-px text-[10px] font-medium text-white backdrop-blur">

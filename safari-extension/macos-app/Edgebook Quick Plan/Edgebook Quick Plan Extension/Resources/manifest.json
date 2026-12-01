@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Edgebook Quick Plan",
   "short_name": "Quick Plan",
-  "version": "1.0.0",
-  "description": "Floating Plan Trade companion directly over TradingView for Edgebook on macOS Safari.",
+  "version": "2.0.0",
+  "description": "Floating Plan Trade companion directly over TradingView for Edgebook. Works in Safari, Brave, Chrome and Edge.",
   "icons": {
     "48": "icons/icon-48.png",
     "96": "icons/icon-96.png",
@@ -12,7 +12,7 @@
     "512": "icons/icon-512.png"
   },
   "action": {
-    "default_title": "Edgebook Quick Plan — ⌥⇧P toggle window · ⌥⇧E capture chart"
+    "default_title": "Edgebook Quick Plan — toggle window (Alt+Shift+P) · capture chart (Alt+Shift+E)"
   },
   "background": {
     "service_worker": "background.js"
@@ -20,7 +20,9 @@
   "permissions": [
     "storage",
     "tabs",
-    "activeTab"
+    "activeTab",
+    "scripting",
+    "alarms"
   ],
   "host_permissions": [
     "https://*.tradingview.com/*",
@@ -32,36 +34,26 @@
         "default": "Alt+Shift+P",
         "mac": "Alt+Shift+P"
       },
-      "description": "Toggle floating Quick Plan window (Option+Shift+P)"
+      "description": "Toggle floating Quick Plan window"
     },
     "capture-clean-chart": {
       "suggested_key": {
         "default": "Alt+Shift+E",
         "mac": "Alt+Shift+E"
       },
-      "description": "Hide Quick Plan, capture clean TradingView chart, restore & attach (Option+Shift+E)"
+      "description": "Hide Quick Plan, capture a clean TradingView chart and attach it"
     }
   },
   "content_scripts": [
     {
-      "matches": [
-        "https://*.tradingview.com/*"
-      ],
-      "js": [
-        "tradingview-overlay.js"
-      ],
-      "css": [
-        "tradingview-overlay.css"
-      ],
+      "matches": ["https://*.tradingview.com/*"],
+      "js": ["tradingview-overlay.js"],
+      "css": ["tradingview-overlay.css"],
       "run_at": "document_idle"
     },
     {
-      "matches": [
-        "https://edgebook-journal.vercel.app/*"
-      ],
-      "js": [
-        "edgebook-sync.js"
-      ],
+      "matches": ["https://edgebook-journal.vercel.app/*"],
+      "js": ["edgebook-sync.js"],
       "run_at": "document_idle"
     }
   ]

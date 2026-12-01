@@ -4,7 +4,16 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { AnimatePresence, motion } from "motion/react";
 import { useApp, type EntryDraft } from "@/lib/store";
 import { useUi } from "@/lib/ui-store";
-import { PLAN_EMOTIONS, setupRules, type JournalEntry, type PlanRuleState, type TradeDirection, type TradePlan } from "@/lib/types";
+import {
+  MAX_VIDEOS_PER_ENTRY,
+  PLAN_EMOTIONS,
+  setupRules,
+  type JournalEntry,
+  type PlanRuleState,
+  type StopAdjustment,
+  type TradeDirection,
+  type TradePlan,
+} from "@/lib/types";
 import {
   clearPlanDraftCache,
   dataStore,
@@ -25,7 +34,22 @@ import { Sym } from "@/components/journal/symbols";
 import { cn, uid } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { processImageFile } from "@/lib/images";
-import { postToEmbedHost, subscribeEmbedScreenshots } from "@/lib/embed-bridge";
+import { processVideoFile, primeVideoUrl } from "@/lib/videos";
+import { useVideoUrls } from "@/lib/hooks";
+import {
+  postToEmbedHost,
+  subscribeEmbedRecorderState,
+  subscribeEmbedScreenshots,
+  subscribeEmbedTvSnapshot,
+  subscribeEmbedVideos,
+} from "@/lib/embed-bridge";
+import {
+  recordPriceAdjustment,
+  resolveSnapshotLevels,
+  summarizeStopTrail,
+  type TradingViewSnapshot,
+} from "@/lib/stop-trail";
+import { StopTrailInteractive, VideoRecorderPanel, type VideoUploadItem } from "./stop-trail-card";
 import { toast } from "@/components/ui/toast";
 import { ImageUploader, type UploadItem } from "./image-uploader";
 import { AutopsyBody, useAutopsy } from "./autopsy";
@@ -306,9 +330,12 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   const [exitPrice, setExitPrice] = useState("");
   const [stopLoss, setStopLoss] = useState("");
   const [takeProfit, setTakeProfit] = useState("");
+  const [stopAdjustments, setStopAdjustments] = useState<StopAdjustment[]>([]);
   const [levelsOpen, setLevelsOpen] = useState(false);
   const [quantity, setQuantity] = useState("1");
   const [pnlDone, setPnlDone] = useState(false);
+  const [tvSnapshot, setTvSnapshot] = useState<TradingViewSnapshot | null>(null);
+  const [tvDismissed, setTvDismissed] = useState(false);
   const [importRows, setImportRows] = useState<ImportRow[] | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
@@ -316,6 +343,9 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   // after the trade exists
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [images, setImages] = useState<UploadItem[]>([]);
+  const [videos, setVideos] = useState<VideoUploadItem[]>([]);
+  const [recState, setRecState] = useState<{ active: boolean; elapsedSec: number }>({ active: false, elapsedSec: 0 });
+  const localRecRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; timer: number; startAt: number; chunks: Blob[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -582,11 +612,14 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setExitPrice("");
     setStopLoss("");
     setTakeProfit("");
+    setStopAdjustments([]);
     setLevelsOpen(false);
+    setTvDismissed(false);
     setImportRows(null);
     setImportError(null);
     setCreatedId(null);
     setImages([]);
+    setVideos([]);
     setSaving(false);
     setSaveError(null);
     planIdRef.current = null;
@@ -606,9 +639,12 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       // 1. Clear browser draft cache
       clearPlanDraftCache();
 
-      // 2. Delete any uploaded images from IndexedDB & Drive
+      // 2. Delete any uploaded images & videos from IndexedDB & Drive
       for (const item of images) {
         void dataStore.deleteImage(item.meta.id).catch(() => undefined);
+      }
+      for (const item of videos) {
+        void dataStore.deleteVideo(item.meta.id).catch(() => undefined);
       }
 
       // 3. Delete any trade entry created during this unfinished flow (syncs to Drive & local mirror)
@@ -661,10 +697,12 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       setExitPrice(cached.exitPrice ?? "");
       setStopLoss(cached.stopLoss ?? "");
       setTakeProfit(cached.takeProfit ?? "");
+      setStopAdjustments(cached.stopAdjustments ?? []);
       setLevelsOpen(Boolean(cached.entryPrice || cached.exitPrice || cached.stopLoss || cached.takeProfit));
       setQuantity(cached.quantity || "1");
       setPnlDone(Boolean(cached.pnl));
       setImages((cached.images ?? []).map((meta) => ({ meta, blob: null })));
+      setVideos((cached.videos ?? []).map((meta) => ({ meta, blob: null })));
       setCreatedId(null);
       setSaving(false);
       setSaveError(null);
@@ -696,6 +734,36 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   const updateImagesRef = useRef(updateImagesAndCache);
   updateImagesRef.current = updateImagesAndCache;
 
+  const videosRef = useRef(videos);
+  videosRef.current = videos;
+  const videoUrls = useVideoUrls(videos.map((v) => v.meta.id));
+
+  const attachRecordedFile = async (file: File, meta?: { durationSec?: number; recordedAt?: number }) => {
+    if (videosRef.current.length >= MAX_VIDEOS_PER_ENTRY) {
+      toast.info(`Already ${MAX_VIDEOS_PER_ENTRY} recordings attached`, "Remove one before adding another.");
+      return;
+    }
+    try {
+      const processed = await processVideoFile(file, meta);
+      primeVideoUrl(processed.meta.id, processed.blob);
+      const next = [...videosRef.current, { meta: processed.meta, blob: processed.blob }].slice(0, MAX_VIDEOS_PER_ENTRY);
+      videosRef.current = next;
+      setVideos(next);
+      void dataStore.putVideo(processed.meta.id, processed.blob).catch(() => undefined);
+      haptic.success();
+      toast.success("Recording attached", "Will auto-play when you open this trade in Journal.");
+    } catch {
+      toast.error("Couldn't attach recording");
+    }
+  };
+  const attachVideoRef = useRef(attachRecordedFile);
+  attachVideoRef.current = attachRecordedFile;
+
+  const removeVideo = (id: string) => {
+    setVideos((prev) => prev.filter((v) => v.meta.id !== id));
+    void dataStore.deleteVideo(id).catch(() => undefined);
+  };
+
   // Accept clean screenshots captured by the Safari Quick Plan extension (Option+Shift+E / camera button)
   useEffect(() => {
     if (!embedded || !open) return;
@@ -720,6 +788,141 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     });
   }, [embedded, open]);
 
+  // Accept screen recordings captured by the TradingView extension (Option+Shift+R / record button)
+  useEffect(() => {
+    if (!embedded || !open) return;
+    const unsubVid = subscribeEmbedVideos((file, meta) => {
+      void attachVideoRef.current(file, meta);
+    });
+    const unsubRec = subscribeEmbedRecorderState((st) => setRecState(st));
+    return () => {
+      unsubVid();
+      unsubRec();
+    };
+  }, [embedded, open]);
+
+  // Live TradingView snapshot sync: auto-fills Entry, Buy/Sell Stop, SL, TP, Qty, and tracks SL1 -> SL2 trails
+  const tvSyncStateRef = useRef({ instrument, direction, entryPrice, stopLoss, takeProfit, quantity, pnl });
+  tvSyncStateRef.current = { instrument, direction, entryPrice, stopLoss, takeProfit, quantity, pnl };
+
+  const applyTvSnapshotToFields = (snap: TradingViewSnapshot, { force = false }: { force?: boolean } = {}) => {
+    const resolved = resolveSnapshotLevels(snap);
+    const cur = tvSyncStateRef.current;
+    if (resolved.instrument && (force || cur.instrument === DEFAULT_INSTRUMENT || !cur.instrument.trim())) {
+      setInstrument(resolved.instrument);
+    }
+    if (resolved.direction && (force || cur.direction === null)) {
+      setDirection(resolved.direction);
+    }
+    if (resolved.entryPrice !== null && (force || !cur.entryPrice.trim())) {
+      setEntryPrice(String(resolved.entryPrice));
+    }
+    if (resolved.takeProfit !== null && (force || !cur.takeProfit.trim())) {
+      setTakeProfit(String(resolved.takeProfit));
+    }
+    if (resolved.quantity !== null && (force || cur.quantity === "1")) {
+      setQuantity(String(resolved.quantity));
+    }
+    if (resolved.pnl !== null && (force || !cur.pnl.trim())) {
+      setPnl(String(Math.round(resolved.pnl * 100) / 100));
+    }
+    if (resolved.stopLoss !== null) {
+      const nextSlStr = String(resolved.stopLoss);
+      const prevSlNum = parsePrice(cur.stopLoss);
+      if (force || !cur.stopLoss.trim() || (prevSlNum !== null && Math.abs(prevSlNum - resolved.stopLoss) > 1e-6)) {
+        setStopLoss(nextSlStr);
+        setStopAdjustments((prev) => {
+          let base = prev;
+          if (prev.filter((a) => a.kind === "sl").length === 0 && prevSlNum !== null && Math.abs(prevSlNum - resolved.stopLoss!) > 1e-6) {
+            base = recordPriceAdjustment(base, {
+              kind: "sl",
+              toPrice: prevSlNum,
+              direction: resolved.direction ?? cur.direction,
+              entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
+              source: "tradingview",
+            });
+          }
+          return recordPriceAdjustment(base, {
+            kind: "sl",
+            toPrice: resolved.stopLoss!,
+            direction: resolved.direction ?? cur.direction,
+            entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
+            source: "tradingview",
+          });
+        });
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!embedded || !open) return;
+    postToEmbedHost("edgebook:request-tv-state");
+    return subscribeEmbedTvSnapshot((snap) => {
+      setTvSnapshot(snap);
+      applyTvSnapshotToFields(snap, { force: false });
+    });
+  }, [embedded, open]);
+
+  const toggleRecording = async () => {
+    if (embedded) {
+      postToEmbedHost("edgebook:toggle-recording");
+      return;
+    }
+    // Standalone web app fallback using getDisplayMedia
+    const active = localRecRef.current;
+    if (active) {
+      window.clearInterval(active.timer);
+      if (active.recorder.state !== "inactive") active.recorder.stop();
+      active.stream.getTracks().forEach((t) => t.stop());
+      localRecRef.current = null;
+      setRecState({ active: false, elapsedSec: 0 });
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === "undefined") {
+      toast.error("Screen recording isn't supported in this browser");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 20 } }, audio: false });
+      const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].find((m) =>
+        MediaRecorder.isTypeSupported(m),
+      );
+      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 750_000 } : { videoBitsPerSecond: 750_000 });
+      const chunks: Blob[] = [];
+      const startAt = Date.now();
+      recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
+      recorder.onstop = () => {
+        const dur = Math.max(1, Math.round((Date.now() - startAt) / 1000));
+        const finalMime = recorder.mimeType || mime || "video/webm";
+        const blob = new Blob(chunks, { type: finalMime });
+        if (blob.size > 0) {
+          const ext = finalMime.includes("mp4") ? "mp4" : "webm";
+          void attachVideoRef.current(new File([blob], `Trade recording.${ext}`, { type: finalMime }), {
+            durationSec: dur,
+            recordedAt: Date.now(),
+          });
+        }
+        if (localRecRef.current) {
+          window.clearInterval(localRecRef.current.timer);
+          localRecRef.current.stream.getTracks().forEach((t) => t.stop());
+          localRecRef.current = null;
+        }
+        setRecState({ active: false, elapsedSec: 0 });
+      };
+      stream.getVideoTracks().forEach((t) => t.addEventListener("ended", () => {
+        if (recorder.state !== "inactive") recorder.stop();
+      }));
+      recorder.start(1000);
+      const timer = window.setInterval(() => {
+        setRecState({ active: true, elapsedSec: Math.max(0, Math.floor((Date.now() - startAt) / 1000)) });
+      }, 1000);
+      localRecRef.current = { recorder, stream, timer, startAt, chunks };
+      setRecState({ active: true, elapsedSec: 0 });
+    } catch {
+      /* user cancelled picker */
+    }
+  };
+
   const effectivePhase: SyncPhase =
     saving || syncStatus.phase === "saving"
       ? "saving"
@@ -733,8 +936,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
 
   useEffect(() => {
     if (!embedded || !open) return;
-    postToEmbedHost("edgebook:state", { step, attachedCount: images.length, syncPhase: effectivePhase });
-  }, [embedded, open, step, images.length, effectivePhase]);
+    postToEmbedHost("edgebook:state", { step, attachedCount: images.length + videos.length, syncPhase: effectivePhase });
+  }, [embedded, open, step, images.length, videos.length, effectivePhase]);
 
   useEffect(() => {
     if (!open || discardingRef.current || createdId || step === "autopsy" || step === "done") return;
@@ -767,6 +970,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         takeProfit,
         quantity,
         images: images.map((i) => i.meta),
+        videos: videos.map((v) => v.meta),
+        stopAdjustments,
       });
     }, 150);
     return () => window.clearTimeout(timer);
@@ -797,6 +1002,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     takeProfit,
     quantity,
     images,
+    videos,
+    stopAdjustments,
   ]);
 
   // Mistakes worth watching today: AI Brain ranks silently in the background.
@@ -897,7 +1104,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         if (!quantityOk) return { ok: false, hint: "Enter the quantity" };
         return { ok: true, hint: null };
       case "chart":
-        return images.length ? { ok: true, hint: null } : { ok: false, hint: "Add a chart, or skip for now" };
+        return images.length || videos.length ? { ok: true, hint: null } : { ok: false, hint: "Add a chart or recording, or skip for now" };
       case "autopsy":
         return autopsy.ready ? { ok: true, hint: null } : { ok: false, hint: autopsy.hint };
       default:
@@ -951,6 +1158,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
           useApp.getState().entries.find((e) => e.planId === plan.id);
         const blobs = new Map<string, Blob>();
         for (const item of images) if (item.blob) blobs.set(item.meta.id, item.blob);
+        for (const item of videos) if (item.blob) blobs.set(item.meta.id, item.blob);
+        const trail = summarizeStopTrail(stopAdjustments, direction, entryN);
         const draft: EntryDraft = {
           date: tradeDate <= todayKey() ? tradeDate : todayKey(),
           pnl: Math.round(pnlValue * 100) / 100,
@@ -961,6 +1170,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
           setupId: playbookId || undefined,
           notes: live?.notes || combinedThoughtsText || "",
           images: images.length ? images.map((i) => i.meta) : (live?.images ?? []),
+          videos: videos.length ? videos.map((v) => v.meta) : (live?.videos ?? []),
           compareImage: live?.compareImage,
           challengeId: challengeId(),
           planId: plan.id,
@@ -969,8 +1179,22 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
           entryPrice: entryN,
           exitPrice: exitN,
           stopLoss: stopN,
+          initialStopLoss: trail.initialSl ?? stopN,
+          stopAdjustments: stopAdjustments.length ? stopAdjustments : undefined,
           takeProfit: targetN,
           quantity: quantityValue,
+          ...(trail.movedCount > 0
+            ? {
+                review: {
+                  ...live?.review,
+                  execution: {
+                    ...live?.review?.execution,
+                    movedStop: true,
+                    movedStopReason: trail.summaryText ?? live?.review?.execution?.movedStopReason,
+                  },
+                },
+              }
+            : {}),
           preTradeChecklist: rules.length
             ? rules.map((r, i) => ({
                 label: r.text || `Rule ${i + 1}`,
@@ -1061,6 +1285,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     try {
       const blobs = new Map<string, Blob>();
       for (const item of images) if (item.blob) blobs.set(item.meta.id, item.blob);
+      for (const item of videos) if (item.blob) blobs.set(item.meta.id, item.blob);
       await useApp.getState().updateEntryFast(
         live.id,
         {
@@ -1073,6 +1298,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
           setupId: live.setupId,
           notes: live.notes,
           images: images.map((i) => i.meta),
+          videos: videos.map((v) => v.meta),
           compareImage: live.compareImage,
           challengeId: live.challengeId,
           tradeNumber: live.tradeNumber ?? null,
@@ -1081,6 +1307,8 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
           entryPrice: live.entryPrice,
           exitPrice: live.exitPrice,
           stopLoss: live.stopLoss,
+          initialStopLoss: live.initialStopLoss,
+          stopAdjustments: live.stopAdjustments,
           takeProfit: live.takeProfit,
           quantity: live.quantity,
         },
@@ -1169,6 +1397,9 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
               onClick={() => {
                 for (const item of images) {
                   void dataStore.deleteImage(item.meta.id).catch(() => undefined);
+                }
+                for (const item of videos) {
+                  void dataStore.deleteVideo(item.meta.id).catch(() => undefined);
                 }
                 resetFresh();
               }}
@@ -1785,6 +2016,41 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
             {step === "trade" && (
               <div className="space-y-8">
                 <StepTitle title="Log the trade" subtitle={`Logging ${finalInstrument}`} />
+                {embedded && tvSnapshot && !tvDismissed && (() => {
+                  const lv = resolveSnapshotLevels(tvSnapshot);
+                  const hasAny = lv.entryPrice !== null || lv.stopLoss !== null || lv.takeProfit !== null || lv.pendingStopLabel !== null;
+                  if (!hasAny) return null;
+                  const parts = [
+                    lv.instrument,
+                    lv.direction ? (lv.direction === "long" ? "Long" : "Short") : null,
+                    lv.pendingStopLabel,
+                    !lv.pendingStopLabel && lv.entryPrice !== null ? `Entry ${lv.entryPrice}` : null,
+                    lv.stopLoss !== null ? `SL ${lv.stopLoss}` : null,
+                    lv.takeProfit !== null ? `TP ${lv.takeProfit}` : null,
+                  ].filter(Boolean);
+                  return (
+                    <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[#0a84ff]/30 bg-[#0a84ff]/[0.07] px-3.5 py-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#0a84ff]">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#0a84ff]" />
+                          TradingView live
+                        </p>
+                        <p className="mt-0.5 truncate text-[13px] font-medium tabular-nums text-ink">{parts.join(" · ")}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic.selection();
+                          applyTvSnapshotToFields(tvSnapshot, { force: true });
+                          toast.success("Synced from TradingView");
+                        }}
+                        className="shrink-0 rounded-full bg-[#0a84ff] px-3 py-1.5 text-[12px] font-semibold text-white transition-transform active:scale-95"
+                      >
+                        Sync
+                      </button>
+                    </div>
+                  );
+                })()}
                 {playbook.length === 0 && !createdId && <WinOddsCard draft={draftPlan} entries={entries} plans={plans} />}
                 {!createdId && (
                   <Segmented
@@ -1930,6 +2196,19 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                               glyph={<GlyphStop />}
                               price={stopLoss}
                               onPrice={(v) => setStopLoss(cleanPrice(v))}
+                              onBlur={() => {
+                                if (stopN !== null && stopN > 0) {
+                                  setStopAdjustments((prev) =>
+                                    recordPriceAdjustment(prev, {
+                                      kind: "sl",
+                                      toPrice: stopN,
+                                      direction,
+                                      entryPrice: entryN,
+                                      source: "manual",
+                                    }),
+                                  );
+                                }
+                              }}
                               invalid={levelNote !== null && stopN !== null && entryN !== null && (isLong ? stopN >= entryN : stopN <= entryN)}
                               foot={riskPts !== null ? `${fmtPts(riskPts)} pts from entry` : ""}
                             />
@@ -1960,6 +2239,14 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                               </Collapse>
                             )}
                           </AnimatePresence>
+                          <StopTrailInteractive
+                            adjustments={stopAdjustments}
+                            onChange={setStopAdjustments}
+                            direction={direction}
+                            entryPrice={entryN}
+                            currentStopPrice={stopN}
+                            onCurrentStopChange={(s) => setStopLoss(cleanPrice(s))}
+                          />
                         </div>
                       </Reveal>
                     )}
@@ -2085,7 +2372,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
               <div className="space-y-8">
                 <StepTitle
                   title="Add your chart"
-                  subtitle={importRows && importRows.length > 1 ? "Up to two screenshots, attached to the first trade." : "Up to two screenshots."}
+                  subtitle={importRows && importRows.length > 1 ? "Up to two screenshots, attached to the first trade." : "Screenshots & trade screen recording."}
                 />
                 {embedded && (
                   <button
@@ -2110,6 +2397,15 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                     </kbd>
                   </button>
                 )}
+                <VideoRecorderPanel
+                  videos={videos}
+                  onRemove={removeVideo}
+                  embedded={embedded}
+                  recording={recState.active}
+                  elapsedSec={recState.elapsedSec}
+                  onToggleRecord={() => void toggleRecording()}
+                  videoUrls={videoUrls}
+                />
                 <ImageUploader items={images} onChange={updateImagesAndCache} max={2} />
               </div>
             )}

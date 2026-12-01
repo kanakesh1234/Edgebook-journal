@@ -25,6 +25,7 @@ import { tagTrade, type Decision, type TagInputs } from "@/lib/tagging";
 import { TagPanel } from "./tag-panel";
 import { dayRisk } from "@/lib/risk";
 import { auditLabel, auditTrade, isPresetKey, type Audit } from "@/lib/audit";
+import { summarizeStopTrail } from "@/lib/stop-trail";
 import { BinaryChoice, Chip, FLOW_FADE, IconCheck, Label, PrimaryButton, Reveal, Segmented, Stagger, TextBlock, TextBox } from "./flow-ui";
 import { RiskMeter } from "./risk-meter";
 
@@ -238,7 +239,7 @@ export function useAutopsy(entryId: string | null, active: boolean, fallback?: J
     : mistake !== "none" && mistakeNote.trim().length === 0 ? "Describe the mistake"
     : lesson.trim().length === 0 ? "Write one lesson to finish"
     : null;
-  const hasChart = (entry?.images.length ?? 0) > 0;
+  const hasChart = (entry?.images.length ?? 0) > 0 || (entry?.videos?.length ?? 0) > 0;
 
   /** Saves the review. Resolves true on success; failures are reported inline via `error`. */
   const submit = async (overrideEntry?: JournalEntry): Promise<boolean> => {
@@ -271,11 +272,16 @@ export function useAutopsy(entryId: string | null, active: boolean, fallback?: J
       const feel = feelingOf(emotion);
       const preTrade = current.preTradeChecklist ?? [];
       const preAllConfirmed = preTrade.length === 0 || preTrade.every((i) => i.confirmed);
+      const trail = summarizeStopTrail(current.stopAdjustments, current.direction, current.entryPrice ?? null);
       const review: TradeReviewData = {
         // Everything already written on this trade (why it was entered, setup notes, planned-vs-actual…) is kept; this review adds to it.
         ...prior,
         checklist: current.checklist,
-        execution: { ...prior?.execution, followedStop: followedPlan },
+        execution: {
+          ...prior?.execution,
+          followedStop: followedPlan,
+          ...(trail.movedCount > 0 ? { movedStop: true, movedStopReason: trail.summaryText ?? prior?.execution?.movedStopReason } : {}),
+        },
         psychology: {
           ...prior?.psychology,
           emotionAfter: emotion || undefined,
