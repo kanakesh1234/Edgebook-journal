@@ -951,12 +951,15 @@
     };
 
     const refInstrument = b.instrument || toastState.instrument || domSnap.instrument || readTvSymbol();
+    const chartOrPanelNowOpen = Boolean(chartPills.isOpen || domSnap.sourceKind === "position");
     if (
       toastState.isOpen &&
       !b.isOpen &&
-      !chartPills.isOpen &&
-      domSnap.sourceKind !== "position" &&
-      ((b.closedAt && b.closedAt >= toastState.openedAt) || (bridgeSnapshot && Date.now() - toastState.openedAt > 2000))
+      !chartOrPanelNowOpen &&
+      ((b.closedAt && b.closedAt >= toastState.openedAt) ||
+        (bridgeSnapshot && Date.now() - toastState.openedAt > 2000) ||
+        (peakTracker.sawChartOrPanelOpen && Date.now() - toastState.openedAt > 600) ||
+        (!bridgeSnapshot && Date.now() - toastState.openedAt > 4000))
     ) {
       toastState.isOpen = false;
     }
@@ -1113,11 +1116,13 @@
           exitQty: null,
           closedAt: 0,
           instrument: snap.instrument,
+          sawChartOrPanelOpen: chartOrPanelNowOpen,
           wasOpen: true,
           lastLivePrice: snap.livePrice ?? peakTracker.lastLivePrice,
         };
       } else {
         peakTracker.wasOpen = true;
+        if (chartOrPanelNowOpen) peakTracker.sawChartOrPanelOpen = true;
         if (snap.entryPrice !== null) peakTracker.entryPrice = snap.entryPrice;
         if (snap.direction) peakTracker.direction = snap.direction;
         if (snap.quantity) peakTracker.quantity = snap.quantity;
@@ -1769,6 +1774,13 @@
       postToEmbed({ type: "edgebook:window-opened" });
     } else {
       closeSheet();
+      try {
+        iframeEl?.blur?.();
+        if (document.activeElement && rootEl?.contains(document.activeElement) && typeof document.activeElement.blur === "function") {
+          document.activeElement.blur();
+        }
+        window.focus();
+      } catch { /* ignore */ }
     }
     layout();
     if (!silent) saveWindow();
@@ -1776,7 +1788,7 @@
 
   function toggleWindow() {
     const now = Date.now();
-    if (now - lastToggleAt < 350) return; // de-dupe native command + page hotkey
+    if (now - lastToggleAt < 250) return; // de-dupe native command + page hotkey
     lastToggleAt = now;
     setOpen(!win.open);
   }
@@ -2386,7 +2398,7 @@
   });
 
   const lastActionAt = { toggle: 0, record: 0 };
-  function shouldRunAction(kind, windowMs = 450) {
+  function shouldRunAction(kind, windowMs = 250) {
     const now = Date.now();
     if (now - lastActionAt[kind] < windowMs) return false;
     lastActionAt[kind] = now;
