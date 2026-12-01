@@ -359,7 +359,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   const [images, setImages] = useState<UploadItem[]>([]);
   const [videos, setVideos] = useState<VideoUploadItem[]>([]);
   const [recState, setRecState] = useState<{ active: boolean; elapsedSec: number }>({ active: false, elapsedSec: 0 });
-  const localRecRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; timer: number; startAt: number; chunks: Blob[] } | null>(null);
+  const localRecRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; micStream: MediaStream | null; timer: number; startAt: number; chunks: Blob[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -942,12 +942,13 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       postToEmbedHost("edgebook:toggle-recording");
       return;
     }
-    // Standalone web app fallback using getDisplayMedia
+    // Standalone web app fallback using getDisplayMedia + microphone voice
     const active = localRecRef.current;
     if (active) {
       window.clearInterval(active.timer);
       if (active.recorder.state !== "inactive") active.recorder.stop();
       active.stream.getTracks().forEach((t) => t.stop());
+      active.micStream?.getTracks().forEach((t) => t.stop());
       localRecRef.current = null;
       setRecState({ active: false, elapsedSec: 0 });
       return;
@@ -957,11 +958,26 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 20 } }, audio: false });
-      const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].find((m) =>
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 20 } }, audio: false });
+      let voiceStream: MediaStream | null = null;
+      if (navigator.mediaDevices?.getUserMedia) {
+        try {
+          voiceStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+        } catch { /* mic denied or unavailable */ }
+      }
+      const combined = new MediaStream([
+        ...displayStream.getVideoTracks(),
+        ...(voiceStream ? voiceStream.getAudioTracks() : []),
+      ]);
+      const mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].find((m) =>
         MediaRecorder.isTypeSupported(m),
       );
-      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 750_000 } : { videoBitsPerSecond: 750_000 });
+      const recorder = new MediaRecorder(
+        combined,
+        mime
+          ? { mimeType: mime, videoBitsPerSecond: 750_000, audioBitsPerSecond: 64_000 }
+          : { videoBitsPerSecond: 750_000, audioBitsPerSecond: 64_000 },
+      );
       const chunks: Blob[] = [];
       const startAt = Date.now();
       recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
@@ -979,18 +995,19 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
         if (localRecRef.current) {
           window.clearInterval(localRecRef.current.timer);
           localRecRef.current.stream.getTracks().forEach((t) => t.stop());
+          localRecRef.current.micStream?.getTracks().forEach((t) => t.stop());
           localRecRef.current = null;
         }
         setRecState({ active: false, elapsedSec: 0 });
       };
-      stream.getVideoTracks().forEach((t) => t.addEventListener("ended", () => {
+      displayStream.getVideoTracks().forEach((t) => t.addEventListener("ended", () => {
         if (recorder.state !== "inactive") recorder.stop();
       }));
       recorder.start(1000);
       const timer = window.setInterval(() => {
         setRecState({ active: true, elapsedSec: Math.max(0, Math.floor((Date.now() - startAt) / 1000)) });
       }, 1000);
-      localRecRef.current = { recorder, stream, timer, startAt, chunks };
+      localRecRef.current = { recorder, stream: displayStream, micStream: voiceStream, timer, startAt, chunks };
       setRecState({ active: true, elapsedSec: 0 });
     } catch {
       /* user cancelled picker */
@@ -1443,6 +1460,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
               const blob = new Blob(active.chunks, { type: mime });
               window.clearInterval(active.timer);
               active.stream.getTracks().forEach((t) => t.stop());
+              active.micStream?.getTracks().forEach((t) => t.stop());
               localRecRef.current = null;
               setRecState({ active: false, elapsedSec: 0 });
               if (blob.size > 0) {

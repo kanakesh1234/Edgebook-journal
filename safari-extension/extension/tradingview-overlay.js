@@ -233,9 +233,10 @@
   let lastPostedTheme = "";
   let lastPostedAccent = "";
 
-  // Screen recorder state
+  // Screen + voice recorder state
   let mediaRecorder = null;
   let recStream = null;
+  let micStream = null;
   let recChunks = [];
   let recStartAt = 0;
   let recTimer = 0;
@@ -766,12 +767,25 @@
   function pickRecorderMime() {
     if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) return "";
     const candidates = [
+      "video/webm;codecs=vp9,opus",
+      "video/webm;codecs=vp8,opus",
       "video/webm;codecs=vp9",
       "video/webm;codecs=vp8",
       "video/webm",
       "video/mp4",
     ];
     return candidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+  }
+
+  function stopMediaTracks() {
+    if (recStream) {
+      for (const t of recStream.getTracks()) t.stop();
+      recStream = null;
+    }
+    if (micStream) {
+      for (const t of micStream.getTracks()) t.stop();
+      micStream = null;
+    }
   }
 
   function emitRecorderState() {
@@ -788,10 +802,7 @@
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
       try { mediaRecorder.stop(); } catch { /* ignore */ }
     }
-    if (recStream) {
-      for (const t of recStream.getTracks()) t.stop();
-      recStream = null;
-    }
+    stopMediaTracks();
   }
 
   let finishAfterStop = false;
@@ -806,19 +817,39 @@
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { ideal: 15, max: 20 } },
         preferCurrentTab: true,
         audio: false,
       });
-      recStream = stream;
+
+      // Capture microphone voice alongside screen video (gracefully falls back to video-only if denied)
+      let voiceStream = null;
+      if (navigator.mediaDevices?.getUserMedia) {
+        try {
+          voiceStream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true },
+            video: false,
+          });
+        } catch { /* mic denied or unavailable */ }
+      }
+
+      recStream = displayStream;
+      micStream = voiceStream;
+      const combined = new MediaStream([
+        ...displayStream.getVideoTracks(),
+        ...(voiceStream ? voiceStream.getAudioTracks() : []),
+      ]);
+
       recChunks = [];
       recStartAt = Date.now();
       recElapsedSec = 0;
 
       const mime = pickRecorderMime();
-      const opts = mime ? { mimeType: mime, videoBitsPerSecond: 750_000 } : { videoBitsPerSecond: 750_000 };
-      const recorder = new MediaRecorder(stream, opts);
+      const opts = mime
+        ? { mimeType: mime, videoBitsPerSecond: 750_000, audioBitsPerSecond: 64_000 }
+        : { videoBitsPerSecond: 750_000, audioBitsPerSecond: 64_000 };
+      const recorder = new MediaRecorder(combined, opts);
       mediaRecorder = recorder;
 
       recorder.ondataavailable = (ev) => {
@@ -834,10 +865,7 @@
         recChunks = [];
         mediaRecorder = null;
         recElapsedSec = 0;
-        if (recStream) {
-          for (const t of recStream.getTracks()) t.stop();
-          recStream = null;
-        }
+        stopMediaTracks();
         emitRecorderState();
 
         if (blob.size > 0) {
@@ -857,7 +885,7 @@
         finishAfterStop = false;
       };
 
-      for (const track of stream.getVideoTracks()) {
+      for (const track of displayStream.getVideoTracks()) {
         track.addEventListener("ended", () => stopRecording());
       }
 
@@ -867,12 +895,9 @@
         emitRecorderState();
       }, 1000);
       emitRecorderState();
-      toast("Recording started — trade as usual");
+      toast(voiceStream ? "Recording screen + voice" : "Recording screen (mic off)");
     } catch (err) {
-      if (recStream) {
-        for (const t of recStream.getTracks()) t.stop();
-        recStream = null;
-      }
+      stopMediaTracks();
       mediaRecorder = null;
       emitRecorderState();
       const msg = String(err?.name || err?.message || "");
