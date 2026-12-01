@@ -18,6 +18,8 @@ import {
   clearPlanDraftCache,
   dataStore,
   DriveSyncError,
+  flushOfflineImages,
+  flushOfflineVideos,
   getSyncState,
   getSyncStatus,
   loadPlanDraftCache,
@@ -38,6 +40,7 @@ import { processVideoFile, primeVideoUrl } from "@/lib/videos";
 import { useVideoUrls } from "@/lib/hooks";
 import {
   postToEmbedHost,
+  stopAndWaitForEmbedVideo,
   subscribeEmbedRecorderState,
   subscribeEmbedScreenshots,
   subscribeEmbedTvSnapshot,
@@ -344,6 +347,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   const [levelsOpen, setLevelsOpen] = useState(false);
   const [quantity, setQuantity] = useState("1");
   const [pnlDone, setPnlDone] = useState(false);
+  const pnlEditedManuallyRef = useRef(false);
   const [tvSnapshot, setTvSnapshot] = useState<TradingViewSnapshot | null>(null);
   const [tvDismissed, setTvDismissed] = useState(false);
   const [importRows, setImportRows] = useState<ImportRow[] | null>(null);
@@ -619,6 +623,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setExitTime("09:30");
     setQuantity("1");
     setPnlDone(false);
+    pnlEditedManuallyRef.current = false;
     setEntryPrice("");
     setExitPrice("");
     setStopLoss("");
@@ -862,7 +867,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     if (resolved.quantity !== null && (force || cur.quantity === "1")) {
       setQuantity(String(resolved.quantity));
     }
-    if (resolved.pnl !== null && (force || !cur.pnl.trim() || snap.isOpen)) {
+    if (resolved.pnl !== null && (force || !pnlEditedManuallyRef.current)) {
       setPnl(String(Math.round(resolved.pnl * 100) / 100));
     }
     if (resolved.maxProfit !== null && resolved.maxProfit > 0) {
@@ -1420,9 +1425,100 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   };
 
   const completeAutopsy = async () => {
-    if (await autopsy.submit()) {
+    if (!(await autopsy.submit())) return;
+    setSaving(true);
+    try {
+      // 1. If a screen recording is still running, stop it cleanly and attach to this trade
+      if (recState.active) {
+        let recorded: { file: File; meta?: { durationSec?: number; recordedAt?: number } } | null = null;
+        if (embedded) {
+          recorded = await stopAndWaitForEmbedVideo(6000);
+        } else if (localRecRef.current) {
+          const active = localRecRef.current;
+          recorded = await new Promise((resolve) => {
+            const origStop = active.recorder.onstop;
+            active.recorder.onstop = () => {
+              const dur = Math.max(1, Math.round((Date.now() - active.startAt) / 1000));
+              const mime = active.recorder.mimeType || "video/webm";
+              const blob = new Blob(active.chunks, { type: mime });
+              window.clearInterval(active.timer);
+              active.stream.getTracks().forEach((t) => t.stop());
+              localRecRef.current = null;
+              setRecState({ active: false, elapsedSec: 0 });
+              if (blob.size > 0) {
+                const ext = mime.includes("mp4") ? "mp4" : "webm";
+                resolve({ file: new File([blob], `Trade recording.${ext}`, { type: mime }), meta: { durationSec: dur, recordedAt: Date.now() } });
+              } else {
+                void origStop;
+                resolve(null);
+              }
+            };
+            if (active.recorder.state !== "inactive") active.recorder.stop();
+            else resolve(null);
+          });
+        }
+
+        if (recorded && createdId) {
+          const live = useApp.getState().entries.find((e) => e.id === createdId);
+          if (live && (live.videos?.length ?? 0) < MAX_VIDEOS_PER_ENTRY) {
+            try {
+              const processed = await processVideoFile(recorded.file, recorded.meta);
+              primeVideoUrl(processed.meta.id, processed.blob);
+              const nextVids = [...(live.videos ?? []), processed.meta].slice(0, MAX_VIDEOS_PER_ENTRY);
+              await useApp.getState().updateEntry(
+                live.id,
+                {
+                  date: live.date,
+                  pnl: live.pnl,
+                  rr: live.rr,
+                  instrument: live.instrument,
+                  direction: live.direction,
+                  setup: live.setup,
+                  setupId: live.setupId,
+                  notes: live.notes,
+                  images: live.images,
+                  videos: nextVids,
+                  compareImage: live.compareImage,
+                  challengeId: live.challengeId,
+                  tradeNumber: live.tradeNumber ?? null,
+                  entryTime: live.entryTime,
+                  exitTime: live.exitTime,
+                  entryPrice: live.entryPrice,
+                  exitPrice: live.exitPrice,
+                  stopLoss: live.stopLoss,
+                  initialStopLoss: live.initialStopLoss,
+                  stopAdjustments: live.stopAdjustments,
+                  takeProfit: live.takeProfit,
+                  maxProfit: live.maxProfit,
+                  maxProfitPrice: live.maxProfitPrice,
+                  maxProfitAt: live.maxProfitAt,
+                  maxLoss: live.maxLoss,
+                  maxLossPrice: live.maxLossPrice,
+                  maxLossAt: live.maxLossAt,
+                  exitReason: live.exitReason,
+                  exitLinkedStopId: live.exitLinkedStopId,
+                  quantity: live.quantity,
+                },
+                new Map([[processed.meta.id, processed.blob]]),
+              );
+            } catch { /* keep cached in IDB if Drive transiently fails */ }
+          }
+        }
+      }
+
+      // 2. Flush any cached screenshots / recordings / journal writes to Google Drive safely
+      await Promise.allSettled([flushOfflineImages(), flushOfflineVideos()]);
+      await useApp.getState().retryDriveSync({ silent: true }).catch(() => undefined);
+
       clearPlanDraftCache();
-      go("done");
+      if (embedded) {
+        resetFresh();
+        postToEmbedHost("edgebook:finish-and-collapse");
+      } else {
+        go("done");
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -2187,7 +2283,10 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                           enterKeyHint="next"
                           autoComplete="off"
                           value={pnl}
-                          onChange={(e) => setPnl(cleanNumber(e.target.value))}
+                          onChange={(e) => {
+                            pnlEditedManuallyRef.current = true;
+                            setPnl(cleanNumber(e.target.value));
+                          }}
                           placeholder="0.00"
                           aria-invalid={pnlInvalid || undefined}
                           style={{ width: `${Math.max(pnl.length, 4)}ch` }}

@@ -176,7 +176,8 @@
     window.fetch = function (...args) {
       const p = origFetch.apply(this, args);
       try {
-        const url = typeof args[0] === "string" ? args[0] : args[0]?.url || "";
+        const raw = args[0];
+        const url = typeof raw === "string" ? raw : (raw?.url || raw?.href || String(raw || ""));
         if (/papertrading|trading|broker|account|position|order|execution|trade/i.test(url)) {
           p.then((res) => {
             if (!res || !res.ok) return;
@@ -229,14 +230,31 @@
     }
   } catch { /* ignore */ }
 
-  // 4. React Fiber / TradingView global probe (supports sync arrays AND async Promise-returning Broker APIs)
+  // 4. React Fiber / TradingView global probe (supports sync arrays, WatchedValue, and Promise Broker APIs)
+  function unwrapVal(v) {
+    try {
+      if (!v) return v;
+      if (Array.isArray(v)) return v;
+      if (typeof v === "object") {
+        if (Array.isArray(v._value)) return v._value;
+        if (typeof v.value === "function") {
+          const inner = v.value();
+          if (Array.isArray(inner)) return inner;
+        }
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
   function probeBrokerObject(obj, depth = 0, seen = new Set(), stats = { count: 0 }) {
-    if (!obj || typeof obj !== "object" || depth > 4 || stats.count > 220 || seen.has(obj)) return;
+    if (!obj || typeof obj !== "object" || depth > 4 || stats.count > 260 || seen.has(obj)) return;
     seen.add(obj);
     stats.count++;
 
-    if (Array.isArray(obj.positions) || Array.isArray(obj.orders)) {
-      ingestOrdersAndPositions(obj.positions, obj.orders, obj.executions);
+    const rawPos = unwrapVal(obj.positions) || unwrapVal(obj._positions) || unwrapVal(obj.positionsWV);
+    const rawOrd = unwrapVal(obj.orders) || unwrapVal(obj._orders) || unwrapVal(obj.ordersWV);
+    if (rawPos || rawOrd) {
+      ingestOrdersAndPositions(rawPos, rawOrd, unwrapVal(obj.executions));
     }
 
     if (typeof obj.positions === "function" || typeof obj.orders === "function") {
@@ -253,12 +271,12 @@
 
     for (const k of [
       "broker", "activeBroker", "trading", "accountManager", "paperTrading",
-      "model", "value", "props", "memoizedProps", "stateNode", "_broker", "_adapter",
+      "model", "value", "props", "memoizedProps", "stateNode", "_broker", "_adapter", "_tradingController",
     ]) {
       try {
         if (k in obj && obj[k] && typeof obj[k] === "object") {
           probeBrokerObject(obj[k], depth + 1, seen, stats);
-        } else if (typeof obj[k] === "function" && k === "activeBroker") {
+        } else if (typeof obj[k] === "function" && (k === "activeBroker" || k === "broker" || k === "value")) {
           const b = obj[k]();
           if (b && typeof b === "object") probeBrokerObject(b, depth + 1, seen, stats);
         }

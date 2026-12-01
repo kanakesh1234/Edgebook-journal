@@ -513,29 +513,46 @@
       document.querySelector('[data-name="trading-panel"]');
 
     if (panel) {
-      // Read table headers if present to map columns accurately
-      const rows = Array.from(panel.querySelectorAll('tr, [role="row"]')).slice(0, 40);
-      const headerRow = rows.find((r) => r.querySelector("th, [role='columnheader']"));
-      const cols = headerRow
-        ? Array.from(headerRow.querySelectorAll("th, [role='columnheader']")).map((c) => (c.textContent || "").trim().toLowerCase())
+      // Read table headers (supports both <th>/[role="columnheader"] AND modern TV div header rows)
+      const rows = Array.from(panel.querySelectorAll('tr, [role="row"], [class*="row-"], [class*="Row-"]')).slice(0, 50);
+      let headerRow = rows.find((r) => r.querySelector('th, [role="columnheader"]'));
+      if (!headerRow) {
+        headerRow = rows.find((r) => {
+          const t = (r.textContent || "").toLowerCase();
+          return /\bsymbol\b/.test(t) && (/\bside\b/.test(t) || /\bqty\b|\bquantity\b/.test(t));
+        });
+      }
+      const headerCells = headerRow
+        ? Array.from(headerRow.querySelectorAll('th, [role="columnheader"], [class*="cell"], td, > div'))
         : [];
+      const cols = headerCells.map((c) => (c.textContent || "").trim().toLowerCase());
 
       const findCol = (re) => cols.findIndex((c) => re.test(c));
       const symCol = findCol(/symbol|instrument|contract/);
       const sideCol = findCol(/side|direction/);
       const typeCol = findCol(/type/);
       const qtyCol = findCol(/qty|quantity|size|units/);
-      const priceCol = findCol(/avg|fill|price|entry/);
+      const priceCol = findCol(/avg|fill|entry|trigger|\bprice\b/);
       const slCol = findCol(/stop\s*loss|\bsl\b/);
       const tpCol = findCol(/take\s*profit|\btp\b/);
-      const pnlCol = findCol(/p&l|pnl|profit/);
+      const pnlCol = findCol(/unrealized\s*p&?l|p&l|pnl|profit/);
+
+      // Also read top account summary bar ("Unrealized PnL -27.00")
+      const panelText = (panel.innerText || panel.textContent || "").replace(/\s+/g, " ");
+      const summaryPnlMatch = /Unrealized\s*P&?n?L\s*([−\-+]?[\d,]+(?:\.\d+)?)/i.exec(panelText);
+      if (summaryPnlMatch && snap.pnl === null) {
+        snap.pnl = parseTvNum(summaryPnlMatch[1]);
+      }
 
       for (const r of rows) {
         if (r === headerRow) continue;
-        const cells = Array.from(r.querySelectorAll('td, [role="gridcell"]')).map((c) => (c.textContent || "").trim());
+        let cells = Array.from(r.querySelectorAll('td, [role="gridcell"]')).map((c) => (c.textContent || "").trim());
+        if (cells.length < 2) {
+          cells = Array.from(r.children).map((c) => (c.textContent || "").trim());
+        }
         if (cells.length < 2) continue;
         const rowText = cells.join(" ").toLowerCase();
-        if (!rowText || /no\s+(open\s+)?(positions|orders)/.test(rowText)) continue;
+        if (!rowText || /no\s+(open\s+)?(positions|orders)/.test(rowText) || /\bsymbol\b.*\bside\b/.test(rowText)) continue;
 
         const rowSym = symCol >= 0 ? cells[symCol] : null;
         if (rowSym && !snap.instrument) snap.instrument = rowSym;
@@ -777,6 +794,8 @@
     }
   }
 
+  let finishAfterStop = false;
+
   async function startRecording() {
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
       stopRecording();
@@ -789,6 +808,7 @@
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { ideal: 15, max: 20 } },
+        preferCurrentTab: true,
         audio: false,
       });
       recStream = stream;
@@ -826,12 +846,15 @@
           const ext = finalMime.includes("mp4") ? "mp4" : "webm";
           const fileName = `TradingView ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}.${ext}`;
           pendingVideos.push({ blob, fileName, mimeType: finalMime, durationSec, recordedAt: Date.now() });
-          createWindow();
-          ensureIframe();
-          setOpen(true);
+          if (!finishAfterStop) {
+            createWindow();
+            ensureIframe();
+            setOpen(true);
+          }
           flushCaptures();
-          toast("Recording attached to trade");
+          if (!finishAfterStop) toast("Recording attached to trade");
         }
+        finishAfterStop = false;
       };
 
       for (const track of stream.getVideoTracks()) {
@@ -1719,6 +1742,16 @@
         break;
       case "edgebook:toggle-recording":
         toggleRecording();
+        break;
+      case "edgebook:stop-recording-for-finish":
+        if (mediaRecorder && mediaRecorder.state !== "inactive") {
+          finishAfterStop = true;
+          stopRecording();
+        }
+        break;
+      case "edgebook:finish-and-collapse":
+        setOpen(false);
+        toast("Trade & recording saved to Drive");
         break;
       case "edgebook:request-tv-state":
         pollTvState();

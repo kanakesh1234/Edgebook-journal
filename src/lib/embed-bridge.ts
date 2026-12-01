@@ -140,6 +140,28 @@ export function subscribeEmbedVideos(fn: VideoHandler): () => void {
   };
 }
 
+/** Stop an active extension screen recording and wait for the finalized File. */
+export function stopAndWaitForEmbedVideo(
+  timeoutMs = 6000,
+): Promise<{ file: File; meta?: { durationSec?: number; recordedAt?: number } } | null> {
+  if (typeof window === "undefined" || window.parent === window) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res: { file: File; meta?: { durationSec?: number; recordedAt?: number } } | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      unsub();
+      resolve(res);
+    };
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
+    const handler: VideoHandler = (file, meta) => finish({ file, meta });
+    _videoHandlers.add(handler);
+    const unsub = () => _videoHandlers.delete(handler);
+    postToEmbedHost("edgebook:stop-recording-for-finish");
+  });
+}
+
 export function subscribeEmbedTvSnapshot(fn: TvSnapshotHandler): () => void {
   _tvHandlers.add(fn);
   if (_latestTvSnapshot) fn(_latestTvSnapshot);
