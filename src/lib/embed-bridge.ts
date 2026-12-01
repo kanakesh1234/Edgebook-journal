@@ -332,6 +332,11 @@ export function bootstrapEmbedBridge(): void {
       applyThemeChoice(data.theme);
     } else if (data.type === "edgebook:refresh-journal" || data.type === "edgebook:window-opened") {
       window.dispatchEvent(new CustomEvent("edgebook:external-sync"));
+    } else if (data.type === "edgebook:discard-and-reset") {
+      _latestTvSnapshot = null;
+      _queuedScreenshots.length = 0;
+      _queuedVideos.length = 0;
+      window.dispatchEvent(new CustomEvent("edgebook:discard-trade-draft"));
     } else if (data.type === "edgebook:captured-screenshot" && data.dataUrl) {
       emitCapturedScreenshot(data.dataUrl, data.fileName);
     } else if (data.type === "edgebook:recorded-video" && (data.blob || data.buffer)) {

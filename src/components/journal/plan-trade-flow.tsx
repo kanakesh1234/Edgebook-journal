@@ -988,6 +988,19 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   };
 
   useEffect(() => {
+    if (!embedded) return;
+    const onDiscard = () => {
+      if (!createdId) {
+        for (const item of imagesRef.current) void dataStore.deleteImage(item.meta.id).catch(() => undefined);
+        for (const item of videosRef.current) void dataStore.deleteVideo(item.meta.id).catch(() => undefined);
+      }
+      resetFresh();
+    };
+    window.addEventListener("edgebook:discard-trade-draft", onDiscard);
+    return () => window.removeEventListener("edgebook:discard-trade-draft", onDiscard);
+  }, [embedded, createdId]);
+
+  useEffect(() => {
     if (!embedded || !open) return;
     postToEmbedHost("edgebook:request-tv-state");
     return subscribeEmbedTvSnapshot((snap) => {

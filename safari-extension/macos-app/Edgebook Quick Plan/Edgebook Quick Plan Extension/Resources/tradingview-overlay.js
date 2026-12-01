@@ -1779,6 +1779,60 @@
     setOpen(!win.open);
   }
 
+  function discardAndClose() {
+    lastTvHash = "";
+    lastTvSnapshot = null;
+    if (bridgeSnapshot && !bridgeSnapshot.isOpen) bridgeSnapshot = null;
+    toastState = {
+      instrument: null,
+      direction: null,
+      entryPrice: null,
+      exitPrice: null,
+      stopLoss: null,
+      takeProfit: null,
+      quantity: null,
+      entryTime: null,
+      exitTime: null,
+      exitOrderType: null,
+      exitQty: null,
+      isOpen: false,
+      openedAt: 0,
+      closedAt: 0,
+      lastToastSig: toastState.lastToastSig || "",
+    };
+    peakTracker = {
+      key: "",
+      entryTime: null,
+      exitTime: null,
+      entryPrice: null,
+      exitPrice: null,
+      direction: null,
+      quantity: null,
+      pnl: null,
+      maxProfit: null,
+      maxProfitPrice: null,
+      maxProfitAt: null,
+      maxLoss: null,
+      maxLossPrice: null,
+      maxLossAt: null,
+      stopHistory: [],
+      lastStopLoss: null,
+      pendingSl: null,
+      lastTakeProfit: null,
+      pendingTp: null,
+      exitOrderType: null,
+      exitQty: null,
+      closedAt: 0,
+      instrument: null,
+      wasOpen: false,
+      lastLivePrice: null,
+    };
+    pendingCaptures = [];
+    pendingVideos = [];
+    if (iframeReady) postToEmbed({ type: "edgebook:discard-and-reset" });
+    setOpen(false);
+  }
+
   function setMinimized(next) {
     closeSheet();
     win.minimized = Boolean(next);
@@ -1903,7 +1957,7 @@
         : h(
             "div",
             { class: "eb-qp-side eb-qp-lights", role: "group", "aria-label": "Window controls" },
-            light("close", `Hide (${kbdLabel("toggle-quick-plan")})`, "gClose", () => setOpen(false)),
+            light("close", "Discard trade & close", "gClose", discardAndClose),
             light("min", "Minimize", "gMin", () => setMinimized(true)),
             light("zoom", "Change size", "gZoom", cycleSize),
           );
@@ -1916,7 +1970,7 @@
         iconButton("eye", "Hide for 6 s to take a screenshot (⌘⇧4, then ⌘V)", hideTemporarilyForNativeCapture),
         iconButton("sliders", "Settings", () => (sheetEl?.classList.contains("is-open") ? closeSheet() : openSheet()), "eb-qp-settings-btn"),
         minimal ? iconButton("minus", "Minimize", () => setMinimized(true)) : null,
-        minimal ? iconButton("close", `Hide (${kbdLabel("toggle-quick-plan")})`, () => setOpen(false)) : null,
+        minimal ? iconButton("close", "Discard trade & close", discardAndClose) : null,
       );
 
       titlebarEl.append(left, h("div", { class: "eb-qp-center" }, logo(), h("span", { class: "eb-qp-title", text: "Quick Plan" }), statusEl, badgeEl), actions);
