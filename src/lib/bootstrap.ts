@@ -40,7 +40,10 @@ export function useBootstrap() {
       for (let attempt = 1; attempt <= 3; attempt++) {
         console.info(`[BOOTSTRAP] session_check_start attempt=${attempt}`);
         try {
-          const res = await fetch("/api/auth/google/session", { cache: "no-store" });
+          const res = await fetch("/api/auth/google/session", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(10_000),
+          });
           if (res.ok) {
             serverReachable = true;
             const s = (await res.json()) as {

@@ -503,7 +503,10 @@ export function invalidatePrefetchJournal(): void {
 
 export function prefetchJournal(): void {
   if (typeof window === "undefined" || _prefetchedJournal) return;
-  const promise = fetch("/api/drive/data", { cache: "no-store" });
+  const promise = fetch("/api/drive/data", {
+    cache: "no-store",
+    signal: AbortSignal.timeout(12_000),
+  });
   promise.catch(() => undefined);
   _prefetchedJournal = { at: Date.now(), promise };
 }
@@ -1057,7 +1060,7 @@ export class GoogleDriveDataStore implements DataStore {
 const MIRROR_PREFIX = "edgebook:drive-journal:";
 const MAX_JOURNAL_BYTES = 4 * 1024 * 1024;
 const RETRYABLE_STATUSES = new Set([403, 429, 500, 501, 502, 503, 504]);
-const DRIVE_REQUEST_TIMEOUT_MS = 30_000;
+const DRIVE_REQUEST_TIMEOUT_MS = 12_000;
 const JOURNAL_FLUSH_DELAY_MS = 30;
 
 async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {

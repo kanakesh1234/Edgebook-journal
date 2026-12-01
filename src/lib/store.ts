@@ -7,6 +7,7 @@ import {
   dataStore,
   DriveSyncError,
   getLastKnownStoredAt,
+  getSyncStatus,
   hasPendingDriveSync,
   isCloudWriteActive,
   loadJournalMirror,
@@ -1003,6 +1004,9 @@ export const useApp = create<AppState>((set, get) => ({
       }
     })().finally(() => {
       _refreshInFlight = null;
+      if (getSyncStatus().phase === "syncing" && !isCloudWriteActive()) {
+        setSyncPhase(hasPendingDriveSync(user.id) ? "saved" : "synced");
+      }
     });
 
     _refreshInFlight = task;
