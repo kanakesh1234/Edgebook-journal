@@ -313,7 +313,17 @@ function ResultRow({ person, api, onAdd }: { person: Person; api: FriendsApi; on
 
 /* ---------- Your Connection ID ---------- */
 
-export function MyConnectionId({ me }: { me: FriendsApi["me"] }) {
+export function MyConnectionId({
+  me,
+  shareEnabled,
+  togglingShare,
+  onToggleSharing,
+}: {
+  me: FriendsApi["me"];
+  shareEnabled: boolean;
+  togglingShare: boolean;
+  onToggleSharing: (next: boolean) => void;
+}) {
   const { copied, copy } = useCopy();
   return (
     <Section footer="Friends enter this ID to find you. Your email address is never shown.">
@@ -355,6 +365,36 @@ export function MyConnectionId({ me }: { me: FriendsApi["me"] }) {
               )}
             </div>
           )}
+        </li>
+        <li className="fr-li">
+          <div className="fr-row" style={{ minHeight: 56 }}>
+            <Tile color={shareEnabled ? "var(--profit)" : "var(--fr-fill-strong)"} fg={shareEnabled ? "#fff" : "var(--muted)"}>
+              <Icon.Calendar className="h-[17px] w-[17px]" />
+            </Tile>
+            <div className="min-w-0 flex-1">
+              <p className="fr-headline" style={{ color: "var(--ink)" }}>Share Drive journal</p>
+              <p className="fr-footnote" style={{ color: "var(--muted)" }}>
+                {shareEnabled
+                  ? "Connected friends can view your synced trades, charts & post comments with links"
+                  : "Paused — only summary competition stats are visible"}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={shareEnabled}
+              aria-label="Share Drive journal with friends"
+              disabled={togglingShare}
+              onClick={() => onToggleSharing(!shareEnabled)}
+              className="relative inline-flex h-[26px] w-[44px] shrink-0 items-center rounded-full transition-colors disabled:opacity-60"
+              style={{ background: shareEnabled ? "var(--profit)" : "var(--fr-fill-strong)" }}
+            >
+              <span
+                className="inline-block h-[22px] w-[22px] rounded-full bg-white shadow transition-transform"
+                style={{ transform: shareEnabled ? "translateX(20px)" : "translateX(2px)" }}
+              />
+            </button>
+          </div>
         </li>
       </Group>
     </Section>

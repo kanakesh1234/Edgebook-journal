@@ -22,7 +22,9 @@
     "tabs",
     "activeTab",
     "scripting",
-    "alarms"
+    "alarms",
+    "tabCapture",
+    "offscreen"
   ],
   "host_permissions": [
     "https://*.tradingview.com/*",

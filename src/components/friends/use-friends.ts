@@ -112,6 +112,8 @@ export function useFriends() {
     const initial = settingsHandle || memoryHandle;
     return initial ? { status: "ready", handle: initial } : { status: "loading", handle: null };
   });
+  const [shareEnabled, setShareEnabled] = useState(true);
+  const [togglingShare, setTogglingShare] = useState(false);
 
   const clock = useRef(1);
   const opSeq = useRef(0);
@@ -151,10 +153,13 @@ export function useFriends() {
       } else if (!res.ok) {
         dispatch({ type: "load/fail", reason: "server" });
       } else {
-        const raw = (await res.json()) as { myHandle?: unknown } & Record<string, unknown>;
+        const raw = (await res.json()) as { myHandle?: unknown; myShareEnabled?: unknown } & Record<string, unknown>;
         if (!alive.current) return;
         const data = parseSnapshot(raw);
         const serverHandle = typeof raw.myHandle === "string" && raw.myHandle ? raw.myHandle : undefined;
+        if (typeof raw.myShareEnabled === "boolean") {
+          setShareEnabled(raw.myShareEnabled);
+        }
         if (serverHandle) {
           setMe({ status: "ready", handle: serverHandle });
         }
@@ -321,6 +326,25 @@ export function useFriends() {
     void fetchSnapshot();
   }, [fetchSnapshot]);
 
+  const toggleSharing = useCallback(async (enabled: boolean) => {
+    const prev = shareEnabled;
+    setShareEnabled(enabled);
+    setTogglingShare(true);
+    const res = await post({ action: "set_sharing", enabled });
+    setTogglingShare(false);
+    if (!res.ok) {
+      setShareEnabled(prev);
+      toast.error("Couldn't update Drive sharing");
+      haptic.error();
+      return;
+    }
+    haptic.selection();
+    toast.success(
+      enabled ? "Drive sharing enabled" : "Drive sharing paused",
+      enabled ? "Connected friends can view your synced trades & comment." : "Only competition totals are visible to friends.",
+    );
+  }, [shareEnabled]);
+
   const view = useMemo(() => deriveView(state), [state]);
 
   return {
@@ -329,6 +353,9 @@ export function useFriends() {
     loadError: state.loadError,
     refreshFailed: state.refreshFailed,
     me,
+    shareEnabled,
+    togglingShare,
+    toggleSharing,
     send,
     accept,
     decline,

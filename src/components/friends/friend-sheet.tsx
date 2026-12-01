@@ -6,6 +6,7 @@ import { AnimatePresence, animate, motion, useDragControls, useReducedMotion } f
 import { Spinner } from "@/components/ui/button";
 import { compareMetrics, type FriendItem, type Metrics } from "./friends-state";
 import type { FriendsApi } from "./use-friends";
+import { FriendJournalView } from "./friend-journal-view";
 import { Avatar, BOUNCY, INSTANT, Icon, SHEET, SMOOTH, SNAPPY, Segmented, SwapLabel, Tile, paletteDeep, paletteIndex, spring, useCopy } from "./primitives";
 
 /* ================================================================== */
@@ -325,19 +326,32 @@ function Hero({ friend }: { friend: FriendItem }) {
   );
 }
 
-/** Compare · Copy ID · Remove */
-function Actions({ friend, onCompare, onRemove, padding }: { friend: FriendItem; onCompare: () => void; onRemove: () => void; padding: string }) {
+/** Compare · Journal · Copy ID · Remove */
+function Actions({
+  friend,
+  onCompare,
+  onJournal,
+  onRemove,
+  padding,
+}: {
+  friend: FriendItem;
+  onCompare: () => void;
+  onJournal: () => void;
+  onRemove: () => void;
+  padding: string;
+}) {
   const m = friend.metrics;
   const { copied, copy } = useCopy();
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10, padding }}>
-      <ActionTile icon={<Icon.Bars className="h-[22px] w-[22px]" />} label="Compare" onClick={onCompare} disabled={!m} hint="Available once their stats sync" />
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, padding }}>
+      <ActionTile icon={<Icon.Calendar className="h-[20px] w-[20px]" />} label="Journal" onClick={onJournal} />
+      <ActionTile icon={<Icon.Bars className="h-[20px] w-[20px]" />} label="Compare" onClick={onCompare} disabled={!m} hint="Available once their stats sync" />
       <ActionTile
-        icon={copied ? <Icon.Check className="h-[22px] w-[22px]" /> : <Icon.Copy className="h-[22px] w-[22px]" />}
+        icon={copied ? <Icon.Check className="h-[20px] w-[20px]" /> : <Icon.Copy className="h-[20px] w-[20px]" />}
         label={<SwapLabel id={copied ? "c" : "n"}>{copied ? "Copied" : "Copy ID"}</SwapLabel>}
         onClick={() => void copy(`@${friend.handle}`)}
       />
-      <ActionTile icon={<Icon.PersonMinus className="h-[22px] w-[22px]" />} label="Remove" tone="danger" onClick={onRemove} disabled={friend.syncing} hint="Available once their stats sync" />
+      <ActionTile icon={<Icon.PersonMinus className="h-[20px] w-[20px]" />} label="Remove" tone="danger" onClick={onRemove} disabled={friend.syncing} hint="Available once their stats sync" />
     </div>
   );
 }
@@ -376,17 +390,27 @@ function StatsGrid({ friend, padding }: { friend: FriendItem; padding: string })
 function PrivacyNote({ padding }: { padding: string }) {
   return (
     <p className="fr-footnote" style={{ color: "var(--faint)", padding, textAlign: "center" }}>
-      Friends see only competition-safe totals — never journals, notes or screenshots.
+      Tap Shared Journal to browse Drive-synced trades, charts, videos &amp; post comments or links.
     </p>
   );
 }
 
 /** Phone / tablet: everything in one scrolling column. */
-function Overview({ friend, onCompare, onRemove }: { friend: FriendItem; onCompare: () => void; onRemove: () => void }) {
+function Overview({
+  friend,
+  onCompare,
+  onJournal,
+  onRemove,
+}: {
+  friend: FriendItem;
+  onCompare: () => void;
+  onJournal: () => void;
+  onRemove: () => void;
+}) {
   return (
     <div>
       <Hero friend={friend} />
-      <Actions friend={friend} onCompare={onCompare} onRemove={onRemove} padding="20px 20px 0" />
+      <Actions friend={friend} onCompare={onCompare} onJournal={onJournal} onRemove={onRemove} padding="20px 20px 0" />
       <StatsGrid friend={friend} padding="14px 20px 0" />
       <PrivacyNote padding="14px 28px 18px" />
     </div>
@@ -629,10 +653,11 @@ export function FriendSheet({ friend, api, onClose }: { friend: FriendItem | nul
   );
 }
 
-type Screen = "overview" | "versus";
+type Screen = "overview" | "journal" | "versus";
 
 const WIDE_TABS: { value: Screen; label: string }[] = [
   { value: "overview", label: "Overview" },
+  { value: "journal", label: "Shared Journal" },
   { value: "versus", label: "Head to head" },
 ];
 
@@ -659,7 +684,7 @@ function SheetBody({ friend, api, onClose }: { friend: FriendItem; api: FriendsA
   closeRef.current = onClose;
 
   const go = (s: Screen) => {
-    setDir(s === "versus" ? 1 : -1);
+    setDir(s === "overview" ? -1 : 1);
     setScreen(s);
   };
 
@@ -732,8 +757,8 @@ function SheetBody({ friend, api, onClose }: { friend: FriendItem; api: FriendsA
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={!isWide && screen === "versus" ? titleId : undefined}
-        aria-label={!isWide && screen === "versus" ? undefined : `${friend.displayName}'s profile`}
+        aria-labelledby={!isWide && screen !== "overview" ? titleId : undefined}
+        aria-label={!isWide && screen !== "overview" ? undefined : `${friend.displayName}'s profile`}
         tabIndex={-1}
         className="fr-material fr-sheet fr-squircle"
         initial={reduce ? { opacity: 0 } : openInitial}
@@ -751,7 +776,7 @@ function SheetBody({ friend, api, onClose }: { friend: FriendItem; api: FriendsA
         style={{
           position: "relative",
           width: "100%",
-          maxWidth: isMobile ? undefined : isWide ? 860 : 408,
+          maxWidth: isMobile ? undefined : isWide ? (screen === "journal" ? 960 : 860) : 440,
           maxHeight: isMobile ? "92dvh" : "min(92dvh, 780px)",
           display: "flex",
           flexDirection: "column",
@@ -769,7 +794,7 @@ function SheetBody({ friend, api, onClose }: { friend: FriendItem; api: FriendsA
           {isMobile && <span aria-hidden="true" style={{ position: "absolute", top: 6, left: "50%", width: 38, height: 5, borderRadius: 3, background: "var(--fr-fill-strong)", transform: "translateX(-50%)" }} />}
           <div style={{ justifySelf: "start", gridColumn: 1, gridRow: 1 }}>
             <AnimatePresence initial={false}>
-              {screen === "versus" && (
+              {screen !== "overview" && (
                 <motion.button
                   key="back"
                   type="button"
@@ -788,9 +813,9 @@ function SheetBody({ friend, api, onClose }: { friend: FriendItem; api: FriendsA
             </AnimatePresence>
           </div>
           <AnimatePresence initial={false} mode="wait">
-            {screen === "versus" && (
-              <motion.h2 key="t" id={titleId} className="fr-headline" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} style={{ color: "var(--ink)" }}>
-                Head to head
+            {screen !== "overview" && (
+              <motion.h2 key={`t-${screen}`} id={titleId} className="fr-headline" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} style={{ color: "var(--ink)" }}>
+                {screen === "journal" ? "Shared Journal" : "Head to head"}
               </motion.h2>
             )}
           </AnimatePresence>
@@ -808,7 +833,7 @@ function SheetBody({ friend, api, onClose }: { friend: FriendItem; api: FriendsA
               <div ref={innerRef} style={{ display: "grid", gridTemplateColumns: "316px minmax(0, 1fr)" }}>
                 <aside style={{ padding: "34px 0 28px", borderRight: "1px solid var(--fr-sep)" }}>
                   <Hero friend={friend} />
-                  <Actions friend={friend} onCompare={() => go("versus")} onRemove={() => setConfirming(true)} padding="24px 22px 0" />
+                  <Actions friend={friend} onCompare={() => go("versus")} onJournal={() => go("journal")} onRemove={() => setConfirming(true)} padding="24px 16px 0" />
                 </aside>
                 <section style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "18px 18px 10px 22px" }}>
@@ -831,6 +856,8 @@ function SheetBody({ friend, api, onClose }: { friend: FriendItem; api: FriendsA
                             <StatsGrid friend={friend} padding="6px 22px 0" />
                             <PrivacyNote padding="16px 28px 24px" />
                           </>
+                        ) : screen === "journal" ? (
+                          <FriendJournalView handle={friend.handle} displayName={friend.displayName} active />
                         ) : (
                           <Versus friend={friend} api={api} active />
                         )}
@@ -852,7 +879,9 @@ function SheetBody({ friend, api, onClose }: { friend: FriendItem; api: FriendsA
                 transition={reduce ? INSTANT : SHEET}
               >
                 {screen === "overview" ? (
-                  <Overview friend={friend} onCompare={() => go("versus")} onRemove={() => setConfirming(true)} />
+                  <Overview friend={friend} onCompare={() => go("versus")} onJournal={() => go("journal")} onRemove={() => setConfirming(true)} />
+                ) : screen === "journal" ? (
+                  <FriendJournalView handle={friend.handle} displayName={friend.displayName} active />
                 ) : (
                   <Versus friend={friend} api={api} active />
                 )}

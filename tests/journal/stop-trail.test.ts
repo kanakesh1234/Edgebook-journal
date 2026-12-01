@@ -6,6 +6,7 @@ import {
   computePeakCapture,
   favorableMovePts,
   inferExitReason,
+  mergeTvStopHistory,
   normalizeTvSymbol,
   profitLeftReasonOption,
   recordPriceAdjustment,
@@ -180,5 +181,56 @@ assert.equal(nyHhmm(sampleUtc), "09:30");
 assert.equal(nyHhmmss(sampleUtc), "09:30:45");
 assert.deepEqual(formatNyParts(sampleUtc), { hh: "09", mm: "30", ss: "45" });
 assert.ok(overlaySrc.includes('timeZone: "America/New_York"'), "overlay must format recording/entry/exit times in New York time");
+
+// 10. Repeated TV snapshots with 2+ stopHistory items + intermediate scalar drag values must NEVER duplicate SL steps (SL16..SL22 regression)
+let tvTrail = mergeTvStopHistory([], {
+  stopHistory: [
+    { kind: "sl", price: 27207.25, at: 1000 },
+    { kind: "sl", price: 27193.75, at: 2000 },
+  ],
+  stopLoss: 27193.75,
+  prevFieldSl: null,
+  direction: "short",
+  entryPrice: 27180,
+});
+assert.equal(tvTrail.length, 2);
+assert.equal(tvTrail[0]!.label, "SL1");
+assert.equal(tvTrail[1]!.label, "SL2");
+
+// Simulate 5 subsequent PnL/drag ticks while stopHistory stays [27207.25, 27193.75] and live dragged scalar stopLoss moves mid-drag
+for (const liveDragSl of [27193.75, 27191.5, 27188.0, 27185.25, 27193.75]) {
+  tvTrail = mergeTvStopHistory(tvTrail, {
+    stopHistory: [
+      { kind: "sl", price: 27207.25, at: 1000 },
+      { kind: "sl", price: 27193.75, at: 2000 },
+    ],
+    stopLoss: liveDragSl,
+    prevFieldSl: 27193.75,
+    direction: "short",
+    entryPrice: 27180,
+  });
+}
+assert.equal(tvTrail.length, 2, "repeated TV snapshots & mid-drag scalar SL must never create SL3..SL22 oscillation");
+
+// When drag finishes & overlay commits settled SL3, only SL3 appends once
+tvTrail = mergeTvStopHistory(tvTrail, {
+  stopHistory: [
+    { kind: "sl", price: 27207.25, at: 1000 },
+    { kind: "sl", price: 27193.75, at: 2000 },
+    { kind: "sl", price: 27175.0, at: 4000 },
+  ],
+  stopLoss: 27175.0,
+  prevFieldSl: 27193.75,
+  direction: "short",
+  entryPrice: 27180,
+});
+assert.equal(tvTrail.length, 3);
+assert.equal(tvTrail[2]!.label, "SL3");
+assert.equal(tvTrail[2]!.toPrice, 27175.0);
+
+// 11. Overlay popup drag & settle guards regression checks
+assert.ok(overlaySrc.includes("snap: false"), "floating popup drag snap must default to false");
+assert.ok(overlaySrc.includes("effectiveSl"), "overlay must track buyStop/sellStop as protective SL");
+assert.ok(overlaySrc.includes("SL_SETTLE_MS"), "overlay must wait for stop drag to settle before recording SL step");
 
 console.log("stop-trail tests passed");

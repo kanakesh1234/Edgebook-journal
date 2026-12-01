@@ -62,7 +62,7 @@
     radius: 22, // 12–30
     size: "standard", // compact | standard | large | custom
     controls: "mac", // mac | minimal
-    snap: true,
+    snap: false,
     preload: true, // instant open
     rememberOpen: true,
     autoOpen: false, // open automatically on /chart pages
@@ -188,7 +188,7 @@
       radius: num(s.radius, 12, 30, 22),
       size: own(SIZES, s.size) || s.size === "custom" ? s.size : "standard",
       controls: s.controls === "minimal" ? "minimal" : "mac",
-      snap: bool(s.snap, true),
+      snap: bool(s.snap, false),
       preload: bool(s.preload, true),
       rememberOpen: bool(s.rememberOpen, true),
       autoOpen: bool(s.autoOpen, false),
@@ -241,6 +241,9 @@
   let recStartAt = 0;
   let recTimer = 0;
   let recElapsedSec = 0;
+  let tabRecActive = false;
+  let tabRecB64Parts = [];
+  let micRelay = null;
 
   // TradingView live trade reader state + Peak Profit (MFE) tracker
   let lastTvHash = "";
@@ -331,9 +334,33 @@
     maxLossAt: null,
     stopHistory: [],
     lastStopLoss: null,
+    pendingSl: null,
     wasOpen: false,
     lastLivePrice: null,
   };
+  let settleStopTimer = 0;
+  let dragPointerDown = false;
+  const SL_SETTLE_MS = 1400;
+  document.addEventListener("pointerdown", (ev) => {
+    if (!ev.target || !(ev.target instanceof Element) || !ev.target.closest(".eb-qp-root")) {
+      dragPointerDown = true;
+    }
+  }, true);
+  const onGlobalPointerRelease = () => {
+    if (!dragPointerDown) return;
+    dragPointerDown = false;
+    if (peakTracker.pendingSl) scheduleStopSettleCheck(SL_SETTLE_MS);
+  };
+  document.addEventListener("pointerup", onGlobalPointerRelease, true);
+  document.addEventListener("pointercancel", onGlobalPointerRelease, true);
+  document.addEventListener("mouseup", onGlobalPointerRelease, true);
+  window.addEventListener("blur", onGlobalPointerRelease);
+  function scheduleStopSettleCheck(delayMs = SL_SETTLE_MS + 60) {
+    clearTimeout(settleStopTimer);
+    settleStopTimer = setTimeout(() => {
+      if (peakTracker.pendingSl) pollTvState();
+    }, delayMs);
+  }
   let bridgePongReceived = false;
   let bridgeRetryTimer = 0;
 
@@ -470,7 +497,11 @@
     if (lastTvSnapshot) {
       postToEmbed({ type: "edgebook:tv-trade-state", snapshot: lastTvSnapshot });
     }
-    postToEmbed({ type: "edgebook:recording-state", active: Boolean(mediaRecorder && mediaRecorder.state !== "inactive"), elapsedSec: recElapsedSec });
+    postToEmbed({
+      type: "edgebook:recording-state",
+      active: Boolean(mediaRecorder && mediaRecorder.state !== "inactive") || tabRecActive,
+      elapsedSec: recElapsedSec,
+    });
   }
 
   /* =====================================================================
@@ -988,7 +1019,15 @@
       snap.pnl = Math.round(diff * snap.quantity * ptVal * 100) / 100;
     }
 
-    // Track Peak Profit (MFE), Max Loss (MAE), and SL1->SL2->SL3 trails while position is open, preserving on close
+    // Track Peak Profit (MFE), Max Loss (MAE), and settled SL1->SL2->SL3 trails (including Buy/Sell Stop used as SL) while position is open
+    const effectiveSl =
+      snap.stopLoss ??
+      (snap.direction === "long"
+        ? snap.sellStop
+        : snap.direction === "short"
+          ? snap.buyStop
+          : null);
+    const nowMs = Date.now();
     const posKey = `${snap.instrument || ""}:${snap.direction || ""}:${snap.entryPrice ?? ""}`;
     if (snap.isOpen && (snap.entryPrice !== null || snap.pnl !== null)) {
       if (peakTracker.key !== posKey && snap.entryPrice !== null) {
@@ -997,7 +1036,7 @@
           toastState.exitTime = null;
         }
         const initStops = [];
-        if (snap.stopLoss !== null) initStops.push({ kind: "sl", price: snap.stopLoss, at: Date.now() });
+        if (effectiveSl !== null) initStops.push({ kind: "sl", price: effectiveSl, at: nowMs });
         peakTracker = {
           key: posKey,
           entryTime: toastState.entryTime || hhmmNow(),
@@ -1008,12 +1047,13 @@
           pnl: snap.pnl,
           maxProfit: snap.pnl !== null && snap.pnl > 0 ? Math.round(snap.pnl * 100) / 100 : null,
           maxProfitPrice: snap.pnl !== null && snap.pnl > 0 ? (snap.livePrice ?? snap.entryPrice) : null,
-          maxProfitAt: snap.pnl !== null && snap.pnl > 0 ? Date.now() : null,
+          maxProfitAt: snap.pnl !== null && snap.pnl > 0 ? nowMs : null,
           maxLoss: snap.pnl !== null && snap.pnl < 0 ? Math.round(Math.abs(snap.pnl) * 100) / 100 : null,
           maxLossPrice: snap.pnl !== null && snap.pnl < 0 ? (snap.livePrice ?? snap.entryPrice) : null,
-          maxLossAt: snap.pnl !== null && snap.pnl < 0 ? Date.now() : null,
+          maxLossAt: snap.pnl !== null && snap.pnl < 0 ? nowMs : null,
           stopHistory: initStops,
-          lastStopLoss: snap.stopLoss,
+          lastStopLoss: effectiveSl,
+          pendingSl: null,
           wasOpen: true,
           lastLivePrice: snap.livePrice ?? peakTracker.lastLivePrice,
         };
@@ -1023,27 +1063,56 @@
         if (snap.direction) peakTracker.direction = snap.direction;
         if (snap.quantity) peakTracker.quantity = snap.quantity;
         if (snap.pnl !== null) peakTracker.pnl = snap.pnl;
-        if (snap.stopLoss !== null) {
+        if (effectiveSl !== null) {
           const prevSl = peakTracker.lastStopLoss;
-          const slEps = Math.max(1e-4, Math.abs(snap.stopLoss) * 1e-6);
-          if (prevSl === null || Math.abs(prevSl - snap.stopLoss) > slEps) {
-            peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "sl", price: snap.stopLoss, at: Date.now() }];
-            peakTracker.lastStopLoss = snap.stopLoss;
+          const slEps = Math.max(1e-4, Math.abs(effectiveSl) * 1e-6);
+          if (prevSl === null) {
+            peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "sl", price: effectiveSl, at: nowMs }];
+            peakTracker.lastStopLoss = effectiveSl;
+            peakTracker.pendingSl = null;
+          } else if (Math.abs(prevSl - effectiveSl) <= slEps) {
+            // Back to already-recorded stop — discard any transient drag candidate
+            peakTracker.pendingSl = null;
+          } else if (peakTracker.pendingSl && Math.abs(peakTracker.pendingSl.price - effectiveSl) <= slEps) {
+            // Commit only once pointer is released and final price stays settled for SL_SETTLE_MS
+            if (!dragPointerDown && nowMs - peakTracker.pendingSl.changedAt >= SL_SETTLE_MS) {
+              const committed = peakTracker.pendingSl;
+              peakTracker.pendingSl = null;
+              const lastEntry = peakTracker.stopHistory[peakTracker.stopHistory.length - 1];
+              if (!lastEntry || Math.abs(lastEntry.price - committed.price) > slEps) {
+                peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "sl", price: committed.price, at: committed.changedAt }];
+              }
+              peakTracker.lastStopLoss = committed.price;
+            }
+          } else {
+            // New drag position seen — stage in pendingSl without committing mid-drag ticks
+            peakTracker.pendingSl = { price: effectiveSl, changedAt: nowMs };
+            scheduleStopSettleCheck(SL_SETTLE_MS + 60);
           }
         }
         if (snap.pnl !== null && snap.pnl > 0 && (peakTracker.maxProfit === null || snap.pnl > peakTracker.maxProfit)) {
           peakTracker.maxProfit = Math.round(snap.pnl * 100) / 100;
           peakTracker.maxProfitPrice = snap.livePrice ?? peakTracker.lastLivePrice ?? snap.entryPrice;
-          peakTracker.maxProfitAt = Date.now();
+          peakTracker.maxProfitAt = nowMs;
         }
         if (snap.pnl !== null && snap.pnl < 0 && (peakTracker.maxLoss === null || Math.abs(snap.pnl) > peakTracker.maxLoss)) {
           peakTracker.maxLoss = Math.round(Math.abs(snap.pnl) * 100) / 100;
           peakTracker.maxLossPrice = snap.livePrice ?? peakTracker.lastLivePrice ?? snap.entryPrice;
-          peakTracker.maxLossAt = Date.now();
+          peakTracker.maxLossAt = nowMs;
         }
       }
     } else if (!snap.isOpen && peakTracker.wasOpen) {
-      // Position just closed! Keep peak profit, max loss, stop trails, entry, and compute final exit/PnL
+      // Position just closed! Commit settled pending SL if ready, keep peak profit, max loss, stop trails, entry
+      if (peakTracker.pendingSl && nowMs - peakTracker.pendingSl.changedAt >= 200) {
+        const committed = peakTracker.pendingSl;
+        const slEps = Math.max(1e-4, Math.abs(committed.price) * 1e-6);
+        const lastEntry = peakTracker.stopHistory[peakTracker.stopHistory.length - 1];
+        if (!lastEntry || Math.abs(lastEntry.price - committed.price) > slEps) {
+          peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "sl", price: committed.price, at: committed.changedAt }];
+        }
+        peakTracker.lastStopLoss = committed.price;
+      }
+      peakTracker.pendingSl = null;
       peakTracker.wasOpen = false;
       peakTracker.exitTime = hhmmNow();
       if (snap.entryPrice === null && peakTracker.entryPrice !== null) snap.entryPrice = peakTracker.entryPrice;
@@ -1110,7 +1179,7 @@
   const scheduleTvPoll = debounce(pollTvState, 180);
   const tvObserver = new MutationObserver(() => {
     scanExecutionToasts();
-    if (win.open || mediaRecorder || toastState.isOpen || peakTracker.wasOpen || /^\/chart/.test(location.pathname)) {
+    if (win.open || isRecActive() || toastState.isOpen || peakTracker.wasOpen || /^\/chart/.test(location.pathname)) {
       scheduleTvPoll();
     }
   });
@@ -1118,7 +1187,7 @@
     tvObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
   setInterval(() => {
-    if (win.open || mediaRecorder || peakTracker.wasOpen || /^\/chart/.test(location.pathname)) {
+    if (win.open || isRecActive() || peakTracker.wasOpen || /^\/chart/.test(location.pathname)) {
       pollTvState();
     }
   }, 1000);
@@ -1157,8 +1226,69 @@
     }
   }
 
+  function stopMicRelay() {
+    if (!micRelay) return;
+    try { micRelay.proc?.disconnect(); } catch { /* ignore */ }
+    try { micRelay.src?.disconnect(); } catch { /* ignore */ }
+    try { void micRelay.ctx?.close(); } catch { /* ignore */ }
+    try { micRelay.port?.disconnect(); } catch { /* ignore */ }
+    if (micRelay.stream) {
+      for (const t of micRelay.stream.getTracks()) t.stop();
+    }
+    micRelay = null;
+  }
+
+  async function startMicRelay() {
+    stopMicRelay();
+    if (!navigator.mediaDevices?.getUserMedia || !api.runtime?.connect) return false;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: false,
+      });
+      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!Ctx) {
+        for (const t of stream.getTracks()) t.stop();
+        return false;
+      }
+      const ctx = new Ctx({ sampleRate: 48000 });
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      const port = api.runtime.connect({ name: "eb-offscreen-mic" });
+      proc.onaudioprocess = (ev) => {
+        const f32 = ev.inputBuffer.getChannelData(0);
+        const samples = new Array(f32.length);
+        for (let i = 0; i < f32.length; i++) {
+          const s = Math.max(-1, Math.min(1, f32[i]));
+          samples[i] = Math.round(s * 32767);
+        }
+        try { port.postMessage({ type: "mic-pcm", samples }); } catch { /* ignore */ }
+      };
+      src.connect(proc);
+      proc.connect(mute);
+      mute.connect(ctx.destination);
+      micRelay = { stream, ctx, src, proc, port };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function base64ToBlob(b64, mimeType) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mimeType });
+  }
+
+  function isRecActive() {
+    return Boolean(mediaRecorder && mediaRecorder.state !== "inactive") || tabRecActive;
+  }
+
   function emitRecorderState() {
-    const active = Boolean(mediaRecorder && mediaRecorder.state !== "inactive");
+    const active = isRecActive();
     renderTitlebar();
     if (iframeReady) {
       postToEmbed({ type: "edgebook:recording-state", active, elapsedSec: recElapsedSec });
@@ -1168,6 +1298,11 @@
   function stopRecording() {
     clearInterval(recTimer);
     recTimer = 0;
+    if (tabRecActive) {
+      stopMicRelay();
+      void send({ type: "EDGEBOOK_TAB_CAPTURE_STOP" });
+      return;
+    }
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
       try { mediaRecorder.stop(); } catch { /* ignore */ }
     }
@@ -1177,10 +1312,26 @@
   let finishAfterStop = false;
 
   async function startRecording() {
-    if (mediaRecorder && mediaRecorder.state !== "inactive") {
+    if (isRecActive()) {
       stopRecording();
       return;
     }
+    // In Brave/Chrome, prefer chrome.tabCapture + offscreen recorder (zero "Sharing this tab... Stop sharing" top bar)
+    if (!IS_SAFARI) {
+      tabRecB64Parts = [];
+      recStartAt = Date.now();
+      recElapsedSec = 0;
+      const started = await send({ type: "EDGEBOOK_TAB_CAPTURE_START" });
+      if (started?.ok && started.mode === "tabCapture") {
+        tabRecActive = true;
+        const hasVoice = started.hasMic || (await startMicRelay());
+        emitRecorderState();
+        toast(hasVoice ? `Recording screen + voice · ${hhmmNow()} NY` : `Recording screen · ${hhmmNow()} NY`);
+        return;
+      }
+      stopMicRelay();
+    }
+
     if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === "undefined") {
       toast("Screen recording isn’t supported in this browser", "error");
       return;
@@ -1276,7 +1427,7 @@
   }
 
   function toggleRecording() {
-    if (mediaRecorder && mediaRecorder.state !== "inactive") stopRecording();
+    if (isRecActive()) stopRecording();
     else void startRecording();
   }
 
@@ -1378,7 +1529,7 @@
       const d = Math.hypot(win.left - c[0], win.top - c[1]);
       if (d < bd) { bd = d; best = c; }
     }
-    if (best && bd < 140) {
+    if (best && bd < 18) {
       const p = clampPos(best[0], best[1], w, hgt);
       win.left = p.left;
       win.top = p.top;
@@ -1578,7 +1729,7 @@
   }
 
   function recordingControl() {
-    const active = Boolean(mediaRecorder && mediaRecorder.state !== "inactive");
+    const active = isRecActive();
     if (!active) {
       return iconButton("record", `Record screen (${kbdLabel("toggle-screen-recording")})`, toggleRecording);
     }
@@ -1603,7 +1754,7 @@
     titlebarEl.classList.toggle("is-pill", Boolean(win.minimized));
     badgeEl = h("span", { class: "eb-qp-badge", hidden: true });
     statusEl = h("span", { class: "eb-qp-status", role: "img" });
-    const isRec = Boolean(mediaRecorder && mediaRecorder.state !== "inactive");
+    const isRec = isRecActive();
 
     if (win.minimized) {
       titlebarEl.append(
@@ -2104,6 +2255,43 @@
       case "EDGEBOOK_REFRESH_JOURNAL":
         if (msg.source === "site") handlePing({ origin: "site", id: msg.id || `m${Date.now()}` });
         break;
+      case "EDGEBOOK_TAB_REC_STATE":
+        tabRecActive = Boolean(msg.active);
+        recElapsedSec = Number(msg.elapsedSec) || 0;
+        emitRecorderState();
+        break;
+      case "EDGEBOOK_TAB_REC_CHUNK":
+        if (Number.isInteger(msg.index) && typeof msg.data === "string") {
+          tabRecB64Parts[msg.index] = msg.data;
+        }
+        break;
+      case "EDGEBOOK_TAB_REC_DONE": {
+        tabRecActive = false;
+        recElapsedSec = 0;
+        stopMicRelay();
+        emitRecorderState();
+        const b64 = tabRecB64Parts.join("");
+        tabRecB64Parts = [];
+        if (!msg.empty && b64) {
+          const finalMime = msg.mimeType || "video/webm";
+          const blob = base64ToBlob(b64, finalMime);
+          if (blob.size > 0) {
+            const ny = nyTimeParts(recStartAt || Date.now());
+            const ext = finalMime.includes("mp4") ? "mp4" : "webm";
+            const fileName = `TradingView ${ny.hh}.${ny.mm}.${ny.ss} NY.${ext}`;
+            pendingVideos.push({ blob, fileName, mimeType: finalMime, durationSec: msg.durationSec || 1, recordedAt: msg.recordedAt || Date.now() });
+            if (!finishAfterStop) {
+              createWindow();
+              ensureIframe();
+              setOpen(true);
+            }
+            flushCaptures();
+            if (!finishAfterStop) toast("Recording attached to trade");
+          }
+        }
+        finishAfterStop = false;
+        break;
+      }
       default:
         break;
     }
@@ -2137,7 +2325,7 @@
         toggleRecording();
         break;
       case "edgebook:stop-recording-for-finish":
-        if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        if (isRecActive()) {
           finishAfterStop = true;
           stopRecording();
         }

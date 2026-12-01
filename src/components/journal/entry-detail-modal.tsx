@@ -28,6 +28,7 @@ import { EntryTags } from "./tag-panel";
 import { PlanVsTrade } from "./plan-vs-trade";
 import { useForexFactoryNews } from "./use-forexfactory-news";
 import { findNearbyMajorNews } from "@/lib/minato/forexfactory";
+import { TradeCommentsPanel, type TradeCommentItem } from "@/components/friends/trade-comments";
 import { cn } from "@/lib/utils";
 
 const tone = (n: number) => (n > 0 ? "text-profit" : n < 0 ? "text-loss" : "text-muted");
@@ -643,6 +644,36 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
   const plans = useApp((s) => s.plans);
   const dayLimits = useApp((s) => s.settings.dayLimits);
   const currency = useApp((s) => s.settings.currency);
+  const settingsHandle = useApp((s) => s.settings.handle);
+  const [ownerHandle, setOwnerHandle] = useState<string | null>(settingsHandle ?? null);
+  const [entryComments, setEntryComments] = useState<TradeCommentItem[]>([]);
+
+  useEffect(() => {
+    if (settingsHandle) {
+      setOwnerHandle(settingsHandle);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/profile/handle", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { handle?: string | null } | null) => {
+        if (!cancelled && d?.handle) setOwnerHandle(d.handle);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [settingsHandle]);
+
+  useEffect(() => {
+    if (!ownerHandle) return;
+    let cancelled = false;
+    fetch(`/api/friends/comments?handle=${encodeURIComponent(ownerHandle)}&entryId=${encodeURIComponent(entry.id)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { comments?: TradeCommentItem[] } | null) => {
+        if (!cancelled && Array.isArray(d?.comments)) setEntryComments(d.comments);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [ownerHandle, entry.id]);
   const risk = useMemo(() => dayRisk(entry.date, allEntries, plans, dayLimits), [entry.date, allEntries, plans, dayLimits]);
   const planReview = useMemo(() => reviewPlanForEntry(entry, plans, allEntries, dayLimits), [entry, plans, allEntries, dayLimits]);
   const ff = useForexFactoryNews(entry.date, Boolean(entry.date));
@@ -786,6 +817,19 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                     </button>
                   )}
                 </nav>
+
+                {ownerHandle && (
+                  <div className="mt-6">
+                    <TradeCommentsPanel
+                      ownerHandle={ownerHandle}
+                      entryId={entry.id}
+                      comments={entryComments}
+                      isOwner
+                      onAdded={(c) => setEntryComments((prev) => [...prev, c])}
+                      onDeleted={(id) => setEntryComments((prev) => prev.filter((c) => c.id !== id))}
+                    />
+                  </div>
+                )}
               </div>
 
               {!reviewed && (

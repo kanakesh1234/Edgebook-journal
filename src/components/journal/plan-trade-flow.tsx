@@ -49,6 +49,7 @@ import {
 } from "@/lib/embed-bridge";
 import {
   inferExitReason,
+  mergeTvStopHistory,
   profitLeftReasonOption,
   recordPriceAdjustment,
   resolveSnapshotLevels,
@@ -930,39 +931,15 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
       if (latestSl !== null && (force || !cur.stopLoss.trim() || (prevSlNum !== null && Math.abs(prevSlNum - latestSl) > 1e-6))) {
         setStopLoss(String(latestSl));
       }
-      setStopAdjustments((prev) => {
-        let base = prev;
-        const firstNewSl = resolved.stopHistory[0]?.price ?? latestSl;
-        if (prev.filter((a) => a.kind === "sl").length === 0 && prevSlNum !== null && firstNewSl !== null && Math.abs(prevSlNum - firstNewSl) > 1e-6) {
-          base = recordPriceAdjustment(base, {
-            kind: "sl",
-            toPrice: prevSlNum,
-            direction: resolved.direction ?? cur.direction,
-            entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
-            source: "tradingview",
-          });
-        }
-        for (const h of resolved.stopHistory) {
-          base = recordPriceAdjustment(base, {
-            kind: h.kind,
-            toPrice: h.price,
-            direction: resolved.direction ?? cur.direction,
-            entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
-            source: "tradingview",
-            at: h.at,
-          });
-        }
-        if (resolved.stopLoss !== null) {
-          base = recordPriceAdjustment(base, {
-            kind: "sl",
-            toPrice: resolved.stopLoss,
-            direction: resolved.direction ?? cur.direction,
-            entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
-            source: "tradingview",
-          });
-        }
-        return base;
-      });
+      setStopAdjustments((prev) =>
+        mergeTvStopHistory(prev, {
+          stopHistory: resolved.stopHistory,
+          stopLoss: resolved.stopLoss,
+          prevFieldSl: prevSlNum,
+          direction: resolved.direction ?? cur.direction,
+          entryPrice: resolved.entryPrice ?? parsePrice(cur.entryPrice),
+        }),
+      );
     }
     if (resolved.exitPrice !== null && (force || !ed.exitReason)) {
       const inferred = inferExitReason({

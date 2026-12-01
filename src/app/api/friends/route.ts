@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { clientKey, rateLimited, sessionEmail } from "@/lib/server/auth";
-import { getAccount, findByHandle } from "@/lib/server/accounts";
+import { getAccount, findByHandle, setJournalSharing } from "@/lib/server/accounts";
 import { listFor, respond, sendRequest, terminate } from "@/lib/server/friends";
 import { publicMetricsFor } from "@/lib/server/metrics";
 
@@ -72,6 +72,7 @@ export async function GET(request: Request) {
   friends.sort((a, b) => b.processScore - a.processScore);
   return NextResponse.json({
     myHandle: myAccount?.handle ?? null,
+    myShareEnabled: myAccount?.shareJournalWithFriends !== false,
     friends,
     pendingIncoming,
     pendingOutgoing,
@@ -124,6 +125,12 @@ export async function POST(request: Request) {
     const record = await terminate(body.recordId, me, true);
     if (!record) return NextResponse.json({ error: "not_permitted" }, { status: 403 });
     return NextResponse.json({ ok: true });
+  }
+
+  if (body.action === "set_sharing" && typeof raw.enabled === "boolean") {
+    const updated = await setJournalSharing(me, raw.enabled);
+    if (updated === null) return NextResponse.json({ error: "no_account" }, { status: 404 });
+    return NextResponse.json({ ok: true, enabled: updated });
   }
 
   return NextResponse.json({ error: "unknown_action" }, { status: 400 });

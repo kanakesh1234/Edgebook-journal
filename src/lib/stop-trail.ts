@@ -137,6 +137,75 @@ export function recordPriceAdjustment(
   return [...list, entry];
 }
 
+/** Idempotently merge TradingView settled stopHistory (or scalar stopLoss fallback) without replaying prior steps. */
+export function mergeTvStopHistory(
+  prev: StopAdjustment[],
+  args: {
+    stopHistory: Array<{ kind: StopAdjustmentKind; price: number; at: number }>;
+    stopLoss: number | null;
+    prevFieldSl: number | null;
+    direction: TradeDirection | null;
+    entryPrice: number | null;
+  },
+): StopAdjustment[] {
+  const { stopHistory, stopLoss, prevFieldSl, direction, entryPrice } = args;
+  let base = prev;
+  const firstNewSl = stopHistory[0]?.price ?? stopLoss;
+
+  if (
+    prev.filter((a) => a.kind === "sl").length === 0 &&
+    prevFieldSl !== null &&
+    firstNewSl !== null &&
+    Math.abs(prevFieldSl - firstNewSl) > 1e-6
+  ) {
+    base = recordPriceAdjustment(base, {
+      kind: "sl",
+      toPrice: prevFieldSl,
+      direction,
+      entryPrice,
+      source: "tradingview",
+    });
+  }
+
+  if (stopHistory.length > 0) {
+    const seenTvAtByKind: Record<StopAdjustmentKind, number> = { sl: -Infinity, tp: -Infinity };
+    const seenKeys = new Set<string>();
+    for (const a of base) {
+      if (a.source === "tradingview") {
+        seenKeys.add(`${a.kind}:${a.at}`);
+        if (a.at > seenTvAtByKind[a.kind]) seenTvAtByKind[a.kind] = a.at;
+      }
+    }
+    const ordered = [...stopHistory].sort((a, b) => a.at - b.at);
+    for (const h of ordered) {
+      const k = `${h.kind}:${h.at}`;
+      if (seenKeys.has(k) || h.at <= seenTvAtByKind[h.kind]) continue;
+      base = recordPriceAdjustment(base, {
+        kind: h.kind,
+        toPrice: h.price,
+        direction,
+        entryPrice,
+        source: "tradingview",
+        at: h.at,
+      });
+      seenKeys.add(k);
+      if (h.at > seenTvAtByKind[h.kind]) seenTvAtByKind[h.kind] = h.at;
+    }
+    return base;
+  }
+
+  if (stopLoss !== null) {
+    base = recordPriceAdjustment(base, {
+      kind: "sl",
+      toPrice: stopLoss,
+      direction,
+      entryPrice,
+      source: "tradingview",
+    });
+  }
+  return base;
+}
+
 /** Points moved in trade-favorable direction (positive = tightened/trailed, negative = widened). */
 export function favorableMovePts(
   direction: TradeDirection | null,

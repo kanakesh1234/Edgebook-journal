@@ -50,8 +50,8 @@ export function FriendsView() {
           >
             Friends
           </motion.h1>
-          <p className="fr-subhead mt-1" style={{ color: "var(--muted)", maxWidth: 460 }}>
-            Compete on process, not profit alone. Friends see only competition-safe aggregate metrics — never journals, notes or screenshots.
+          <p className="fr-subhead mt-1" style={{ color: "var(--muted)", maxWidth: 480 }}>
+            Connect by Connection ID to compare metrics, browse Drive-synced journals and charts when shared, and exchange comments &amp; links.
           </p>
         </header>
 
@@ -59,7 +59,12 @@ export function FriendsView() {
           <AddFriend api={api} inputRef={searchRef} />
         </div>
         <div className="mb-7">
-          <MyConnectionId me={api.me} />
+          <MyConnectionId
+            me={api.me}
+            shareEnabled={api.shareEnabled}
+            togglingShare={api.togglingShare}
+            onToggleSharing={api.toggleSharing}
+          />
         </div>
 
         {refreshFailed && (

@@ -32,6 +32,8 @@ export interface EdgeBookAccount {
   /** AES-GCM encrypted Google refresh token (key never leaves server env). */
   encRefreshToken: string | null;
   driveAuthorizedAt: number | null;
+  /** When true (default), accepted @handle friends can view synced Drive trades/media and post comments. */
+  shareJournalWithFriends?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -113,6 +115,19 @@ export async function claimHandle(email: string, handle: string): Promise<"ok" |
     if (!me) return { result: "missing" };
     if (Object.values(accounts).some((a) => a.email !== key && a.handle.toLowerCase() === h)) return { result: "taken" };
     return { next: { ...accounts, [key]: { ...me, handle: h, updatedAt: Date.now() } }, result: "ok" };
+  });
+}
+
+/** Atomically toggle whether accepted friends can view Drive-synced journal data. */
+export async function setJournalSharing(email: string, enabled: boolean): Promise<boolean | null> {
+  const key = email.toLowerCase();
+  return updateAccounts<boolean | null>((accounts) => {
+    const me = accounts[key];
+    if (!me) return { result: null };
+    return {
+      next: { ...accounts, [key]: { ...me, shareJournalWithFriends: enabled, updatedAt: Date.now() } },
+      result: enabled,
+    };
   });
 }
 
