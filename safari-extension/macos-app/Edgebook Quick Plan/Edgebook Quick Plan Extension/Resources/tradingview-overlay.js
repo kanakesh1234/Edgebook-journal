@@ -703,15 +703,8 @@
     }
   }
 
-  // Inject MAIN-world bridge fallback if manifest MAIN world didn't attach yet
-  try {
-    if (!document.querySelector('script[data-eb-tv-bridge="1"]') && api.runtime?.getURL) {
-      const s = document.createElement("script");
-      s.src = api.runtime.getURL("tv-page-bridge.js");
-      s.dataset.ebTvBridge = "1";
-      (document.head || document.documentElement).appendChild(s);
-    }
-  } catch { /* ignore */ }
+  // Ask background worker to inject MAIN-world bridge via scripting.executeScript (CSP-safe in Safari)
+  void send({ type: "EDGEBOOK_ENSURE_PAGE_BRIDGE" });
 
   window.addEventListener("message", (ev) => {
     if (ev.source !== window || !ev.data || ev.data.source !== "edgebook-tv-page-bridge") return;

@@ -304,6 +304,12 @@ api.runtime.onStartup?.addListener(() => {
   void refreshSession({ force: true });
 });
 
+api.tabs?.onUpdated?.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status !== "loading" && changeInfo.status !== "complete") return;
+  if (!isTradingViewUrl(tab?.url) || !api.scripting) return;
+  api.scripting.executeScript({ target: { tabId }, world: "MAIN", files: ["tv-page-bridge.js"] }).catch(() => {});
+});
+
 /* ---------- toolbar + keyboard commands ---------- */
 
 api.action.onClicked.addListener((tab) => {
@@ -356,6 +362,17 @@ async function handle(msg, sender) {
       const tab = sender?.tab;
       if (tab?.id && shouldSkipDuplicate(tab.id, "capture-clean-chart")) return { ok: true, deduped: true };
       return runCleanCaptureOnTab(tab?.id ? tab : await getActiveTab());
+    }
+
+    case "EDGEBOOK_ENSURE_PAGE_BRIDGE": {
+      const tab = sender?.tab;
+      if (!tab?.id || !isTradingViewUrl(tab.url) || !api.scripting) return { ok: false };
+      try {
+        await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: ["tv-page-bridge.js"] });
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
     }
 
     case "EDGEBOOK_PAGE_HOTKEY": {

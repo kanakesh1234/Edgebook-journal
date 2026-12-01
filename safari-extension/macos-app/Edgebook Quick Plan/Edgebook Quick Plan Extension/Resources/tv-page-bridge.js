@@ -212,46 +212,61 @@
     }
   } catch { /* ignore */ }
 
-  // 4. React Fiber / TradingView global probe (reads already-open positions even when drawer is collapsed)
+  // 4. React Fiber / TradingView global probe (supports sync arrays AND async Promise-returning Broker APIs)
+  function probeBrokerObject(obj, depth = 0, seen = new Set(), stats = { count: 0 }) {
+    if (!obj || typeof obj !== "object" || depth > 4 || stats.count > 220 || seen.has(obj)) return;
+    seen.add(obj);
+    stats.count++;
+
+    if (Array.isArray(obj.positions) || Array.isArray(obj.orders)) {
+      ingestOrdersAndPositions(obj.positions, obj.orders, obj.executions);
+    }
+
+    if (typeof obj.positions === "function" || typeof obj.orders === "function") {
+      try {
+        const posP = typeof obj.positions === "function" ? Promise.resolve(obj.positions()).catch(() => null) : Promise.resolve(null);
+        const ordP = typeof obj.orders === "function" ? Promise.resolve(obj.orders()).catch(() => null) : Promise.resolve(null);
+        Promise.all([posP, ordP]).then(([pos, ord]) => {
+          if (Array.isArray(pos) || Array.isArray(ord)) {
+            ingestOrdersAndPositions(Array.isArray(pos) ? pos : null, Array.isArray(ord) ? ord : null, null);
+          }
+        }).catch(() => {});
+      } catch { /* ignore */ }
+    }
+
+    for (const k of [
+      "broker", "activeBroker", "trading", "accountManager", "paperTrading",
+      "model", "value", "props", "memoizedProps", "stateNode", "_broker", "_adapter",
+    ]) {
+      try {
+        if (k in obj && obj[k] && typeof obj[k] === "object") {
+          probeBrokerObject(obj[k], depth + 1, seen, stats);
+        } else if (typeof obj[k] === "function" && k === "activeBroker") {
+          const b = obj[k]();
+          if (b && typeof b === "object") probeBrokerObject(b, depth + 1, seen, stats);
+        }
+      } catch { /* ignore */ }
+    }
+  }
+
   function probeReactBrokerState() {
     try {
-      const roots = document.querySelectorAll(
-        '#bottom-area, [data-name="bottom-area"], [class*="bottom-widgetbar"], [class*="trading"], [class*="chart-gui-wrapper"]',
-      );
-      let checked = 0;
       const seen = new Set();
-      function walkObj(obj, depth) {
-        if (!obj || typeof obj !== "object" || depth > 4 || checked > 180 || seen.has(obj)) return;
-        seen.add(obj);
-        checked++;
-        if (Array.isArray(obj.positions) || Array.isArray(obj.orders)) {
-          ingestOrdersAndPositions(obj.positions, obj.orders, obj.executions);
-          return;
-        }
-        if (typeof obj.positions === "function" || typeof obj.orders === "function") {
-          try {
-            const pos = typeof obj.positions === "function" ? obj.positions() : null;
-            const ord = typeof obj.orders === "function" ? obj.orders() : null;
-            if (Array.isArray(pos) || Array.isArray(ord)) {
-              ingestOrdersAndPositions(pos, ord, null);
-              return;
-            }
-          } catch { /* ignore */ }
-        }
-        for (const k of ["broker", "activeBroker", "trading", "accountManager", "model", "value", "props", "memoizedProps", "stateNode"]) {
-          if (k in obj && obj[k] && typeof obj[k] === "object") {
-            walkObj(obj[k], depth + 1);
-          }
-        }
-      }
+      const stats = { count: 0 };
+      if (window.TradingView) probeBrokerObject(window.TradingView, 0, seen, stats);
+      if (window._exposed_chartWidgetCollection) probeBrokerObject(window._exposed_chartWidgetCollection, 0, seen, stats);
+
+      const roots = document.querySelectorAll(
+        '#bottom-area, [data-name="bottom-area"], [class*="bottom-widgetbar"], [class*="trading"], [class*="chart-gui-wrapper"], [class*="buySell"]',
+      );
       for (const el of roots) {
         const fiberKey = Object.keys(el).find((k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"));
         if (!fiberKey) continue;
         let cur = el[fiberKey];
         let steps = 0;
-        while (cur && steps < 18) {
-          if (cur.memoizedProps) walkObj(cur.memoizedProps, 0);
-          if (cur.memoizedState) walkObj(cur.memoizedState, 0);
+        while (cur && steps < 20) {
+          if (cur.memoizedProps) probeBrokerObject(cur.memoizedProps, 0, seen, stats);
+          if (cur.memoizedState) probeBrokerObject(cur.memoizedState, 0, seen, stats);
           cur = cur.return;
           steps++;
         }
