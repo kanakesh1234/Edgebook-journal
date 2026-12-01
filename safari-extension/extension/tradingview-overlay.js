@@ -245,6 +245,73 @@
   let lastTvHash = "";
   let lastTvSnapshot = null;
   let bridgeSnapshot = null;
+  let toastState = {
+    instrument: null,
+    direction: null,
+    entryPrice: null,
+    exitPrice: null,
+    stopLoss: null,
+    takeProfit: null,
+    quantity: null,
+    entryTime: null,
+    exitTime: null,
+    isOpen: false,
+    lastToastSig: "",
+  };
+  const FUTURES_PT_VAL = {
+    MNQ: 2, NQ: 20, MES: 5, ES: 50, MYM: 0.5, YM: 5, M2K: 5, RTY: 50, MGC: 10, GC: 100, MCL: 100, CL: 1000,
+  };
+  function pointValueFor(sym) {
+    if (!sym) return 1;
+    const clean = String(sym).split(":").pop().toUpperCase().replace(/[FGHJKMNQUVXZ]\d{1,4}$/, "").replace(/[12]!$/, "");
+    return FUTURES_PT_VAL[clean] ?? 1;
+  }
+  function scanExecutionToasts() {
+    try {
+      const nodes = document.querySelectorAll('[class*="toast"], [role="alert"], [class*="notification"]');
+      for (const el of nodes) {
+        if (el.closest(".eb-qp-root")) continue;
+        const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+        if (!txt || txt.length > 260) continue;
+
+        const execMatch = /(?:Market|Limit|Stop)\s+order\s+executed(?:\s+on\s+([A-Z0-9_:.-]+))?.*?\b(Buy|Sell)\s+([\d.,]+)\s*@\s*([\d.,]+)/i.exec(txt);
+        if (execMatch) {
+          const sig = `${execMatch[1] || ""}:${execMatch[2]}:${execMatch[3]}:${execMatch[4]}`;
+          if (sig === toastState.lastToastSig) continue;
+          toastState.lastToastSig = sig;
+          const dir = execMatch[2].toLowerCase() === "buy" ? "long" : "short";
+          const qty = parseTvNum(execMatch[3]);
+          const price = parseTvNum(execMatch[4]);
+          const sym = execMatch[1] || toastState.instrument || readTvSymbol();
+          if (toastState.isOpen && toastState.direction && toastState.direction !== dir && price !== null) {
+            toastState.exitPrice = price;
+            toastState.exitTime = hhmmNow();
+            toastState.isOpen = false;
+          } else if (price !== null) {
+            toastState = {
+              ...toastState,
+              instrument: sym,
+              direction: dir,
+              entryPrice: price,
+              exitPrice: null,
+              quantity: qty ?? toastState.quantity,
+              entryTime: hhmmNow(),
+              exitTime: null,
+              isOpen: true,
+            };
+          }
+          continue;
+        }
+
+        const closeMatch = /position\s+closed.*?(?:@|at)\s*([\d.,]+)/i.exec(txt);
+        if (closeMatch && toastState.isOpen) {
+          toastState.exitPrice = parseTvNum(closeMatch[1]);
+          toastState.exitTime = hhmmNow();
+          toastState.isOpen = false;
+        }
+      }
+    } catch { /* ignore */ }
+  }
   let peakTracker = {
     key: "",
     entryTime: null,
@@ -540,25 +607,26 @@
 
   function pollTvState() {
     window.postMessage({ source: "edgebook-quick-plan-content", type: "poll-tv" }, "*");
+    scanExecutionToasts();
     const domSnap = readTvPanelSnapshot();
     const domMetrics = readTvDomQuickMetrics();
     const b = bridgeSnapshot || {};
 
-    // Merge MAIN-world bridge data (works even when Paper Trading panel is collapsed) + DOM fallback
+    // Merge MAIN-world bridge + Execution Toasts + DOM fallback (works even when Paper Trading drawer is collapsed)
     const snap = {
-      instrument: b.instrument || domSnap.instrument || readTvSymbol(),
-      direction: b.direction || domSnap.direction,
-      entryPrice: b.entryPrice ?? domSnap.entryPrice,
-      exitPrice: b.exitPrice ?? domSnap.exitPrice,
-      stopLoss: b.stopLoss ?? domSnap.stopLoss,
-      takeProfit: b.takeProfit ?? domSnap.takeProfit,
+      instrument: b.instrument || toastState.instrument || domSnap.instrument || readTvSymbol(),
+      direction: b.direction || toastState.direction || domSnap.direction,
+      entryPrice: b.entryPrice ?? toastState.entryPrice ?? domSnap.entryPrice,
+      exitPrice: b.exitPrice ?? toastState.exitPrice ?? domSnap.exitPrice,
+      stopLoss: b.stopLoss ?? toastState.stopLoss ?? domSnap.stopLoss,
+      takeProfit: b.takeProfit ?? toastState.takeProfit ?? domSnap.takeProfit,
       buyStop: b.buyStop ?? domSnap.buyStop,
       sellStop: b.sellStop ?? domSnap.sellStop,
-      quantity: b.quantity ?? domSnap.quantity ?? domMetrics.qty,
+      quantity: b.quantity ?? toastState.quantity ?? domSnap.quantity ?? domMetrics.qty,
       pnl: b.pnl ?? domSnap.pnl,
       livePrice: b.livePrice ?? domMetrics.livePrice,
-      isOpen: Boolean(b.isOpen || domSnap.sourceKind === "position"),
-      sourceKind: b.sourceKind && b.sourceKind !== "bridge" ? b.sourceKind : domSnap.sourceKind,
+      isOpen: Boolean(b.isOpen || toastState.isOpen || domSnap.sourceKind === "position"),
+      sourceKind: b.sourceKind && b.sourceKind !== "bridge" ? b.sourceKind : toastState.isOpen ? "position" : domSnap.sourceKind,
       maxProfit: null,
       maxProfitPrice: null,
       maxProfitAt: null,
@@ -567,6 +635,13 @@
     };
 
     if (snap.livePrice !== null) peakTracker.lastLivePrice = snap.livePrice;
+
+    // Live P&L fallback from Entry + Live/Exit price + Qty + Instrument multiplier when Paper Trading drawer is collapsed
+    const markPrice = snap.isOpen ? snap.livePrice : (snap.exitPrice ?? snap.livePrice);
+    if (snap.pnl === null && snap.entryPrice !== null && markPrice !== null && snap.direction && snap.quantity) {
+      const diff = snap.direction === "long" ? (markPrice - snap.entryPrice) : (snap.entryPrice - markPrice);
+      snap.pnl = Math.round(diff * snap.quantity * pointValueFor(snap.instrument) * 100) / 100;
+    }
 
     // Track Peak Profit (MFE) & Max Loss (MAE) while a position is open, and preserve on close
     const posKey = `${snap.instrument || ""}:${snap.direction || ""}:${snap.entryPrice ?? ""}`;
@@ -608,8 +683,8 @@
       if (!snap.closedAt) snap.closedAt = Date.now();
     }
 
-    snap.entryTime = peakTracker.entryTime;
-    snap.exitTime = peakTracker.exitTime;
+    snap.entryTime = toastState.entryTime || peakTracker.entryTime;
+    snap.exitTime = toastState.exitTime || peakTracker.exitTime;
     snap.maxProfit = peakTracker.maxProfit;
     snap.maxProfitPrice = peakTracker.maxProfitPrice;
     snap.maxProfitAt = peakTracker.maxProfitAt;
@@ -645,9 +720,10 @@
     }
   });
 
-  const scheduleTvPoll = debounce(pollTvState, 350);
+  const scheduleTvPoll = debounce(pollTvState, 200);
   const tvObserver = new MutationObserver(() => {
-    if (win.open || mediaRecorder) scheduleTvPoll();
+    scanExecutionToasts();
+    if (win.open || mediaRecorder || toastState.isOpen) scheduleTvPoll();
   });
   if (document.body) {
     tvObserver.observe(document.body, { childList: true, subtree: true, characterData: true });

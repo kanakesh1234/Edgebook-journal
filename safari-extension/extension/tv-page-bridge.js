@@ -183,11 +183,31 @@
     return origSend.apply(this, args);
   };
 
-  // 3. Probe active TradingView chart model & React/paper-trading state (even when bottom drawer is collapsed)
+  // 2.5. Passive WebSocket tap for TradingView pushstream / broker realtime frames
+  try {
+    const OrigWS = window.WebSocket;
+    if (typeof OrigWS === "function") {
+      window.WebSocket = function (...wsArgs) {
+        const ws = new OrigWS(...wsArgs);
+        ws.addEventListener("message", (ev) => {
+          try {
+            if (typeof ev.data === "string" && /position|order|execution|avgPrice|unrealizedPl|stopLoss|takeProfit/i.test(ev.data)) {
+              const idx = ev.data.indexOf("{");
+              if (idx >= 0) inspectJsonPayload(JSON.parse(ev.data.slice(idx)));
+            }
+          } catch { /* ignore */ }
+        });
+        return ws;
+      };
+      window.WebSocket.prototype = OrigWS.prototype;
+      Object.assign(window.WebSocket, OrigWS);
+    }
+  } catch { /* ignore */ }
+
+  // 3. Probe active TradingView chart model & panes (even when bottom drawer is collapsed)
   function probeChartModel() {
     try {
       const patch = {};
-      // ChartWidgetCollection exposes active chart's model + position/order line sources drawn on canvas
       const coll = window._exposed_chartWidgetCollection;
       const widget = coll?.activeChartWidget?.value?.() ?? coll?.activeChartWidget;
       const model = widget?.model?.();
@@ -199,8 +219,14 @@
         const closeP = num(lastBar?.value?.[4] ?? lastBar?.close);
         if (closeP !== null) patch.livePrice = closeP;
 
-        // Inspect all lineDataSources for TradingView Order / Position canvas items
-        const sources = model.lineDataSources?.() || model.dataSources?.() || [];
+        // Collect line sources from both model and panes (modern TV puts order/position lines in pane.dataSources())
+        const sources = [...(model.lineDataSources?.() || []), ...(model.dataSources?.() || [])];
+        const panes = model.panes?.() || [];
+        for (const p of panes) {
+          const pSources = p?.dataSources?.() || [];
+          for (const ps of pSources) sources.push(ps);
+        }
+
         let foundPos = false;
         for (const src of sources) {
           if (!src || typeof src !== "object") continue;
