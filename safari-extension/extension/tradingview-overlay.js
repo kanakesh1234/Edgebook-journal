@@ -2193,6 +2193,14 @@
     if (changes[KEYS.ping]) handlePing(changes[KEYS.ping].newValue);
   });
 
+  const lastActionAt = { toggle: 0, record: 0 };
+  function shouldRunAction(kind, windowMs = 450) {
+    const now = Date.now();
+    if (now - lastActionAt[kind] < windowMs) return false;
+    lastActionAt[kind] = now;
+    return true;
+  }
+
   api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || typeof msg !== "object") return false;
     switch (msg.type) {
@@ -2201,12 +2209,12 @@
         return false;
 
       case "EDGEBOOK_TOGGLE":
-        toggleWindow();
+        if (shouldRunAction("toggle")) toggleWindow();
         sendResponse({ ok: true, open: win.open });
         return false;
 
       case "EDGEBOOK_TOGGLE_RECORDING":
-        toggleRecording();
+        if (shouldRunAction("record")) toggleRecording();
         sendResponse({ ok: true });
         return false;
 
@@ -2339,9 +2347,15 @@
         if (lastTvSnapshot) postToEmbed({ type: "edgebook:tv-trade-state", snapshot: lastTvSnapshot });
         break;
       case "edgebook:hotkey":
-        if (data.action === "toggle-quick-plan") toggleWindow();
-        else if (data.action === "capture-clean-chart") void send({ type: "EDGEBOOK_PAGE_HOTKEY", action: data.action });
-        else if (data.action === "toggle-screen-recording") toggleRecording();
+        if (data.action === "toggle-quick-plan") {
+          if (shouldRunAction("toggle")) toggleWindow();
+        } else if (data.action === "capture-clean-chart") {
+          void send({ type: "EDGEBOOK_PAGE_HOTKEY", action: data.action });
+        } else if (data.action === "toggle-screen-recording") {
+          setTimeout(() => {
+            if (shouldRunAction("record")) toggleRecording();
+          }, 40);
+        }
         break;
       case "edgebook:journal-synced": {
         const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -2375,13 +2389,16 @@
       if (e.repeat || !e.altKey || !e.shiftKey || e.metaKey || e.ctrlKey || isEditable(e.target)) return;
       if (e.code === "KeyP") {
         e.preventDefault();
-        toggleWindow();
+        if (shouldRunAction("toggle")) toggleWindow();
       } else if (e.code === "KeyE") {
         e.preventDefault();
         void send({ type: "EDGEBOOK_PAGE_HOTKEY", action: "capture-clean-chart" });
       } else if (e.code === "KeyR") {
         e.preventDefault();
-        toggleRecording();
+        // Yield briefly so browser commands.onCommand (which grants activeTab for tabCapture) runs first if bound
+        setTimeout(() => {
+          if (shouldRunAction("record")) toggleRecording();
+        }, 40);
       }
     },
     true,
