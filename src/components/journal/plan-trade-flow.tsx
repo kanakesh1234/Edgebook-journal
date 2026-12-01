@@ -2320,40 +2320,42 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
               <div className="space-y-6">
                 {playbook.length === 0 && !createdId && <WinOddsCard draft={draftPlan} entries={entries} plans={plans} />}
                 {!createdId && (
-                  <Segmented
-                    value={mode}
-                    onChange={(m) => {
-                      setMode(m);
-                      setSaveError(null);
-                    }}
-                    options={[
-                      { id: "manual", label: "Manual" },
-                      { id: "import", label: "Import CSV" },
-                    ]}
-                  />
-                )}
-
-                {embedded && mode === "manual" && (
-                  <div className="flex items-center justify-center">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptic.selection();
-                        pendingForceSyncRef.current = true;
-                        if (tvSnapshot) {
-                          applyTvSnapshotToFields(tvSnapshot, { force: true });
-                        }
-                        postToEmbedHost("edgebook:request-tv-state", { force: true });
-                      }}
-                      className="inline-flex h-8 items-center gap-2 rounded-full border border-line bg-raised px-3.5 text-[12px] font-medium text-ink shadow-[0_1px_2px_rgb(0_0_0/0.06)] transition-all hover:border-gold/45 hover:bg-ink/[0.04] active:scale-[0.97]"
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full bg-gold-strong" aria-hidden />
-                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="text-muted" aria-hidden>
-                        <path d="M13.5 8a5.5 5.5 0 1 1-1.38-3.65" />
-                        <path d="M13.5 2.5v2.75H10.75" />
-                      </svg>
-                      <span>Sync with TradingView</span>
-                    </button>
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <Segmented
+                        value={mode}
+                        onChange={(m) => {
+                          setMode(m);
+                          setSaveError(null);
+                        }}
+                        options={[
+                          { id: "manual", label: "Manual" },
+                          { id: "import", label: "Import CSV" },
+                        ]}
+                      />
+                    </div>
+                    {embedded && mode === "manual" && (
+                      <button
+                        type="button"
+                        aria-label="Sync with TradingView"
+                        title="Sync with TradingView"
+                        onClick={() => {
+                          haptic.selection();
+                          pendingForceSyncRef.current = true;
+                          if (tvSnapshot) {
+                            applyTvSnapshotToFields(tvSnapshot, { force: true });
+                          }
+                          postToEmbedHost("edgebook:request-tv-state", { force: true });
+                        }}
+                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-line-strong/80 bg-raised/90 px-3 text-[12px] font-semibold tracking-[-0.01em] text-ink shadow-[0_1px_3px_rgb(0_0_0/0.12),inset_0_1px_0_rgb(255_255_255/0.06)] backdrop-blur-md transition-all hover:border-gold/50 hover:bg-ink/[0.06] active:scale-[0.96]"
+                      >
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="text-gold-strong" aria-hidden>
+                          <path d="M13.5 8a5.5 5.5 0 1 1-1.38-3.65" />
+                          <path d="M13.5 2.5v2.75H10.75" />
+                        </svg>
+                        <span>Sync</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
