@@ -2116,7 +2116,13 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                 <StepTitle title="Log the trade" subtitle={`Logging ${finalInstrument}`} />
                 {embedded && tvSnapshot && !tvDismissed && (() => {
                   const lv = resolveSnapshotLevels(tvSnapshot);
-                  const hasAny = lv.entryPrice !== null || lv.stopLoss !== null || lv.takeProfit !== null || lv.pendingStopLabel !== null;
+                  const hasAny =
+                    lv.entryPrice !== null ||
+                    lv.stopLoss !== null ||
+                    lv.takeProfit !== null ||
+                    lv.pendingStopLabel !== null ||
+                    lv.quantity !== null ||
+                    tvSnapshot.livePrice != null;
                   if (!hasAny) return null;
                   const parts = [
                     lv.instrument,
@@ -2125,6 +2131,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
                     !lv.pendingStopLabel && lv.entryPrice !== null ? `Entry ${lv.entryPrice}` : null,
                     lv.stopLoss !== null ? `SL ${lv.stopLoss}` : null,
                     lv.takeProfit !== null ? `TP ${lv.takeProfit}` : null,
+                    lv.entryPrice === null && tvSnapshot.livePrice != null ? `Last ${tvSnapshot.livePrice}` : null,
                   ].filter(Boolean);
                   return (
                     <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[#0a84ff]/30 bg-[#0a84ff]/[0.07] px-3.5 py-2.5">

@@ -1,7 +1,9 @@
-/* Edgebook Quick Plan — MAIN-world TradingView bridge.
- * Passively reads active positions, Buy/Sell Stop orders, SL/TP, and live P&L
- * from TradingView's chart sources, broker/paper-trading state, and network responses,
- * then posts normalized snapshots to the extension content script.
+/* Edgebook Quick Plan — MAIN-world TradingView bridge (runs at document_start).
+ * Passively captures Paper Trading & Broker positions, Buy/Sell Stop orders, SL/TP,
+ * executions, and live unrealized P&L from:
+ *  1) TradingView's fetch / XHR / WebSocket payloads (captured from document_start)
+ *  2) React fiber / broker store in memory (works even if bottom Paper Trading drawer is collapsed)
+ *  3) TradingView chart model & pane lineDataSources
  */
 (() => {
   "use strict";
@@ -63,7 +65,7 @@
 
     if (Array.isArray(positions)) {
       const active = positions.find((p) => p && (num(p.qty) ?? num(p.size) ?? num(p.quantity) ?? 0) !== 0) || positions[0];
-      if (active) {
+      if (active && (num(active.qty) ?? num(active.size) ?? num(active.quantity) ?? 1) !== 0) {
         hasPos = true;
         const q = num(active.qty) ?? num(active.size) ?? num(active.quantity);
         const dir = sideToDir(active.side) || (q !== null && q < 0 ? "short" : q !== null && q > 0 ? "long" : null);
@@ -126,9 +128,9 @@
     if (Object.keys(patch).length > 0) emit(patch);
   }
 
-  function inspectJsonPayload(data) {
-    if (!data || typeof data !== "object") return;
-    const d = data.d && typeof data.d === "object" ? data.d : data;
+  function inspectJsonPayload(data, depth = 0) {
+    if (!data || typeof data !== "object" || depth > 3) return;
+    const d = data.d && typeof data.d === "object" ? data.d : data.result && typeof data.result === "object" ? data.result : data;
     const positions = Array.isArray(d.positions) ? d.positions : Array.isArray(data.positions) ? data.positions : null;
     const orders = Array.isArray(d.orders) ? d.orders : Array.isArray(data.orders) ? data.orders : null;
     const executions = Array.isArray(d.executions) ? d.executions : Array.isArray(data.executions) ? data.executions : null;
@@ -136,26 +138,32 @@
       ingestOrdersAndPositions(positions, orders, executions);
       return;
     }
-    // Single position/order object response
-    if (d.avgPrice != null || d.stopLoss != null || d.takeProfit != null || d.unrealizedPl != null) {
+    if (d.avgPrice != null || d.avg_price != null || d.unrealizedPl != null || d.unrealized_pl != null) {
       ingestOrdersAndPositions([d], null, null);
+    } else if (d.stopLoss != null || d.takeProfit != null || d.stopPrice != null || d.limitPrice != null) {
+      ingestOrdersAndPositions(null, [d], null);
     } else if (Array.isArray(d) && d.length && typeof d[0] === "object") {
-      if (d[0].avgPrice != null || d[0].unrealizedPl != null) ingestOrdersAndPositions(d, null, null);
-      else if (d[0].stopPrice != null || d[0].limitPrice != null) ingestOrdersAndPositions(null, d, null);
+      if (d[0].avgPrice != null || d[0].avg_price != null || d[0].unrealizedPl != null || d[0].unrealized_pl != null) {
+        ingestOrdersAndPositions(d, null, null);
+      } else if (d[0].stopPrice != null || d[0].limitPrice != null || d[0].stopLoss != null || d[0].takeProfit != null) {
+        ingestOrdersAndPositions(null, d, null);
+      }
+    } else if (depth < 2 && data.d && typeof data.d === "object") {
+      inspectJsonPayload(data.d, depth + 1);
     }
   }
 
-  // 1. Passive fetch tap for TradingView Paper Trading / Broker endpoints
+  // 1. Passive fetch tap (installed at document_start)
   const origFetch = window.fetch;
   if (typeof origFetch === "function") {
     window.fetch = function (...args) {
       const p = origFetch.apply(this, args);
       try {
         const url = typeof args[0] === "string" ? args[0] : args[0]?.url || "";
-        if (/papertrading|trading|broker|account|position|order|execution/i.test(url)) {
+        if (/papertrading|trading|broker|account|position|order|execution|trade/i.test(url)) {
           p.then((res) => {
             if (!res || !res.ok) return;
-            res.clone().json().then(inspectJsonPayload).catch(() => {});
+            res.clone().json().then((j) => inspectJsonPayload(j)).catch(() => {});
           }).catch(() => {});
         }
       } catch { /* ignore */ }
@@ -171,7 +179,7 @@
     return origOpen.call(this, method, url, ...rest);
   };
   XMLHttpRequest.prototype.send = function (...args) {
-    if (this.__ebUrl && /papertrading|trading|broker|account|position|order|execution/i.test(this.__ebUrl)) {
+    if (this.__ebUrl && /papertrading|trading|broker|account|position|order|execution|trade/i.test(this.__ebUrl)) {
       this.addEventListener("load", () => {
         try {
           if (this.responseText && (this.responseText.startsWith("{") || this.responseText.startsWith("["))) {
@@ -183,7 +191,7 @@
     return origSend.apply(this, args);
   };
 
-  // 2.5. Passive WebSocket tap for TradingView pushstream / broker realtime frames
+  // 3. Passive WebSocket tap (captures realtime Paper Trading pushstream updates)
   try {
     const OrigWS = window.WebSocket;
     if (typeof OrigWS === "function") {
@@ -191,7 +199,7 @@
         const ws = new OrigWS(...wsArgs);
         ws.addEventListener("message", (ev) => {
           try {
-            if (typeof ev.data === "string" && /position|order|execution|avgPrice|unrealizedPl|stopLoss|takeProfit/i.test(ev.data)) {
+            if (typeof ev.data === "string" && /position|order|execution|avgPrice|avg_price|unrealizedPl|stopLoss|takeProfit/i.test(ev.data)) {
               const idx = ev.data.indexOf("{");
               if (idx >= 0) inspectJsonPayload(JSON.parse(ev.data.slice(idx)));
             }
@@ -204,7 +212,53 @@
     }
   } catch { /* ignore */ }
 
-  // 3. Probe active TradingView chart model & panes (even when bottom drawer is collapsed)
+  // 4. React Fiber / TradingView global probe (reads already-open positions even when drawer is collapsed)
+  function probeReactBrokerState() {
+    try {
+      const roots = document.querySelectorAll(
+        '#bottom-area, [data-name="bottom-area"], [class*="bottom-widgetbar"], [class*="trading"], [class*="chart-gui-wrapper"]',
+      );
+      let checked = 0;
+      const seen = new Set();
+      function walkObj(obj, depth) {
+        if (!obj || typeof obj !== "object" || depth > 4 || checked > 180 || seen.has(obj)) return;
+        seen.add(obj);
+        checked++;
+        if (Array.isArray(obj.positions) || Array.isArray(obj.orders)) {
+          ingestOrdersAndPositions(obj.positions, obj.orders, obj.executions);
+          return;
+        }
+        if (typeof obj.positions === "function" || typeof obj.orders === "function") {
+          try {
+            const pos = typeof obj.positions === "function" ? obj.positions() : null;
+            const ord = typeof obj.orders === "function" ? obj.orders() : null;
+            if (Array.isArray(pos) || Array.isArray(ord)) {
+              ingestOrdersAndPositions(pos, ord, null);
+              return;
+            }
+          } catch { /* ignore */ }
+        }
+        for (const k of ["broker", "activeBroker", "trading", "accountManager", "model", "value", "props", "memoizedProps", "stateNode"]) {
+          if (k in obj && obj[k] && typeof obj[k] === "object") {
+            walkObj(obj[k], depth + 1);
+          }
+        }
+      }
+      for (const el of roots) {
+        const fiberKey = Object.keys(el).find((k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"));
+        if (!fiberKey) continue;
+        let cur = el[fiberKey];
+        let steps = 0;
+        while (cur && steps < 18) {
+          if (cur.memoizedProps) walkObj(cur.memoizedProps, 0);
+          if (cur.memoizedState) walkObj(cur.memoizedState, 0);
+          cur = cur.return;
+          steps++;
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
   function probeChartModel() {
     try {
       const patch = {};
@@ -219,7 +273,6 @@
         const closeP = num(lastBar?.value?.[4] ?? lastBar?.close);
         if (closeP !== null) patch.livePrice = closeP;
 
-        // Collect line sources from both model and panes (modern TV puts order/position lines in pane.dataSources())
         const sources = [...(model.lineDataSources?.() || []), ...(model.dataSources?.() || [])];
         const panes = model.panes?.() || [];
         for (const p of panes) {
@@ -271,12 +324,24 @@
   window.addEventListener("message", (ev) => {
     if (ev.data && ev.data.source === "edgebook-quick-plan-content" && ev.data.type === "poll-tv") {
       probeChartModel();
+      probeReactBrokerState();
       if (Object.values(cachedState).some((v) => v !== null && v !== false && v !== "bridge")) {
         window.postMessage({ source: MSG_SOURCE, type: "tv-state", snapshot: { ...cachedState, capturedAt: Date.now() } }, "*");
       }
     }
   });
 
-  probeChartModel();
-  setInterval(probeChartModel, 1200);
+  if (document.readyState !== "loading") {
+    probeChartModel();
+    probeReactBrokerState();
+  } else {
+    document.addEventListener("DOMContentLoaded", () => {
+      probeChartModel();
+      probeReactBrokerState();
+    }, { once: true });
+  }
+  setInterval(() => {
+    probeChartModel();
+    probeReactBrokerState();
+  }, 1200);
 })();

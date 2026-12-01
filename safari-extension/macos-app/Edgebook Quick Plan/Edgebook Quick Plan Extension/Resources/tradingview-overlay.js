@@ -268,13 +268,14 @@
   }
   function scanExecutionToasts() {
     try {
-      const nodes = document.querySelectorAll('[class*="toast"], [role="alert"], [class*="notification"]');
+      const nodes = document.querySelectorAll('[class*="toast"], [role="alert"], [role="status"], [class*="notification"]');
       for (const el of nodes) {
         if (el.closest(".eb-qp-root")) continue;
-        const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+        const raw = typeof el.innerText === "string" && el.innerText ? el.innerText : (el.textContent || "");
+        const txt = raw.replace(/\s+/g, " ").trim();
         if (!txt || txt.length > 260) continue;
 
-        const execMatch = /(?:Market|Limit|Stop)\s+order\s+executed(?:\s+on\s+([A-Z0-9_:.-]+))?.*?\b(Buy|Sell)\s+([\d.,]+)\s*@\s*([\d.,]+)/i.exec(txt);
+        const execMatch = /(?:Market|Limit|Stop)\s+order\s+executed(?:\s+on\s+([A-Z0-9_:.-]+))?.*?(Buy|Sell)\s*([\d.,]+)\s*@\s*([\d.,]+)/i.exec(txt);
         if (execMatch) {
           const sig = `${execMatch[1] || ""}:${execMatch[2]}:${execMatch[3]}:${execMatch[4]}`;
           if (sig === toastState.lastToastSig) continue;

@@ -856,9 +856,7 @@ export function TimeField({ id, label, value, onChange }: { id: string; label: s
       <span className={cn("shrink-0 transition-colors", value ? "text-gold" : "text-faint")}>
         <GlyphTimer />
       </span>
-      <span className="shrink-0 text-[11.5px] font-medium text-muted">
-        Time
-      </span>
+      <span className="sr-only">{label} time</span>
       <input
         ref={ref}
         id={id}
@@ -867,7 +865,7 @@ export function TimeField({ id, label, value, onChange }: { id: string; label: s
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={cn(
-          "min-w-0 flex-1 border-0 bg-transparent p-0 text-right text-[13.5px] font-medium tabular-nums !shadow-none !outline-none !ring-0 sm:text-[14.5px]",
+          "min-w-0 flex-1 border-0 bg-transparent p-0 text-[13.5px] font-medium tabular-nums !shadow-none !outline-none !ring-0 sm:text-[14.5px]",
           value ? "text-ink" : "text-faint",
         )}
       />
