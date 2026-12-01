@@ -128,4 +128,28 @@ const mkPlan = (id: string, thesis: string, updatedAt: number): TradePlan =>
   assert.equal(merged.plans?.[0]?.thesis, "Quick Plan revised thesis");
 }
 
+// 3. Tombstones prevent deleted entries from being resurrected by stale snapshots
+{
+  const cloudWithStaleEntry: JournalPayload = {
+    version: 2,
+    storedAt: 1000,
+    entries: [mkEntry("e-del", 150, 1000), mkEntry("e-keep", 300, 1000)],
+    plans: [],
+    dayLogs: [],
+    settings: baseSettings,
+  };
+  const localAfterDelete: JournalPayload = {
+    version: 2,
+    entries: [mkEntry("e-keep", 300, 1000)],
+    plans: [],
+    dayLogs: [],
+    settings: baseSettings,
+    deletedEntryIds: { "e-del": 2000 },
+  };
+  const merged = mergeJournalPayloads(localAfterDelete, cloudWithStaleEntry);
+  assert.equal(merged.entries.length, 1, "tombstoned entry must stay deleted after merge");
+  assert.equal(merged.entries[0]?.id, "e-keep");
+  assert.equal(merged.deletedEntryIds?.["e-del"], 2000);
+}
+
 console.log("[TEST] quick-plan-sync.test.ts passed");

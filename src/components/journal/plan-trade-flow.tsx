@@ -641,6 +641,7 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
     setPnlDone(false);
     pnlEditedManuallyRef.current = false;
     manualFieldEditsRef.current = {};
+    activeTvTradeKeyRef.current = null;
     setEntryPrice("");
     setExitPrice("");
     setStopLoss("");
@@ -866,11 +867,40 @@ export function PlanTradeFlow({ open, onClose, embedded = false }: { open: boole
   }, [embedded, open]);
 
   // Live TradingView snapshot sync: auto-fills Entry, Buy/Sell Stop, SL, TP, Qty, and tracks SL1 -> SL2 trails
+  const activeTvTradeKeyRef = useRef<string | null>(null);
   const tvSyncStateRef = useRef({ instrument, direction, entryPrice, exitPrice, entryTime, exitTime, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason });
   tvSyncStateRef.current = { instrument, direction, entryPrice, exitPrice, entryTime, exitTime, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason };
 
   const applyTvSnapshotToFields = (snap: TradingViewSnapshot, { force = false }: { force?: boolean } = {}) => {
     const resolved = resolveSnapshotLevels(snap);
+    const nextTradeKey =
+      snap.isOpen && (resolved.entryPrice !== null || resolved.instrument)
+        ? `${resolved.instrument ?? ""}:${resolved.direction ?? ""}:${resolved.entryPrice ?? ""}:${resolved.entryTime ?? ""}`
+        : null;
+    if (nextTradeKey && activeTvTradeKeyRef.current && nextTradeKey !== activeTvTradeKeyRef.current) {
+      // Strict trade isolation: wipe previous trade's execution state before applying the new position
+      pnlEditedManuallyRef.current = false;
+      manualFieldEditsRef.current = {};
+      setPnl("");
+      setRr("");
+      setExitPrice("");
+      setExitTime("09:30");
+      setStopLoss("");
+      setTakeProfit("");
+      setStopAdjustments([]);
+      setMaxProfit("");
+      setMaxProfitPrice("");
+      setMaxProfitAt(null);
+      setMaxLoss("");
+      setMaxLossPrice("");
+      setMaxLossAt(null);
+      setExitReason(null);
+      setExitLinkedStopId(null);
+      setProfitLeftReasonKey(null);
+      setProfitLeftReason("");
+    }
+    if (nextTradeKey) activeTvTradeKeyRef.current = nextTradeKey;
+
     const cur = tvSyncStateRef.current;
     const ed = manualFieldEditsRef.current;
     if (force) {

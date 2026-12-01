@@ -342,11 +342,22 @@ export async function getFile(accessToken: string, folderId: string, name: strin
 }
 
 export async function deleteFile(accessToken: string, folderId: string, name: string, fetchImpl?: typeof fetch): Promise<boolean> {
-  const id = await findFileId(accessToken, folderId, name, fetchImpl);
-  if (!id) return true;
-  const res = await driveFetch(accessToken, `/files/${id}`, { method: "DELETE" }, fetchImpl);
-  if (!res.ok && res.status !== 404) {
-    throw Object.assign(new Error(`deleteFile(${name}) failed`), { driveError: await captureDriveError(res), operation: `deleteFile(${name})` });
+  const clauses = [
+    "trashed = false",
+    `name = '${name.replace(/'/g, "\\'")}'`,
+    `'${folderId}' in parents`,
+  ];
+  const listRes = await driveFetch(accessToken, `/files?q=${encodeURIComponent(clauses.join(" and "))}&fields=files(id)&pageSize=100`, undefined, fetchImpl);
+  if (!listRes.ok) {
+    throw Object.assign(new Error(`deleteFile(${name}) query failed`), { driveError: await captureDriveError(listRes), operation: `deleteFile(${name})` });
+  }
+  const json = (await listRes.json()) as { files?: { id: string }[] };
+  const ids = (json.files ?? []).map((f) => f.id).filter(Boolean);
+  for (const id of ids) {
+    const res = await driveFetch(accessToken, `/files/${id}`, { method: "DELETE" }, fetchImpl);
+    if (!res.ok && res.status !== 404) {
+      throw Object.assign(new Error(`deleteFile(${name}) failed`), { driveError: await captureDriveError(res), operation: `deleteFile(${name})` });
+    }
   }
   return true;
 }

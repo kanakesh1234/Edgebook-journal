@@ -15,6 +15,10 @@
   let brokerSourceWithPos = null;
   let posSeenByBroker = false;
   let posSeenByChart = false;
+  let activeTradeKey = "";
+  let tradeOriginalQty = null;
+  let tradeExits = [];
+  let seenExecIds = new Set();
   let cachedState = {
     instrument: null,
     direction: null,
@@ -36,7 +40,9 @@
   function num(v) {
     if (typeof v === "number") return Number.isFinite(v) ? v : null;
     if (typeof v === "string") {
-      const cleaned = v.replace(/[,\s$€£₹¥]/g, "").replace(/−/g, "-");
+      let cleaned = v.replace(/[,\s$€£₹¥]/g, "").replace(/[−–—]/g, "-");
+      const paren = /^\(([^)]+)\)$/.exec(cleaned);
+      if (paren) cleaned = `-${paren[1]}`;
       const m = /-?\d+(?:\.\d+)?/.exec(cleaned);
       if (!m) return null;
       const n = Number(m[0]);
@@ -100,7 +106,21 @@
         if (entry !== null) patch.entryPrice = entry;
         if (sl !== null) patch.stopLoss = sl;
         if (tp !== null) patch.takeProfit = tp;
-        if (q !== null && q !== 0) patch.quantity = Math.abs(q);
+        if (q !== null && q !== 0) {
+          const absQ = Math.abs(q);
+          patch.quantity = absQ;
+          const nextKey = `${sym || cachedState.instrument || ""}:${dir || cachedState.direction || ""}:${entry ?? cachedState.entryPrice ?? ""}`;
+          if (nextKey && nextKey !== activeTradeKey) {
+            activeTradeKey = nextKey;
+            tradeOriginalQty = absQ;
+            tradeExits = [];
+            seenExecIds = new Set();
+          } else if (tradeOriginalQty === null || absQ > tradeOriginalQty) {
+            tradeOriginalQty = absQ;
+          }
+          patch.originalQuantity = tradeOriginalQty;
+          patch.remainingQuantity = absQ;
+        }
         if (pl !== null) patch.pnl = pl;
         patch.isOpen = true;
         patch.exitPrice = null;
@@ -123,6 +143,8 @@
 
     if (Array.isArray(orders)) {
       const activeDir = patch.direction ?? cachedState.direction;
+      const activeEntry = patch.entryPrice ?? cachedState.entryPrice;
+      const activeLive = patch.livePrice ?? cachedState.livePrice;
       const isActiveOpen = hasPos || cachedState.isOpen;
       for (const o of orders) {
         if (!o || typeof o !== "object") continue;
@@ -154,9 +176,21 @@
         if (o.symbol && !patch.instrument) patch.instrument = String(o.symbol);
 
         const isOppositeSide = Boolean(isActiveOpen && activeDir && dir && dir !== activeDir);
-        if (/stop_loss|stoploss|\bsl\b/.test(type) || ((o.parentId || isOppositeSide) && /stop/.test(type))) {
+        const isProtectiveStopPrice = (p) => {
+          if (p === null) return false;
+          if (activeEntry == null || !activeDir) return true;
+          if (activeDir === "long") return p < activeEntry || (activeLive != null && p >= activeEntry && p < activeLive);
+          return p > activeEntry || (activeLive != null && p <= activeEntry && p > activeLive);
+        };
+        const isTargetLimitPrice = (p) => {
+          if (p === null) return false;
+          if (activeEntry == null || !activeDir) return true;
+          return activeDir === "long" ? p > activeEntry : p < activeEntry;
+        };
+
+        if (/stop_loss|stoploss|\bsl\b/.test(type) || ((o.parentId || isOppositeSide) && /stop/.test(type) && isProtectiveStopPrice(stopP))) {
           if (stopP !== null && patch.stopLoss == null) patch.stopLoss = stopP;
-        } else if (/take_profit|takeprofit|\btp\b/.test(type) || ((o.parentId || isOppositeSide) && /limit/.test(type))) {
+        } else if (/take_profit|takeprofit|\btp\b/.test(type) || ((o.parentId || isOppositeSide) && /limit/.test(type) && isTargetLimitPrice(limitP))) {
           if (limitP !== null && patch.takeProfit == null) patch.takeProfit = limitP;
         } else if (/stop/.test(type) && stopP !== null) {
           if (dir === "long" && patch.buyStop == null) patch.buyStop = stopP;
@@ -168,21 +202,61 @@
       }
     }
 
-    if (!hasPos && cachedState.isOpen && Array.isArray(executions) && executions.length > 0) {
-      const lastExec = executions[executions.length - 1];
-      const exPrice =
-        num(lastExec?.price) ??
-        num(lastExec?.avgPrice) ??
-        num(lastExec?.avgFillPrice) ??
-        num(lastExec?.execPrice) ??
-        num(lastExec?.fillPrice);
-      const exPl = safePnlNum(lastExec?.pl ?? lastExec?.realizedPl ?? lastExec?.pnl, [exPrice]);
-      patch.isOpen = false;
-      if (exPrice !== null) patch.exitPrice = exPrice;
-      if (exPl !== null) patch.pnl = exPl;
-      patch.closedAt = Date.now();
-      brokerSourceWithPos = null;
-      posSeenByBroker = false;
+    // Track actual closing/reducing executions (supports partial exits + weighted average exit price)
+    if ((hasPos || cachedState.isOpen) && Array.isArray(executions) && executions.length > 0) {
+      const activeDir = patch.direction ?? cachedState.direction;
+      const activeInst = patch.instrument ?? cachedState.instrument;
+      for (const ex of executions) {
+        if (!ex || typeof ex !== "object") continue;
+        const exSide = sideToDir(ex.side);
+        if (activeDir && exSide && exSide === activeDir) continue; // opening/scaling in, not an exit
+        const exSym = ex.symbol || ex.instrument || ex.ticker;
+        if (activeInst && exSym && !String(exSym).includes(String(activeInst).split(":").pop())) continue;
+        const exPrice = num(ex.price) ?? num(ex.avgPrice) ?? num(ex.avgFillPrice) ?? num(ex.execPrice) ?? num(ex.fillPrice);
+        if (exPrice === null) continue;
+        const exQty = Math.abs(num(ex.qty) ?? num(ex.quantity) ?? 1) || 1;
+        const exAt = num(ex.time) ?? num(ex.timestamp) ?? Date.now();
+        const exId = String(ex.id ?? ex.execId ?? ex.executionId ?? `${ex.orderId || ""}:${exAt}:${exPrice}:${exQty}`);
+        if (seenExecIds.has(exId)) continue;
+        seenExecIds.add(exId);
+        const exPl = safePnlNum(ex.pl ?? ex.realizedPl ?? ex.pnl, [exPrice]);
+        tradeExits.push({ price: exPrice, qty: exQty, pnl: exPl, at: exAt });
+      }
+      if (tradeExits.length > 0) {
+        patch.partialExits = tradeExits.slice();
+      }
+    }
+
+    if (!hasPos && cachedState.isOpen) {
+      if (tradeExits.length > 0) {
+        const totalQty = tradeExits.reduce((s, e) => s + e.qty, 0);
+        const weighted = totalQty > 0 ? tradeExits.reduce((s, e) => s + e.price * e.qty, 0) / totalQty : tradeExits[tradeExits.length - 1].price;
+        patch.exitPrice = Math.round(weighted * 10000) / 10000;
+        const plSum = tradeExits.reduce((s, e) => (e.pnl != null ? s + e.pnl : s), 0);
+        if (tradeExits.some((e) => e.pnl != null)) patch.pnl = Math.round(plSum * 100) / 100;
+        patch.partialExits = tradeExits.slice();
+        patch.remainingQuantity = 0;
+        patch.closedAt = Date.now();
+        patch.isOpen = false;
+        brokerSourceWithPos = null;
+        posSeenByBroker = false;
+      } else if (Array.isArray(executions) && executions.length > 0) {
+        const lastExec = executions[executions.length - 1];
+        const exPrice =
+          num(lastExec?.price) ??
+          num(lastExec?.avgPrice) ??
+          num(lastExec?.avgFillPrice) ??
+          num(lastExec?.execPrice) ??
+          num(lastExec?.fillPrice);
+        const exPl = safePnlNum(lastExec?.pl ?? lastExec?.realizedPl ?? lastExec?.pnl, [exPrice]);
+        patch.isOpen = false;
+        if (exPrice !== null) patch.exitPrice = exPrice;
+        if (exPl !== null) patch.pnl = exPl;
+        patch.remainingQuantity = 0;
+        patch.closedAt = Date.now();
+        brokerSourceWithPos = null;
+        posSeenByBroker = false;
+      }
     }
 
     if (Object.keys(patch).length > 0) emit(patch);

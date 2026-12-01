@@ -404,22 +404,27 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
     pendingStopLabel = `Sell Stop ${snap.sellStop}`;
   }
 
-  // If an open position exists without bracket SL/TP, map separate Buy/Sell Stop & Limit orders to SL and TP
+  // Map separate Buy/Sell Stop & Limit orders to SL and TP using position direction, entry price, and live price
   let stopLoss = snap.stopLoss ?? null;
   let takeProfit = snap.takeProfit ?? null;
+  const live = snap.livePrice != null && Number.isFinite(snap.livePrice) ? snap.livePrice : null;
   if (entryPrice != null) {
     if (direction === "long") {
       if (stopLoss == null && snap.sellStop != null && Number.isFinite(snap.sellStop)) {
-        stopLoss = snap.sellStop;
+        const belowEntry = snap.sellStop < entryPrice;
+        const trailedInProfit = live !== null && snap.sellStop >= entryPrice && snap.sellStop < live;
+        if (belowEntry || trailedInProfit) stopLoss = snap.sellStop;
       }
-      if (takeProfit == null && snap.sellLimit != null && Number.isFinite(snap.sellLimit)) {
+      if (takeProfit == null && snap.sellLimit != null && Number.isFinite(snap.sellLimit) && snap.sellLimit > entryPrice) {
         takeProfit = snap.sellLimit;
       }
     } else if (direction === "short") {
       if (stopLoss == null && snap.buyStop != null && Number.isFinite(snap.buyStop)) {
-        stopLoss = snap.buyStop;
+        const aboveEntry = snap.buyStop > entryPrice;
+        const trailedInProfit = live !== null && snap.buyStop <= entryPrice && snap.buyStop > live;
+        if (aboveEntry || trailedInProfit) stopLoss = snap.buyStop;
       }
-      if (takeProfit == null && snap.buyLimit != null && Number.isFinite(snap.buyLimit)) {
+      if (takeProfit == null && snap.buyLimit != null && Number.isFinite(snap.buyLimit) && snap.buyLimit < entryPrice) {
         takeProfit = snap.buyLimit;
       }
     }

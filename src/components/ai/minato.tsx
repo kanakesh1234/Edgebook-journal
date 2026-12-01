@@ -165,6 +165,8 @@ export function Minato() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || typeof window === "undefined") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
       if (!window.matchMedia("(min-width: 1280px)").matches) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
         e.preventDefault();
@@ -667,6 +669,9 @@ function MinatoInner({ mode }: { mode: "overlay" | "page" }) {
         setOpen(false);
         return;
       }
+      if (window.matchMedia("(min-width: 1280px)").matches) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
         e.preventDefault();
         setOpen(!open);

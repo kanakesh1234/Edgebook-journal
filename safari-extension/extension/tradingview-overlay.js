@@ -338,6 +338,8 @@
     stopHistory: [],
     lastStopLoss: null,
     pendingSl: null,
+    lastTakeProfit: null,
+    pendingTp: null,
     wasOpen: false,
     lastLivePrice: null,
   };
@@ -513,7 +515,9 @@
 
   function parseTvNum(raw) {
     if (raw == null) return null;
-    const cleaned = String(raw).replace(/[,\s$€£₹¥]/g, "").replace(/−/g, "-");
+    let cleaned = String(raw).replace(/[,\s$€£₹¥]/g, "").replace(/[−–—]/g, "-");
+    const paren = /^\(([^)]+)\)$/.exec(cleaned);
+    if (paren) cleaned = `-${paren[1]}`;
     const m = /-?\d+(?:\.\d+)?/.exec(cleaned);
     if (!m) return null;
     const n = Number(m[0]);
@@ -1049,6 +1053,7 @@
         }
         const initStops = [];
         if (effectiveSl !== null) initStops.push({ kind: "sl", price: effectiveSl, at: nowMs });
+        if (snap.takeProfit !== null) initStops.push({ kind: "tp", price: snap.takeProfit, at: nowMs });
         peakTracker = {
           key: posKey,
           entryTime: toastState.entryTime || hhmmNow(),
@@ -1067,6 +1072,8 @@
           stopHistory: initStops,
           lastStopLoss: effectiveSl,
           pendingSl: null,
+          lastTakeProfit: snap.takeProfit,
+          pendingTp: null,
           wasOpen: true,
           lastLivePrice: snap.livePrice ?? peakTracker.lastLivePrice,
         };
@@ -1103,6 +1110,30 @@
             scheduleStopSettleCheck(SL_SETTLE_MS + 60);
           }
         }
+        if (snap.takeProfit !== null) {
+          const prevTp = peakTracker.lastTakeProfit;
+          const tpEps = Math.max(1e-4, Math.abs(snap.takeProfit) * 1e-6);
+          if (prevTp === null) {
+            peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "tp", price: snap.takeProfit, at: nowMs }];
+            peakTracker.lastTakeProfit = snap.takeProfit;
+            peakTracker.pendingTp = null;
+          } else if (Math.abs(prevTp - snap.takeProfit) <= tpEps) {
+            peakTracker.pendingTp = null;
+          } else if (peakTracker.pendingTp && Math.abs(peakTracker.pendingTp.price - snap.takeProfit) <= tpEps) {
+            if (!dragPointerDown && nowMs - peakTracker.pendingTp.changedAt >= SL_SETTLE_MS) {
+              const committed = peakTracker.pendingTp;
+              peakTracker.pendingTp = null;
+              const lastTpEntry = [...peakTracker.stopHistory].reverse().find((x) => x.kind === "tp");
+              if (!lastTpEntry || Math.abs(lastTpEntry.price - committed.price) > tpEps) {
+                peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "tp", price: committed.price, at: committed.changedAt }];
+              }
+              peakTracker.lastTakeProfit = committed.price;
+            }
+          } else {
+            peakTracker.pendingTp = { price: snap.takeProfit, changedAt: nowMs };
+            scheduleStopSettleCheck(SL_SETTLE_MS + 60);
+          }
+        }
         if (snap.pnl !== null && snap.pnl > 0 && (peakTracker.maxProfit === null || snap.pnl > peakTracker.maxProfit)) {
           peakTracker.maxProfit = Math.round(snap.pnl * 100) / 100;
           peakTracker.maxProfitPrice = snap.livePrice ?? peakTracker.lastLivePrice ?? snap.entryPrice;
@@ -1126,24 +1157,28 @@
         peakTracker.lastStopLoss = committed.price;
       }
       peakTracker.pendingSl = null;
+      if (peakTracker.pendingTp && nowMs - peakTracker.pendingTp.changedAt >= 200) {
+        const committed = peakTracker.pendingTp;
+        const tpEps = Math.max(1e-4, Math.abs(committed.price) * 1e-6);
+        const lastTpEntry = [...peakTracker.stopHistory].reverse().find((x) => x.kind === "tp");
+        if (!lastTpEntry || Math.abs(lastTpEntry.price - committed.price) > tpEps) {
+          peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "tp", price: committed.price, at: committed.changedAt }];
+        }
+        peakTracker.lastTakeProfit = committed.price;
+      }
+      peakTracker.pendingTp = null;
       peakTracker.wasOpen = false;
       peakTracker.exitTime = toastState.exitTime || hhmmNow();
       if (snap.entryPrice === null && peakTracker.entryPrice !== null) snap.entryPrice = peakTracker.entryPrice;
       if (!snap.direction && peakTracker.direction) snap.direction = peakTracker.direction;
       if (!snap.quantity && peakTracker.quantity) snap.quantity = peakTracker.quantity;
       if (snap.stopLoss === null && peakTracker.lastStopLoss !== null) snap.stopLoss = peakTracker.lastStopLoss;
-      if (snap.exitPrice === null && peakTracker.lastLivePrice !== null) {
-        snap.exitPrice = peakTracker.lastLivePrice;
-      }
+      if (snap.takeProfit === null && peakTracker.lastTakeProfit !== null) snap.takeProfit = peakTracker.lastTakeProfit;
       if (snap.pnl === null && snap.entryPrice !== null && snap.exitPrice !== null && snap.direction && snap.quantity) {
         const diff = snap.direction === "long" ? (snap.exitPrice - snap.entryPrice) : (snap.entryPrice - snap.exitPrice);
         snap.pnl = Math.round(diff * snap.quantity * ptVal * 100) / 100;
       } else if (snap.pnl === null && peakTracker.pnl !== null) {
         snap.pnl = peakTracker.pnl;
-      }
-      if (snap.exitPrice === null && snap.pnl !== null && snap.entryPrice !== null && snap.direction && snap.quantity) {
-        const rawExit = snap.entryPrice + (snap.direction === "long" ? 1 : -1) * (snap.pnl / (snap.quantity * ptVal));
-        snap.exitPrice = roundToTick(rawExit, refInstrument);
       }
       if (snap.exitPrice !== null) peakTracker.exitPrice = snap.exitPrice;
       if (!snap.closedAt) snap.closedAt = Date.now();
@@ -1153,21 +1188,14 @@
       if (!snap.direction && peakTracker.direction) snap.direction = peakTracker.direction;
       if (!snap.quantity && peakTracker.quantity) snap.quantity = peakTracker.quantity;
       if (snap.stopLoss === null && peakTracker.lastStopLoss !== null) snap.stopLoss = peakTracker.lastStopLoss;
+      if (snap.takeProfit === null && peakTracker.lastTakeProfit !== null) snap.takeProfit = peakTracker.lastTakeProfit;
       if (snap.exitPrice !== null) {
         peakTracker.exitPrice = snap.exitPrice;
       } else if (peakTracker.exitPrice !== null) {
         snap.exitPrice = peakTracker.exitPrice;
-      } else if (peakTracker.lastLivePrice !== null) {
-        snap.exitPrice = peakTracker.lastLivePrice;
-        peakTracker.exitPrice = peakTracker.lastLivePrice;
       }
       if (toastState.exitTime && !peakTracker.exitTime) peakTracker.exitTime = toastState.exitTime;
       if (snap.pnl === null && peakTracker.pnl !== null) snap.pnl = peakTracker.pnl;
-      if (snap.exitPrice === null && snap.pnl !== null && snap.entryPrice !== null && snap.direction && snap.quantity) {
-        const rawExit = snap.entryPrice + (snap.direction === "long" ? 1 : -1) * (snap.pnl / (snap.quantity * ptVal));
-        snap.exitPrice = roundToTick(rawExit, refInstrument);
-        peakTracker.exitPrice = snap.exitPrice;
-      }
       if (snap.pnl === null && snap.entryPrice !== null && snap.exitPrice !== null && snap.direction && snap.quantity) {
         const diff = snap.direction === "long" ? (snap.exitPrice - snap.entryPrice) : (snap.entryPrice - snap.exitPrice);
         snap.pnl = Math.round(diff * snap.quantity * ptVal * 100) / 100;

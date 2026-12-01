@@ -233,4 +233,60 @@ assert.ok(overlaySrc.includes("snap: false"), "floating popup drag snap must def
 assert.ok(overlaySrc.includes("effectiveSl"), "overlay must track buyStop/sellStop as protective SL");
 assert.ok(overlaySrc.includes("SL_SETTLE_MS"), "overlay must wait for stop drag to settle before recording SL step");
 
+// 12. Buy/Sell Stop & Limit price-relative classification + ambiguous order protection
+const longMisplacedSellStop = resolveSnapshotLevels({
+  instrument: "MNQ",
+  direction: "long",
+  entryPrice: 27300,
+  sellStop: 27320, // above entry with no livePrice -> must NOT be classified as SL
+  sellLimit: 27280, // below entry -> must NOT be classified as TP
+});
+assert.equal(longMisplacedSellStop.stopLoss, null, "sellStop above entry without livePrice must remain unclassified");
+assert.equal(longMisplacedSellStop.takeProfit, null, "sellLimit below entry must remain unclassified");
+
+const longTrailedSellStop = resolveSnapshotLevels({
+  instrument: "MNQ",
+  direction: "long",
+  entryPrice: 27300,
+  livePrice: 27340,
+  sellStop: 27315, // above entry but below livePrice -> valid trailed SL in profit
+});
+assert.equal(longTrailedSellStop.stopLoss, 27315, "trailed sellStop in profit below livePrice must resolve as SL");
+
+const shortMisplacedBuyStop = resolveSnapshotLevels({
+  instrument: "MNQ",
+  direction: "short",
+  entryPrice: 27300,
+  buyStop: 27280, // below entry with no livePrice -> must NOT be classified as SL
+  buyLimit: 27320, // above entry -> must NOT be classified as TP
+});
+assert.equal(shortMisplacedBuyStop.stopLoss, null, "buyStop below entry without livePrice must remain unclassified");
+assert.equal(shortMisplacedBuyStop.takeProfit, null, "buyLimit above entry must remain unclassified");
+
+// 13. Chronological SL + TP adjustment history
+let slTpTrail = mergeTvStopHistory([], {
+  stopHistory: [
+    { kind: "sl", price: 27200, at: 1000 },
+    { kind: "tp", price: 27300, at: 1000 },
+    { kind: "sl", price: 27225, at: 2000 },
+    { kind: "tp", price: 27320, at: 3000 },
+  ],
+  stopLoss: 27225,
+  prevFieldSl: null,
+  direction: "long",
+  entryPrice: 27240,
+});
+assert.equal(slTpTrail.length, 4);
+assert.deepEqual(
+  slTpTrail.map((a) => `${a.kind}:${a.label}:${a.toPrice}`),
+  ["sl:SL1:27200", "tp:TP1:27300", "sl:SL2:27225", "tp:TP2:27320"],
+);
+
+// 14. Exit price persistence & no market-price fabrication invariants
+const bridgeSrc = fs.readFileSync(path.resolve("safari-extension/extension/tv-page-bridge.js"), "utf8");
+assert.ok(bridgeSrc.includes("partialExits"), "tv-page-bridge must track partial exits");
+assert.ok(bridgeSrc.includes("posSeenByChart"), "tv-page-bridge must clear isOpen when chart position closes");
+assert.ok(overlaySrc.includes("peakTracker.exitPrice"), "overlay must persist exitPrice across post-close ticks");
+assert.ok(!overlaySrc.includes("if (snap.exitPrice === null && peakTracker.lastLivePrice !== null)"), "overlay must not substitute livePrice for execution exitPrice");
+
 console.log("stop-trail tests passed");

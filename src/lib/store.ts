@@ -217,6 +217,17 @@ function persist(
   });
 }
 
+const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+let _deletedEntryIds: Record<string, number> = {};
+function pruneTombstones(raw?: Record<string, number>): Record<string, number> {
+  const cutoff = Date.now() - TOMBSTONE_TTL_MS;
+  const out: Record<string, number> = {};
+  for (const [id, ts] of Object.entries(raw ?? {})) {
+    if (typeof ts === "number" && Number.isFinite(ts) && ts >= cutoff) out[id] = ts;
+  }
+  return out;
+}
+
 function recordDriveFailure(userId: string, description: string, silent?: boolean): void {
   _persistFailedAt = Date.now();
   markPendingDriveSync(userId, true);
@@ -260,7 +271,14 @@ async function persistNow(
     syncedSettings = settings;
   }
 
-  const payload: JournalPayload = { entries, settings: syncedSettings, dayLogs, plans, version: 2 };
+  const payload: JournalPayload = {
+    entries,
+    settings: syncedSettings,
+    dayLogs,
+    plans,
+    version: 2,
+    ...(Object.keys(_deletedEntryIds).length > 0 ? { deletedEntryIds: pruneTombstones(_deletedEntryIds) } : {}),
+  };
   // Always save immediately to local mirror so browser cache is up-to-date even before network calls start
   saveJournalMirror(userId, payload);
 
@@ -567,6 +585,10 @@ export const useApp = create<AppState>((set, get) => ({
     const targets = entries.filter((e) => idSet.has(e.id));
     if (targets.length === 0) return 0;
     await dropEntryImages(targets);
+    const deletedAt = Date.now();
+    const nextTombstones = pruneTombstones(_deletedEntryIds);
+    for (const id of idSet) nextTombstones[id] = deletedAt;
+    _deletedEntryIds = nextTombstones;
     const nextEntries = entries.filter((e) => !idSet.has(e.id));
     const cleaned = purgeTradeTraces(idSet, settings, plans);
     set({ entries: nextEntries, settings: cleaned.settings, plans: cleaned.plans });

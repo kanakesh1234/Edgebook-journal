@@ -33,6 +33,8 @@ export interface JournalPayload {
   exportedAt?: number;
   /** Server write marker, returned by Drive so a local recovery copy can be compared safely. */
   storedAt?: number;
+  /** Tombstones for deleted entries (entryId -> deletedAt ms) so stale syncs never resurrect them. */
+  deletedEntryIds?: Record<string, number>;
 }
 
 export interface DataStore {
@@ -56,6 +58,7 @@ const imageKey = (imageId: string) => `img:${imageId}`;
 const videoKey = (videoId: string) => `vid:${videoId}`;
 const pendingImagesKey = "edgebook:pending-drive-images";
 const pendingVideosKey = "edgebook:pending-drive-videos";
+const pendingDeletesKey = "edgebook:pending-drive-deletes";
 
 export class IdbDataStore implements DataStore {
   readonly kind = "local" as const;
@@ -277,7 +280,18 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
     return [...map.values()];
   };
 
-  const entries = byUpdated(cloud.entries, local.entries);
+  const deletedMap: Record<string, number> = { ...(cloud.deletedEntryIds ?? {}) };
+  for (const [id, ts] of Object.entries(local.deletedEntryIds ?? {})) {
+    if (typeof ts === "number" && Number.isFinite(ts)) {
+      deletedMap[id] = Math.max(deletedMap[id] ?? 0, ts);
+    }
+  }
+  const entries = byUpdated(cloud.entries, local.entries).filter((e) => {
+    const delAt = deletedMap[e.id];
+    if (typeof delAt !== "number") return true;
+    const itemTs = e.updatedAt ?? e.createdAt ?? 0;
+    return itemTs > delAt;
+  });
   const plans = byUpdated(cloud.plans ?? [], local.plans ?? []);
   const dayLogMap = new Map<string, NoTradeLog>();
   for (const d of cloud.dayLogs ?? []) if (d?.date) dayLogMap.set(d.date, d);
@@ -307,6 +321,7 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
       playbook,
       challenges,
     },
+    ...(Object.keys(deletedMap).length > 0 ? { deletedEntryIds: deletedMap } : {}),
     ...(nextStoredAt > 0 ? { storedAt: nextStoredAt } : {}),
     version: Math.max(cloud.version ?? 2, local.version ?? 2),
   };
@@ -635,6 +650,59 @@ async function removeQueuedOfflineVideo(videoId: string): Promise<void> {
   if (existing.includes(videoId)) await writePendingVideos(existing.filter((x) => x !== videoId));
 }
 
+type PendingDeleteItem = { kind: "image" | "video"; id: string };
+
+async function readPendingDeletes(): Promise<PendingDeleteItem[]> {
+  try {
+    return (await get<PendingDeleteItem[]>(pendingDeletesKey)) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+async function writePendingDeletes(items: PendingDeleteItem[]): Promise<void> {
+  try {
+    await set(pendingDeletesKey, items);
+  } catch {
+    /* ignore */
+  }
+}
+
+async function queuePendingDelete(kind: "image" | "video", id: string): Promise<void> {
+  const existing = await readPendingDeletes();
+  if (!existing.some((x) => x.kind === kind && x.id === id)) {
+    await writePendingDeletes([...existing, { kind, id }]);
+  }
+}
+
+async function deleteMediaFromDrive(kind: "image" | "video", id: string): Promise<{ ok: boolean; status: number }> {
+  const path = kind === "image" ? `/api/drive/image/${encodeURIComponent(id)}` : `/api/drive/video/${encodeURIComponent(id)}`;
+  try {
+    const res = await fetchWithAuthRetry(path, { method: "DELETE" });
+    if (res.ok || res.status === 404) return { ok: true, status: res.status };
+    return { ok: false, status: res.status };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
+export async function flushPendingDeletes(): Promise<{ remaining: number; lastStatus: number }> {
+  const pending = await readPendingDeletes();
+  if (pending.length === 0) return { remaining: 0, lastStatus: 0 };
+  const remaining: PendingDeleteItem[] = [];
+  let lastStatus = 0;
+  for (const item of pending) {
+    const res = await deleteMediaFromDrive(item.kind, item.id);
+    if (!res.ok) {
+      remaining.push(item);
+      lastStatus = res.status;
+      if (res.status === 401) _authRequiredListeners.forEach((fn) => fn());
+    }
+  }
+  await writePendingDeletes(remaining);
+  return { remaining: remaining.length, lastStatus };
+}
+
 async function fetchWithAuthRetry(input: string, init: RequestInit): Promise<Response> {
   let res = await fetchWithTimeout(input, init);
   if (res.status === 401 && _authSessionRefreshHandler) {
@@ -645,6 +713,9 @@ async function fetchWithAuthRetry(input: string, init: RequestInit): Promise<Res
 }
 
 async function uploadVideoToDriveOnce(videoId: string, blob: Blob): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  if (!blob || blob.size <= 0) {
+    return { ok: false, status: 400, message: "Recording file is empty" };
+  }
   const mimeType = (blob.type || "video/webm").split(";")[0]!.trim() || "video/webm";
   try {
     if (blob.size <= VIDEO_CHUNK_BYTES) {
@@ -784,6 +855,7 @@ export class GoogleDriveDataStore implements DataStore {
     let docError: unknown = null;
     let imageError: { status: number; message: string } | null = null;
     try {
+      const delResult = await flushPendingDeletes();
       const imgResult = await flushOfflineImages();
       const vidResult = await flushOfflineVideos();
       imageError = imgResult.lastError ?? vidResult.lastError;
@@ -794,6 +866,11 @@ export class GoogleDriveDataStore implements DataStore {
         const msg = imageError?.message ?? "Pending chart media upload failed";
         setSyncPhase("failed", { pendingCount: imgResult.remaining + vidResult.remaining, message: msg });
         throw new DriveSyncError(imageError?.status ?? 502, msg, "image_upload_failed");
+      }
+      if (delResult.remaining > 0) {
+        const msg = delResult.lastStatus ? `Drive file delete failed (${delResult.lastStatus})` : "Drive file delete failed";
+        setSyncPhase("failed", { pendingCount: delResult.remaining, message: msg });
+        throw new DriveSyncError(delResult.lastStatus || 502, msg, "drive_delete_failed");
       }
 
       markPendingDriveSync(userId, false);
@@ -883,11 +960,22 @@ export class GoogleDriveDataStore implements DataStore {
     _uploadedImageIds.delete(imageId);
     await removeQueuedOfflineImage(imageId);
     await del(imageKey(imageId)).catch(() => undefined);
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-    await fetchWithTimeout(`/api/drive/image/${encodeURIComponent(imageId)}`, { method: "DELETE" }).catch(() => undefined);
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      await queuePendingDelete("image", imageId);
+      return;
+    }
+    const res = await deleteMediaFromDrive("image", imageId);
+    if (!res.ok) {
+      await queuePendingDelete("image", imageId);
+      if (res.status === 401) _authRequiredListeners.forEach((fn) => fn());
+      setSyncPhase("failed", { pendingCount: 1, message: res.status ? `Screenshot delete failed (${res.status})` : "Screenshot delete failed" });
+    }
   }
 
   async putVideo(videoId: string, blob: Blob): Promise<void> {
+    if (!blob || blob.size <= 0) {
+      throw new DriveSyncError(400, "Recording file is empty", "invalid_video");
+    }
     await set(videoKey(videoId), blob).catch(() => undefined);
     if (_uploadedVideoIds.has(videoId)) return;
     const existing = _inflightVideoUploads.get(videoId);
@@ -896,12 +984,13 @@ export class GoogleDriveDataStore implements DataStore {
     const task = (async () => {
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         await queueOfflineVideo(videoId);
+        setSyncPhase("saved", { pendingCount: Math.max(1, _pendingImagesCount), message: "Recording cached locally (offline)" });
         return;
       }
       let lastStatus = 0;
       let lastMessage = "Recording sync failed";
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (attempt > 0) await new Promise((r) => setTimeout(r, 600));
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, 600 * 2 ** (attempt - 1)));
         const res = await uploadVideoToDriveOnce(videoId, blob);
         if (res.ok) {
           _uploadedVideoIds.add(videoId);
@@ -917,6 +1006,7 @@ export class GoogleDriveDataStore implements DataStore {
       }
       await queueOfflineVideo(videoId);
       if (lastStatus === 401) _authRequiredListeners.forEach((fn) => fn());
+      setSyncPhase("failed", { pendingCount: Math.max(1, _pendingImagesCount), message: lastMessage });
     })().finally(() => {
       _inflightVideoUploads.delete(videoId);
     });
@@ -944,8 +1034,16 @@ export class GoogleDriveDataStore implements DataStore {
     _uploadedVideoIds.delete(videoId);
     await removeQueuedOfflineVideo(videoId);
     await del(videoKey(videoId)).catch(() => undefined);
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-    await fetchWithTimeout(`/api/drive/video/${encodeURIComponent(videoId)}`, { method: "DELETE" }).catch(() => undefined);
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      await queuePendingDelete("video", videoId);
+      return;
+    }
+    const res = await deleteMediaFromDrive("video", videoId);
+    if (!res.ok) {
+      await queuePendingDelete("video", videoId);
+      if (res.status === 401) _authRequiredListeners.forEach((fn) => fn());
+      setSyncPhase("failed", { pendingCount: 1, message: res.status ? `Recording delete failed (${res.status})` : "Recording delete failed" });
+    }
   }
 
   async estimateUsage(): Promise<number | null> {

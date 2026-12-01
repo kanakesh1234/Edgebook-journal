@@ -164,9 +164,15 @@ export async function DELETE(_request: Request, ctx: { params: Promise<{ videoId
     return NextResponse.json({ error: "invalid_id" }, { status: 400 });
   }
   try {
-    await deleteFile(authed.drive.accessToken, authed.drive.folders.recordings, recordingFileName(videoId));
+    await withDrive(authed.drive, "deleteVideo", newRequestId(), (t) =>
+      deleteFile(t, authed.drive.folders.recordings, recordingFileName(videoId)),
+    );
     return NextResponse.json({ ok: true });
-  } catch {
+  } catch (err) {
+    const de = (err as { driveError?: { status: number; reason: string } }).driveError;
+    if (de) {
+      return NextResponse.json({ error: "drive_delete_failed", detail: de.reason }, { status: de.status === 401 ? 401 : 502 });
+    }
     return NextResponse.json({ error: "drive_delete_failed" }, { status: 502 });
   }
 }
