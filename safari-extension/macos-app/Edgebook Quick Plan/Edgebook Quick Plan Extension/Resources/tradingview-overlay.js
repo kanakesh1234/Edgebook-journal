@@ -700,14 +700,17 @@
       const activeTabText = (
         panel.querySelector('[role="tab"][aria-selected="true"], [data-active="true"], [class*="tab"][class*="active"]')?.textContent || ""
       ).toLowerCase();
+      const skipHistoryPanel = /history|execution|journal|balance|notification/.test(activeTabText);
       const containers = [];
-      const tableCandidates = Array.from(panel.querySelectorAll('table, [role="grid"], [role="table"]'));
-      for (const tbl of tableCandidates) {
-        if (tbl.closest('[hidden], [aria-hidden="true"], [data-name*="history"], [data-name*="execution"], [data-name*="journal"], [id*="history"], [class*="history"]')) continue;
-        containers.push(tbl);
-      }
-      if (containers.length === 0 && (!activeTabText || !/history|execution|journal|balance|notification/.test(activeTabText))) {
-        containers.push(panel);
+      if (!skipHistoryPanel) {
+        const tableCandidates = Array.from(panel.querySelectorAll('table, [role="grid"], [role="table"]'));
+        for (const tbl of tableCandidates) {
+          if (tbl.closest('[hidden], [aria-hidden="true"], [data-name*="history"], [data-name*="execution"], [data-name*="journal"], [id*="history"], [class*="history"]')) continue;
+          containers.push(tbl);
+        }
+        if (containers.length === 0) {
+          containers.push(panel);
+        }
       }
 
       for (const box of containers) {
@@ -739,7 +742,7 @@
         const sideCol = findBestCol([/side|direction/]);
         const typeCol = findBestCol([/\btype\b/]);
         const statusCol = findBestCol([/^status$|^state$/]);
-        const closeCol = findBestCol([/close\s*time|closing\s*time|exit\s*time|exec.*time|execution\s*id|order\s*id|realized\s*p/]);
+        const closeCol = findBestCol([/close\s*time|closing\s*time|exit\s*time|exec.*time|execution\s*id|order\s*id|realized\s*p|commission/]);
         const qtyCol = findBestCol([/^qty$|^quantity$|units|size/]);
         // Prioritize Avg Fill Price and never mistake "Last price" / "Take profit" / "Stop loss" for Entry
         const priceCol = findBestCol(
@@ -1047,7 +1050,7 @@
     const refInstrument = b.instrument || toastState.instrument || domSnap.instrument || readTvSymbol();
     if (!force && !b.isOpen) {
       if (domSnap.sourceKind === "position") {
-        const dSig = `dom:${domSnap.instrument || refInstrument || ""}:${domSnap.direction || ""}:${domSnap.entryPrice ?? ""}:${domSnap.pnl ?? ""}`;
+        const dSig = `dom:${domSnap.instrument || refInstrument || ""}:${domSnap.direction || ""}:${domSnap.entryPrice ?? ""}`;
         if (dismissedDomPosSigs.has(dSig)) {
           domSnap.sourceKind = "header";
           domSnap.direction = null;
@@ -1098,9 +1101,10 @@
       else if (slCand) direction = slCand.centerY > chartPills.posCenterY ? "long" : "short";
     }
 
-    let entryPrice = b.entryPrice ?? chartPills.entryPrice ?? toastState.entryPrice ?? domSnap.entryPrice;
-    let stopLoss = b.stopLoss ?? chartPills.stopLoss ?? toastState.stopLoss ?? domSnap.stopLoss;
-    let takeProfit = b.takeProfit ?? chartPills.takeProfit ?? toastState.takeProfit ?? domSnap.takeProfit;
+    const domTradeAllowed = domSnap.sourceKind === "position";
+    let entryPrice = b.entryPrice ?? chartPills.entryPrice ?? toastState.entryPrice ?? (domTradeAllowed ? domSnap.entryPrice : null);
+    let stopLoss = b.stopLoss ?? chartPills.stopLoss ?? toastState.stopLoss ?? (domTradeAllowed ? domSnap.stopLoss : null);
+    let takeProfit = b.takeProfit ?? chartPills.takeProfit ?? toastState.takeProfit ?? (domTradeAllowed ? domSnap.takeProfit : null);
     const buyStop = b.buyStop ?? chartPills.buyStop ?? domSnap.buyStop;
     const sellStop = b.sellStop ?? chartPills.sellStop ?? domSnap.sellStop;
     const buyLimit = b.buyLimit ?? chartPills.buyLimit ?? domSnap.buyLimit;
@@ -1386,12 +1390,21 @@
     snap.maxLossAt = peakTracker.maxLossAt;
     snap.stopHistory = peakTracker.stopHistory;
 
+    const hasTradePayload = Boolean(
+      snap.isOpen ||
+      snap.entryPrice !== null ||
+      snap.exitPrice !== null ||
+      snap.pnl !== null ||
+      snap.stopLoss !== null ||
+      snap.takeProfit !== null ||
+      (Array.isArray(snap.stopHistory) && snap.stopHistory.length > 0),
+    );
     const { capturedAt: _ts, livePrice: _lp, ...comparable } = snap;
     const hash = JSON.stringify(comparable);
     if (hash === lastTvHash) return;
     lastTvHash = hash;
-    lastTvSnapshot = snap;
-    if (iframeReady) {
+    lastTvSnapshot = hasTradePayload ? snap : null;
+    if (iframeReady && win.open) {
       postToEmbed({ type: "edgebook:tv-trade-state", snapshot: snap });
     }
   }
@@ -1903,6 +1916,7 @@
       renderTitlebar();
       postSession();
       postToEmbed({ type: "edgebook:window-opened" });
+      if (iframeReady) pollTvState();
     } else {
       closeSheet();
       try {
@@ -1934,12 +1948,12 @@
       try {
         const curDom = readTvPanelSnapshot();
         if (curDom.sourceKind === "position") {
-          dismissedDomPosSigs.add(`dom:${curDom.instrument || ""}:${curDom.direction || ""}:${curDom.entryPrice ?? ""}:${curDom.pnl ?? ""}`);
+          dismissedDomPosSigs.add(`dom:${curDom.instrument || ""}:${curDom.direction || ""}:${curDom.entryPrice ?? ""}`);
         }
       } catch { /* ignore */ }
       if (lastTvSnapshot?.instrument && (lastTvSnapshot.direction || lastTvSnapshot.entryPrice != null)) {
         dismissedDomPosSigs.add(`pill:${lastTvSnapshot.instrument}:${lastTvSnapshot.direction || ""}:${lastTvSnapshot.entryPrice ?? ""}`);
-        dismissedDomPosSigs.add(`dom:${lastTvSnapshot.instrument}:${lastTvSnapshot.direction || ""}:${lastTvSnapshot.entryPrice ?? ""}:${lastTvSnapshot.pnl ?? ""}`);
+        dismissedDomPosSigs.add(`dom:${lastTvSnapshot.instrument}:${lastTvSnapshot.direction || ""}:${lastTvSnapshot.entryPrice ?? ""}`);
       }
       saveOverlayDismissState();
     }
@@ -2747,12 +2761,16 @@
       case "edgebook:request-tv-state":
         if (data.force) {
           lastTvHash = "";
+          lastTvSnapshot = null;
+          bridgeSnapshot = null;
           dismissedDomPosSigs.clear();
           saveOverlayDismissState();
           window.postMessage({ source: "edgebook-quick-plan-content", type: "clear-tv-dismiss" }, "*");
         }
         pollTvState({ force: Boolean(data.force) });
-        if (lastTvSnapshot) postToEmbed({ type: "edgebook:tv-trade-state", snapshot: lastTvSnapshot });
+        if (lastTvSnapshot && iframeReady && win.open) {
+          postToEmbed({ type: "edgebook:tv-trade-state", snapshot: lastTvSnapshot });
+        }
         break;
       case "edgebook:hotkey":
         if (data.action === "toggle-quick-plan") {

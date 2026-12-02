@@ -715,9 +715,9 @@
               if (dir && !patch.direction) patch.direction = dir;
               if (sl !== null) patch.stopLoss = sl;
               if (tp !== null) patch.takeProfit = tp;
-            } else if (/take\s*profit|\btp\b/i.test(title) && entry !== null) {
+            } else if ((foundPos || cachedState.isOpen) && /take\s*profit|\btp\b/i.test(title) && entry !== null) {
               patch.takeProfit = entry;
-            } else if (/stop\s*loss|\bsl\b/i.test(title) && entry !== null) {
+            } else if ((foundPos || cachedState.isOpen) && /stop\s*loss|\bsl\b/i.test(title) && entry !== null) {
               patch.stopLoss = entry;
             } else if (/buy\s*stop/i.test(title) && entry !== null) {
               patch.buyStop = entry;

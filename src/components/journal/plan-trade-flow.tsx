@@ -934,6 +934,16 @@ export function PlanTradeFlow({
 
   const applyTvSnapshotToFields = (snap: TradingViewSnapshot, { force = false }: { force?: boolean } = {}) => {
     const resolved = resolveSnapshotLevels(snap);
+    const hasTradeData = Boolean(
+      snap.isOpen ||
+      resolved.entryPrice !== null ||
+      resolved.exitPrice !== null ||
+      resolved.pnl !== null ||
+      resolved.stopLoss !== null ||
+      resolved.takeProfit !== null ||
+      resolved.stopHistory.length > 0,
+    );
+    if (!hasTradeData) return;
     const nextTradeKey =
       snap.isOpen && (resolved.entryPrice !== null || resolved.instrument)
         ? `${resolved.instrument ?? ""}:${resolved.direction ?? ""}:${resolved.entryPrice ?? ""}:${resolved.entryTime ?? ""}`
@@ -1060,15 +1070,29 @@ export function PlanTradeFlow({
   }, [embedded]);
 
   useEffect(() => {
-    if (!embedded || !open || discardingRef.current) return;
+    if (!embedded || !open || discardingRef.current || step !== "trade") return;
     postToEmbedHost("edgebook:request-tv-state");
     return subscribeEmbedTvSnapshot((snap) => {
       if (discardingRef.current) return;
-      setTvSnapshot(snap);
+      const resolved = resolveSnapshotLevels(snap);
+      const hasTradeData = Boolean(
+        snap.isOpen ||
+        resolved.entryPrice !== null ||
+        resolved.exitPrice !== null ||
+        resolved.pnl !== null ||
+        resolved.stopLoss !== null ||
+        resolved.takeProfit !== null ||
+        resolved.stopHistory.length > 0,
+      );
+      setTvSnapshot(hasTradeData ? snap : null);
       const forced = pendingForceSyncRef.current;
       if (forced) pendingForceSyncRef.current = false;
-      applyTvSnapshotToFields(snap, { force: forced });
-      if (forced) toast.success("Synced from TradingView");
+      if (hasTradeData) {
+        applyTvSnapshotToFields(snap, { force: forced });
+        if (forced) toast.success("Synced from TradingView");
+      } else if (forced) {
+        toast.info("No active trade on TradingView");
+      }
     });
   }, [embedded, open, step]);
 
@@ -2413,9 +2437,6 @@ export function PlanTradeFlow({
                         onClick={() => {
                           haptic.selection();
                           pendingForceSyncRef.current = true;
-                          if (tvSnapshot) {
-                            applyTvSnapshotToFields(tvSnapshot, { force: true });
-                          }
                           postToEmbedHost("edgebook:request-tv-state", { force: true });
                         }}
                         className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-line-strong/80 bg-raised/90 px-3 text-[12px] font-semibold tracking-[-0.01em] text-ink shadow-[0_1px_3px_rgb(0_0_0/0.12),inset_0_1px_0_rgb(255_255_255/0.06)] backdrop-blur-md transition-all hover:border-gold/50 hover:bg-ink/[0.06] active:scale-[0.96]"
