@@ -2732,6 +2732,9 @@
           stopRecording();
         }
         break;
+      case "edgebook:trade-saved":
+        clearTradeTrackingState({ dismissCurrent: true });
+        break;
       case "edgebook:finish-and-collapse":
         clearTradeTrackingState({ dismissCurrent: true });
         pendingCaptures = [];
