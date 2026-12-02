@@ -9,6 +9,8 @@ import {
   PLAN_EMOTIONS,
   setupRules,
   type JournalEntry,
+  type LinkedHedgeFill,
+  type PartialExitFill,
   type PlanRuleState,
   type ProfitLeftReason,
   type StopAdjustment,
@@ -43,6 +45,7 @@ import { useVideoUrls } from "@/lib/hooks";
 import {
   clearLatestTvSnapshot,
   postToEmbedHost,
+  setActiveEmbedJournalSession,
   stopAndWaitForEmbedVideo,
   subscribeEmbedRecorderState,
   subscribeEmbedScreenshots,
@@ -50,11 +53,14 @@ import {
   subscribeEmbedVideos,
 } from "@/lib/embed-bridge";
 import {
+  formatHoldDurationMs,
   inferExitReason,
   mergeTvStopHistory,
   profitLeftReasonOption,
   recordPriceAdjustment,
   resolveSnapshotLevels,
+  resolveStep4SyncAction,
+  shouldApplyLiveFieldUpdate,
   summarizeStopTrail,
   type TradingViewSnapshot,
 } from "@/lib/stop-trail";
@@ -353,6 +359,12 @@ export function PlanTradeFlow({
   const [exitTime, setExitTime] = useState("");
   const [entryPrice, setEntryPrice] = useState("");
   const [exitPrice, setExitPrice] = useState("");
+  const [entryAt, setEntryAt] = useState<number | null>(null);
+  const [closedAt, setClosedAt] = useState<number | null>(null);
+  const [partialExits, setPartialExits] = useState<PartialExitFill[]>([]);
+  const [linkedHedges, setLinkedHedges] = useState<LinkedHedgeFill[]>([]);
+  const [realizedPnl, setRealizedPnl] = useState<number | null>(null);
+  const [unrealizedPnl, setUnrealizedPnl] = useState<number | null>(null);
   const [stopLoss, setStopLoss] = useState("");
   const [takeProfit, setTakeProfit] = useState("");
   const [stopAdjustments, setStopAdjustments] = useState<StopAdjustment[]>([]);
@@ -377,6 +389,7 @@ export function PlanTradeFlow({
     exitPrice?: boolean;
     entryTime?: boolean;
     exitTime?: boolean;
+    stopLoss?: boolean;
     takeProfit?: boolean;
     quantity?: boolean;
     exitReason?: boolean;
@@ -632,6 +645,10 @@ export function PlanTradeFlow({
     }
     clearAllDraftCaches();
     clearLatestTvSnapshot();
+    closedSessionTradeRef.current = false;
+    const nextSession = uid("jrn");
+    journalSessionRef.current = nextSession;
+    setActiveEmbedJournalSession(nextSession);
     setResetSeq((n) => n + 1);
     setRestoredFromCache(false);
     setStep("plan");
@@ -660,13 +677,20 @@ export function PlanTradeFlow({
     setDirection(null);
     setTradeDate(todayKey());
     setRr("");
-    setEntryTime("09:30");
-    setExitTime("09:30");
+    setEntryTime("");
+    setExitTime("");
+    setEntryAt(null);
+    setClosedAt(null);
+    setPartialExits([]);
+    setLinkedHedges([]);
+    setRealizedPnl(null);
+    setUnrealizedPnl(null);
     setQuantity("1");
     setPnlDone(false);
     pnlEditedManuallyRef.current = false;
     manualFieldEditsRef.current = {};
     activeTvTradeKeyRef.current = null;
+    closedSessionTradeRef.current = false;
     pendingForceSyncRef.current = false;
     setTvSnapshot(null);
     setEntryPrice("");
@@ -723,6 +747,10 @@ export function PlanTradeFlow({
     }
     clearAllDraftCaches();
     clearLatestTvSnapshot();
+    closedSessionTradeRef.current = false;
+    const nextSession = uid("jrn");
+    journalSessionRef.current = nextSession;
+    setActiveEmbedJournalSession(nextSession);
     abortLocalRecording();
 
     const curStep = stepRef.current;
@@ -795,8 +823,14 @@ export function PlanTradeFlow({
       setDirection(cached.direction ?? null);
       setTradeDate(cached.tradeDate || todayKey());
       setRr(cached.rr ?? "");
-      setEntryTime(cached.entryTime || "09:30");
-      setExitTime(cached.exitTime || "09:30");
+      setEntryTime(cached.entryTime || "");
+      setExitTime(cached.exitTime || "");
+      setEntryAt(null);
+      setClosedAt(null);
+      setPartialExits([]);
+      setLinkedHedges([]);
+      setRealizedPnl(null);
+      setUnrealizedPnl(null);
       setEntryPrice(cached.entryPrice ?? "");
       setExitPrice(cached.exitPrice ?? "");
       setStopLoss(cached.stopLoss ?? "");
@@ -928,34 +962,90 @@ export function PlanTradeFlow({
 
   // Live TradingView snapshot sync: auto-fills Entry, Buy/Sell Stop, SL, TP, Qty, and tracks SL1 -> SL2 trails
   const activeTvTradeKeyRef = useRef<string | null>(null);
+  const closedSessionTradeRef = useRef(false);
+  const journalSessionRef = useRef<string>(uid("jrn"));
   const pendingForceSyncRef = useRef(false);
   const tvSyncStateRef = useRef({ instrument, direction, entryPrice, exitPrice, entryTime, exitTime, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason });
   tvSyncStateRef.current = { instrument, direction, entryPrice, exitPrice, entryTime, exitTime, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason };
 
   const applyTvSnapshotToFields = (snap: TradingViewSnapshot, { force = false }: { force?: boolean } = {}) => {
+    const action = resolveStep4SyncAction({
+      snap,
+      activeTradeKey: activeTvTradeKeyRef.current,
+      hasClosedSessionTrade: closedSessionTradeRef.current,
+    });
+    if (action === "ignore" || action === "preserve-closed") return;
     const resolved = resolveSnapshotLevels(snap);
-    const hasTradeData = Boolean(
-      snap.isOpen ||
-      resolved.entryPrice !== null ||
-      resolved.exitPrice !== null ||
-      resolved.pnl !== null ||
-      resolved.stopLoss !== null ||
-      resolved.takeProfit !== null ||
-      resolved.stopHistory.length > 0,
-    );
-    if (!hasTradeData) return;
+    const isVerifiedOpen = action === "open";
+    const isCurrentSessionClose = action === "close";
+    const ed = manualFieldEditsRef.current;
+    const activeElId = typeof document !== "undefined" ? document.activeElement?.id ?? null : null;
+
+    if (action === "clear") {
+      // Freshly verified no open position: blank position-derived fields while preserving manual entries
+      activeTvTradeKeyRef.current = null;
+      closedSessionTradeRef.current = false;
+      if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-pnl", editedManually: pnlEditedManuallyRef.current })) {
+        setPnl("");
+      }
+      if (!ed.direction) setDirection(null);
+      if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-entry-price", editedManually: ed.entryPrice })) {
+        setEntryPrice("");
+      }
+      if (!ed.entryTime) setEntryTime("");
+      if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-exit-price", editedManually: ed.exitPrice })) {
+        setExitPrice("");
+      }
+      if (!ed.exitTime) setExitTime("");
+      if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-sl", editedManually: ed.stopLoss })) {
+        setStopLoss("");
+      }
+      if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-tp", editedManually: ed.takeProfit })) {
+        setTakeProfit("");
+      }
+      if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-qty", editedManually: ed.quantity })) {
+        setQuantity("1");
+      }
+      if (!ed.exitReason) {
+        setExitReason(null);
+        setExitLinkedStopId(null);
+      }
+      setEntryAt(null);
+      setClosedAt(null);
+      setPartialExits([]);
+      setLinkedHedges([]);
+      setRealizedPnl(null);
+      setUnrealizedPnl(null);
+      setRr("");
+      setMaxProfit("");
+      setMaxProfitPrice("");
+      setMaxProfitAt(null);
+      setMaxLoss("");
+      setMaxLossPrice("");
+      setMaxLossAt(null);
+      setStopAdjustments((prev) => prev.filter((a) => a.source !== "tradingview"));
+      return;
+    }
+
     const nextTradeKey =
-      snap.isOpen && (resolved.entryPrice !== null || resolved.instrument)
+      isVerifiedOpen && (resolved.entryPrice !== null || resolved.instrument)
         ? `${resolved.instrument ?? ""}:${resolved.direction ?? ""}:${resolved.entryPrice ?? ""}:${resolved.entryTime ?? ""}`
         : null;
-    if (nextTradeKey && activeTvTradeKeyRef.current && nextTradeKey !== activeTvTradeKeyRef.current) {
+    if (isVerifiedOpen && nextTradeKey && ((activeTvTradeKeyRef.current && nextTradeKey !== activeTvTradeKeyRef.current) || closedSessionTradeRef.current)) {
       // Strict trade isolation: wipe previous trade's execution state before applying the new position
+      closedSessionTradeRef.current = false;
       pnlEditedManuallyRef.current = false;
       manualFieldEditsRef.current = {};
       setPnl("");
       setRr("");
       setExitPrice("");
-      setExitTime("09:30");
+      setExitTime("");
+      setEntryAt(null);
+      setClosedAt(null);
+      setPartialExits([]);
+      setLinkedHedges([]);
+      setRealizedPnl(null);
+      setUnrealizedPnl(null);
       setStopLoss("");
       setTakeProfit("");
       setStopAdjustments([]);
@@ -971,9 +1061,9 @@ export function PlanTradeFlow({
       setProfitLeftReason("");
     }
     if (nextTradeKey) activeTvTradeKeyRef.current = nextTradeKey;
+    if (isCurrentSessionClose) closedSessionTradeRef.current = true;
 
     const cur = tvSyncStateRef.current;
-    const ed = manualFieldEditsRef.current;
     if (force) {
       pnlEditedManuallyRef.current = false;
       manualFieldEditsRef.current = {};
@@ -985,28 +1075,41 @@ export function PlanTradeFlow({
     if (resolved.direction && (force || !ed.direction)) {
       setDirection(resolved.direction);
     }
-    if (resolved.entryPrice !== null && (force || !ed.entryPrice)) {
+    if (resolved.entryPrice !== null && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-entry-price", editedManually: ed.entryPrice, force })) {
       setEntryPrice(String(resolved.entryPrice));
       setLevelsOpen(true);
     }
     if (resolved.entryTime && (force || !ed.entryTime)) {
       setEntryTime(resolved.entryTime);
     }
-    if (resolved.exitPrice !== null && (force || !ed.exitPrice)) {
-      setExitPrice(String(resolved.exitPrice));
-      setLevelsOpen(true);
+    if (resolved.entryAt != null) setEntryAt(resolved.entryAt);
+    if (isCurrentSessionClose) {
+      if (resolved.closedAt != null) setClosedAt(resolved.closedAt);
+      if (resolved.exitPrice !== null && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-exit-price", editedManually: ed.exitPrice, force })) {
+        setExitPrice(String(resolved.exitPrice));
+        setLevelsOpen(true);
+      }
+      if (resolved.exitTime && (force || !ed.exitTime)) {
+        setExitTime(resolved.exitTime);
+      }
+    } else if (isVerifiedOpen) {
+      setClosedAt(null);
+      if (!ed.exitPrice) setExitPrice("");
+      if (!ed.exitTime) setExitTime("");
     }
-    if (resolved.exitTime && (force || !ed.exitTime)) {
-      setExitTime(resolved.exitTime);
-    }
-    if (resolved.takeProfit !== null && (force || !ed.takeProfit)) {
+    setPartialExits(resolved.partialExits);
+    setLinkedHedges(resolved.linkedHedges);
+    setRealizedPnl(resolved.realizedPnl);
+    setUnrealizedPnl(resolved.unrealizedPnl);
+
+    if (resolved.takeProfit !== null && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-tp", editedManually: ed.takeProfit, force })) {
       setTakeProfit(String(resolved.takeProfit));
       setLevelsOpen(true);
     }
-    if (resolved.quantity !== null && (force || !ed.quantity)) {
+    if (resolved.quantity !== null && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-qty", editedManually: ed.quantity, force })) {
       setQuantity(String(resolved.quantity));
     }
-    if (resolved.pnl !== null && (force || !pnlEditedManuallyRef.current)) {
+    if (resolved.pnl !== null && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-pnl", editedManually: pnlEditedManuallyRef.current, force })) {
       setPnl(String(Math.round(resolved.pnl * 100) / 100));
     }
     if (resolved.maxProfit !== null && resolved.maxProfit > 0) {
@@ -1029,7 +1132,11 @@ export function PlanTradeFlow({
       setLevelsOpen(true);
       const latestSl = resolved.stopLoss ?? resolved.stopHistory[resolved.stopHistory.length - 1]?.price ?? null;
       const prevSlNum = parsePrice(cur.stopLoss);
-      if (latestSl !== null && (force || !cur.stopLoss.trim() || (prevSlNum !== null && Math.abs(prevSlNum - latestSl) > 1e-6))) {
+      if (
+        latestSl !== null &&
+        shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-sl", editedManually: ed.stopLoss, force }) &&
+        (force || !cur.stopLoss.trim() || (prevSlNum !== null && Math.abs(prevSlNum - latestSl) > 1e-6))
+      ) {
         setStopLoss(String(latestSl));
       }
       setStopAdjustments((prev) =>
@@ -1071,27 +1178,25 @@ export function PlanTradeFlow({
 
   useEffect(() => {
     if (!embedded || !open || discardingRef.current || step !== "trade") return;
-    postToEmbedHost("edgebook:request-tv-state");
+    setActiveEmbedJournalSession(journalSessionRef.current);
+    postToEmbedHost("edgebook:request-tv-state", { sessionId: journalSessionRef.current });
     return subscribeEmbedTvSnapshot((snap) => {
       if (discardingRef.current) return;
-      const resolved = resolveSnapshotLevels(snap);
-      const hasTradeData = Boolean(
-        snap.isOpen ||
-        resolved.entryPrice !== null ||
-        resolved.exitPrice !== null ||
-        resolved.pnl !== null ||
-        resolved.stopLoss !== null ||
-        resolved.takeProfit !== null ||
-        resolved.stopHistory.length > 0,
-      );
-      setTvSnapshot(hasTradeData ? snap : null);
+      const snapSessionId = (snap as TradingViewSnapshot & { sessionId?: string }).sessionId;
+      if (snapSessionId && snapSessionId !== journalSessionRef.current) return;
+      const action = resolveStep4SyncAction({
+        snap,
+        activeTradeKey: activeTvTradeKeyRef.current,
+        hasClosedSessionTrade: closedSessionTradeRef.current,
+      });
+      const isSessionTrade = action === "open" || action === "close";
+      setTvSnapshot((prev) => (isSessionTrade ? snap : action === "preserve-closed" ? prev : null));
       const forced = pendingForceSyncRef.current;
       if (forced) pendingForceSyncRef.current = false;
-      if (hasTradeData) {
-        applyTvSnapshotToFields(snap, { force: forced });
-        if (forced) toast.success("Synced from TradingView");
-      } else if (forced) {
-        toast.info("No active trade on TradingView");
+      applyTvSnapshotToFields(snap, { force: forced });
+      if (forced) {
+        if (isSessionTrade) toast.success("Synced from TradingView");
+        else if (action !== "preserve-closed") toast.info("No active trade on TradingView");
       }
     });
   }, [embedded, open, step]);
@@ -1324,7 +1429,12 @@ export function PlanTradeFlow({
   const rewardPts = entryN !== null && targetN !== null ? Math.abs(targetN - entryN) : null;
   const movePts = direction && entryN !== null && exitN !== null ? (isLong ? exitN - entryN : entryN - exitN) : null;
   const realizedR = movePts !== null && riskPts !== null && riskPts > 0 ? movePts / riskPts : null;
-  const heldMin = minutesBetween(entryTime, exitTime);
+  const exactHold = exitN !== null ? formatHoldDurationMs(entryAt, closedAt) : null;
+  const heldMin =
+    exitN !== null
+      ? exactHold?.minutes ?? (entryTime.trim() && exitTime.trim() ? minutesBetween(entryTime, exitTime) : null)
+      : null;
+  const holdDurationLabel = exactHold?.label ?? (heldMin !== null ? fmtHeld(heldMin) : null);
   const levelStats = [
     riskPts !== null ? { k: "Risk", v: `${fmtPts(riskPts)} pts` } : null,
     rewardPts !== null ? { k: "Reward", v: `${fmtPts(rewardPts)} pts` } : null,
@@ -1507,6 +1617,11 @@ export function PlanTradeFlow({
           profitLeftReasonKey: profitLeftReasonKey ?? null,
           profitLeftReason: profitLeftReason.trim() || null,
           quantity: quantityValue,
+          partialExits: partialExits.length ? partialExits : undefined,
+          linkedHedges: linkedHedges.length ? linkedHedges : undefined,
+          realizedPnl,
+          unrealizedPnl,
+          holdDuration: holdDurationLabel ?? live?.holdDuration ?? null,
           ...(trail.movedCount > 0 || leftCombinedReason
             ? {
                 review: {
@@ -1561,6 +1676,10 @@ export function PlanTradeFlow({
       }
       clearPlanDraftCache();
       clearLatestTvSnapshot();
+      closedSessionTradeRef.current = false;
+      const nextSession = uid("jrn");
+      journalSessionRef.current = nextSession;
+      setActiveEmbedJournalSession(nextSession);
       setTvSnapshot(null);
       postToEmbedHost("edgebook:trade-saved");
       setRestoredFromCache(false);
@@ -2437,7 +2556,7 @@ export function PlanTradeFlow({
                         onClick={() => {
                           haptic.selection();
                           pendingForceSyncRef.current = true;
-                          postToEmbedHost("edgebook:request-tv-state", { force: true });
+                          postToEmbedHost("edgebook:request-tv-state", { force: true, sessionId: journalSessionRef.current });
                         }}
                         className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-line-strong/80 bg-raised/90 px-3 text-[12px] font-semibold tracking-[-0.01em] text-ink shadow-[0_1px_3px_rgb(0_0_0/0.12),inset_0_1px_0_rgb(255_255_255/0.06)] backdrop-blur-md transition-all hover:border-gold/50 hover:bg-ink/[0.06] active:scale-[0.96]"
                       >
@@ -2462,7 +2581,6 @@ export function PlanTradeFlow({
                         <span className="text-[28px] text-faint">{sym}</span>
                         <input
                           id="flow-pnl"
-                          autoFocus
                           inputMode="decimal"
                           enterKeyHint="next"
                           autoComplete="off"
@@ -2533,6 +2651,7 @@ export function PlanTradeFlow({
                               tile="bg-gradient-to-b from-[#8f99a8] to-[#667085]"
                               glyph={<GlyphArrowOut />}
                               price={exitPrice}
+                              placeholder="—"
                               onPrice={(v) => {
                                 manualFieldEditsRef.current.exitPrice = Boolean(v.trim());
                                 setExitPrice(cleanPrice(v));
@@ -2567,11 +2686,11 @@ export function PlanTradeFlow({
                                         {fmtPts(Math.abs(movePts))} pts
                                       </span>
                                     )}
-                                    {movePts !== null && heldMin !== null && " · "}
-                                    {heldMin !== null && `held ${fmtHeld(heldMin)}`}
+                                    {movePts !== null && holdDurationLabel !== null && " · "}
+                                    {holdDurationLabel !== null && `held ${holdDurationLabel}`}
                                     {exitReason && (
                                       <>
-                                        {(movePts !== null || heldMin !== null) && " · "}
+                                        {(movePts !== null || holdDurationLabel !== null) && " · "}
                                         <span className="font-semibold uppercase tracking-[0.04em] text-muted">
                                           {exitReason === "sl"
                                             ? "STOP LOSS"
@@ -2633,7 +2752,10 @@ export function PlanTradeFlow({
                               tile="bg-loss"
                               glyph={<GlyphStop />}
                               price={stopLoss}
-                              onPrice={(v) => setStopLoss(cleanPrice(v))}
+                              onPrice={(v) => {
+                                manualFieldEditsRef.current.stopLoss = Boolean(v.trim());
+                                setStopLoss(cleanPrice(v));
+                              }}
                               onBlur={() => {
                                 if (stopN !== null && stopN > 0) {
                                   setStopAdjustments((prev) =>
@@ -2686,7 +2808,10 @@ export function PlanTradeFlow({
                             direction={direction}
                             entryPrice={entryN}
                             currentStopPrice={stopN}
-                            onCurrentStopChange={(s) => setStopLoss(cleanPrice(s))}
+                            onCurrentStopChange={(s) => {
+                              manualFieldEditsRef.current.stopLoss = Boolean(s.trim());
+                              setStopLoss(cleanPrice(s));
+                            }}
                           />
                         </div>
                       </Reveal>

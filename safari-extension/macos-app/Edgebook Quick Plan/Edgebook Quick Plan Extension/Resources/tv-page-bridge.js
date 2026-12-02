@@ -21,13 +21,47 @@
   let lastClosedTrade = null;
   let tradeOriginalQty = null;
   let tradeExits = [];
+  let linkedHedges = [];
   let seenExecIds = new Set();
   const knownExecIds = new Set();
+
+  const FUTURES_PT_VAL = {
+    MNQ: 2, NQ: 20, MES: 5, ES: 50, MYM: 0.5, YM: 5, M2K: 5, RTY: 50, MGC: 10, GC: 100, MCL: 100, CL: 1000,
+  };
+  const CORRELATED_GROUPS = {
+    MNQ: "NASDAQ", NQ: "NASDAQ",
+    MES: "SP500", ES: "SP500",
+    MYM: "DOW", YM: "DOW",
+    M2K: "RUSSELL", RTY: "RUSSELL",
+    MGC: "GOLD", GC: "GOLD",
+    MCL: "OIL", CL: "OIL",
+  };
+  function normalizeTicker(raw) {
+    if (!raw) return "";
+    let s = String(raw).trim().toUpperCase();
+    if (s.includes(":")) s = s.split(":").pop() || s;
+    s = s.replace(/\s+/g, "").replace(/[12]!$/, "");
+    return s;
+  }
+  function normalizeRootSymbol(raw) {
+    const t = normalizeTicker(raw);
+    if (!t) return "";
+    return t.replace(/[FGHJKMNQUVXZ]\d{1,4}$/, "") || t;
+  }
+  function pointValueFor(raw) {
+    const r = normalizeRootSymbol(raw);
+    return (r && FUTURES_PT_VAL[r]) || 1;
+  }
+  function correlatedGroupFor(raw) {
+    const r = normalizeRootSymbol(raw);
+    return (r && CORRELATED_GROUPS[r]) || null;
+  }
   const dismissedExecIds = new Set();
   let dismissedAt = 0;
   let dismissedPosKey = "";
   let flatTicks = 0;
   let resetGeneration = 0;
+  let lastResetToken = 0;
 
   function loadDismissState() {
     try {
@@ -99,8 +133,8 @@
   }
 
   function emit(next) {
-    const merged = { ...cachedState, ...next, capturedAt: Date.now() };
-    const { capturedAt: _ts, ...comp } = merged;
+    const merged = { ...cachedState, ...next, resetToken: lastResetToken, capturedAt: Date.now() };
+    const { capturedAt: _ts, resetToken: _rt, ...comp } = merged;
     const hash = JSON.stringify(comp);
     if (hash === lastEmitHash) return;
     lastEmitHash = hash;
@@ -173,6 +207,7 @@
             lastClosedTrade = null;
             tradeOriginalQty = absQ;
             tradeExits = [];
+            linkedHedges = [];
             seenExecIds = new Set();
             if (sl === null) patch.stopLoss = null;
             if (tp === null) patch.takeProfit = null;
@@ -185,6 +220,7 @@
           }
           patch.originalQuantity = tradeOriginalQty;
           patch.remainingQuantity = absQ;
+          patch.entryAt = tradeOpenedAt || Date.now();
         }
         if (pl !== null) patch.pnl = pl;
         patch.isOpen = true;
@@ -231,7 +267,13 @@
       const activeDir = patch.direction ?? cachedState.direction;
       const activeEntry = patch.entryPrice ?? cachedState.entryPrice;
       const activeLive = patch.livePrice ?? cachedState.livePrice;
+      const activeQty = patch.quantity ?? cachedState.quantity ?? null;
       const isActiveOpen = hasPos || cachedState.isOpen;
+      let explicitSl = patch.stopLoss ?? null;
+      let explicitTp = patch.takeProfit ?? null;
+      const candidateProtectiveStops = [];
+      const candidateTargets = [];
+
       for (const o of orders) {
         if (!o || typeof o !== "object") continue;
         const status = String(o.status || o.state || "").toLowerCase();
@@ -256,34 +298,57 @@
         const tp = num(o.takeProfit) ?? num(o.take_profit);
         const q = num(o.qty) ?? num(o.quantity);
 
-        if (sl !== null && patch.stopLoss == null) patch.stopLoss = sl;
-        if (tp !== null && patch.takeProfit == null) patch.takeProfit = tp;
-        if (q !== null && q > 0 && patch.quantity == null) patch.quantity = q;
-        if (o.symbol && !patch.instrument) patch.instrument = String(o.symbol);
+        if (isActiveOpen) {
+          if (sl !== null && explicitSl == null) explicitSl = sl;
+          if (tp !== null && explicitTp == null) explicitTp = tp;
+          if (q !== null && q > 0 && patch.quantity == null) patch.quantity = q;
+          if (o.symbol && !patch.instrument) patch.instrument = String(o.symbol);
+        }
 
         const isOppositeSide = Boolean(isActiveOpen && activeDir && dir && dir !== activeDir);
+        const isExplicitProtective = Boolean(o.parentId || o.isStopLoss || o.reduceOnly || o.reduce_only);
         const isProtectiveStopPrice = (p) => {
           if (p === null) return false;
-          if (activeEntry == null || !activeDir) return true;
+          if (activeEntry == null || !activeDir) return false;
           if (activeDir === "long") return p < activeEntry || (activeLive != null && p >= activeEntry && p < activeLive);
           return p > activeEntry || (activeLive != null && p <= activeEntry && p > activeLive);
         };
         const isTargetLimitPrice = (p) => {
           if (p === null) return false;
-          if (activeEntry == null || !activeDir) return true;
+          if (activeEntry == null || !activeDir) return false;
           return activeDir === "long" ? p > activeEntry : p < activeEntry;
         };
 
-        if (/stop_loss|stoploss|\bsl\b/.test(type) || ((o.parentId || isOppositeSide) && /stop/.test(type) && isProtectiveStopPrice(stopP))) {
-          if (stopP !== null && patch.stopLoss == null) patch.stopLoss = stopP;
-        } else if (/take_profit|takeprofit|\btp\b/.test(type) || ((o.parentId || isOppositeSide) && /limit/.test(type) && isTargetLimitPrice(limitP))) {
-          if (limitP !== null && patch.takeProfit == null) patch.takeProfit = limitP;
+        if (isActiveOpen && (/stop_loss|stoploss|\bsl\b/.test(type) || (isExplicitProtective && /stop/.test(type)))) {
+          if (stopP !== null && explicitSl == null) explicitSl = stopP;
+        } else if (isActiveOpen && (/take_profit|takeprofit|\btp\b/.test(type) || (isExplicitProtective && /limit/.test(type)))) {
+          if (limitP !== null && explicitTp == null) explicitTp = limitP;
+        } else if (isActiveOpen && isOppositeSide && /stop/.test(type) && isProtectiveStopPrice(stopP) && (q === null || activeQty === null || q <= activeQty)) {
+          candidateProtectiveStops.push(stopP);
+        } else if (isActiveOpen && isOppositeSide && /limit/.test(type) && isTargetLimitPrice(limitP) && (q === null || activeQty === null || q <= activeQty)) {
+          candidateTargets.push(limitP);
         } else if (/stop/.test(type) && stopP !== null) {
           if (dir === "long" && patch.buyStop == null) patch.buyStop = stopP;
           else if (dir === "short" && patch.sellStop == null) patch.sellStop = stopP;
         } else if (/limit/.test(type) && limitP !== null) {
           if (dir === "long" && patch.buyLimit == null) patch.buyLimit = limitP;
           else if (dir === "short" && patch.sellLimit == null) patch.sellLimit = limitP;
+        }
+      }
+
+      if (isActiveOpen) {
+        if (explicitSl !== null) {
+          patch.stopLoss = explicitSl;
+        } else if (candidateProtectiveStops.length > 0 && activeEntry != null) {
+          // If multiple unparented opposite-side stops exist, pick the closest protective stop rather than first-seen
+          candidateProtectiveStops.sort((a, b) => Math.abs(a - activeEntry) - Math.abs(b - activeEntry));
+          patch.stopLoss = candidateProtectiveStops[0];
+        }
+        if (explicitTp !== null) {
+          patch.takeProfit = explicitTp;
+        } else if (candidateTargets.length > 0 && activeEntry != null) {
+          candidateTargets.sort((a, b) => Math.abs(a - activeEntry) - Math.abs(b - activeEntry));
+          patch.takeProfit = candidateTargets[0];
         }
       }
     }
@@ -300,19 +365,29 @@
       }
     }
 
-    // Track actual closing/reducing executions (supports partial exits, late fills arriving after position closes, and weighted average exit price)
+    // Track actual closing/reducing executions (exact symbol match for partial/final exits; correlated different-symbol opposite-side executions recorded separately as linkedHedges)
     const canMatchRecentClose = Boolean(!hasPos && !cachedState.isOpen && lastClosedTrade && Date.now() - lastClosedTrade.closedAt < 60_000);
+    const activeDir = patch.direction ?? cachedState.direction ?? lastClosedTrade?.direction ?? null;
+    const activeInst = patch.instrument ?? cachedState.instrument ?? lastClosedTrade?.instrument ?? null;
+    const activeEntry = patch.entryPrice ?? cachedState.entryPrice ?? lastClosedTrade?.entryPrice ?? null;
+    const activeTicker = normalizeTicker(activeInst);
+    const activeRoot = normalizeRootSymbol(activeInst);
+    const activeGroup = correlatedGroupFor(activeRoot);
+    let addedExit = false;
+    let addedHedge = false;
+
     if ((hasPos || cachedState.isOpen || canMatchRecentClose) && Array.isArray(executions) && executions.length > 0) {
-      const activeDir = patch.direction ?? cachedState.direction ?? lastClosedTrade?.direction ?? null;
-      const activeInst = patch.instrument ?? cachedState.instrument ?? lastClosedTrade?.instrument ?? null;
       const minExecAt = (tradeOpenedAt || lastClosedTrade?.openedAt || 0) - 5_000;
-      let addedExit = false;
       for (const ex of executions) {
         if (!ex || typeof ex !== "object") continue;
         const exSide = sideToDir(ex.side);
-        if (activeDir && exSide && exSide === activeDir) continue; // opening/scaling in, not an exit
+        if (activeDir && exSide && exSide === activeDir) continue; // opening/scaling in, not an exit or hedge
         const exSym = ex.symbol || ex.instrument || ex.ticker;
-        if (activeInst && exSym && !String(exSym).includes(String(activeInst).split(":").pop())) continue;
+        const exTicker = normalizeTicker(exSym);
+        const exRoot = normalizeRootSymbol(exSym);
+        const isSameSymbol = !activeTicker || !exTicker || exTicker === activeTicker || (activeRoot && exRoot && exRoot === activeRoot);
+        const isCorrelatedHedge = !isSameSymbol && activeGroup && correlatedGroupFor(exRoot) === activeGroup;
+        if (!isSameSymbol && !isCorrelatedHedge) continue;
         const exPrice = num(ex.price) ?? num(ex.avgPrice) ?? num(ex.avgFillPrice) ?? num(ex.execPrice) ?? num(ex.fillPrice);
         if (exPrice === null) continue;
         const exQty = Math.abs(num(ex.qty) ?? num(ex.quantity) ?? 1) || 1;
@@ -320,11 +395,18 @@
         const exAt = rawTime != null ? (rawTime < 1e12 ? rawTime * 1000 : rawTime) : Date.now();
         if (minExecAt > 0 && rawTime != null && exAt < minExecAt) continue;
         if (dismissedAt > 0 && (rawTime != null ? exAt <= dismissedAt : (tradeOpenedAt <= dismissedAt && Date.now() - dismissedAt < 60_000))) continue;
-        const exId = String(ex.id ?? ex.execId ?? ex.executionId ?? `${ex.orderId || ""}:${rawTime != null ? exAt : ""}:${exPrice}:${exQty}`);
+        const exId = String(ex.id ?? ex.execId ?? ex.executionId ?? `${ex.orderId || ""}:${exRoot || ""}:${rawTime != null ? exAt : ""}:${exPrice}:${exQty}`);
         knownExecIds.add(exId);
         if (seenExecIds.has(exId) || dismissedExecIds.has(exId)) continue;
         seenExecIds.add(exId);
-        const exPl = safePnlNum(ex.pl ?? ex.realizedPl ?? ex.pnl, [exPrice]);
+        const rawExPl = safePnlNum(ex.pl ?? ex.realizedPl ?? ex.pnl, [exPrice]);
+        const ptVal = pointValueFor(exRoot || activeRoot);
+        const derivedPl =
+          rawExPl !== null
+            ? rawExPl
+            : isSameSymbol && activeEntry != null && activeDir
+              ? Math.round((activeDir === "long" ? exPrice - activeEntry : activeEntry - exPrice) * exQty * ptVal * 100) / 100
+              : null;
         const rawKind = String(ex.orderType ?? ex.type ?? ex.exitReason ?? ex.reason ?? "").toLowerCase();
         const exitKind = /trail/.test(rawKind)
           ? "trailed-sl"
@@ -335,12 +417,71 @@
               : /market|manual/.test(rawKind)
                 ? "manual"
                 : null;
-        tradeExits.push({ id: exId, orderId: ex.orderId ?? null, price: exPrice, qty: exQty, pnl: exPl, at: exAt, kind: exitKind });
-        addedExit = true;
+        if (isCorrelatedHedge) {
+          linkedHedges.push({
+            id: exId,
+            orderId: ex.orderId ?? null,
+            symbol: exTicker || exRoot,
+            rootSymbol: exRoot,
+            side: exSide || (activeDir === "long" ? "short" : "long"),
+            price: exPrice,
+            qty: exQty,
+            pnl: rawExPl,
+            pointValue: ptVal,
+            at: exAt,
+            kind: exitKind,
+          });
+          addedHedge = true;
+        } else {
+          tradeExits.push({
+            id: exId,
+            orderId: ex.orderId ?? null,
+            symbol: exTicker || activeRoot || undefined,
+            price: exPrice,
+            qty: exQty,
+            pnl: derivedPl,
+            at: exAt,
+            kind: exitKind,
+          });
+          addedExit = true;
+        }
       }
-      if (tradeExits.length > 0 && addedExit) {
-        patch.partialExits = tradeExits.slice();
+    }
+
+    // Retain partial-close realized P&L + linked hedges across positions-only updates (even when executions are omitted)
+    if (tradeExits.length > 0 && (addedExit || hasPos)) {
+      patch.partialExits = tradeExits.slice();
+      const realizedSum = tradeExits.reduce((s, e) => (e.pnl != null ? s + e.pnl : s), 0);
+      if (tradeExits.some((e) => e.pnl != null)) {
+        patch.realizedPnl = Math.round(realizedSum * 100) / 100;
+        const remQty = patch.remainingQuantity ?? cachedState.remainingQuantity ?? patch.quantity ?? cachedState.quantity ?? null;
+        const hasPartialReduction = hasPos && tradeOriginalQty !== null && remQty !== null && remQty < tradeOriginalQty;
+        if (hasPartialReduction) {
+          const unrl = patch.pnl ?? cachedState.unrealizedPnl ?? null;
+          if (unrl !== null) {
+            patch.unrealizedPnl = unrl;
+            patch.pnl = Math.round((patch.realizedPnl + unrl) * 100) / 100;
+          }
+        }
       }
+    }
+    if (linkedHedges.length > 0 && (addedHedge || hasPos)) {
+      patch.linkedHedges = linkedHedges.slice();
+    }
+    if (hasPos && activeRoot) {
+      const primaryRemQty = patch.remainingQuantity ?? patch.quantity ?? cachedState.remainingQuantity ?? cachedState.quantity ?? 0;
+      const primaryPt = pointValueFor(activeRoot);
+      const primarySign = activeDir === "long" ? 1 : activeDir === "short" ? -1 : 0;
+      const primaryDollarPerPt = primarySign * Math.max(0, primaryRemQty) * primaryPt;
+      const hedgeDollarPerPt = linkedHedges.reduce((sum, h) => sum + (h.side === "long" ? 1 : -1) * h.qty * h.pointValue, 0);
+      const netDollarPerPoint = Math.round((primaryDollarPerPt + hedgeDollarPerPt) * 100) / 100;
+      patch.netExposure = {
+        primarySymbol: activeRoot,
+        primaryPointValue: primaryPt,
+        primaryRemainingQty: primaryRemQty,
+        netDollarPerPoint,
+        netEquivalentPrimaryContracts: primaryPt > 0 ? Math.round((netDollarPerPoint / primaryPt) * 1000) / 1000 : 0,
+      };
     }
 
     if (!hasPos && (cachedState.isOpen || canMatchRecentClose)) {
@@ -354,7 +495,11 @@
         const plSum = tradeExits.reduce((s, e) => (e.pnl != null ? s + e.pnl : s), 0);
         if (tradeExits.some((e) => e.pnl != null)) patch.pnl = Math.round(plSum * 100) / 100;
         patch.partialExits = tradeExits.slice();
+        patch.linkedHedges = linkedHedges.length ? linkedHedges.slice() : undefined;
+        patch.realizedPnl = Math.round(plSum * 100) / 100;
+        patch.unrealizedPnl = 0;
         patch.remainingQuantity = 0;
+        patch.entryAt = tradeOpenedAt || lastClosedTrade?.openedAt || null;
         patch.closedAt = lastExit?.at || patch.closedAt || Date.now();
         patch.isOpen = false;
         brokerSourceWithPos = null;
@@ -752,12 +897,17 @@
       return;
     }
     if (ev.data.type === "reset-tv-trade") {
+      if (typeof ev.data.resetToken === "number" && ev.data.resetToken > lastResetToken) {
+        lastResetToken = ev.data.resetToken;
+      }
       if (ev.data.dismissCurrent !== false) {
         dismissedAt = Date.now();
         for (const id of seenExecIds) dismissedExecIds.add(id);
         for (const id of knownExecIds) dismissedExecIds.add(id);
         if (cachedState.isOpen && (cachedState.direction || cachedState.entryPrice != null)) {
           dismissedPosKey = `${cachedState.instrument || ""}:${cachedState.direction || ""}:${cachedState.entryPrice ?? ""}`;
+        } else if (lastClosedTrade && (lastClosedTrade.direction || lastClosedTrade.entryPrice != null)) {
+          dismissedPosKey = `${lastClosedTrade.instrument || ""}:${lastClosedTrade.direction || ""}:${lastClosedTrade.entryPrice ?? ""}`;
         } else {
           dismissedPosKey = "";
         }
@@ -766,6 +916,7 @@
       resetGeneration++;
       seenExecIds = new Set();
       tradeExits = [];
+      linkedHedges = [];
       tradeOriginalQty = null;
       lastClosedTrade = null;
       brokerSourceWithPos = null;
@@ -792,21 +943,25 @@
         pnl: null,
         livePrice: cachedState.livePrice,
         isOpen: false,
+        realizedPnl: null,
+        unrealizedPnl: null,
+        partialExits: undefined,
+        linkedHedges: undefined,
+        netExposure: null,
         sourceKind: "bridge",
       };
       return;
     }
     if (ev.data.type === "poll-tv") {
       if (ev.data.force) {
-        dismissedPosKey = "";
-        flatTicks = 0;
-        saveDismissState();
+        // Force refresh re-emits fresh detection without clearing protections against dismissed positions/executions
+        lastEmitHash = "";
       }
       window.postMessage({ source: MSG_SOURCE, type: "bridge-pong" }, "*");
       probeChartModel(ev.data.pillYs);
       probeReactBrokerState();
       if (Object.values(cachedState).some((v) => v !== null && v !== false && v !== "bridge")) {
-        window.postMessage({ source: MSG_SOURCE, type: "tv-state", snapshot: { ...cachedState, capturedAt: Date.now() } }, "*");
+        window.postMessage({ source: MSG_SOURCE, type: "tv-state", snapshot: { ...cachedState, resetToken: lastResetToken, capturedAt: Date.now() } }, "*");
       }
     }
   });

@@ -88,6 +88,31 @@ export interface PreTradeChecklistItem {
   confirmed: boolean;
 }
 
+export interface PartialExitFill {
+  id?: string;
+  symbol?: string;
+  price: number;
+  qty: number;
+  pnl: number | null;
+  at: number;
+  time?: string | null;
+  kind?: string | null;
+}
+
+export interface LinkedHedgeFill {
+  id?: string;
+  symbol: string;
+  rootSymbol?: string;
+  side: TradeDirection;
+  price: number;
+  qty: number;
+  pnl: number | null;
+  pointValue: number;
+  at: number;
+  time?: string | null;
+  kind?: string | null;
+}
+
 export interface JournalEntry {
   id: string;
   /** Local trading date, `YYYY-MM-DD` (America/New_York). */
@@ -152,6 +177,14 @@ export interface JournalEntry {
   profitLeftReason?: string | null;
   /** Trade quantity — contracts, shares, or lots. */
   quantity?: number | null;
+  /** Individual partial exit fills for this instrument (never merged across symbols). */
+  partialExits?: PartialExitFill[];
+  /** Separate correlated cross-instrument hedge executions (e.g., NQ offsetting MNQ). */
+  linkedHedges?: LinkedHedgeFill[];
+  /** Realized P&L from closed partial fills while a position remains open or after close. */
+  realizedPnl?: number | null;
+  /** Unrealized P&L on remaining open exposure. */
+  unrealizedPnl?: number | null;
   /** Human-readable hold duration imported from CSV (e.g. "16 seconds"). */
   holdDuration?: string | null;
   /** Execution playbook checklist (6/6 first trade, 7/7 second trade). */

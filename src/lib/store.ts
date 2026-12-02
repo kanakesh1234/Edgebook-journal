@@ -62,6 +62,10 @@ export interface EntryDraft {
   profitLeftReasonKey?: JournalEntry["profitLeftReasonKey"];
   profitLeftReason?: string | null;
   quantity?: number | null;
+  partialExits?: JournalEntry["partialExits"];
+  linkedHedges?: JournalEntry["linkedHedges"];
+  realizedPnl?: number | null;
+  unrealizedPnl?: number | null;
   holdDuration?: string | null;
   checklist?: JournalEntry["checklist"];
   /** Canonical pre-trade execution checklist — captured before recording. */

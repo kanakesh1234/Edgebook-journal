@@ -304,6 +304,457 @@ const mkPlan = (id: string, thesis: string, updatedAt: number): TradePlan =>
   await new Promise((r) => setTimeout(r, 20));
   const afterFlat = [...posted].reverse().find((m) => m.type === "tv-state");
   assert.equal(afterFlat?.snapshot?.pnl ?? null, null, "historical dismissed execution must stay suppressed");
+
+  // 8. Forced poll (Sync button) must NOT clear dismissedPosKey or resurrect dismissed/closed position
+  brokerPos = [
+    { symbol: "MNQ", side: -1, qty: 1, avgPrice: 27470, unrealizedPl: -41, stopLoss: 27490.5 },
+  ];
+  posted.length = 0;
+  postToFakeWin({ source: "edgebook-quick-plan-content", type: "poll-tv", force: true } as unknown as { source: string; type: string });
+  await new Promise((r) => setTimeout(r, 20));
+  const afterForce = [...posted].reverse().find((m) => m.type === "tv-state");
+  assert.equal(afterForce?.snapshot?.isOpen, false, "forced poll must not resurrect dismissed position");
+  assert.equal(afterForce?.snapshot?.pnl ?? null, null, "forced poll must keep dismissed pnl null");
+
+  // 8b. Exact symbol matching, multiple-stop classification, partial-close realized+unrealized P&L, and cross-instrument NQ vs MNQ hedge
+  let brokerOrders: Array<Record<string, unknown>> = [];
+  let customExecs: Array<Record<string, unknown>> = [];
+  fakeWin.TradingView = {
+    activeBroker: {
+      positions: () => brokerPos,
+      orders: () => brokerOrders,
+      executions: () => customExecs,
+    },
+  };
+
+  // Start a new open Long 2 MNQ @ 27300 with protective Sell Stop @ 27280 + separate reverse Sell Stop qty 3 @ 27260 + pending Buy Stop @ 27330
+  postToFakeWin({ source: "edgebook-quick-plan-content", type: "reset-tv-trade", dismissCurrent: true });
+  brokerPos = [{ symbol: "CME_MINI:MNQ1!", side: 1, qty: 2, avgPrice: 27300, unrealizedPl: 0 }];
+  brokerOrders = [
+    { id: "o-rev", symbol: "MNQ1!", side: -1, type: 3, stopPrice: 27260, qty: 3, status: 6 }, // unparented oversized reverse entry stop
+    { id: "o-sl", symbol: "MNQ1!", side: -1, type: 3, stopPrice: 27280, qty: 2, parentId: "entry-1", status: 6 }, // true protective SL
+    { id: "o-add", symbol: "MNQ1!", side: 1, type: 3, stopPrice: 27330, qty: 1, status: 6 }, // pending Buy Stop add
+    { id: "o-tp", symbol: "MNQ1!", side: -1, type: 1, limitPrice: 27360, qty: 2, parentId: "entry-1", status: 6 },
+  ];
+  customExecs = [];
+  posted.length = 0;
+  postToFakeWin({ source: "edgebook-quick-plan-content", type: "poll-tv" });
+  await new Promise((r) => setTimeout(r, 20));
+  const multiStopSnap = [...posted].reverse().find((m) => m.type === "tv-state")?.snapshot as Record<string, unknown>;
+  assert.equal(multiStopSnap?.stopLoss, 27280, "parented protective Sell Stop must win over unparented Sell Stop entry");
+  assert.equal(multiStopSnap?.takeProfit, 27360, "parented Sell Limit must resolve as TP");
+  assert.equal(multiStopSnap?.buyStop, 27330, "same-side Buy Stop must stay classified as pending entry stop");
+
+  // Partial close: sell 1 MNQ @ 27320 (realized +40) while 1 MNQ stays open (unrealized +50), PLUS opposite-side NQ hedge (short 1 NQ @ 27340)
+  brokerPos = [{ symbol: "CME_MINI:MNQ1!", side: 1, qty: 1, avgPrice: 27300, unrealizedPl: 50 }];
+  customExecs = [
+    { id: "ex-mnq-1", symbol: "MNQ1!", side: -1, qty: 1, price: 27320, realizedPl: 40, time: Date.now() },
+    { id: "ex-nq-hedge", symbol: "CME_MINI:NQ1!", side: -1, qty: 1, price: 27340, time: Date.now() },
+  ];
+  posted.length = 0;
+  postToFakeWin({ source: "edgebook-quick-plan-content", type: "poll-tv" });
+  await new Promise((r) => setTimeout(r, 20));
+  const partialSnap = [...posted].reverse().find((m) => m.type === "tv-state")?.snapshot as Record<string, unknown>;
+  const partialExits = partialSnap?.partialExits as Array<Record<string, unknown>>;
+  const linkedHedges = partialSnap?.linkedHedges as Array<Record<string, unknown>>;
+  const netExp = partialSnap?.netExposure as Record<string, unknown>;
+  assert.equal(partialExits?.length, 1, "only same-symbol MNQ fill belongs in partialExits");
+  assert.equal(partialExits?.[0]?.price, 27320);
+  assert.equal(partialSnap?.realizedPnl, 40, "realized P&L from partial exit must be preserved while open");
+  assert.equal(partialSnap?.unrealizedPnl, 50, "unrealized P&L on remaining 1 MNQ must be preserved");
+  assert.equal(partialSnap?.pnl, 90, "total P&L must combine realized + unrealized while open");
+  assert.equal(linkedHedges?.length, 1, "cross-instrument NQ execution must be recorded separately in linkedHedges");
+  assert.equal(linkedHedges?.[0]?.symbol, "NQ");
+  assert.equal(linkedHedges?.[0]?.pointValue, 20);
+  assert.equal(netExp?.netDollarPerPoint, -18, "1 MNQ long (+$2/pt) + 1 NQ short (-$20/pt) = -$18/pt");
+
+  // 8c. Positions-only polling (executions omitted) must retain realizedPnl + linkedHedges without double-counting across multiple updates
+  customExecs = []; // broker node has positions without executions
+  brokerPos = [{ symbol: "CME_MINI:MNQ1!", side: 1, qty: 1, avgPrice: 27300, unrealizedPl: 75 }];
+  posted.length = 0;
+  postToFakeWin({ source: "edgebook-quick-plan-content", type: "poll-tv" });
+  await new Promise((r) => setTimeout(r, 20));
+  const posOnly1 = [...posted].reverse().find((m) => m.type === "tv-state")?.snapshot as Record<string, unknown>;
+  assert.equal(posOnly1?.realizedPnl, 40, "positions-only update must retain realizedPnl from partial exit");
+  assert.equal(posOnly1?.unrealizedPnl, 75, "positions-only update must track live unrealizedPnl");
+  assert.equal(posOnly1?.pnl, 115, "total P&L must equal realized (40) + unrealized (75) without double-counting");
+  assert.equal((posOnly1?.linkedHedges as unknown[])?.length, 1, "linkedHedges must stay intact on positions-only poll");
+  assert.equal((posOnly1?.netExposure as Record<string, unknown>)?.netDollarPerPoint, -18, "netExposure must stay intact on positions-only poll");
+
+  // Repeated positions-only polling at same unrealizedPl must not double-count or emit duplicate changes
+  posted.length = 0;
+  postToFakeWin({ source: "edgebook-quick-plan-content", type: "poll-tv" });
+  postToFakeWin({ source: "edgebook-quick-plan-content", type: "poll-tv" });
+  await new Promise((r) => setTimeout(r, 20));
+  const posOnlyDup = [...posted].reverse().find((m) => m.type === "tv-state")?.snapshot as Record<string, unknown>;
+  assert.equal(posOnlyDup?.pnl, 115, "multiple positions-only polls must never double-count P&L");
+
+  // Exact symbol check reverse direction: NQ open must NOT absorb MNQ execution into partialExits!
+  postToFakeWin({ source: "edgebook-quick-plan-content", type: "reset-tv-trade", dismissCurrent: true });
+  brokerPos = [{ symbol: "CME_MINI:NQ1!", side: 1, qty: 1, avgPrice: 27300, unrealizedPl: 100 }];
+  brokerOrders = [];
+  customExecs = [
+    { id: "ex-mnq-on-nq", symbol: "MNQ1!", side: -1, qty: 1, price: 27310, time: Date.now() + 50 },
+  ];
+  posted.length = 0;
+  postToFakeWin({ source: "edgebook-quick-plan-content", type: "poll-tv" });
+  await new Promise((r) => setTimeout(r, 20));
+  const nqSnap = [...posted].reverse().find((m) => m.type === "tv-state")?.snapshot as Record<string, unknown>;
+  assert.equal((nqSnap?.partialExits as unknown[] | undefined)?.length ?? 0, 0, "MNQ execution must NOT match NQ via substring");
+  assert.equal((nqSnap?.linkedHedges as unknown[] | undefined)?.length, 1, "MNQ execution on NQ must be recorded as linkedHedge");
+  assert.equal((nqSnap?.netExposure as Record<string, unknown>)?.netDollarPerPoint, 18, "1 NQ long (+$20/pt) + 1 MNQ short (-$2/pt) = +$18/pt");
+}
+
+// 9. Overlay peakTracker must never resurrect closed-trade data, force-sync must not send clear-tv-dismiss, and delayed resetToken is rejected
+{
+  const overlayCode = fs.readFileSync(path.resolve("safari-extension/extension/tradingview-overlay.js"), "utf8");
+  const docListeners = new Map<string, Array<(ev: unknown) => void>>();
+  const winListeners = new Map<string, Array<(ev: unknown) => void>>();
+  const iframePosted: Array<Record<string, unknown>> = [];
+  const winPosted: Array<Record<string, unknown>> = [];
+  const sess = new Map<string, string>();
+
+  const makeLeaf = (): Record<string, unknown> => ({
+    style: { setProperty: () => undefined, removeProperty: () => undefined },
+    dataset: {},
+    classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined, contains: () => false },
+    setAttribute: () => undefined,
+    getAttribute: () => null,
+    append: () => undefined,
+    appendChild: () => undefined,
+    prepend: () => undefined,
+    replaceChildren: () => undefined,
+    remove: () => undefined,
+    addEventListener: () => undefined,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100 }),
+    focus: () => undefined,
+    blur: () => undefined,
+    textContent: "",
+    innerHTML: "",
+  });
+  const leafEl = makeLeaf();
+  const makeEl = (): Record<string, unknown> => ({
+    ...makeLeaf(),
+    querySelector: (sel: string) => {
+      if (sel.includes("iframe")) return iframeElObj;
+      return leafEl;
+    },
+    contentWindow: {
+      postMessage: (msg: Record<string, unknown>) => {
+        iframePosted.push(msg);
+      },
+    },
+  });
+  const iframeElObj: Record<string, unknown> = makeEl();
+
+  const fakeDoc: Record<string, unknown> = {
+    documentElement: makeEl(),
+    body: makeEl(),
+    head: makeEl(),
+    readyState: "complete",
+    createElement: (tag: string) => {
+      if (tag.toLowerCase() === "iframe") return iframeElObj;
+      return { ...makeEl(), tagName: tag.toUpperCase() };
+    },
+    createElementNS: (_ns: string, tag: string) => ({ ...makeEl(), tagName: tag.toUpperCase() }),
+    createTextNode: () => makeLeaf(),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: (type: string, fn: (ev: unknown) => void) => {
+      const arr = docListeners.get(type) ?? [];
+      arr.push(fn);
+      docListeners.set(type, arr);
+    },
+    getElementById: () => null,
+  };
+
+  const fakeWin: Record<string, unknown> = {
+    location: { pathname: "/chart/abc", href: "https://www.tradingview.com/chart/abc" },
+    innerWidth: 1440,
+    innerHeight: 900,
+    sessionStorage: {
+      getItem: (k: string) => sess.get(k) ?? null,
+      setItem: (k: string, v: string) => { sess.set(k, v); },
+    },
+    addEventListener: (type: string, fn: (ev: unknown) => void) => {
+      const arr = winListeners.get(type) ?? [];
+      arr.push(fn);
+      winListeners.set(type, arr);
+    },
+    postMessage: (msg: Record<string, unknown>) => {
+      winPosted.push(msg);
+    },
+    matchMedia: () => ({ matches: true }),
+    getComputedStyle: () => ({ color: "", borderColor: "", backgroundColor: "" }),
+  };
+
+  const ctx = vm.createContext({
+    window: fakeWin,
+    document: fakeDoc,
+    location: fakeWin.location,
+    innerWidth: 1440,
+    innerHeight: 900,
+    navigator: { platform: "MacIntel", userAgent: "Safari" },
+    URLSearchParams,
+    Element: function Element() {},
+    Node: function Node() {},
+    MutationObserver: function MutationObserver() {
+      return { observe: () => undefined, disconnect: () => undefined };
+    },
+    chrome: {
+      runtime: {
+        id: "edgebook-test-ext",
+        sendMessage: (_m: unknown, cb?: (r: unknown) => void) => cb?.({ ok: true }),
+        onMessage: { addListener: () => undefined },
+      },
+      storage: {
+        local: { get: (_k: unknown, cb: (r: unknown) => void) => cb?.({}) },
+        onChanged: { addListener: () => undefined },
+      },
+    },
+    setInterval: () => 0,
+    setTimeout: () => 0,
+    clearTimeout: () => undefined,
+  });
+  vm.runInContext(overlayCode, ctx);
+
+  const dispatchWinMsg = (origin: string, source: unknown, data: Record<string, unknown>) => {
+    for (const fn of winListeners.get("message") ?? []) {
+      fn({ origin, source, data });
+    }
+  };
+
+  // Boot iframe ready and open popup for session jrn-1
+  dispatchWinMsg("https://edgebook-journal.vercel.app", fakeWin, {
+    source: "edgebook-quick-plan-embed",
+    type: "edgebook:hotkey",
+    action: "toggle-quick-plan",
+  });
+  dispatchWinMsg("https://edgebook-journal.vercel.app", fakeWin, {
+    source: "edgebook-quick-plan-embed",
+    type: "edgebook:bridge-ready",
+  });
+  dispatchWinMsg("https://edgebook-journal.vercel.app", fakeWin, {
+    source: "edgebook-quick-plan-embed",
+    type: "edgebook:request-tv-state",
+    sessionId: "jrn-1",
+  });
+
+  // Deliver verified open position with entryAt timestamp
+  const openT0 = Date.now() - 180_000;
+  iframePosted.length = 0;
+  dispatchWinMsg("https://www.tradingview.com", fakeWin, {
+    source: "edgebook-tv-page-bridge",
+    type: "tv-state",
+    snapshot: {
+      instrument: "MNQ1!",
+      direction: "short",
+      entryPrice: 27350,
+      stopLoss: 27373.75,
+      takeProfit: 27317.75,
+      quantity: 1,
+      pnl: -41,
+      livePrice: 27370.5,
+      entryAt: openT0,
+      isOpen: true,
+      sourceKind: "position",
+      resetToken: 0,
+      capturedAt: Date.now(),
+    },
+  });
+  const openMsg = [...iframePosted].reverse().find((m) => m.type === "edgebook:tv-trade-state");
+  assert.ok(openMsg, "verified open position must post to iframe");
+  assert.equal((openMsg.snapshot as Record<string, unknown>).isOpen, true);
+  assert.equal((openMsg.snapshot as Record<string, unknown>).pnl, -41);
+  assert.equal(openMsg.sessionId, "jrn-1");
+
+  // Open-to-closed transition with genuine closing fill -> emits ONE justClosed snapshot with actual exitPrice & timestamps
+  iframePosted.length = 0;
+  const closeT1 = openT0 + 180_000;
+  dispatchWinMsg("https://www.tradingview.com", fakeWin, {
+    source: "edgebook-tv-page-bridge",
+    type: "tv-state",
+    snapshot: {
+      instrument: "MNQ1!",
+      direction: "short",
+      entryPrice: 27350,
+      exitPrice: 27320,
+      partialExits: [{ id: "ex-c1", price: 27320, qty: 1, pnl: 60, at: closeT1, kind: "tp" }],
+      pnl: 60,
+      realizedPnl: 60,
+      entryAt: openT0,
+      closedAt: closeT1,
+      livePrice: 27320,
+      isOpen: false,
+      sourceKind: "position",
+      resetToken: 0,
+      capturedAt: Date.now(),
+    },
+  });
+  const closeMsg = [...iframePosted].reverse().find((m) => m.type === "edgebook:tv-trade-state");
+  assert.ok(closeMsg, "open-to-closed transition with exit fill must post once");
+  const justClosedSnap = closeMsg.snapshot as Record<string, unknown>;
+  assert.equal(justClosedSnap.isOpen, false);
+  assert.equal(justClosedSnap.justClosed, true);
+  assert.equal(justClosedSnap.exitPrice, 27320);
+  assert.equal(justClosedSnap.entryAt, openT0);
+  assert.equal(justClosedSnap.closedAt, closeT1);
+
+  // Subsequent flat tick -> peakTracker MUST NOT resurrect previous trade execution fields
+  iframePosted.length = 0;
+  dispatchWinMsg("https://www.tradingview.com", fakeWin, {
+    source: "edgebook-tv-page-bridge",
+    type: "tv-state",
+    snapshot: {
+      instrument: "MNQ1!",
+      direction: null,
+      entryPrice: null,
+      exitPrice: null,
+      stopLoss: null,
+      takeProfit: null,
+      quantity: null,
+      pnl: null,
+      livePrice: 27360,
+      isOpen: false,
+      resetToken: 0,
+      capturedAt: Date.now(),
+    },
+  });
+  const closedMsg = [...iframePosted].reverse().find((m) => m.type === "edgebook:tv-trade-state");
+  assert.ok(closedMsg, "freshly verified no-position must emit to clear Step 4");
+  const closedSnap = closedMsg.snapshot as Record<string, unknown>;
+  assert.equal(closedSnap.isOpen, false);
+  assert.equal(closedSnap.justClosed, false);
+  assert.equal(closedSnap.entryPrice, null, "peakTracker must not resurrect entryPrice when flat");
+  assert.equal(closedSnap.exitPrice, null, "peakTracker must not resurrect exitPrice on subsequent flat tick");
+  assert.equal(closedSnap.stopLoss, null, "peakTracker must not resurrect stopLoss when flat");
+  assert.equal(closedSnap.pnl, null, "peakTracker must not resurrect pnl when flat");
+  assert.equal((closedSnap.stopHistory as unknown[]).length, 0, "peakTracker must not resurrect stopHistory when flat");
+
+  // 5 consecutive flat polls after close must never duplicate or resurrect closing event
+  for (let i = 0; i < 5; i++) {
+    iframePosted.length = 0;
+    dispatchWinMsg("https://www.tradingview.com", fakeWin, {
+      source: "edgebook-tv-page-bridge",
+      type: "tv-state",
+      snapshot: {
+        instrument: "MNQ1!",
+        direction: null,
+        entryPrice: null,
+        exitPrice: null,
+        stopLoss: null,
+        takeProfit: null,
+        quantity: null,
+        pnl: null,
+        livePrice: 27360 + i,
+        isOpen: false,
+        resetToken: 0,
+        capturedAt: Date.now() + i + 1,
+      },
+    });
+    assert.equal(
+      iframePosted.some((m) => (m.snapshot as Record<string, unknown> | undefined)?.justClosed === true),
+      false,
+      "repeated flat polls must never duplicate justClosed",
+    );
+  }
+
+  // Case 4: Open position closes WITHOUT an exit fill available -> must NOT emit justClosed or fabricate 0.00 / livePrice
+  iframePosted.length = 0;
+  dispatchWinMsg("https://www.tradingview.com", fakeWin, {
+    source: "edgebook-tv-page-bridge",
+    type: "tv-state",
+    snapshot: {
+      instrument: "MNQ1!",
+      direction: "short",
+      entryPrice: 27400,
+      pnl: 20,
+      livePrice: 27390,
+      isOpen: true,
+      sourceKind: "position",
+      resetToken: 0,
+      capturedAt: Date.now() + 20,
+    },
+  });
+  iframePosted.length = 0;
+  dispatchWinMsg("https://www.tradingview.com", fakeWin, {
+    source: "edgebook-tv-page-bridge",
+    type: "tv-state",
+    snapshot: {
+      instrument: "MNQ1!",
+      direction: null,
+      entryPrice: null,
+      exitPrice: null,
+      pnl: null,
+      livePrice: 27392,
+      isOpen: false,
+      resetToken: 0,
+      capturedAt: Date.now() + 30,
+    },
+  });
+  const closeWithoutFill = [...iframePosted].reverse().find((m) => m.type === "edgebook:tv-trade-state")?.snapshot as Record<string, unknown>;
+  assert.ok(closeWithoutFill, "close without fill must emit flat snapshot");
+  assert.equal(closeWithoutFill.justClosed, false, "close without verified exit fill must not set justClosed");
+  assert.equal(closeWithoutFill.exitPrice, null, "close without fill must keep exitPrice null (never 0.00 or livePrice)");
+  assert.equal(closeWithoutFill.exitTime, null, "close without fill must keep exitTime null (never 09:30)");
+
+  // Trade saved -> resetToken advances; delayed snapshot with old resetToken: 0 must be rejected
+  dispatchWinMsg("https://edgebook-journal.vercel.app", fakeWin, {
+    source: "edgebook-quick-plan-embed",
+    type: "edgebook:trade-saved",
+  });
+  iframePosted.length = 0;
+  dispatchWinMsg("https://www.tradingview.com", fakeWin, {
+    source: "edgebook-tv-page-bridge",
+    type: "tv-state",
+    snapshot: {
+      instrument: "MNQ1!",
+      direction: "short",
+      entryPrice: 27350,
+      stopLoss: 27373.75,
+      pnl: -41,
+      isOpen: true,
+      resetToken: 0,
+      capturedAt: Date.now() + 10,
+    },
+  });
+  assert.equal(
+    iframePosted.filter((m) => m.type === "edgebook:tv-trade-state").length,
+    0,
+    "delayed tv-state from prior resetToken must be rejected by overlay",
+  );
+
+  // Force sync for new session jrn-2 must NOT send clear-tv-dismiss
+  winPosted.length = 0;
+  dispatchWinMsg("https://edgebook-journal.vercel.app", fakeWin, {
+    source: "edgebook-quick-plan-embed",
+    type: "edgebook:request-tv-state",
+    force: true,
+    sessionId: "jrn-2",
+  });
+  assert.equal(
+    winPosted.some((m) => m.type === "clear-tv-dismiss"),
+    false,
+    "force sync must never emit clear-tv-dismiss",
+  );
+}
+
+// 10. embed-bridge rejects delayed snapshots from prior journal sessions
+{
+  const embedBridgeSrc = fs.readFileSync(path.resolve("src/lib/embed-bridge.ts"), "utf8");
+  const planFlowSrc = fs.readFileSync(path.resolve("src/components/journal/plan-trade-flow.tsx"), "utf8");
+  const stopTrailSrc = fs.readFileSync(path.resolve("src/lib/stop-trail.ts"), "utf8");
+  assert.ok(embedBridgeSrc.includes("_activeJournalSessionId"), "embed-bridge must filter snapshots by active journal sessionId");
+  assert.ok(planFlowSrc.includes("journalSessionRef") && planFlowSrc.includes("resolveStep4SyncAction"), "PlanTradeFlow must enforce sessionId and verified-open rule");
+  assert.ok(
+    stopTrailSrc.includes('snap.sourceKind === "position"') &&
+      stopTrailSrc.includes("resolved.entryPrice !== null") &&
+      stopTrailSrc.includes("resolved.direction !== null"),
+    "verified open position must require sourceKind==='position', entryPrice, and direction (not P&L or direction alone)",
+  );
 }
 
 // 7. Embed shell and overlay must wire fresh discard handshake

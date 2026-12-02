@@ -37,6 +37,7 @@ const _tokenHandlers = new Set<TokenChangeHandler>();
 const _queuedScreenshots: File[] = [];
 const _queuedVideos: Array<{ file: File; meta?: { durationSec?: number; recordedAt?: number } }> = [];
 let _latestTvSnapshot: TradingViewSnapshot | null = null;
+let _activeJournalSessionId: string | null = null;
 let _recorderState: { active: boolean; elapsedSec: number } = { active: false, elapsedSec: 0 };
 const EMBED_TOKEN_STORAGE_KEY = "edgebook:embed:session";
 
@@ -173,6 +174,10 @@ export function subscribeEmbedTvSnapshot(fn: TvSnapshotHandler): () => void {
 
 export function getLatestTvSnapshot(): TradingViewSnapshot | null {
   return _latestTvSnapshot;
+}
+
+export function setActiveEmbedJournalSession(sessionId: string | null): void {
+  _activeJournalSessionId = sessionId;
 }
 
 export function clearLatestTvSnapshot(): void {
@@ -333,6 +338,7 @@ export function bootstrapEmbedBridge(): void {
       durationSec?: number;
       recordedAt?: number;
       snapshot?: TradingViewSnapshot;
+      sessionId?: string;
       active?: boolean;
       elapsedSec?: number;
     } | null;
@@ -359,8 +365,14 @@ export function bootstrapEmbedBridge(): void {
         recordedAt: data.recordedAt,
       });
     } else if (data.type === "edgebook:tv-trade-state" && data.snapshot) {
-      _latestTvSnapshot = data.snapshot;
-      _tvHandlers.forEach((fn) => fn(data.snapshot!));
+      if (data.sessionId && _activeJournalSessionId && data.sessionId !== _activeJournalSessionId) {
+        return;
+      }
+      const snapWithSession = data.sessionId
+        ? ({ ...data.snapshot, sessionId: data.sessionId } as TradingViewSnapshot & { sessionId?: string })
+        : data.snapshot;
+      _latestTvSnapshot = snapWithSession;
+      _tvHandlers.forEach((fn) => fn(snapWithSession));
     } else if (data.type === "edgebook:recording-state") {
       _recorderState = { active: Boolean(data.active), elapsedSec: Number(data.elapsedSec) || 0 };
       _recorderHandlers.forEach((fn) => fn(_recorderState));

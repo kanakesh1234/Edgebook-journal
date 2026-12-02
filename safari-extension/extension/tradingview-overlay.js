@@ -254,6 +254,8 @@
   let lastTvSnapshot = null;
   let bridgeSnapshot = null;
   let tvDismissedAt = 0;
+  let overlayResetSeq = 0;
+  let activeJournalSessionId = "";
   const dismissedToastSigs = new Set();
   const dismissedDomPosSigs = new Set();
   const knownToastSigs = new Set();
@@ -599,7 +601,11 @@
       });
     }
     if (lastTvSnapshot) {
-      postToEmbed({ type: "edgebook:tv-trade-state", snapshot: lastTvSnapshot });
+      postToEmbed({
+        type: "edgebook:tv-trade-state",
+        snapshot: lastTvSnapshot,
+        sessionId: activeJournalSessionId || undefined,
+      });
     }
     postToEmbed({
       type: "edgebook:recording-state",
@@ -978,22 +984,16 @@
       return { ...p, hintStr, usd, rawQtyStr, qtyVal, hasReverse, hasClosePos, solidQty, tone, coordPrice };
     });
 
-    // Pending Stop / Limit order pills on chart
+    // Pending Stop / Limit order pills on chart (never infer position direction from pending stops alone)
     for (const item of parsed) {
       if (/\bbuy\s*stop\b/i.test(item.text)) {
         if (item.coordPrice != null) out.buyStop = item.coordPrice;
-        if (item.qtyVal) out.quantity = out.quantity ?? Math.abs(item.qtyVal);
-        out.direction = out.direction ?? "long";
       } else if (/\bsell\s*stop\b/i.test(item.text)) {
         if (item.coordPrice != null) out.sellStop = item.coordPrice;
-        if (item.qtyVal) out.quantity = out.quantity ?? Math.abs(item.qtyVal);
-        out.direction = out.direction ?? "short";
       } else if (/\bbuy\s*limit\b/i.test(item.text)) {
         if (item.coordPrice != null) out.buyLimit = item.coordPrice;
-        if (item.qtyVal) out.quantity = out.quantity ?? Math.abs(item.qtyVal);
       } else if (/\bsell\s*limit\b/i.test(item.text)) {
         if (item.coordPrice != null) out.sellLimit = item.coordPrice;
-        if (item.qtyVal) out.quantity = out.quantity ?? Math.abs(item.qtyVal);
       }
     }
 
@@ -1048,7 +1048,7 @@
     };
 
     const refInstrument = b.instrument || toastState.instrument || domSnap.instrument || readTvSymbol();
-    if (!force && !b.isOpen) {
+    if (!b.isOpen) {
       if (domSnap.sourceKind === "position") {
         const dSig = `dom:${domSnap.instrument || refInstrument || ""}:${domSnap.direction || ""}:${domSnap.entryPrice ?? ""}`;
         if (dismissedDomPosSigs.has(dSig)) {
@@ -1167,6 +1167,11 @@
       exitOrderType: isOpen ? null : (b.exitOrderType ?? toastState.exitOrderType ?? null),
       exitQty: isOpen ? null : (b.exitQty ?? toastState.exitQty ?? null),
       partialExits: Array.isArray(b.partialExits) ? b.partialExits : undefined,
+      linkedHedges: Array.isArray(b.linkedHedges) ? b.linkedHedges : undefined,
+      realizedPnl: typeof b.realizedPnl === "number" ? b.realizedPnl : null,
+      unrealizedPnl: typeof b.unrealizedPnl === "number" ? b.unrealizedPnl : null,
+      netExposure: b.netExposure ?? null,
+      entryAt: typeof b.entryAt === "number" ? b.entryAt : null,
       stopLoss,
       takeProfit,
       buyStop,
@@ -1177,7 +1182,7 @@
       pnl,
       livePrice,
       isOpen,
-      sourceKind: b.sourceKind && b.sourceKind !== "bridge" ? b.sourceKind : (toastState.isOpen || chartPills.isOpen) ? "position" : domSnap.sourceKind,
+      sourceKind: b.sourceKind && b.sourceKind !== "bridge" ? b.sourceKind : (b.isOpen || toastState.isOpen || chartPills.isOpen) ? "position" : domSnap.sourceKind,
       maxProfit: null,
       maxProfitPrice: null,
       maxProfitAt: null,
@@ -1220,6 +1225,7 @@
         peakTracker = {
           key: posKey,
           entryTime: toastState.entryTime || hhmmNow(),
+          openedAt: snap.entryAt || nowMs,
           exitTime: null,
           entryPrice: snap.entryPrice,
           exitPrice: null,
@@ -1314,98 +1320,142 @@
           peakTracker.maxLossAt = nowMs;
         }
       }
-    } else if (!snap.isOpen && peakTracker.wasOpen) {
-      // Position just closed! Commit settled pending SL if ready, keep peak profit, max loss, stop trails, entry
-      if (peakTracker.pendingSl && nowMs - peakTracker.pendingSl.changedAt >= 200) {
-        const committed = peakTracker.pendingSl;
-        const slEps = Math.max(1e-4, Math.abs(committed.price) * 1e-6);
-        const lastEntry = peakTracker.stopHistory[peakTracker.stopHistory.length - 1];
-        if (!lastEntry || Math.abs(lastEntry.price - committed.price) > slEps) {
-          peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "sl", price: committed.price, at: committed.changedAt }];
-        }
-        peakTracker.lastStopLoss = committed.price;
-      }
-      peakTracker.pendingSl = null;
-      if (peakTracker.pendingTp && nowMs - peakTracker.pendingTp.changedAt >= 200) {
-        const committed = peakTracker.pendingTp;
-        const tpEps = Math.max(1e-4, Math.abs(committed.price) * 1e-6);
-        const lastTpEntry = [...peakTracker.stopHistory].reverse().find((x) => x.kind === "tp");
-        if (!lastTpEntry || Math.abs(lastTpEntry.price - committed.price) > tpEps) {
-          peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "tp", price: committed.price, at: committed.changedAt }];
-        }
-        peakTracker.lastTakeProfit = committed.price;
-      }
-      peakTracker.pendingTp = null;
-      peakTracker.wasOpen = false;
-      peakTracker.exitTime = toastState.exitTime || hhmmNow();
-      if (snap.entryPrice === null && peakTracker.entryPrice !== null) snap.entryPrice = peakTracker.entryPrice;
-      if (!snap.direction && peakTracker.direction) snap.direction = peakTracker.direction;
-      if (!snap.quantity && peakTracker.quantity) snap.quantity = peakTracker.quantity;
-      if (snap.stopLoss === null && peakTracker.lastStopLoss !== null) snap.stopLoss = peakTracker.lastStopLoss;
-      if (snap.takeProfit === null && peakTracker.lastTakeProfit !== null) snap.takeProfit = peakTracker.lastTakeProfit;
-      if (snap.pnl === null && snap.entryPrice !== null && snap.exitPrice !== null && snap.direction && snap.quantity) {
-        const diff = snap.direction === "long" ? (snap.exitPrice - snap.entryPrice) : (snap.entryPrice - snap.exitPrice);
-        snap.pnl = Math.round(diff * snap.quantity * ptVal * 100) / 100;
-      } else if (snap.pnl === null && peakTracker.pnl !== null) {
-        snap.pnl = peakTracker.pnl;
-      }
-      if (snap.exitPrice !== null) peakTracker.exitPrice = snap.exitPrice;
-      if (snap.exitOrderType) peakTracker.exitOrderType = snap.exitOrderType;
-      if (snap.exitQty != null) peakTracker.exitQty = snap.exitQty;
-      if (!snap.closedAt) snap.closedAt = Date.now();
-      peakTracker.closedAt = snap.closedAt;
-    } else if (!snap.isOpen && !peakTracker.wasOpen && peakTracker.key) {
-      // Keep last closed trade context so opening the popup AFTER closing still auto-fills all trade data
-      if (snap.entryPrice === null && peakTracker.entryPrice !== null) snap.entryPrice = peakTracker.entryPrice;
-      if (!snap.direction && peakTracker.direction) snap.direction = peakTracker.direction;
-      if (!snap.quantity && peakTracker.quantity) snap.quantity = peakTracker.quantity;
-      if (snap.stopLoss === null && peakTracker.lastStopLoss !== null) snap.stopLoss = peakTracker.lastStopLoss;
-      if (snap.takeProfit === null && peakTracker.lastTakeProfit !== null) snap.takeProfit = peakTracker.lastTakeProfit;
-      if (snap.exitPrice !== null) {
-        peakTracker.exitPrice = snap.exitPrice;
-      } else if (peakTracker.exitPrice !== null) {
-        snap.exitPrice = peakTracker.exitPrice;
-      }
-      if (snap.exitOrderType) peakTracker.exitOrderType = snap.exitOrderType;
-      else if (peakTracker.exitOrderType) snap.exitOrderType = peakTracker.exitOrderType;
-      if (snap.exitQty != null) peakTracker.exitQty = snap.exitQty;
-      else if (peakTracker.exitQty != null) snap.exitQty = peakTracker.exitQty;
-      if (toastState.exitTime && (!peakTracker.exitTime || toastState.closedAt >= (peakTracker.closedAt || 0) - 5000)) {
-        peakTracker.exitTime = toastState.exitTime;
-      }
-      if (snap.pnl === null && peakTracker.pnl !== null) snap.pnl = peakTracker.pnl;
-      if (snap.pnl === null && snap.entryPrice !== null && snap.exitPrice !== null && snap.direction && snap.quantity) {
-        const diff = snap.direction === "long" ? (snap.exitPrice - snap.entryPrice) : (snap.entryPrice - snap.exitPrice);
-        snap.pnl = Math.round(diff * snap.quantity * ptVal * 100) / 100;
+    } else {
+      // If a tracked open position just closed with a genuine execution fill, emit ONE closing snapshot
+      // for the active session, then immediately wipe peakTracker so it can NEVER resurrect later.
+      const trackedOpenJustClosed = Boolean(peakTracker.wasOpen && (b.exitPrice != null || toastState.exitPrice != null));
+      const closeEntryTime = toastState.entryTime || peakTracker.entryTime || null;
+      const closeOpenedAt = peakTracker.openedAt || b.entryAt || null;
+      const closeClosedAt = b.closedAt || toastState.closedAt || Date.now();
+      const closeExitPrice = b.exitPrice ?? toastState.exitPrice ?? null;
+      const closeExitTime = toastState.exitTime || hhmmNow();
+      const closeStopLoss = peakTracker.lastStopLoss ?? snap.stopLoss;
+      const closeTakeProfit = peakTracker.lastTakeProfit ?? snap.takeProfit;
+      const closeStopHistory = Array.isArray(peakTracker.stopHistory) ? peakTracker.stopHistory.slice() : [];
+      const closeDirection = snap.direction || peakTracker.direction || null;
+      const closeEntryPrice = snap.entryPrice ?? peakTracker.entryPrice ?? null;
+      const closeQty = snap.quantity ?? peakTracker.quantity ?? null;
+      const closeMaxProfit = peakTracker.maxProfit;
+      const closeMaxProfitPrice = peakTracker.maxProfitPrice;
+      const closeMaxProfitAt = peakTracker.maxProfitAt;
+      const closeMaxLoss = peakTracker.maxLoss;
+      const closeMaxLossPrice = peakTracker.maxLossPrice;
+      const closeMaxLossAt = peakTracker.maxLossAt;
+      const closePnl =
+        b.pnl ??
+        (closeEntryPrice !== null && closeExitPrice !== null && closeDirection && closeQty
+          ? Math.round((closeDirection === "long" ? closeExitPrice - closeEntryPrice : closeEntryPrice - closeExitPrice) * closeQty * ptVal * 100) / 100
+          : peakTracker.pnl);
+
+      peakTracker = {
+        key: "",
+        entryTime: null,
+        openedAt: 0,
+        exitTime: null,
+        entryPrice: null,
+        exitPrice: null,
+        direction: null,
+        quantity: null,
+        pnl: null,
+        maxProfit: null,
+        maxProfitPrice: null,
+        maxProfitAt: null,
+        maxLoss: null,
+        maxLossPrice: null,
+        maxLossAt: null,
+        stopHistory: [],
+        lastStopLoss: null,
+        pendingSl: null,
+        lastTakeProfit: null,
+        pendingTp: null,
+        exitOrderType: null,
+        exitQty: null,
+        closedAt: 0,
+        instrument: null,
+        sawChartOrPanelOpen: false,
+        wasOpen: false,
+        lastLivePrice: peakTracker.lastLivePrice,
+      };
+
+      if (trackedOpenJustClosed && closeExitPrice !== null) {
+        snap.justClosed = true;
+        snap.sourceKind = "position";
+        snap.direction = closeDirection;
+        snap.entryPrice = closeEntryPrice;
+        snap.exitPrice = closeExitPrice;
+        snap.quantity = closeQty;
+        snap.stopLoss = closeStopLoss;
+        snap.takeProfit = closeTakeProfit;
+        snap.pnl = closePnl;
+        snap.realizedPnl = typeof b.realizedPnl === "number" ? b.realizedPnl : closePnl;
+        snap.unrealizedPnl = 0;
+        snap.entryTime = closeEntryTime;
+        snap.exitTime = closeExitTime;
+        snap.entryAt = closeOpenedAt;
+        snap.closedAt = closeClosedAt;
+        snap.maxProfit = closeMaxProfit;
+        snap.maxProfitPrice = closeMaxProfitPrice;
+        snap.maxProfitAt = closeMaxProfitAt;
+        snap.maxLoss = closeMaxLoss;
+        snap.maxLossPrice = closeMaxLossPrice;
+        snap.maxLossAt = closeMaxLossAt;
+        snap.stopHistory = closeStopHistory;
+      } else {
+        snap.justClosed = false;
+        snap.direction = null;
+        snap.entryPrice = null;
+        snap.exitPrice = null;
+        snap.exitOrderType = null;
+        snap.exitQty = null;
+        snap.partialExits = undefined;
+        snap.linkedHedges = undefined;
+        snap.realizedPnl = null;
+        snap.unrealizedPnl = null;
+        snap.netExposure = null;
+        snap.stopLoss = null;
+        snap.takeProfit = null;
+        snap.quantity = null;
+        snap.pnl = null;
+        snap.entryAt = null;
+        snap.closedAt = null;
       }
     }
 
-    snap.entryTime = toastState.entryTime || peakTracker.entryTime;
-    snap.exitTime = toastState.exitTime || peakTracker.exitTime;
-    snap.maxProfit = peakTracker.maxProfit;
-    snap.maxProfitPrice = peakTracker.maxProfitPrice;
-    snap.maxProfitAt = peakTracker.maxProfitAt;
-    snap.maxLoss = peakTracker.maxLoss;
-    snap.maxLossPrice = peakTracker.maxLossPrice;
-    snap.maxLossAt = peakTracker.maxLossAt;
-    snap.stopHistory = peakTracker.stopHistory;
+    if (snap.isOpen) {
+      snap.justClosed = false;
+      snap.entryTime = toastState.entryTime || peakTracker.entryTime;
+      snap.entryAt = peakTracker.openedAt || snap.entryAt || null;
+      snap.exitTime = null;
+      snap.maxProfit = peakTracker.maxProfit;
+      snap.maxProfitPrice = peakTracker.maxProfitPrice;
+      snap.maxProfitAt = peakTracker.maxProfitAt;
+      snap.maxLoss = peakTracker.maxLoss;
+      snap.maxLossPrice = peakTracker.maxLossPrice;
+      snap.maxLossAt = peakTracker.maxLossAt;
+      snap.stopHistory = peakTracker.stopHistory;
+    } else if (!snap.justClosed) {
+      snap.entryTime = null;
+      snap.exitTime = null;
+      snap.maxProfit = null;
+      snap.maxProfitPrice = null;
+      snap.maxProfitAt = null;
+      snap.maxLoss = null;
+      snap.maxLossPrice = null;
+      snap.maxLossAt = null;
+      snap.stopHistory = [];
+    }
 
-    const hasTradePayload = Boolean(
-      snap.isOpen ||
-      snap.entryPrice !== null ||
-      snap.exitPrice !== null ||
-      snap.pnl !== null ||
-      snap.stopLoss !== null ||
-      snap.takeProfit !== null ||
-      (Array.isArray(snap.stopHistory) && snap.stopHistory.length > 0),
-    );
     const { capturedAt: _ts, livePrice: _lp, ...comparable } = snap;
     const hash = JSON.stringify(comparable);
     if (hash === lastTvHash) return;
     lastTvHash = hash;
-    lastTvSnapshot = hasTradePayload ? snap : null;
+    lastTvSnapshot = snap.isOpen ? snap : null;
     if (iframeReady && win.open) {
-      postToEmbed({ type: "edgebook:tv-trade-state", snapshot: snap });
+      postToEmbed({
+        type: "edgebook:tv-trade-state",
+        snapshot: snap,
+        sessionId: activeJournalSessionId || undefined,
+      });
     }
   }
 
@@ -1443,6 +1493,7 @@
       clearTimeout(bridgeRetryTimer);
     } else if (ev.data.type === "tv-state" && ev.data.snapshot) {
       bridgePongReceived = true;
+      if ((ev.data.snapshot.resetToken || 0) < overlayResetSeq) return;
       if (tvDismissedAt && ev.data.snapshot.capturedAt && ev.data.snapshot.capturedAt <= tvDismissedAt) return;
       bridgeSnapshot = ev.data.snapshot;
       pollTvState();
@@ -2005,7 +2056,9 @@
       wasOpen: false,
       lastLivePrice: null,
     };
-    window.postMessage({ source: "edgebook-quick-plan-content", type: "reset-tv-trade", dismissCurrent }, "*");
+    overlayResetSeq++;
+    activeJournalSessionId = "";
+    window.postMessage({ source: "edgebook-quick-plan-content", type: "reset-tv-trade", dismissCurrent, resetToken: overlayResetSeq }, "*");
   }
 
   function discardAndClose() {
@@ -2759,17 +2812,20 @@
         toast("Trade & recording saved to Drive");
         break;
       case "edgebook:request-tv-state":
+        if (typeof data.sessionId === "string" && data.sessionId) {
+          activeJournalSessionId = data.sessionId;
+        }
         if (data.force) {
+          // Force refresh requests fresh position detection without clearing protections against dismissed positions
           lastTvHash = "";
-          lastTvSnapshot = null;
-          bridgeSnapshot = null;
-          dismissedDomPosSigs.clear();
-          saveOverlayDismissState();
-          window.postMessage({ source: "edgebook-quick-plan-content", type: "clear-tv-dismiss" }, "*");
         }
         pollTvState({ force: Boolean(data.force) });
-        if (lastTvSnapshot && iframeReady && win.open) {
-          postToEmbed({ type: "edgebook:tv-trade-state", snapshot: lastTvSnapshot });
+        if (lastTvSnapshot && iframeReady && win.open && lastTvHash) {
+          postToEmbed({
+            type: "edgebook:tv-trade-state",
+            snapshot: lastTvSnapshot,
+            sessionId: activeJournalSessionId || undefined,
+          });
         }
         break;
       case "edgebook:hotkey":

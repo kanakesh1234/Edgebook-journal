@@ -3,14 +3,20 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import {
   classifyStopMove,
+  computeExposureWithHedges,
   computePeakCapture,
   favorableMovePts,
+  formatHoldDurationMs,
   inferExitReason,
   mergeTvStopHistory,
+  normalizeRootSymbol,
   normalizeTvSymbol,
+  pointValueForSymbol,
   profitLeftReasonOption,
   recordPriceAdjustment,
   resolveSnapshotLevels,
+  resolveStep4SyncAction,
+  shouldApplyLiveFieldUpdate,
   summarizeStopTrail,
 } from "@/lib/stop-trail";
 import { formatNyParts, nyHhmm, nyHhmmss } from "@/lib/format";
@@ -77,28 +83,28 @@ assert.equal(normalizeTvSymbol("EURUSD"), "EURUSD");
 
 const buyStopSnap = resolveSnapshotLevels({
   instrument: "CME_MINI:MNQ1!",
+  isOpen: false,
   buyStop: 21410,
   stopLoss: 21385,
   takeProfit: 21470,
   quantity: 2,
 });
 assert.equal(buyStopSnap.instrument, "MNQ");
-assert.equal(buyStopSnap.direction, "long");
-assert.equal(buyStopSnap.entryPrice, 21410);
-assert.equal(buyStopSnap.stopLoss, 21385);
-assert.equal(buyStopSnap.takeProfit, 21470);
-assert.equal(buyStopSnap.pendingStopLabel, "Buy Stop 21410");
+assert.equal(buyStopSnap.direction, null, "pending Buy Stop without open position must not set direction");
+assert.equal(buyStopSnap.entryPrice, null, "pending Buy Stop without open position must not set entryPrice");
+assert.equal(buyStopSnap.pendingStopLabel, null);
 
 const sellStopSnap = resolveSnapshotLevels({
   instrument: "ES1!",
+  isOpen: false,
   sellStop: 5980,
   stopLoss: 5990,
   takeProfit: 5955,
 });
 assert.equal(sellStopSnap.instrument, "ES");
-assert.equal(sellStopSnap.direction, "short");
-assert.equal(sellStopSnap.entryPrice, 5980);
-assert.equal(sellStopSnap.pendingStopLabel, "Sell Stop 5980");
+assert.equal(sellStopSnap.direction, null, "pending Sell Stop without open position must not set direction");
+assert.equal(sellStopSnap.entryPrice, null, "pending Sell Stop without open position must not set entryPrice");
+assert.equal(sellStopSnap.pendingStopLabel, null);
 
 // 4. Peak profit vs close capture
 const cap = computePeakCapture(1000, 620);
@@ -119,6 +125,7 @@ assert.equal(infManual?.exitReason, "manual");
 // 6. Separate Sell Stop / Buy Stop / Limit orders mapped to SL and TP when in a position
 const longWithSeparateOrders = resolveSnapshotLevels({
   instrument: "MNQ",
+  isOpen: true,
   direction: "long",
   entryPrice: 27160,
   sellStop: 27140,
@@ -129,6 +136,7 @@ assert.equal(longWithSeparateOrders.takeProfit, 27220);
 
 const shortWithSeparateOrders = resolveSnapshotLevels({
   instrument: "MNQ",
+  isOpen: true,
   direction: "short",
   entryPrice: 27175,
   buyStop: 27202.5,
@@ -246,6 +254,7 @@ assert.equal(longMisplacedSellStop.takeProfit, null, "sellLimit below entry must
 
 const longTrailedSellStop = resolveSnapshotLevels({
   instrument: "MNQ",
+  isOpen: true,
   direction: "long",
   entryPrice: 27300,
   livePrice: 27340,
@@ -287,7 +296,7 @@ const bridgeSrc = fs.readFileSync(path.resolve("safari-extension/extension/tv-pa
 assert.ok(bridgeSrc.includes("partialExits"), "tv-page-bridge must track partial exits");
 assert.ok(bridgeSrc.includes("posSeenByChart"), "tv-page-bridge must clear isOpen when chart position closes");
 assert.ok(bridgeSrc.includes("canMatchRecentClose"), "tv-page-bridge must capture late closing executions after position disappears");
-assert.ok(overlaySrc.includes("peakTracker.exitPrice"), "overlay must persist exitPrice across post-close ticks");
+assert.ok(!overlaySrc.includes("if (snap.exitPrice === null && peakTracker.exitPrice !== null)"), "overlay must not resurrect closed-trade exitPrice across post-close ticks");
 assert.ok(!overlaySrc.includes("if (snap.exitPrice === null && peakTracker.lastLivePrice !== null)"), "overlay must not substitute livePrice for execution exitPrice");
 assert.ok(overlaySrc.includes("MutationObserver"), "overlay must immediately capture execution toasts via MutationObserver");
 
@@ -332,5 +341,86 @@ const mnqTrailedReason = inferExitReason({
   sourceReason: "sl",
 });
 assert.equal(mnqTrailedReason?.exitReason, "trailed-sl");
+
+// 16. Pending entry stops when flat must never populate direction, entryPrice, or SL/TP
+const flatPendingStops = resolveSnapshotLevels({
+  instrument: "CME_MINI:MNQ1!",
+  isOpen: false,
+  buyStop: 27400,
+  sellStop: 27200,
+  buyLimit: 27150,
+  sellLimit: 27450,
+});
+assert.equal(flatPendingStops.direction, null, "pending stops must not populate direction when flat");
+assert.equal(flatPendingStops.entryPrice, null, "pending stops must not populate entryPrice when flat");
+assert.equal(flatPendingStops.stopLoss, null, "pending stops must not become stopLoss when flat");
+assert.equal(flatPendingStops.takeProfit, null, "pending limits must not become takeProfit when flat");
+
+// 17. Exact symbol normalization & cross-instrument multiplier exposure (1 NQ = 10 MNQ)
+assert.equal(normalizeRootSymbol("CME_MINI:MNQZ2026"), "MNQ");
+assert.equal(normalizeRootSymbol("CME_MINI:NQ1!"), "NQ");
+assert.equal(pointValueForSymbol("MNQ1!"), 2);
+assert.equal(pointValueForSymbol("NQ1!"), 20);
+const hedgedExposure = computeExposureWithHedges({
+  primarySymbol: "MNQ1!",
+  primaryDirection: "long",
+  primaryRemainingQty: 15, // +$30/pt
+  hedges: [{ symbol: "NQ1!", side: "short", qty: 1 }], // -$20/pt
+});
+assert.equal(hedgedExposure.netDollarPerPoint, 10, "15 MNQ long ($30/pt) offset by 1 NQ short ($20/pt) = +$10/pt");
+assert.equal(hedgedExposure.netEquivalentPrimaryContracts, 5, "remaining +$10/pt = 5 MNQ contracts");
+
+// 18. P&L focus guard & holding duration timestamp math + UI invariants
+assert.equal(
+  shouldApplyLiveFieldUpdate({ activeElementId: "flow-pnl", fieldId: "flow-pnl", editedManually: false, force: true }),
+  false,
+  "live polling/force sync must never overwrite #flow-pnl while user focus is inside it",
+);
+assert.equal(
+  shouldApplyLiveFieldUpdate({ activeElementId: null, fieldId: "flow-pnl", editedManually: false, force: false }),
+  true,
+);
+assert.equal(formatHoldDurationMs(1000, null), null, "missing closedAt must never fabricate holding duration");
+assert.deepEqual(formatHoldDurationMs(10_000, 190_000), { minutes: 3, label: "3m" });
+assert.deepEqual(formatHoldDurationMs(0, 5_400_000), { minutes: 90, label: "1h 30m" });
+
+const planFlowFile = fs.readFileSync(path.resolve("src/components/journal/plan-trade-flow.tsx"), "utf8");
+const flowUiFile = fs.readFileSync(path.resolve("src/components/journal/flow-ui.tsx"), "utf8");
+assert.ok(!planFlowFile.includes('id="flow-pnl"\n                          autoFocus'), "#flow-pnl must not autofocus on Step 4");
+assert.ok(!planFlowFile.includes('"09:30"'), "plan-trade-flow must never contain hardcoded 09:30 default");
+assert.ok(planFlowFile.includes('id="flow-exit-price"') && planFlowFile.includes('placeholder="—"'), "exit price must use — placeholder, never 0.00");
+assert.ok(flowUiFile.includes("{!value && (") && flowUiFile.includes("—"), "TimeField must render — when exit timestamp is empty");
+
+// 19. Step 4 closed-session lifecycle: justClosed + 5 flat polls preserve exit; new journal starts blank; new open trade overrides
+const openSnap = { isOpen: true, sourceKind: "position" as const, entryPrice: 27350, direction: "short" as const };
+const closeSnap = { isOpen: false, justClosed: true, sourceKind: "position" as const, entryPrice: 27350, exitPrice: 27320, direction: "short" as const };
+const flatSnap = { isOpen: false, justClosed: false, entryPrice: null, exitPrice: null, direction: null };
+
+assert.equal(resolveStep4SyncAction({ snap: openSnap, activeTradeKey: null, hasClosedSessionTrade: false }), "open");
+assert.equal(resolveStep4SyncAction({ snap: closeSnap, activeTradeKey: "MNQ:short:27350:", hasClosedSessionTrade: false }), "close");
+for (let i = 0; i < 5; i++) {
+  assert.equal(
+    resolveStep4SyncAction({ snap: flatSnap, activeTradeKey: "MNQ:short:27350:", hasClosedSessionTrade: true }),
+    "preserve-closed",
+    "5 subsequent flat polls must preserve captured closing event in active session",
+  );
+}
+// After saveTrade/resetFresh -> new journal has activeTradeKey=null and hasClosedSessionTrade=false
+assert.equal(
+  resolveStep4SyncAction({ snap: closeSnap, activeTradeKey: null, hasClosedSessionTrade: false }),
+  "clear",
+  "previous session justClosed event must never populate a fresh journal",
+);
+assert.equal(
+  resolveStep4SyncAction({ snap: flatSnap, activeTradeKey: null, hasClosedSessionTrade: false }),
+  "clear",
+  "new journal flat poll must clear fields",
+);
+// Opening a brand new position after closing previous one must switch back to "open"
+assert.equal(
+  resolveStep4SyncAction({ snap: { ...openSnap, entryPrice: 27400 }, activeTradeKey: "MNQ:short:27350:", hasClosedSessionTrade: true }),
+  "open",
+  "new open position after previous close must be captured cleanly",
+);
 
 console.log("stop-trail tests passed");
