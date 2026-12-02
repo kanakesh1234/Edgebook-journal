@@ -1224,7 +1224,7 @@
         if (snap.takeProfit !== null) initStops.push({ kind: "tp", price: snap.takeProfit, at: nowMs });
         peakTracker = {
           key: posKey,
-          entryTime: toastState.entryTime || hhmmNow(),
+          entryTime: toastState.entryTime || hhmmNow(snap.entryAt || nowMs),
           openedAt: snap.entryAt || nowMs,
           exitTime: null,
           entryPrice: snap.entryPrice,
@@ -1324,11 +1324,11 @@
       // If a tracked open position just closed with a genuine execution fill, emit ONE closing snapshot
       // for the active session, then immediately wipe peakTracker so it can NEVER resurrect later.
       const trackedOpenJustClosed = Boolean(peakTracker.wasOpen && (b.exitPrice != null || toastState.exitPrice != null));
-      const closeEntryTime = toastState.entryTime || peakTracker.entryTime || null;
       const closeOpenedAt = peakTracker.openedAt || b.entryAt || null;
+      const closeEntryTime = toastState.entryTime || peakTracker.entryTime || (closeOpenedAt ? hhmmNow(closeOpenedAt) : null);
       const closeClosedAt = b.closedAt || toastState.closedAt || Date.now();
       const closeExitPrice = b.exitPrice ?? toastState.exitPrice ?? null;
-      const closeExitTime = toastState.exitTime || hhmmNow();
+      const closeExitTime = toastState.exitTime || hhmmNow(closeClosedAt);
       const closeStopLoss = peakTracker.lastStopLoss ?? snap.stopLoss;
       const closeTakeProfit = peakTracker.lastTakeProfit ?? snap.takeProfit;
       const closeStopHistory = Array.isArray(peakTracker.stopHistory) ? peakTracker.stopHistory.slice() : [];
@@ -2118,6 +2118,7 @@
     manualHideTimer = setTimeout(() => {
       manualHideTimer = 0;
       setOpen(true);
+      try { iframeEl?.focus?.(); } catch { /* ignore */ }
       toast("Paste into the chart with ⌘V", "info");
     }, 6000);
   }
@@ -2250,14 +2251,21 @@
 
     iframeEl = h("iframe", { class: "eb-qp-iframe", title: "Edgebook Plan Trade", allow: "clipboard-read; clipboard-write" });
     iframeEl.addEventListener("load", () => {
+      if (!iframeEl.getAttribute("src") || iframeReady) return;
+      clearTimeout(loadTimer);
+      loadTimer = setTimeout(() => {
+        if (!iframeReady && loadState === "loading") {
+          setLoad("error");
+          updateErrorCopy();
+        }
+      }, 6000);
+    });
+    iframeEl.addEventListener("error", () => {
       if (!iframeEl.getAttribute("src")) return;
       clearTimeout(loadTimer);
-      setLoad("ready");
-      setTimeout(() => {
-        iframeReady = true;
-        postInit();
-        flushCaptures();
-      }, 120);
+      iframeReady = false;
+      setLoad("error");
+      updateErrorCopy();
     });
 
     errorSubEl = h("p", { class: "eb-qp-error-sub" });
@@ -2885,6 +2893,65 @@
     },
     true,
   );
+
+  /* =====================================================================
+   * Clipboard image paste (⌘V while focus is on Quick Plan chrome or TradingView)
+   * ===================================================================== */
+
+  let lastPasteSig = "";
+  let lastPasteAt = 0;
+
+  function clipboardImagesFrom(data) {
+    if (!data) return [];
+    const out = [];
+    for (const item of Array.from(data.items || [])) {
+      if (item.kind === "file" && typeof item.type === "string" && item.type.startsWith("image/")) {
+        const f = item.getAsFile?.();
+        if (f) out.push(f);
+      }
+    }
+    if (out.length === 0) {
+      for (const f of Array.from(data.files || [])) {
+        if (typeof f.type === "string" && f.type.startsWith("image/")) out.push(f);
+      }
+    }
+    return out;
+  }
+
+  window.addEventListener("paste", (e) => {
+    if (!win.open || win.minimized || sheetEl?.classList.contains("is-open")) return;
+    if (isEditable(e.target)) return;
+    const files = clipboardImagesFrom(e.clipboardData);
+    if (files.length === 0) return;
+
+    const now = Date.now();
+    const sig = files.map((f) => `${f.size}:${f.type}:${f.lastModified || 0}`).join("|");
+    if (sig && sig === lastPasteSig && now - lastPasteAt < 800) {
+      e.preventDefault();
+      return;
+    }
+    lastPasteSig = sig;
+    lastPasteAt = now;
+    e.preventDefault();
+
+    createWindow();
+    ensureIframe();
+    const ny = nyTimeParts(now);
+    for (let i = 0; i < Math.min(files.length, 2); i++) {
+      const file = files[i];
+      const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+      const fileName = `Pasted screenshot ${ny.hh}.${ny.mm} NY${i ? `-${i + 1}` : ""}.${ext}`;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === "string" ? reader.result : "";
+        if (!dataUrl) return;
+        pendingCaptures.push({ dataUrl, fileName });
+        flushCaptures();
+        toast("Chart pasted");
+      };
+      reader.readAsDataURL(file);
+    }
+  });
 
   window.addEventListener("pagehide", () => {
     saveWindow.flush();

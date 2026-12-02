@@ -924,27 +924,82 @@ export function PlanTradeFlow({
   };
 
   // Accept clean screenshots captured by the Safari Quick Plan extension (Option+Shift+E / camera button)
+  // AND clipboard image pastes (⌘V) on any step (Steps 1–5) when ImageUploader is not currently mounted.
+  const recentEmbedImgRef = useRef<{ sig: string; at: number }>({ sig: "", at: 0 });
   useEffect(() => {
     if (!embedded || !open) return;
-    return subscribeEmbedScreenshots((file) => {
-      void (async () => {
-        const current = imagesRef.current;
-        if (current.length >= 2) {
-          toast.info("Already 2 charts attached", "Remove one before adding another.");
-          return;
-        }
-        try {
-          const processed = await processImageFile(file);
-          const next = [...imagesRef.current, { meta: processed.meta, blob: processed.blob }].slice(0, 2);
-          imagesRef.current = next;
-          updateImagesRef.current(next);
-          haptic.success();
-          toast.success("Chart captured", `${next.length}/2 attached to this trade.`);
-        } catch {
-          toast.error("Couldn't attach screenshot");
-        }
-      })();
+
+    const attachEmbedImage = async (file: File, label: "captured" | "pasted") => {
+      const now = Date.now();
+      const sig = `${file.size}:${file.type}`;
+      if (sig === recentEmbedImgRef.current.sig && now - recentEmbedImgRef.current.at < 800) return;
+      recentEmbedImgRef.current = { sig, at: now };
+
+      const current = imagesRef.current;
+      if (current.length >= 2) {
+        toast.info("Already 2 charts attached", "Remove one before adding another.");
+        return;
+      }
+      try {
+        const processed = await processImageFile(file);
+        const next = [...imagesRef.current, { meta: processed.meta, blob: processed.blob }].slice(0, 2);
+        imagesRef.current = next;
+        updateImagesRef.current(next);
+        haptic.success();
+        toast.success(label === "pasted" ? "Screenshot pasted" : "Chart captured", `${next.length}/2 attached to this trade.`);
+      } catch {
+        toast.error("Couldn't attach screenshot");
+      }
+    };
+
+    const unsubScreenshots = subscribeEmbedScreenshots((file) => {
+      void attachEmbedImage(file, "captured");
     });
+
+    const onEmbedPaste = (e: ClipboardEvent) => {
+      if (e.defaultPrevented) return;
+      // Yield to mounted ImageUploader (Step 5 or expanded Step 2) to prevent duplicate attachments.
+      if (document.querySelector('[data-paste-target="true"]')) return;
+      const data = e.clipboardData;
+      if (!data) return;
+      const files: File[] = [];
+      for (const item of Array.from(data.items ?? [])) {
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (files.length === 0) {
+        for (const f of Array.from(data.files ?? [])) {
+          if (f.type.startsWith("image/")) files.push(f);
+        }
+      }
+      if (files.length === 0) return;
+      const target = e.target;
+      const isEditableTarget =
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target instanceof HTMLTextAreaElement ||
+          (target instanceof HTMLInputElement && target.type !== "file"));
+      if (isEditableTarget && data.types?.includes("text/plain")) return;
+
+      e.preventDefault();
+      const { hh, mm } = formatNyParts(Date.now());
+      files.slice(0, 2).forEach((f, idx) => {
+        const ext = (f.type.split("/")[1] || "png").replace("jpeg", "jpg");
+        const named =
+          f.name && !/^image\.(png|jpe?g|gif|webp)$/i.test(f.name)
+            ? f
+            : new File([f], `Pasted screenshot ${hh}.${mm} NY${idx ? `-${idx + 1}` : ""}.${ext}`, { type: f.type });
+        void attachEmbedImage(named, "pasted");
+      });
+    };
+
+    document.addEventListener("paste", onEmbedPaste);
+    return () => {
+      unsubScreenshots();
+      document.removeEventListener("paste", onEmbedPaste);
+    };
   }, [embedded, open]);
 
   // Accept screen recordings captured by the TradingView extension (Option+Shift+R / record button)
@@ -992,11 +1047,15 @@ export function PlanTradeFlow({
       if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-entry-price", editedManually: ed.entryPrice })) {
         setEntryPrice("");
       }
-      if (!ed.entryTime) setEntryTime("");
+      if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-in", editedManually: ed.entryTime })) {
+        setEntryTime("");
+      }
       if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-exit-price", editedManually: ed.exitPrice })) {
         setExitPrice("");
       }
-      if (!ed.exitTime) setExitTime("");
+      if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-out", editedManually: ed.exitTime })) {
+        setExitTime("");
+      }
       if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-sl", editedManually: ed.stopLoss })) {
         setStopLoss("");
       }
@@ -1079,7 +1138,7 @@ export function PlanTradeFlow({
       setEntryPrice(String(resolved.entryPrice));
       setLevelsOpen(true);
     }
-    if (resolved.entryTime && (force || !ed.entryTime)) {
+    if (resolved.entryTime && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-in", editedManually: ed.entryTime, force })) {
       setEntryTime(resolved.entryTime);
     }
     if (resolved.entryAt != null) setEntryAt(resolved.entryAt);
@@ -1089,13 +1148,17 @@ export function PlanTradeFlow({
         setExitPrice(String(resolved.exitPrice));
         setLevelsOpen(true);
       }
-      if (resolved.exitTime && (force || !ed.exitTime)) {
+      if (resolved.exitTime && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-out", editedManually: ed.exitTime, force })) {
         setExitTime(resolved.exitTime);
       }
     } else if (isVerifiedOpen) {
       setClosedAt(null);
-      if (!ed.exitPrice) setExitPrice("");
-      if (!ed.exitTime) setExitTime("");
+      if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-exit-price", editedManually: ed.exitPrice })) {
+        setExitPrice("");
+      }
+      if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-out", editedManually: ed.exitTime })) {
+        setExitTime("");
+      }
     }
     setPartialExits(resolved.partialExits);
     setLinkedHedges(resolved.linkedHedges);

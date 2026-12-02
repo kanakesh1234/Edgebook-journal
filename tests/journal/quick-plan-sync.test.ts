@@ -11,6 +11,8 @@ import {
   savePlanDraftCache,
   type JournalPayload,
 } from "../../src/lib/services/storage.ts";
+import { formatNyParts } from "../../src/lib/format.ts";
+import { resolveSnapshotLevels, shouldApplyLiveFieldUpdate } from "../../src/lib/stop-trail.ts";
 
 const baseSettings = {
   traderName: "Tester",
@@ -602,6 +604,11 @@ const mkPlan = (id: string, thesis: string, updatedAt: number): TradePlan =>
   assert.equal(justClosedSnap.exitPrice, 27320);
   assert.equal(justClosedSnap.entryAt, openT0);
   assert.equal(justClosedSnap.closedAt, closeT1);
+  const expectedEntryNy = formatNyParts(openT0);
+  const expectedExitNy = formatNyParts(closeT1);
+  assert.equal(justClosedSnap.entryTime, `${expectedEntryNy.hh}:${expectedEntryNy.mm}`, "entryTime must use actual entryAt NY time");
+  assert.equal(justClosedSnap.exitTime, `${expectedExitNy.hh}:${expectedExitNy.mm}`, "exitTime must use actual closedAt NY time");
+  assert.notEqual(justClosedSnap.entryTime, justClosedSnap.exitTime, "entryTime and exitTime must not collapse to the same hhmmNow() value");
 
   // Subsequent flat tick -> peakTracker MUST NOT resurrect previous trade execution fields
   iframePosted.length = 0;
@@ -766,6 +773,303 @@ const mkPlan = (id: string, thesis: string, updatedAt: number): TradePlan =>
   assert.ok(embedPage.includes("edgebook:discard-done"), "EmbedPlanTradeShell must acknowledge discard completion");
   assert.ok(embedBridge.includes("eb_fresh") && embedBridge.includes("clearAllDraftCaches"), "embed-bridge must wipe draft caches on eb_fresh and discard");
   assert.ok(overlaySrc.includes("needsFreshEmbedBoot") && overlaySrc.includes("eb_fresh"), "overlay discardAndClose must arm eb_fresh backup");
+}
+
+// 11. Clipboard image paste forwarding, text/editable non-interception, and duplicate prevention
+{
+  const overlayCode = fs.readFileSync(path.resolve("safari-extension/extension/tradingview-overlay.js"), "utf8");
+  const winListeners = new Map<string, Array<(ev: unknown) => void>>();
+  const iframePosted: Array<Record<string, unknown>> = [];
+  const sess = new Map<string, string>();
+  class FakeHTMLElement {
+    tagName: string;
+    isContentEditable: boolean;
+    attrs: Record<string, string>;
+    constructor(tagName = "DIV", opts?: { editable?: boolean; role?: string }) {
+      this.tagName = tagName;
+      this.isContentEditable = Boolean(opts?.editable);
+      this.attrs = opts?.role ? { role: opts.role } : {};
+    }
+    getAttribute(k: string) {
+      return this.attrs[k] ?? null;
+    }
+  }
+  class FakeFileReader {
+    result: string | null = null;
+    onload: (() => void) | null = null;
+    readAsDataURL(file: { type?: string; size?: number }) {
+      this.result = `data:${file.type || "image/png"};base64,ZmFrZQ==`;
+      this.onload?.();
+    }
+  }
+  const makeLeaf = (): Record<string, unknown> => ({
+    style: { setProperty: () => undefined, removeProperty: () => undefined },
+    dataset: {},
+    classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined, contains: () => false },
+    setAttribute: () => undefined,
+    getAttribute: () => null,
+    append: () => undefined,
+    appendChild: () => undefined,
+    prepend: () => undefined,
+    replaceChildren: () => undefined,
+    remove: () => undefined,
+    addEventListener: () => undefined,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100 }),
+    focus: () => undefined,
+    blur: () => undefined,
+    textContent: "",
+    innerHTML: "",
+  });
+  const leafEl = makeLeaf();
+  const makeEl = (): Record<string, unknown> => ({
+    ...makeLeaf(),
+    querySelector: (sel: string) => (sel.includes("iframe") ? iframeElObj : leafEl),
+    contentWindow: {
+      postMessage: (msg: Record<string, unknown>) => {
+        iframePosted.push(msg);
+      },
+    },
+  });
+  const iframeElObj: Record<string, unknown> = {
+    ...makeEl(),
+    src: "",
+    getAttribute(k: string) {
+      return k === "src" ? (this.src || null) : null;
+    },
+    setAttribute(k: string, v: string) {
+      if (k === "src") this.src = v;
+    },
+  };
+  const fakeDoc: Record<string, unknown> = {
+    documentElement: makeEl(),
+    body: makeEl(),
+    head: makeEl(),
+    readyState: "complete",
+    createElement: (tag: string) => (tag.toLowerCase() === "iframe" ? iframeElObj : { ...makeEl(), tagName: tag.toUpperCase() }),
+    createElementNS: (_ns: string, tag: string) => ({ ...makeEl(), tagName: tag.toUpperCase() }),
+    createTextNode: () => makeLeaf(),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: () => undefined,
+    getElementById: () => null,
+  };
+  const fakeWin: Record<string, unknown> = {
+    location: { pathname: "/chart/abc", href: "https://www.tradingview.com/chart/abc" },
+    innerWidth: 1440,
+    innerHeight: 900,
+    sessionStorage: {
+      getItem: (k: string) => sess.get(k) ?? null,
+      setItem: (k: string, v: string) => { sess.set(k, v); },
+    },
+    addEventListener: (type: string, fn: (ev: unknown) => void) => {
+      const arr = winListeners.get(type) ?? [];
+      arr.push(fn);
+      winListeners.set(type, arr);
+    },
+    postMessage: () => undefined,
+    matchMedia: () => ({ matches: true }),
+    getComputedStyle: () => ({ color: "", borderColor: "", backgroundColor: "" }),
+  };
+
+  const ctx = vm.createContext({
+    window: fakeWin,
+    document: fakeDoc,
+    location: fakeWin.location,
+    innerWidth: 1440,
+    innerHeight: 900,
+    navigator: { platform: "MacIntel", userAgent: "Safari", onLine: true },
+    URLSearchParams,
+    HTMLElement: FakeHTMLElement,
+    Element: FakeHTMLElement,
+    Node: FakeHTMLElement,
+    FileReader: FakeFileReader,
+    MutationObserver: function MutationObserver() {
+      return { observe: () => undefined, disconnect: () => undefined };
+    },
+    chrome: {
+      runtime: {
+        id: "edgebook-test-ext",
+        sendMessage: (_m: unknown, cb?: (r: unknown) => void) => cb?.({ ok: true }),
+        onMessage: { addListener: () => undefined },
+      },
+      storage: {
+        local: { get: (_k: unknown, cb: (r: unknown) => void) => cb?.({}) },
+        onChanged: { addListener: () => undefined },
+      },
+    },
+    setInterval: () => 0,
+    setTimeout: () => 0,
+    clearTimeout: () => undefined,
+  });
+  vm.runInContext(overlayCode, ctx);
+
+  const dispatchWin = (type: string, ev: Record<string, unknown>) => {
+    for (const fn of winListeners.get(type) ?? []) fn(ev);
+  };
+
+  // Open Quick Plan & mark iframe ready
+  dispatchWin("message", {
+    origin: "https://edgebook-journal.vercel.app",
+    source: fakeWin,
+    data: { source: "edgebook-quick-plan-embed", type: "edgebook:hotkey", action: "toggle-quick-plan" },
+  });
+  dispatchWin("message", {
+    origin: "https://edgebook-journal.vercel.app",
+    source: fakeWin,
+    data: { source: "edgebook-quick-plan-embed", type: "edgebook:bridge-ready" },
+  });
+
+  // 11a. Plain-text paste must NOT be intercepted
+  iframePosted.length = 0;
+  let textPrevented = false;
+  dispatchWin("paste", {
+    target: new FakeHTMLElement("DIV"),
+    clipboardData: { items: [{ kind: "string", type: "text/plain" }], files: [] },
+    preventDefault: () => { textPrevented = true; },
+  });
+  assert.equal(textPrevented, false, "plain-text paste must never be prevented");
+  assert.equal(iframePosted.filter((m) => m.type === "edgebook:captured-screenshot").length, 0);
+
+  // 11b. Image paste inside TradingView editable input must NOT be intercepted
+  let editablePrevented = false;
+  const imgFile = { size: 12345, type: "image/png", lastModified: 1000 };
+  dispatchWin("paste", {
+    target: new FakeHTMLElement("INPUT"),
+    clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => imgFile }], files: [imgFile] },
+    preventDefault: () => { editablePrevented = true; },
+  });
+  assert.equal(editablePrevented, false, "paste inside TradingView editable field must never be intercepted");
+  assert.equal(iframePosted.filter((m) => m.type === "edgebook:captured-screenshot").length, 0);
+
+  // 11c. Image paste on Quick Plan titlebar / TradingView canvas forwards once and deduplicates rapid repeat
+  let imgPrevented1 = false;
+  let imgPrevented2 = false;
+  dispatchWin("paste", {
+    target: new FakeHTMLElement("HEADER"),
+    clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => imgFile }], files: [imgFile] },
+    preventDefault: () => { imgPrevented1 = true; },
+  });
+  dispatchWin("paste", {
+    target: new FakeHTMLElement("HEADER"),
+    clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => imgFile }], files: [imgFile] },
+    preventDefault: () => { imgPrevented2 = true; },
+  });
+  assert.equal(imgPrevented1, true, "image paste on Quick Plan chrome must be handled");
+  assert.equal(imgPrevented2, true, "rapid duplicate paste must still prevent default");
+  assert.equal(
+    iframePosted.filter((m) => m.type === "edgebook:captured-screenshot").length,
+    1,
+    "rapid duplicate image paste must only forward once",
+  );
+
+  // 11d. PlanTradeFlow must wire Steps 1-5 paste fallback with ImageUploader yield + dedup + focus restore
+  const planFlowSrc = fs.readFileSync(path.resolve("src/components/journal/plan-trade-flow.tsx"), "utf8");
+  assert.ok(planFlowSrc.includes("recentEmbedImgRef"), "PlanTradeFlow must deduplicate embedded image attachments");
+  assert.ok(planFlowSrc.includes('[data-paste-target="true"]'), "PlanTradeFlow paste fallback must yield when ImageUploader is mounted");
+  assert.ok(overlayCode.includes("iframeEl?.focus?.()"), "native capture restore must refocus the iframe");
+}
+
+// 12. Xcode project.xcproj must resolve all files within ~/ox-test with zero stale pictures/ox-test paths
+{
+  const projDir = path.resolve("safari-extension/macos-app/Edgebook Quick Plan");
+  const xcprojPath = path.join(projDir, "Edgebook Quick Plan.xcodeproj/project.xcproj");
+  const raw = fs.readFileSync(xcprojPath, "utf8");
+  assert.equal(/pictures\/ox-test/i.test(raw), false, "project.xcproj must not reference stale pictures/ox-test paths");
+  for (const rel of [
+    "Edgebook Quick Plan/AppDelegate.swift",
+    "Edgebook Quick Plan/ViewController.swift",
+    "Edgebook Quick Plan/Base.lproj/Main.storyboard",
+    "Edgebook Quick Plan/Info.plist",
+    "Edgebook Quick Plan/Resources/Base.lproj/Main.html",
+    "Edgebook Quick Plan Extension/SafariWebExtensionHandler.swift",
+    "Edgebook Quick Plan Extension/Info.plist",
+    "Edgebook Quick Plan Extension/Resources/manifest.json",
+    "Edgebook Quick Plan Extension/Resources/background.js",
+    "Edgebook Quick Plan Extension/Resources/tradingview-overlay.js",
+    "Edgebook Quick Plan Extension/Resources/tv-page-bridge.js",
+    "Edgebook Quick Plan Extension/Resources/edgebook-sync.js",
+    "Edgebook Quick Plan Extension/Resources/tradingview-overlay.css",
+  ]) {
+    assert.ok(fs.existsSync(path.join(projDir, rel)), `Expected Xcode project file to exist: ${rel}`);
+  }
+}
+
+// 13. Step 4 independent entryTime / exitTime state, live-update protection, and persistence
+{
+  const planFlowSrc = fs.readFileSync(path.resolve("src/components/journal/plan-trade-flow.tsx"), "utf8");
+  assert.ok(planFlowSrc.includes('time={entryTime}') && planFlowSrc.includes('timeId="flow-in"'), "Entry TicketCard must bind to entryTime and flow-in");
+  assert.ok(planFlowSrc.includes('time={exitTime}') && planFlowSrc.includes('timeId="flow-out"'), "Exit TicketCard must bind to exitTime and flow-out");
+  assert.ok(planFlowSrc.includes('fieldId: "flow-in"') && planFlowSrc.includes('fieldId: "flow-out"'), "applyTvSnapshotToFields must guard both flow-in and flow-out");
+  assert.ok(planFlowSrc.includes("entryTime: entryTime.trim() || undefined") && planFlowSrc.includes("exitTime: exitTime.trim() || undefined"), "saveTrade must persist both entryTime and exitTime independently");
+
+  // Live update protection: editing/focusing flow-in or flow-out must not overwrite the other or focused field
+  assert.equal(shouldApplyLiveFieldUpdate({ activeElementId: "flow-out", fieldId: "flow-out", editedManually: false, force: true }), false);
+  assert.equal(shouldApplyLiveFieldUpdate({ activeElementId: "flow-out", fieldId: "flow-in", editedManually: false, force: false }), true);
+  assert.equal(shouldApplyLiveFieldUpdate({ activeElementId: null, fieldId: "flow-out", editedManually: true, force: false }), false);
+  assert.equal(shouldApplyLiveFieldUpdate({ activeElementId: null, fieldId: "flow-in", editedManually: true, force: false }), false);
+
+  // Snapshot resolution keeps entryTime and exitTime independent
+  const resolved = resolveSnapshotLevels({
+    isOpen: false,
+    justClosed: true,
+    sourceKind: "position",
+    direction: "long",
+    entryPrice: 27300,
+    exitPrice: 27330,
+    entryTime: "04:27",
+    exitTime: "04:35",
+  });
+  assert.equal(resolved.entryTime, "04:27");
+  assert.equal(resolved.exitTime, "04:35");
+
+  // Draft cache persistence preserves independent entryTime and exitTime
+  const store = new Map<string, string>();
+  const prevWin = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    },
+  };
+  try {
+    savePlanDraftCache({
+      date: "2026-12-02",
+      updatedAt: 2000,
+      step: "trade",
+      thesis: "Sweep",
+      emotion: "CALM",
+      emotionReason: "",
+      newsAnswer: false,
+      newsEvents: [],
+      thoughts: [{ id: "t1", text: "Note" }],
+      watch: [],
+      instrument: "MNQ",
+      draw: "",
+      playbookId: "pb-1",
+      ruleStates: {},
+      pnl: "150",
+      direction: "long",
+      tradeDate: "2026-12-02",
+      rr: "",
+      entryTime: "04:27",
+      exitTime: "04:41",
+      entryPrice: "27300",
+      exitPrice: "27330",
+      stopLoss: "27285",
+      takeProfit: "27345",
+      quantity: "1",
+      images: [],
+    });
+    const restored = loadPlanDraftCache("2026-12-02");
+    assert.equal(restored?.entryTime, "04:27");
+    assert.equal(restored?.exitTime, "04:41");
+  } finally {
+    (globalThis as { window?: unknown }).window = prevWin;
+  }
 }
 
 console.log("[TEST] quick-plan-sync.test.ts passed");
