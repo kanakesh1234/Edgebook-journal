@@ -12,12 +12,48 @@ const opts = { startingBalance: 10000, currency: "USD" as const };
 
 // ---- instrument names from the journal
 assert.equal(instrumentFromJournal("NQ"), "NQ");
+assert.equal(instrumentFromJournal("MNQ"), "MNQ");
+assert.equal(instrumentFromJournal("ES"), "ES");
+assert.equal(instrumentFromJournal("MES"), "MES");
 assert.equal(instrumentFromJournal("MNQZ6"), "MNQ", "micro, with month code, is not confused with NQ");
+assert.equal(instrumentFromJournal("MNQM26"), "MNQ");
+assert.equal(instrumentFromJournal("MNQZ26"), "MNQ");
+assert.equal(instrumentFromJournal("MNQH2026"), "MNQ");
+assert.equal(instrumentFromJournal("MNQU2026"), "MNQ");
+assert.equal(instrumentFromJournal("MNQZ2026"), "MNQ");
+assert.equal(instrumentFromJournal("NQH2026"), "NQ");
+assert.equal(instrumentFromJournal("ESM2026"), "ES");
+assert.equal(instrumentFromJournal("ESZ2026"), "ES");
+assert.equal(instrumentFromJournal("MESM2026"), "MES");
+assert.equal(instrumentFromJournal("MESH2026"), "MES");
+assert.equal(instrumentFromJournal("CME_MINI:MNQ1!"), "MNQ");
+assert.equal(instrumentFromJournal("CME_MINI:NQ1!"), "NQ");
+assert.equal(instrumentFromJournal("CME_MINI:ES1!"), "ES");
+assert.equal(instrumentFromJournal("CME_MINI:MES2!"), "MES");
+assert.equal(instrumentFromJournal("MNQ1!"), "MNQ");
+assert.equal(instrumentFromJournal("ES1!"), "ES");
+assert.equal(instrumentFromJournal("  CME_MINI:MNQM2026  "), "MNQ");
 assert.equal(instrumentFromJournal("nq 12-26"), "NQ");
 assert.equal(instrumentFromJournal("/ES"), "ES");
 assert.equal(instrumentFromJournal("CME:MESH6"), "MES");
 assert.equal(instrumentFromJournal("NASDAQ"), null);
+assert.equal(instrumentFromJournal("MNQA2026"), null, "non-CME month code is rejected");
+assert.equal(instrumentFromJournal("ESB26"), null, "non-CME month code is rejected");
+assert.equal(instrumentFromJournal("MNQZ123"), null, "invalid 3-digit year is rejected");
 assert.equal(instrumentFromJournal(""), null);
+
+// ---- exhaustive CME futures month codes × roots × year formats
+const CME_MONTH_CODES = ["F", "G", "H", "J", "K", "M", "N", "Q", "U", "V", "X", "Z"] as const;
+const REQUIRED_ROOTS = ["MNQ", "NQ", "ES", "MES"] as const;
+for (const root of REQUIRED_ROOTS) {
+  for (const month of CME_MONTH_CODES) {
+    assert.equal(instrumentFromJournal(`${root}${month}6`), root, `${root}${month}6 → ${root}`);
+    assert.equal(instrumentFromJournal(`${root}${month}26`), root, `${root}${month}26 → ${root}`);
+    assert.equal(instrumentFromJournal(`${root}${month}2026`), root, `${root}${month}2026 → ${root}`);
+    assert.equal(instrumentFromJournal(`CME_MINI:${root}${month}2026`), root, `CME_MINI:${root}${month}2026 → ${root}`);
+    assert.equal(instrumentFromJournal(`${root.toLowerCase()}${month.toLowerCase()}2026`), root, `lowercase ${root}${month}2026 → ${root}`);
+  }
+}
 
 // ---- window: 20 min before entry → 20 min after exit, New York time with DST (Oct 1 = EDT, UTC-4)
 {

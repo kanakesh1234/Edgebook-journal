@@ -19,16 +19,19 @@ export const DEFAULT_LEAD_MIN = 20; // minutes of price action shown before the 
 export const DEFAULT_TAIL_MIN = 20; // minutes shown after the exit
 const MIN_WINDOW_MIN = 30;
 
-/** "NQ", "MNQZ6", "NQ 12-26", "/ES" → "NQ" | "MNQ" | "ES" … or null if we have no data for it. */
+const FUTURES_CONTRACT_SUFFIX = /^[FGHJKMNQUVXZ](?:\d{1,2}|\d{4})$/;
+const CONTINUOUS_FUTURES_SUFFIX = /^\d+!$/;
+
+/** "NQ", "MNQZ6", "MNQZ2026", "CME_MINI:MNQ1!", "NQ 12-26", "/ES" → "NQ" | "MNQ" | "ES" … or null if we have no data for it. */
 export function instrumentFromJournal(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const up = raw.toUpperCase().replace(/^[A-Z]+:/, "").replace(/^\//, "").trim();
+  const up = raw.trim().toUpperCase().replace(/^[A-Z0-9_]+:/, "").replace(/^\//, "").trim();
   const bySize = [...INSTRUMENTS].sort((a, b) => b.symbol.length - a.symbol.length);
   for (const i of bySize) {
     if (!up.startsWith(i.symbol)) continue;
     const rest = up.slice(i.symbol.length);
-    // exact, a futures month+year code (Z6, H26), or punctuation/space-separated suffix
-    if (rest === "" || /^[FGHJKMNQUVXZ]\d{1,2}$/.test(rest) || /^[\s._\-/!]/.test(rest)) return i.symbol;
+    // exact, a CME futures month+year code (F..Z + 1/2/4-digit year), continuous suffix (1!, 2!), or punctuation/space-separated suffix
+    if (rest === "" || FUTURES_CONTRACT_SUFFIX.test(rest) || CONTINUOUS_FUTURES_SUFFIX.test(rest) || /^[\s._\-/!]/.test(rest)) return i.symbol;
   }
   return null;
 }
