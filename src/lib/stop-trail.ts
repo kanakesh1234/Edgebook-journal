@@ -150,14 +150,8 @@ export function mergeTvStopHistory(
 ): StopAdjustment[] {
   const { stopHistory, stopLoss, prevFieldSl, direction, entryPrice } = args;
   let base = prev;
-  const firstNewSl = stopHistory[0]?.price ?? stopLoss;
 
-  if (
-    prev.filter((a) => a.kind === "sl").length === 0 &&
-    prevFieldSl !== null &&
-    firstNewSl !== null &&
-    Math.abs(prevFieldSl - firstNewSl) > 1e-6
-  ) {
+  if (stopHistory.length === 0 && prev.filter((a) => a.kind === "sl").length === 0 && prevFieldSl !== null && stopLoss !== null && Math.abs(prevFieldSl - stopLoss) > 1e-6) {
     base = recordPriceAdjustment(base, {
       kind: "sl",
       toPrice: prevFieldSl,

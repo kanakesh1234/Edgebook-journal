@@ -1538,7 +1538,6 @@ export function PlanTradeFlow({
       clearPlanDraftCache();
       clearLatestTvSnapshot();
       setTvSnapshot(null);
-      activeTvTradeKeyRef.current = null;
       postToEmbedHost("edgebook:trade-saved");
       setRestoredFromCache(false);
       go("chart");

@@ -174,6 +174,12 @@
             tradeOriginalQty = absQ;
             tradeExits = [];
             seenExecIds = new Set();
+            if (sl === null) patch.stopLoss = null;
+            if (tp === null) patch.takeProfit = null;
+            patch.buyStop = null;
+            patch.sellStop = null;
+            patch.buyLimit = null;
+            patch.sellLimit = null;
           } else if (tradeOriginalQty === null || absQ > tradeOriginalQty) {
             tradeOriginalQty = absQ;
           }
