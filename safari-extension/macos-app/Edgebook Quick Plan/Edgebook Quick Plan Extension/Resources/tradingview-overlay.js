@@ -71,7 +71,7 @@
     reduceMotion: false,
   };
 
-  const DEFAULT_WINDOW = { open: false, minimized: false, width: 380, height: 560, left: null, top: 76 };
+  const DEFAULT_WINDOW = { open: false, minimized: false, width: 380, height: 560, left: null, top: 76, bubbleLeft: null, bubbleTop: null };
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const ICONS = {
@@ -227,6 +227,7 @@
   let manualHideTimer = 0;
   let agoTimer = 0;
   let sizeAnimTimer = 0;
+  let morphTimer = 0;
   let autoMinTimer = 0;
   let autoExpandBlockUntil = 0;
   let sloshAngle = 0;
@@ -1579,6 +1580,13 @@
     sloshRaf = requestAnimationFrame(step);
   }
 
+  function triggerBubbleMorph() {
+    if (!rootEl || settings.reduceMotion) return;
+    rootEl.classList.add("is-bubble-morph");
+    clearTimeout(morphTimer);
+    morphTimer = setTimeout(() => rootEl?.classList.remove("is-bubble-morph"), 460);
+  }
+
   function layout() {
     if (!rootEl) return;
     const w = clamp(win.width, MIN_W, Math.max(MIN_W, innerWidth - 16));
@@ -1596,7 +1604,20 @@
     }
     const bw = bubbleMode ? BUBBLE_SIZE : win.minimized ? rootEl.offsetWidth || 190 : w;
     const bh = bubbleMode ? BUBBLE_SIZE : win.minimized ? PILL_H : hgt;
-    const p = clampPos(win.left, win.top, bw, bh);
+    if (bubbleMode) {
+      const targetL = win.bubbleLeft != null ? win.bubbleLeft : win.left;
+      const targetT = win.bubbleTop != null ? win.bubbleTop : win.top;
+      const p = clampPos(targetL, targetT, bw, bh);
+      win.left = p.left;
+      win.top = p.top;
+      win.bubbleLeft = p.left;
+      win.bubbleTop = p.top;
+      rootEl.style.translate = `${p.left}px ${p.top}px`;
+      return;
+    }
+    const anchorL = win.bubbleLeft != null ? win.bubbleLeft - (w - BUBBLE_SIZE) * 0.5 : win.left;
+    const anchorT = win.bubbleTop != null ? win.bubbleTop - Math.min(24, hgt * 0.08) : win.top;
+    const p = clampPos(anchorL, anchorT, bw, bh);
     win.left = p.left;
     win.top = p.top;
     rootEl.style.translate = `${p.left}px ${p.top}px`;
@@ -1669,8 +1690,19 @@
       if (moved) {
         win.left = nx;
         win.top = ny;
-        if (win.minimized) autoExpandBlockUntil = Date.now() + 260;
+        if (win.minimized) {
+          win.bubbleLeft = nx;
+          win.bubbleTop = ny;
+          autoExpandBlockUntil = Date.now() + 360;
+        } else {
+          win.bubbleLeft = null;
+          win.bubbleTop = null;
+        }
         if (settings.snap) snapToCorner(w, hgt);
+        if (win.minimized) {
+          win.bubbleLeft = win.left;
+          win.bubbleTop = win.top;
+        }
         saveWindow();
       } else if (clickToRestore) {
         setMinimized(false);
@@ -1863,6 +1895,7 @@
     if (!auto) closeSheet();
     const target = Boolean(next);
     if (win.minimized === target) return;
+    if (settings.autoMinimize) triggerBubbleMorph();
     win.minimized = target;
     renderTitlebar();
     layout();
