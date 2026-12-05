@@ -156,16 +156,17 @@
 }
 .eb-qp-root.is-bubble-morph {
   transition:
-    opacity 260ms ease,
-    scale 440ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 440ms cubic-bezier(0.22, 1, 0.36, 1),
-    height 440ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-radius 420ms cubic-bezier(0.22, 1, 0.36, 1),
-    translate 440ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 360ms ease;
+    opacity 280ms ease,
+    scale 520ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 480ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: width, height, translate, border-radius, scale;
 }
 @keyframes eb-qp-body-reveal {
-  from { opacity: 0; transform: scale(0.97); }
+  from { opacity: 0; transform: scale(0.96); }
   to { opacity: 1; transform: scale(1); }
 }
 .eb-qp-root.is-capturing {
@@ -405,12 +406,13 @@
   height: 56px;
   border-radius: 50%;
   transition:
-    opacity 220ms ease,
-    scale 420ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    width 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    height 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-radius 340ms cubic-bezier(0.22, 1, 0.36, 1),
-    translate 360ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 240ms ease,
+    scale 460ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    width 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 400ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 360ms ease;
 }
 .eb-qp-root.is-minimized.is-water-bubble.is-dragging {
   transition: none;

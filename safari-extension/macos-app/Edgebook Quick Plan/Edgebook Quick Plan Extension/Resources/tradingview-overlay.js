@@ -229,7 +229,10 @@
   let sizeAnimTimer = 0;
   let morphTimer = 0;
   let autoMinTimer = 0;
+  let autoExpandTimer = 0;
   let autoExpandBlockUntil = 0;
+  let expandMorphDoneAt = 0;
+  let awaitingPointerOnExpanded = false;
   let sloshAngle = 0;
   let sloshVel = 0;
   let sloshY = 0;
@@ -1547,10 +1550,14 @@
 
   function clampPos(left, top, w, h) {
     const m = 8;
-    const l = left == null ? innerWidth - w - 22 : left;
+    const vw = document.documentElement.clientWidth || innerWidth;
+    const vh = document.documentElement.clientHeight || innerHeight;
+    const cw = Math.min(w, Math.max(0, vw - m * 2));
+    const ch = Math.min(h, Math.max(0, vh - m * 2));
+    const l = left == null ? vw - cw - 22 : left;
     return {
-      left: Math.round(Math.max(m, Math.min(innerWidth - w - m, l))),
-      top: Math.round(Math.max(m, Math.min(innerHeight - h - m, top ?? 76))),
+      left: Math.round(Math.max(m, Math.min(vw - cw - m, l))),
+      top: Math.round(Math.max(m, Math.min(vh - ch - m, top ?? 76))),
     };
   }
 
@@ -1584,13 +1591,15 @@
     if (!rootEl || settings.reduceMotion) return;
     rootEl.classList.add("is-bubble-morph");
     clearTimeout(morphTimer);
-    morphTimer = setTimeout(() => rootEl?.classList.remove("is-bubble-morph"), 460);
+    morphTimer = setTimeout(() => rootEl?.classList.remove("is-bubble-morph"), 540);
   }
 
   function layout() {
     if (!rootEl) return;
-    const w = clamp(win.width, MIN_W, Math.max(MIN_W, innerWidth - 16));
-    const hgt = clamp(win.height, MIN_H, Math.max(MIN_H, innerHeight - 16));
+    const vw = document.documentElement.clientWidth || innerWidth;
+    const vh = document.documentElement.clientHeight || innerHeight;
+    const w = Math.min(clamp(win.width, MIN_W, MAX_W), Math.max(260, vw - 16));
+    const hgt = Math.min(clamp(win.height, MIN_H, MAX_H), Math.max(260, vh - 16));
     const bubbleMode = Boolean(win.minimized && settings.autoMinimize);
     rootEl.classList.toggle("is-open", Boolean(win.open));
     rootEl.classList.toggle("is-minimized", Boolean(win.minimized));
@@ -1605,19 +1614,17 @@
     const bw = bubbleMode ? BUBBLE_SIZE : win.minimized ? rootEl.offsetWidth || 190 : w;
     const bh = bubbleMode ? BUBBLE_SIZE : win.minimized ? PILL_H : hgt;
     if (bubbleMode) {
-      const targetL = win.bubbleLeft != null ? win.bubbleLeft : win.left;
+      // Never overwrite win.left / win.top so expanding always returns the window to where it sat when not minimized.
+      const fallbackL = win.left == null ? null : win.left + w - bw;
+      const targetL = win.bubbleLeft != null ? win.bubbleLeft : fallbackL;
       const targetT = win.bubbleTop != null ? win.bubbleTop : win.top;
       const p = clampPos(targetL, targetT, bw, bh);
-      win.left = p.left;
-      win.top = p.top;
       win.bubbleLeft = p.left;
       win.bubbleTop = p.top;
       rootEl.style.translate = `${p.left}px ${p.top}px`;
       return;
     }
-    const anchorL = win.bubbleLeft != null ? win.bubbleLeft - (w - BUBBLE_SIZE) * 0.5 : win.left;
-    const anchorT = win.bubbleTop != null ? win.bubbleTop - Math.min(24, hgt * 0.08) : win.top;
-    const p = clampPos(anchorL, anchorT, bw, bh);
+    const p = clampPos(win.left, win.top, bw, bh);
     win.left = p.left;
     win.top = p.top;
     rootEl.style.translate = `${p.left}px ${p.top}px`;
@@ -1657,12 +1664,17 @@
 
   function startDrag(e, handle, { clickToRestore = false } = {}) {
     if (e.button !== 0 || e.target.closest("button, input, a")) return;
+    clearTimeout(autoExpandTimer);
+    autoExpandTimer = 0;
+    const draggingBubble = Boolean(win.minimized && settings.autoMinimize);
     const sx = e.clientX;
     const sy = e.clientY;
-    const ol = win.left;
-    const ot = win.top;
-    const w = rootEl.offsetWidth;
-    const hgt = rootEl.offsetHeight;
+    const vw = document.documentElement.clientWidth || innerWidth;
+    const vh = document.documentElement.clientHeight || innerHeight;
+    const targetW = draggingBubble ? BUBBLE_SIZE : win.minimized ? rootEl.offsetWidth || 190 : Math.min(clamp(win.width, MIN_W, MAX_W), Math.max(260, vw - 16));
+    const targetH = draggingBubble ? BUBBLE_SIZE : win.minimized ? PILL_H : Math.min(clamp(win.height, MIN_H, MAX_H), Math.max(260, vh - 16));
+    const ol = draggingBubble ? (win.bubbleLeft ?? win.left ?? 0) : (win.left ?? 0);
+    const ot = draggingBubble ? (win.bubbleTop ?? win.top ?? 76) : (win.top ?? 76);
     let moved = false;
     let raf = 0;
     let nx = ol;
@@ -1673,11 +1685,19 @@
       const dx = ev.clientX - sx;
       const dy = ev.clientY - sy;
       if (!moved && Math.hypot(dx, dy) < 4) return;
-      if (!moved) { moved = true; rootEl.classList.add("is-dragging"); sloshLastX = ev.clientX; sloshLastY = ev.clientY; }
+      if (!moved) {
+        moved = true;
+        clearTimeout(autoExpandTimer);
+        autoExpandTimer = 0;
+        autoExpandBlockUntil = Date.now() + 900;
+        rootEl.classList.add("is-dragging");
+        sloshLastX = ev.clientX;
+        sloshLastY = ev.clientY;
+      }
       kickBubblePhysics(ev.clientX - sloshLastX, ev.clientY - sloshLastY);
       sloshLastX = ev.clientX;
       sloshLastY = ev.clientY;
-      const p = clampPos(ol + dx, ot + dy, w, hgt);
+      const p = clampPos(ol + dx, ot + dy, targetW, targetH);
       nx = p.left;
       ny = p.top;
       if (!raf) raf = requestAnimationFrame(() => { raf = 0; rootEl.style.translate = `${nx}px ${ny}px`; });
@@ -1688,24 +1708,18 @@
       handle.removeEventListener("pointercancel", up);
       rootEl.classList.remove("is-dragging");
       if (moved) {
-        win.left = nx;
-        win.top = ny;
-        if (win.minimized) {
+        if (draggingBubble) {
           win.bubbleLeft = nx;
           win.bubbleTop = ny;
-          autoExpandBlockUntil = Date.now() + 360;
+          autoExpandBlockUntil = Date.now() + 650;
         } else {
-          win.bubbleLeft = null;
-          win.bubbleTop = null;
-        }
-        if (settings.snap) snapToCorner(w, hgt);
-        if (win.minimized) {
-          win.bubbleLeft = win.left;
-          win.bubbleTop = win.top;
+          win.left = nx;
+          win.top = ny;
+          if (settings.snap) snapToCorner(targetW, targetH);
         }
         saveWindow();
       } else if (clickToRestore) {
-        setMinimized(false);
+        setMinimized(false, { auto: settings.autoMinimize });
       }
     };
     handle.addEventListener("pointermove", move);
@@ -1891,25 +1905,57 @@
 
   function setMinimized(next, { auto = false } = {}) {
     clearTimeout(autoMinTimer);
+    clearTimeout(autoExpandTimer);
     autoMinTimer = 0;
+    autoExpandTimer = 0;
     if (!auto) closeSheet();
     const target = Boolean(next);
     if (win.minimized === target) return;
     if (settings.autoMinimize) triggerBubbleMorph();
     win.minimized = target;
+    awaitingPointerOnExpanded = Boolean(!target && auto && settings.autoMinimize);
+    expandMorphDoneAt = !target ? Date.now() + 560 : 0;
     renderTitlebar();
     layout();
     if (win.minimized) {
+      awaitingPointerOnExpanded = false;
       requestAnimationFrame(() => {
         layout();
         kickBubblePhysics(6, 5);
       });
+    } else if (awaitingPointerOnExpanded) {
+      // Give ample calm time for the trader to move their cursor onto the expanded window
+      // (especially when the bubble and expanded window sit in different spots on screen).
+      autoMinTimer = setTimeout(() => {
+        autoMinTimer = 0;
+        if (!awaitingPointerOnExpanded || !settings.autoMinimize || !win.open || win.minimized) return;
+        if (rootEl?.matches?.(":hover") || sheetEl?.classList.contains("is-open") || document.activeElement === iframeEl) {
+          awaitingPointerOnExpanded = false;
+          return;
+        }
+        setMinimized(true, { auto: true });
+      }, 3400);
     }
     if (!auto) saveWindow();
   }
 
+  function scheduleAutoExpand() {
+    clearTimeout(autoExpandTimer);
+    autoExpandTimer = 0;
+    if (!settings.autoMinimize || !win.open || !win.minimized) return;
+    if (Date.now() < autoExpandBlockUntil || rootEl?.classList.contains("is-dragging")) return;
+    autoExpandTimer = setTimeout(() => {
+      autoExpandTimer = 0;
+      if (!settings.autoMinimize || !win.open || !win.minimized) return;
+      if (Date.now() < autoExpandBlockUntil || rootEl?.classList.contains("is-dragging")) return;
+      if (!rootEl?.matches?.(":hover")) return;
+      setMinimized(false, { auto: true });
+    }, 420);
+  }
+
   function scheduleAutoMinimize() {
     clearTimeout(autoMinTimer);
+    if (awaitingPointerOnExpanded || Date.now() < expandMorphDoneAt) return;
     if (!settings.autoMinimize || !win.open || win.minimized) return;
     if (rootEl?.classList.contains("is-dragging") || rootEl?.classList.contains("is-resizing")) return;
     if (sheetEl?.classList.contains("is-open")) return;
@@ -1919,7 +1965,7 @@
       if (rootEl?.matches?.(":hover")) return;
       if (sheetEl?.classList.contains("is-open")) return;
       setMinimized(true, { auto: true });
-    }, 360);
+    }, 520);
   }
 
   function cycleSize() {
@@ -2120,15 +2166,22 @@
     rootEl.addEventListener("pointerenter", () => {
       clearTimeout(autoMinTimer);
       autoMinTimer = 0;
-      if (settings.autoMinimize && win.open && win.minimized && Date.now() >= autoExpandBlockUntil && !rootEl.classList.contains("is-dragging")) {
-        setMinimized(false, { auto: true });
-      }
+      if (!win.minimized && Date.now() >= expandMorphDoneAt) awaitingPointerOnExpanded = false;
+      scheduleAutoExpand();
     });
     rootEl.addEventListener("pointerleave", (e) => {
+      clearTimeout(autoExpandTimer);
+      autoExpandTimer = 0;
       if (e.pointerType === "touch") return;
+      if (e.relatedTarget && rootEl.contains(e.relatedTarget)) return;
       scheduleAutoMinimize();
     });
     rootEl.addEventListener("pointermove", (e) => {
+      if (!win.minimized && Date.now() >= expandMorphDoneAt && awaitingPointerOnExpanded) {
+        awaitingPointerOnExpanded = false;
+        clearTimeout(autoMinTimer);
+        autoMinTimer = 0;
+      }
       if (win.minimized && settings.autoMinimize) {
         kickBubblePhysics(e.movementX || 0, e.movementY || 0);
       }
