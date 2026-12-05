@@ -35,6 +35,14 @@ export interface JournalPayload {
   storedAt?: number;
   /** Tombstones for deleted entries (entryId -> deletedAt ms) so stale syncs never resurrect them. */
   deletedEntryIds?: Record<string, number>;
+  /** Tombstones for deleted pre-trade plans (planId -> deletedAt ms). */
+  deletedPlanIds?: Record<string, number>;
+  /** Tombstones for deleted no-trade day logs (YYYY-MM-DD -> deletedAt ms). */
+  deletedDayLogs?: Record<string, number>;
+  /** Tombstones for deleted playbook setups (setupId -> deletedAt ms). */
+  deletedSetupIds?: Record<string, number>;
+  /** Tombstones for deleted challenges (challengeId -> deletedAt ms). */
+  deletedChallengeIds?: Record<string, number>;
 }
 
 export interface DataStore {
@@ -256,6 +264,16 @@ export function notifyCrossContextSync(detail?: { storedAt?: number | null }): v
   }
 }
 
+const mergeTombstones = (a?: Record<string, number>, b?: Record<string, number>): Record<string, number> => {
+  const out: Record<string, number> = { ...(a ?? {}) };
+  for (const [id, ts] of Object.entries(b ?? {})) {
+    if (typeof ts === "number" && Number.isFinite(ts)) {
+      out[id] = Math.max(out[id] ?? 0, ts);
+    }
+  }
+  return out;
+};
+
 /** Merge local pending edits with a newer cloud snapshot without losing records on either side. */
 export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayload): JournalPayload {
   const byUpdated = <T extends { id: string; updatedAt?: number; createdAt?: number }>(
@@ -280,19 +298,23 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
     return [...map.values()];
   };
 
-  const deletedMap: Record<string, number> = { ...(cloud.deletedEntryIds ?? {}) };
-  for (const [id, ts] of Object.entries(local.deletedEntryIds ?? {})) {
-    if (typeof ts === "number" && Number.isFinite(ts)) {
-      deletedMap[id] = Math.max(deletedMap[id] ?? 0, ts);
-    }
-  }
-  const entries = byUpdated(cloud.entries, local.entries).filter((e) => {
-    const delAt = deletedMap[e.id];
-    if (typeof delAt !== "number") return true;
-    const itemTs = e.updatedAt ?? e.createdAt ?? 0;
-    return itemTs > delAt;
-  });
-  const plans = byUpdated(cloud.plans ?? [], local.plans ?? []);
+  const deletedMap = mergeTombstones(cloud.deletedEntryIds, local.deletedEntryIds);
+  const deletedPlans = mergeTombstones(cloud.deletedPlanIds, local.deletedPlanIds);
+  const deletedDays = mergeTombstones(cloud.deletedDayLogs, local.deletedDayLogs);
+  const deletedSetups = mergeTombstones(cloud.deletedSetupIds, local.deletedSetupIds);
+  const deletedChallenges = mergeTombstones(cloud.deletedChallengeIds, local.deletedChallengeIds);
+
+  const notDeleted = (id: string, ts: number, map: Record<string, number>) => {
+    const delAt = map[id];
+    return typeof delAt !== "number" || ts > delAt;
+  };
+
+  const entries = byUpdated(cloud.entries, local.entries).filter((e) =>
+    notDeleted(e.id, e.updatedAt ?? e.createdAt ?? 0, deletedMap),
+  );
+  const plans = byUpdated(cloud.plans ?? [], local.plans ?? []).filter((p) =>
+    notDeleted(p.id, p.updatedAt ?? p.createdAt ?? 0, deletedPlans),
+  );
   const dayLogMap = new Map<string, NoTradeLog>();
   for (const d of cloud.dayLogs ?? []) if (d?.date) dayLogMap.set(d.date, d);
   for (const d of local.dayLogs ?? []) {
@@ -300,12 +322,17 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
     const prev = dayLogMap.get(d.date);
     if (!prev || (d.createdAt ?? 0) >= (prev.createdAt ?? 0)) dayLogMap.set(d.date, d);
   }
+  const dayLogs = [...dayLogMap.values()].filter((d) => notDeleted(d.date, d.createdAt ?? 0, deletedDays));
 
-  const playbook = byUpdated(cloud.settings?.playbook ?? [], local.settings?.playbook ?? []);
+  const playbook = byUpdated(cloud.settings?.playbook ?? [], local.settings?.playbook ?? []).filter((s) =>
+    notDeleted(s.id, s.updatedAt ?? s.createdAt ?? 0, deletedSetups),
+  );
   const challenges = byUpdated(
     (cloud.settings?.challenges ?? []).map((c) => ({ ...c, updatedAt: c.createdAt })),
     (local.settings?.challenges ?? []).map((c) => ({ ...c, updatedAt: c.createdAt })),
-  ).map(({ updatedAt: _u, ...c }) => c);
+  )
+    .filter((c) => notDeleted(c.id, c.createdAt ?? 0, deletedChallenges))
+    .map(({ updatedAt: _u, ...c }) => c);
 
   const nextStoredAt = Math.max(cloud.storedAt ?? 0, local.storedAt ?? 0);
 
@@ -314,7 +341,7 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
     ...local,
     entries,
     plans,
-    dayLogs: [...dayLogMap.values()],
+    dayLogs,
     settings: {
       ...(cloud.settings ?? {}),
       ...(local.settings ?? {}),
@@ -322,6 +349,10 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
       challenges,
     },
     ...(Object.keys(deletedMap).length > 0 ? { deletedEntryIds: deletedMap } : {}),
+    ...(Object.keys(deletedPlans).length > 0 ? { deletedPlanIds: deletedPlans } : {}),
+    ...(Object.keys(deletedDays).length > 0 ? { deletedDayLogs: deletedDays } : {}),
+    ...(Object.keys(deletedSetups).length > 0 ? { deletedSetupIds: deletedSetups } : {}),
+    ...(Object.keys(deletedChallenges).length > 0 ? { deletedChallengeIds: deletedChallenges } : {}),
     ...(nextStoredAt > 0 ? { storedAt: nextStoredAt } : {}),
     version: Math.max(cloud.version ?? 2, local.version ?? 2),
   };
@@ -828,6 +859,9 @@ export class GoogleDriveDataStore implements DataStore {
       }
     }
     if (res.ok) {
+      if (typeof navigator === "undefined" || navigator.onLine !== false) {
+        void flushPendingDeletes();
+      }
       const json = (await res.json()) as { payload: JournalPayload | null };
       const payload = json.payload ?? null;
       if (payload) {
@@ -867,14 +901,13 @@ export class GoogleDriveDataStore implements DataStore {
     try {
       const delResult = await flushPendingDeletes();
       const imgResult = await flushOfflineImages();
-      const vidResult = await flushOfflineVideos();
-      imageError = imgResult.lastError ?? vidResult.lastError;
+      imageError = imgResult.lastError;
       const storedAt = await journalWriteQueue.enqueue(userId, payload);
       setLastKnownStoredAt(storedAt);
 
-      if (imgResult.remaining > 0 || vidResult.remaining > 0) {
+      if (imgResult.remaining > 0) {
         const msg = imageError?.message ?? "Pending chart media upload failed";
-        setSyncPhase("failed", { pendingCount: imgResult.remaining + vidResult.remaining, message: msg });
+        setSyncPhase("failed", { pendingCount: imgResult.remaining, message: msg });
         throw new DriveSyncError(imageError?.status ?? 502, msg, "image_upload_failed");
       }
       if (delResult.remaining > 0) {
@@ -1068,7 +1101,7 @@ export class GoogleDriveDataStore implements DataStore {
       /* fall through */
     }
     if (typeof navigator !== "undefined" && navigator.onLine === false) return undefined;
-    const res = await fetchWithAuthRetry(`/api/drive/video/${encodeURIComponent(videoId)}`, { cache: "no-store" });
+    const res = await fetchWithAuthRetry(`/api/drive/video/${encodeURIComponent(videoId)}`, {});
     if (!res.ok) return undefined;
     const blob = await res.blob();
     if (!_deletedMediaIds.has(videoId)) {

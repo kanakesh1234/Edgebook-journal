@@ -225,6 +225,10 @@ function persist(
 
 const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 let _deletedEntryIds: Record<string, number> = {};
+let _deletedPlanIds: Record<string, number> = {};
+let _deletedDayLogs: Record<string, number> = {};
+let _deletedSetupIds: Record<string, number> = {};
+let _deletedChallengeIds: Record<string, number> = {};
 function pruneTombstones(raw?: Record<string, number>): Record<string, number> {
   const cutoff = Date.now() - TOMBSTONE_TTL_MS;
   const out: Record<string, number> = {};
@@ -232,6 +236,28 @@ function pruneTombstones(raw?: Record<string, number>): Record<string, number> {
     if (typeof ts === "number" && Number.isFinite(ts) && ts >= cutoff) out[id] = ts;
   }
   return out;
+}
+function tombstoneFields(): Pick<
+  JournalPayload,
+  "deletedEntryIds" | "deletedPlanIds" | "deletedDayLogs" | "deletedSetupIds" | "deletedChallengeIds"
+> {
+  const entries = pruneTombstones(_deletedEntryIds);
+  const plans = pruneTombstones(_deletedPlanIds);
+  const days = pruneTombstones(_deletedDayLogs);
+  const setups = pruneTombstones(_deletedSetupIds);
+  const challenges = pruneTombstones(_deletedChallengeIds);
+  _deletedEntryIds = entries;
+  _deletedPlanIds = plans;
+  _deletedDayLogs = days;
+  _deletedSetupIds = setups;
+  _deletedChallengeIds = challenges;
+  return {
+    ...(Object.keys(entries).length > 0 ? { deletedEntryIds: entries } : {}),
+    ...(Object.keys(plans).length > 0 ? { deletedPlanIds: plans } : {}),
+    ...(Object.keys(days).length > 0 ? { deletedDayLogs: days } : {}),
+    ...(Object.keys(setups).length > 0 ? { deletedSetupIds: setups } : {}),
+    ...(Object.keys(challenges).length > 0 ? { deletedChallengeIds: challenges } : {}),
+  };
 }
 
 function recordDriveFailure(userId: string, description: string, silent?: boolean): void {
@@ -283,7 +309,7 @@ async function persistNow(
     dayLogs,
     plans,
     version: 2,
-    ...(Object.keys(_deletedEntryIds).length > 0 ? { deletedEntryIds: pruneTombstones(_deletedEntryIds) } : {}),
+    ...tombstoneFields(),
   };
   // Always save immediately to local mirror so browser cache is up-to-date even before network calls start
   saveJournalMirror(userId, payload);
@@ -342,7 +368,7 @@ export const useApp = create<AppState>((set, get) => ({
       set({ status: "guest", user: null, entries: [], settings: defaultSettings(), dayLogs: [], plans: [] });
       return;
     }
-    let payload: { entries?: JournalEntry[]; settings?: JournalSettings; dayLogs?: NoTradeLog[]; plans?: TradePlan[] } | null = null;
+    let payload: JournalPayload | null = null;
     try {
       payload = await dataStore.loadJournal(user.id);
       _loadFailed = false;
@@ -369,6 +395,12 @@ export const useApp = create<AppState>((set, get) => ({
         }
       }
     }
+
+    _deletedEntryIds = pruneTombstones(payload?.deletedEntryIds);
+    _deletedPlanIds = pruneTombstones(payload?.deletedPlanIds);
+    _deletedDayLogs = pruneTombstones(payload?.deletedDayLogs);
+    _deletedSetupIds = pruneTombstones(payload?.deletedSetupIds);
+    _deletedChallengeIds = pruneTombstones(payload?.deletedChallengeIds);
 
     const loadedEntries = payload?.entries ?? [];
     const loadedPlans = payload?.plans ?? [];
@@ -655,6 +687,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (!user) throw new Error("Not signed in");
     if (entries.some((e) => e.date === date)) return;
     if (dayLogs.some((d) => d.date === date)) return;
+    delete _deletedDayLogs[date];
     const next = [...dayLogs, { date, reason: reason?.trim() || undefined, createdAt: Date.now() }];
     set({ dayLogs: next });
     await persist(user.id, entries, settings, next, plans);
@@ -663,6 +696,7 @@ export const useApp = create<AppState>((set, get) => ({
   async removeNoTradeDay(date) {
     const { user, entries, settings, dayLogs, plans } = get();
     if (!user) throw new Error("Not signed in");
+    _deletedDayLogs[date] = Date.now();
     const next = dayLogs.filter((d) => d.date !== date);
     set({ dayLogs: next });
     await persist(user.id, entries, settings, next, plans);
@@ -671,6 +705,7 @@ export const useApp = create<AppState>((set, get) => ({
   async savePlan(plan) {
     const { user, entries, settings, dayLogs, plans } = get();
     if (!user) throw new Error("Not signed in");
+    delete _deletedPlanIds[plan.id];
     const exists = plans.some((p) => p.id === plan.id);
     const next = exists ? plans.map((p) => (p.id === plan.id ? plan : p)) : [...plans, plan];
     set({ plans: next });
@@ -680,9 +715,13 @@ export const useApp = create<AppState>((set, get) => ({
   async deletePlan(id) {
     const { user, entries, settings, dayLogs, plans } = get();
     if (!user) throw new Error("Not signed in");
+    _deletedPlanIds[id] = Date.now();
     const next = plans.filter((p) => p.id !== id);
-    set({ plans: next });
-    await persist(user.id, entries, settings, dayLogs, next);
+    const nextEntries = entries.some((e) => e.planId === id)
+      ? entries.map((e) => (e.planId === id ? { ...e, planId: undefined, updatedAt: Date.now() } : e))
+      : entries;
+    set({ plans: next, ...(nextEntries !== entries ? { entries: nextEntries } : {}) });
+    await persist(user.id, nextEntries, settings, dayLogs, next);
   },
 
   async linkPlanToTrade(planId, tradeId) {
@@ -730,6 +769,7 @@ export const useApp = create<AppState>((set, get) => ({
   async saveChallenge(challenge) {
     const { user, entries, settings, dayLogs } = get();
     if (!user) throw new Error("Not signed in");
+    delete _deletedChallengeIds[challenge.id];
     const existing = settings.challenges ?? [];
     const challenges = existing.some((c) => c.id === challenge.id)
       ? existing.map((c) => (c.id === challenge.id ? challenge : c))
@@ -745,6 +785,12 @@ export const useApp = create<AppState>((set, get) => ({
     const doomed = entries.filter((e) => e.challengeId === id);
     const doomedIds = new Set(doomed.map((e) => e.id));
     await dropEntryImages(doomed);
+    const deletedAt = Date.now();
+    _deletedChallengeIds[id] = deletedAt;
+    for (const eid of doomedIds) _deletedEntryIds[eid] = deletedAt;
+    for (const p of plans) {
+      if (p.challengeId === id) _deletedPlanIds[p.id] = deletedAt;
+    }
     const nextEntries = entries.filter((e) => !doomedIds.has(e.id));
     const cleaned = purgeTradeTraces(doomedIds, settings, plans);
     const nextPlans = cleaned.plans.filter((p) => p.challengeId !== id);
@@ -769,6 +815,7 @@ export const useApp = create<AppState>((set, get) => ({
   async saveSetup(setup) {
     const { user, entries, settings, dayLogs } = get();
     if (!user) throw new Error("Not signed in");
+    delete _deletedSetupIds[setup.id];
     const playbook = settings.playbook ?? [];
     const exists = playbook.some((s) => s.id === setup.id);
     const saved: PlaybookSetup = {
@@ -786,6 +833,7 @@ export const useApp = create<AppState>((set, get) => ({
   async deleteSetup(id) {
     const { user, entries, settings, dayLogs } = get();
     if (!user) throw new Error("Not signed in");
+    _deletedSetupIds[id] = Date.now();
     const playbook = (settings.playbook ?? []).filter((s) => s.id !== id);
     const next = { ...settings, playbook };
     set({ settings: next });
@@ -949,10 +997,14 @@ export const useApp = create<AppState>((set, get) => ({
               dayLogs: st.dayLogs,
               plans: st.plans,
               version: 2,
-              ...(Object.keys(_deletedEntryIds).length > 0 ? { deletedEntryIds: pruneTombstones(_deletedEntryIds) } : {}),
+              ...tombstoneFields(),
             };
             const merged = mergeJournalPayloads(local, cloud);
             _deletedEntryIds = pruneTombstones(merged.deletedEntryIds);
+            _deletedPlanIds = pruneTombstones(merged.deletedPlanIds);
+            _deletedDayLogs = pruneTombstones(merged.deletedDayLogs);
+            _deletedSetupIds = pruneTombstones(merged.deletedSetupIds);
+            _deletedChallengeIds = pruneTombstones(merged.deletedChallengeIds);
             const mergedSettings = { ...defaultSettings(), ...merged.settings };
             set({
               entries: merged.entries ?? [],
@@ -982,13 +1034,25 @@ export const useApp = create<AppState>((set, get) => ({
         const nextPlans = cloud.plans ?? [];
         const nextDayLogs = cloud.dayLogs ?? [];
         _deletedEntryIds = pruneTombstones(cloud.deletedEntryIds);
+        _deletedPlanIds = pruneTombstones(cloud.deletedPlanIds);
+        _deletedDayLogs = pruneTombstones(cloud.deletedDayLogs);
+        _deletedSetupIds = pruneTombstones(cloud.deletedSetupIds);
+        _deletedChallengeIds = pruneTombstones(cloud.deletedChallengeIds);
         const baseSettings = { ...defaultSettings(), ...(cloud.settings ?? {}) };
         const syncedSettings: JournalSettings = {
           ...baseSettings,
           aiBrain: syncAiBrainMemory(nextEntries, nextPlans, baseSettings.playbook ?? [], baseSettings.aiBrain),
         };
         setLastKnownStoredAt(cloudStoredAt);
-        saveJournalMirror(user.id, { entries: nextEntries, settings: syncedSettings, dayLogs: nextDayLogs, plans: nextPlans, version: 2, storedAt: cloudStoredAt ?? undefined });
+        saveJournalMirror(user.id, {
+          entries: nextEntries,
+          settings: syncedSettings,
+          dayLogs: nextDayLogs,
+          plans: nextPlans,
+          version: 2,
+          ...tombstoneFields(),
+          storedAt: cloudStoredAt ?? undefined,
+        });
         set({
           entries: nextEntries,
           settings: syncedSettings,

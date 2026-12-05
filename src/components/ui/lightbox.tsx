@@ -48,10 +48,9 @@ export function Lightbox({
           {kind === "video" ? (
             <motion.video
               src={src}
-              autoPlay
               controls
               playsInline
-              loop
+              preload="none"
               onClick={(e) => e.stopPropagation()}
               initial={{ scale: 0.92, y: 16 }}
               animate={{ scale: 1, y: 0 }}

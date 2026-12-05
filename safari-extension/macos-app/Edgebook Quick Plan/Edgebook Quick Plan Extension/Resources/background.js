@@ -231,47 +231,6 @@ async function toggleOnTab(tab) {
 }
 
 const capturing = new Set();
-let activeTabRecTabId = null;
-
-async function ensureOffscreenDoc() {
-  if (!api.offscreen?.createDocument) return false;
-  try {
-    if (typeof api.runtime.getContexts === "function") {
-      const contexts = await api.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
-      if (contexts.length > 0) return true;
-    }
-    await api.offscreen.createDocument({
-      url: "offscreen.html",
-      reasons: ["USER_MEDIA"],
-      justification: "Record active TradingView tab and microphone voice cleanly without the sharing banner.",
-    });
-    return true;
-  } catch (err) {
-    return /single offscreen/i.test(String(err?.message || err));
-  }
-}
-
-async function startTabCaptureForTab(tab) {
-  if (!tab?.id || !isTradingViewUrl(tab.url)) return { ok: false, error: "not_tradingview" };
-  if (!api.tabCapture?.getMediaStreamId || !api.offscreen?.createDocument) {
-    return { ok: false, error: "unsupported" };
-  }
-  try {
-    const streamId = await api.tabCapture.getMediaStreamId({ targetTabId: tab.id });
-    if (!streamId) return { ok: false, error: "no_stream_id" };
-    if (!(await ensureOffscreenDoc())) return { ok: false, error: "no_offscreen" };
-    activeTabRecTabId = tab.id;
-    const res = await api.runtime.sendMessage({ type: "EDGEBOOK_OFFSCREEN_START", streamId });
-    if (!res?.ok) {
-      activeTabRecTabId = null;
-      return { ok: false, error: res?.error || "offscreen_start_failed" };
-    }
-    return { ok: true, mode: "tabCapture", hasMic: Boolean(res.hasMic) };
-  } catch (err) {
-    activeTabRecTabId = null;
-    return { ok: false, error: String(err?.message || err) };
-  }
-}
 
 function friendlyCaptureError(err) {
   const m = String(err?.message || err || "");
@@ -364,11 +323,6 @@ if (api.commands?.onCommand) {
     if (shouldSkipDuplicate(target.id, command)) return;
     if (command === "toggle-quick-plan") await toggleOnTab(target);
     else if (command === "capture-clean-chart") await runCleanCaptureOnTab(target);
-    else if (command === "toggle-screen-recording") {
-      if (await ensureOverlay(target)) {
-        try { await sendToTab(target.id, { type: "EDGEBOOK_TOGGLE_RECORDING" }); } catch { /* ignore */ }
-      }
-    }
   });
 }
 
@@ -422,10 +376,6 @@ async function handle(msg, sender) {
       if (shouldSkipDuplicate(tab.id, msg.action)) return { ok: true, deduped: true };
       if (msg.action === "toggle-quick-plan") { await toggleOnTab(tab); return { ok: true }; }
       if (msg.action === "capture-clean-chart") return runCleanCaptureOnTab(tab);
-      if (msg.action === "toggle-screen-recording") {
-        if (!(await ensureOverlay(tab))) return { ok: false };
-        try { await sendToTab(tab.id, { type: "EDGEBOOK_TOGGLE_RECORDING" }); return { ok: true }; } catch { return { ok: false }; }
-      }
       return { ok: false };
     }
 
@@ -447,41 +397,6 @@ async function handle(msg, sender) {
       } catch {
         return { ok: false };
       }
-
-    case "EDGEBOOK_TAB_CAPTURE_START": {
-      const tab = sender?.tab?.id ? sender.tab : await getActiveTab();
-      return startTabCaptureForTab(tab);
-    }
-
-    case "EDGEBOOK_TAB_CAPTURE_STOP":
-      try {
-        await api.runtime.sendMessage({ type: "EDGEBOOK_OFFSCREEN_STOP" });
-        return { ok: true };
-      } catch {
-        activeTabRecTabId = null;
-        return { ok: false };
-      }
-
-    case "EDGEBOOK_TAB_REC_STATE":
-      if (activeTabRecTabId) {
-        api.tabs.sendMessage(activeTabRecTabId, msg).catch(() => {});
-      }
-      return { ok: true };
-
-    case "EDGEBOOK_TAB_REC_CHUNK":
-      if (activeTabRecTabId) {
-        await api.tabs.sendMessage(activeTabRecTabId, msg).catch(() => {});
-      }
-      return { ok: true };
-
-    case "EDGEBOOK_TAB_REC_DONE": {
-      const tid = activeTabRecTabId;
-      activeTabRecTabId = null;
-      if (tid) {
-        await api.tabs.sendMessage(tid, msg).catch(() => {});
-      }
-      return { ok: true };
-    }
 
     default:
       return undefined;

@@ -24,7 +24,9 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { CandleData } from "@/lib/backtesting/data/types";
-import type { ChartType, DrawingObject } from "@/lib/backtesting/types";
+import type { ChartType, DrawingObject, Timeframe } from "@/lib/backtesting/types";
+import type { ChartPaneConfig, ChartScaleState } from "@/lib/backtesting/layouts";
+import { candleIdxAtOrBefore } from "@/lib/backtesting/engine/candle-aggregator";
 import { useBacktest } from "@/lib/backtesting/store";
 import { useFormationMode } from "@/lib/backtesting/playback-fx";
 import { haptic } from "@/lib/haptics";
@@ -39,7 +41,7 @@ import { DrawingsPrimitive } from "./drawings/primitive";
 import { DrawingController } from "./drawings/controller";
 import { Projector, timeframeSeconds } from "./drawings/projector";
 import { fmtPrice, fmtSigned } from "./drawings/render";
-import { onChartCommand } from "./chart-bus";
+import { emitCrosshairSync, onChartCommand, onCrosshairSync } from "./chart-bus";
 import { I } from "./tv-icons";
 import ChartContextMenu, { type ContextTarget } from "./context-menu";
 import DrawingToolbar from "./drawing-toolbar";
@@ -74,6 +76,18 @@ const FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu,
 const TV_BLUE = "#2962FF";
 
 interface ChartProps {
+  /** Unique identifier of this chart pane in a multi-chart layout. */
+  paneId?: string;
+  /** Whether this pane is the focused pane for toolbars/shortcuts. */
+  isActive?: boolean;
+  /** Called when the user interacts with this pane so it becomes active. */
+  onFocusPane?: () => void;
+  /** Timeframe & display overrides for this pane (fall back to active store values). */
+  timeframe?: Timeframe;
+  chartType?: ChartType;
+  scale?: ChartScaleState;
+  /** True while lazily loading a symbol's data into this pane. */
+  isLoading?: boolean;
   /** Bars drawn: context history + everything replayed so far. */
   candles: CandleData[];
   /** Times of every bar incl. not-yet-revealed ones (position drawings in the future). */
@@ -245,7 +259,20 @@ function PositionTags({
 }
 
 export default function BacktestChart({
-  candles, allTimes, symbol, anchorTime, tickSize = 0.25, onUpdatePositionRisk, onUpdatePendingOrderPrice,
+  paneId = "pane-1",
+  isActive = true,
+  onFocusPane,
+  timeframe: paneTimeframe,
+  chartType: paneChartType,
+  scale: paneScale,
+  isLoading = false,
+  candles,
+  allTimes,
+  symbol,
+  anchorTime,
+  tickSize = 0.25,
+  onUpdatePositionRisk,
+  onUpdatePendingOrderPrice,
 }: ChartProps) {
   /* ---------------- store ---------------- */
   const openPositions = useBacktest((s) => s.openPositions);
@@ -256,12 +283,15 @@ export default function BacktestChart({
   const tool = useBacktest((s) => s.activeDrawingTool);
   const selectedId = useBacktest((s) => s.selectedDrawingId);
   const drawingsHidden = useBacktest((s) => s.drawingsHidden);
-  const scale = useBacktest((s) => s.scale);
-  const chartType = useBacktest((s) => s.chartType);
-  const timeframe = useBacktest((s) => s.timeframe);
+  const storeScale = useBacktest((s) => s.scale);
+  const storeChartType = useBacktest((s) => s.chartType);
+  const storeTimeframe = useBacktest((s) => s.timeframe);
+  const scale = paneScale ?? storeScale;
+  const chartType = paneChartType ?? storeChartType;
+  const timeframe = paneTimeframe ?? storeTimeframe;
   const selectingBar = useBacktest((s) => s.selectingBar);
   const status = useBacktest((s) => s.status);
-  const dataLoading = useBacktest((s) => s.dataLoading);
+  const dataLoading = useBacktest((s) => s.dataLoading) || isLoading;
   const orderQty = useBacktest((s) => s.orderQty);
   const setOrderQty = useBacktest((s) => s.setOrderQty);
   const placeOrder = useBacktest((s) => s.placeOrder);
@@ -305,6 +335,11 @@ export default function BacktestChart({
   const pointValueRef = useRef(spec?.pointValue ?? 1); pointValueRef.current = spec?.pointValue ?? 1;
   const darkRef = useRef(pal.darkBg); darkRef.current = pal.darkBg;
   const symbolRef = useRef(symbol); symbolRef.current = symbol;
+  const paneIdRef = useRef(paneId); paneIdRef.current = paneId;
+  const isActiveRef = useRef(isActive); isActiveRef.current = isActive;
+  const scaleRef = useRef(scale); scaleRef.current = scale;
+  const focusCbRef = useRef(onFocusPane); focusCbRef.current = onFocusPane;
+  const syncingCrosshairRef = useRef(false);
   const riskCbRef = useRef(onUpdatePositionRisk); riskCbRef.current = onUpdatePositionRisk;
   const orderCbRef = useRef(onUpdatePendingOrderPrice); orderCbRef.current = onUpdatePendingOrderPrice;
 
@@ -411,13 +446,20 @@ export default function BacktestChart({
     series.attachPrimitive(primitive);
 
     chart.subscribeCrosshairMove((param) => {
-      setHoverTime(param.time ? (param.time as number) : null);
+      if (syncingCrosshairRef.current) return;
+      const t = param.time ? (param.time as number) : null;
+      setHoverTime(t);
+      // Only broadcast real pointer moves so programmatic sync never echoes back.
+      if (param.sourceEvent !== undefined || t === null) {
+        emitCrosshairSync({ sourcePaneId: paneIdRef.current, time: t });
+      }
     });
 
     const controller = new DrawingController({
       container: el, chart, series, proj, primitive,
       getSymbol: () => symbolRef.current,
       getTick: () => tickRef.current,
+      isActive: () => isActiveRef.current,
       getEnv: () => {
         const { w, h } = proj.paneSize();
         return { proj, w, h, tick: tickRef.current, pointValue: pointValueRef.current, dark: darkRef.current };
@@ -443,9 +485,9 @@ export default function BacktestChart({
     const syncAutoScale = () => {
       try {
         const liveAuto = chart.priceScale("right").options().autoScale;
-        const st = useBacktest.getState();
-        if (liveAuto !== st.scale.auto) {
-          st.setScale({ auto: liveAuto });
+        const curScale = scaleRef.current;
+        if (liveAuto !== curScale.auto) {
+          useBacktest.getState().updatePane(paneIdRef.current, { scale: { ...curScale, auto: liveAuto } });
         }
       } catch { /* chart already gone */ }
     };
@@ -520,6 +562,9 @@ export default function BacktestChart({
     const appended =
       prev && prev.type === chartType && n === prev.len + 1 &&
       candles[0].time === prev.first && candles[n - 2].time === prev.last;
+    const updatedInPlace =
+      prev && prev.type === chartType && n === prev.len && n > 0 &&
+      candles[0].time === prev.first && candles[n - 1].time === prev.last;
     const fx = formationRef.current;
     const ts = chart.timeScale();
     const animate = appended && fx !== "off" && typeof document !== "undefined" && !document.hidden &&
@@ -565,16 +610,16 @@ export default function BacktestChart({
     } else {
       animRef.current?.cancel();
       cancelAnimationFrame(glideRef.current); glideToRef.current = null;
-      if (appended) {
+      if (appended || updatedInPlace) {
         series.update(toPoint(chartType, candles[n - 1]) as never);
-        if (follow && sp !== null) ts.scrollToPosition(sp, false);
+        if (appended && follow && sp !== null) ts.scrollToPosition(sp, false);
       } else series.setData(candles.map((c) => toPoint(chartType, c)) as never);
     }
     lastSetRef.current = { len: n, first: candles[0].time, last: candles[n - 1].time, type: chartType };
 
     // Frame the view: on a new replay window / timeframe / symbol, or when context bars arrive.
     const key = `${symbol}|${timeframe}|${anchorTime}`;
-    const prependedHistory = prev && !appended && candles[0].time < prev.first;
+    const prependedHistory = prev && !appended && !updatedInPlace && candles[0].time < prev.first;
     // While a (re)load is in flight the bars on screen are the old dataset — frame once the new one lands.
     if (!dataLoading && (key !== dataKeyRef.current || prependedHistory)) {
       const keepRange = savedRangeRef.current && key === dataKeyRef.current;
@@ -596,8 +641,8 @@ export default function BacktestChart({
 
   /* ---------------- drawings → primitive ---------------- */
   useEffect(() => {
-    primitiveRef.current?.set({ drawings, selectedId, hidden: drawingsHidden });
-  }, [drawings, selectedId, drawingsHidden, epoch]);
+    primitiveRef.current?.set({ drawings, selectedId: isActive ? selectedId : null, hidden: drawingsHidden });
+  }, [drawings, selectedId, drawingsHidden, isActive, epoch]);
 
   // Repaint when bars (and therefore x-positions / autoscale) change.
   useEffect(() => { primitiveRef.current?.repaint(); }, [candles, allTimes, epoch]);
@@ -839,21 +884,26 @@ export default function BacktestChart({
     const series = seriesRef.current;
     if (!series) return;
     const markers: SeriesMarker<Time>[] = [];
-    const known = new Set(candles.map((c) => c.time));
+    const resolveBarTime = (utc: number): number | null => {
+      const idx = candleIdxAtOrBefore(candles, utc);
+      return idx >= 0 ? candles[idx].time : null;
+    };
     for (const t of closedTrades) {
       if (t.symbol !== symbol) continue;
-      if (known.has(t.entryTime)) {
+      const entryBarTime = resolveBarTime(t.entryTime);
+      if (entryBarTime !== null) {
         markers.push({
-          time: t.entryTime as UTCTimestamp,
+          time: entryBarTime as UTCTimestamp,
           position: t.side === "buy" ? "belowBar" : "aboveBar",
           color: t.side === "buy" ? TV_BLUE : "#F23645",
           shape: t.side === "buy" ? "arrowUp" : "arrowDown",
           text: `${t.side === "buy" ? "Buy" : "Sell"} ${t.quantity}`,
         });
       }
-      if (t.exitTime && known.has(t.exitTime)) {
+      const exitBarTime = t.exitTime ? resolveBarTime(t.exitTime) : null;
+      if (exitBarTime !== null) {
         markers.push({
-          time: t.exitTime as UTCTimestamp,
+          time: exitBarTime as UTCTimestamp,
           position: t.side === "buy" ? "aboveBar" : "belowBar",
           color: t.netPnl >= 0 ? "#089981" : "#F23645",
           shape: t.side === "buy" ? "arrowDown" : "arrowUp",
@@ -904,9 +954,40 @@ export default function BacktestChart({
             : tool && tool !== "cursor" && tool !== "crosshair" && tool !== "dot" && tool !== "pointer" ? "crosshair" : "";
   }, [tool, selectingBar, epoch]);
 
+  /* ---------------- cross-pane crosshair time sync ---------------- */
+  useEffect(() => {
+    return onCrosshairSync((ev) => {
+      if (ev.sourcePaneId === paneIdRef.current) return;
+      const chart = chartRef.current;
+      const series = seriesRef.current;
+      if (!chart || !series) return;
+      syncingCrosshairRef.current = true;
+      try {
+        if (ev.time === null || candlesRef.current.length === 0) {
+          chart.clearCrosshairPosition();
+          setHoverTime(null);
+        } else {
+          const idx = candleIdxAtOrBefore(candlesRef.current, ev.time);
+          if (idx >= 0) {
+            const b = candlesRef.current[idx];
+            chart.setCrosshairPosition(b.close, b.time as UTCTimestamp, series);
+            setHoverTime(b.time);
+          } else {
+            chart.clearCrosshairPosition();
+            setHoverTime(null);
+          }
+        }
+      } finally {
+        requestAnimationFrame(() => { syncingCrosshairRef.current = false; });
+      }
+    });
+  }, []);
+
   /* ---------------- chart commands from toolbars ---------------- */
   useEffect(() => {
     return onChartCommand((cmd) => {
+      const targetMatch = cmd.paneId ? cmd.paneId === paneIdRef.current : isActiveRef.current;
+      if (!targetMatch) return;
       const chart = chartRef.current;
       const proj = projRef.current;
       if (!chart || !proj) return;
@@ -914,14 +995,15 @@ export default function BacktestChart({
       const lastIdx = Math.max(0, cs.length - 1);
       const frame = (fromIdx: number) => {
         chart.timeScale().setVisibleLogicalRange({ from: fromIdx, to: lastIdx + 14 });
-        useBacktest.getState().setScale({ auto: true });
+        const curScale = scaleRef.current;
+        useBacktest.getState().updatePane(paneIdRef.current, { scale: { ...curScale, auto: true } });
         seriesRef.current?.priceScale().setAutoScale(true);
       };
       if (cmd.type === "reset") {
         const w = chart.paneSize().width || 900;
         const bars = Math.max(30, Math.floor(w / 8));
         chart.timeScale().setVisibleLogicalRange({ from: lastIdx - bars * 0.72, to: lastIdx + bars * 0.28 });
-        useBacktest.getState().setScale({ mode: "normal", auto: true, invert: false });
+        useBacktest.getState().updatePane(paneIdRef.current, { scale: { mode: "normal", auto: true, invert: false } });
         chart.priceScale("right").applyOptions({ mode: PriceScaleMode.Normal, invertScale: false, autoScale: true });
       } else if (cmd.type === "scroll-latest") {
         chart.timeScale().scrollToRealTime();
@@ -1079,7 +1161,13 @@ export default function BacktestChart({
   };
 
   return (
-    <div ref={wrapRef} className="tv-chart-wrap" style={{ background: pal.bg }} onContextMenu={onContextMenu}>
+    <div
+      ref={wrapRef}
+      className="tv-chart-wrap"
+      style={{ background: pal.bg }}
+      onPointerDownCapture={() => focusCbRef.current?.()}
+      onContextMenu={onContextMenu}
+    >
       <div ref={containerRef} className="tv-chart-canvas" />
       <IndicatorLayer chartRef={chartRef} candles={candles} epoch={epoch} />
 
@@ -1113,7 +1201,7 @@ export default function BacktestChart({
             <div className="tv-pill">
               <button
                 type="button" disabled={!canTrade} className="tv-pill-sell"
-                onClick={() => placeOrder("sell", orderQty)} data-tip={`Sell ${orderQty} at market (Shift+S)`} aria-label={`Sell ${orderQty} at market`}
+                onClick={() => placeOrder("sell", orderQty, { symbol })} data-tip={`Sell ${orderQty} at market (Shift+S)`} aria-label={`Sell ${orderQty} at market`}
               >
                 <b ref={sellPxRef}>{fmtPrice(last)}</b><span>SELL</span>
               </button>
@@ -1123,7 +1211,7 @@ export default function BacktestChart({
               />
               <button
                 type="button" disabled={!canTrade} className="tv-pill-buy"
-                onClick={() => placeOrder("buy", orderQty)} data-tip={`Buy ${orderQty} at market (Shift+B)`} aria-label={`Buy ${orderQty} at market`}
+                onClick={() => placeOrder("buy", orderQty, { symbol })} data-tip={`Buy ${orderQty} at market (Shift+B)`} aria-label={`Buy ${orderQty} at market`}
               >
                 <b ref={buyPxRef}>{fmtPrice(last)}</b><span>BUY</span>
               </button>
@@ -1148,13 +1236,20 @@ export default function BacktestChart({
         onRemove={(id, kind) => riskCbRef.current?.(id, kind === "sl" ? { stopLoss: null } : { takeProfit: null })}
       />
 
-      {/* Properties toolbar for the selected drawing */}
-      <DrawingToolbar symbol={symbol} />
+      {/* Properties toolbar for the selected drawing (focused pane only) */}
+      {isActive && <DrawingToolbar symbol={symbol} />}
 
       {/* Replay "Jump to" guide */}
       <div ref={selectLineRef} className={cn("tv-select-line", selectingBar && "is-on")}>
         <span>Click a bar to jump there</span>
       </div>
+
+      {isLoading && candles.length === 0 && (
+        <div className="ej-pane-loading" role="status" aria-live="polite">
+          <span className="tv-spinner" style={{ width: 14, height: 14 }} />
+          <span>{symbol}</span>
+        </div>
+      )}
 
       {textEdit && (
         <textarea

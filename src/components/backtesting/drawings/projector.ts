@@ -60,7 +60,14 @@ export class Projector {
   /* ---------------- data -> pixels ---------------- */
 
   logicalToX(l: number): number | null {
-    return this.d.chart.timeScale().logicalToCoordinate(l as Logical);
+    const direct = this.d.chart.timeScale().logicalToCoordinate(l as Logical);
+    if (direct !== null) return direct;
+    // Fallback linear projection from the current visible logical range so drawings
+    // anchored far to the left on 1D/4h still project cleanly onto lower timeframes.
+    const vis = this.d.chart.timeScale().getVisibleLogicalRange();
+    const w = this.d.chart.paneSize().width;
+    if (!vis || w <= 0 || vis.to === vis.from) return null;
+    return ((l - vis.from) / (vis.to - vis.from)) * w;
   }
   toX(t: number): number | null { return this.logicalToX(this.timeToLogical(t)); }
   toY(price: number): number | null { return this.d.series.priceToCoordinate(price); }

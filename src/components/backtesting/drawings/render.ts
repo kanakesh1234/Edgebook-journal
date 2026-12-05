@@ -52,6 +52,13 @@ export function fmtDuration(sec: number): string {
 export function resolve(d: DrawingObject, env: RenderEnv): Pt[] | null {
   const out: Pt[] = [];
   for (const p of d.points) {
+    if (d.type === "horizontal-line") {
+      const y = env.proj.toY(p.price);
+      if (y === null) return null;
+      const x = env.proj.toX(p.time);
+      out.push({ x: x ?? env.w * 0.5, y });
+      continue;
+    }
     const s = env.proj.toPt(p.time, p.price);
     if (!s) return null;
     out.push(s);

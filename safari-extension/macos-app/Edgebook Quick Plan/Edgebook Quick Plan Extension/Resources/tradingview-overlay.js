@@ -74,7 +74,6 @@
   const SVG_NS = "http://www.w3.org/2000/svg";
   const ICONS = {
     camera: { els: [["path", { d: "M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.3-1.8a1.5 1.5 0 0 1 1.2-.6h2a1.5 1.5 0 0 1 1.2.6L15.5 6h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-9Z" }], ["circle", { cx: 12, cy: 12.5, r: 3.2 }]] },
-    record: { els: [["circle", { cx: 12, cy: 12, r: 8 }], ["circle", { cx: 12, cy: 12, r: 3.5, fill: "currentColor", stroke: "none" }]] },
     eye: { els: [["path", { d: "M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z" }], ["circle", { cx: 12, cy: 12, r: 2.5 }]] },
     sliders: { els: [["path", { d: "M4 7h8M20 7h0M4 17h0M12 17h8" }], ["circle", { cx: 16, cy: 7, r: 2.6 }], ["circle", { cx: 8, cy: 17, r: 2.6 }]] },
     check: { els: [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]] },
@@ -226,27 +225,13 @@
   let agoTimer = 0;
   let sizeAnimTimer = 0;
   let pendingCaptures = [];
-  let pendingVideos = [];
   let attachedCount = 0;
   let lastToggleAt = 0;
   let lastPingId = "";
   let lastPostedTheme = "";
   let lastPostedAccent = "";
-
-  // Screen + voice recorder state
-  let mediaRecorder = null;
-  let recStream = null;
-  let micStream = null;
-  let recChunks = [];
-  let recStartAt = 0;
-  let recTimer = 0;
-  let recElapsedSec = 0;
-  let tabRecActive = false;
-  let tabRecB64Parts = [];
-  let micRelay = null;
   let needsFreshEmbedBoot = false;
   let discardAckTimer = 0;
-  let discardRecording = false;
 
   // TradingView live trade reader state + Peak Profit (MFE) tracker
   const OVERLAY_DISMISS_KEY = "eb_overlay_dismiss_v1";
@@ -590,16 +575,6 @@
     for (const item of pendingCaptures.splice(0)) {
       postToEmbed({ type: "edgebook:captured-screenshot", dataUrl: item.dataUrl, fileName: item.fileName });
     }
-    for (const vid of pendingVideos.splice(0)) {
-      postToEmbed({
-        type: "edgebook:recorded-video",
-        blob: vid.blob,
-        fileName: vid.fileName,
-        mimeType: vid.mimeType,
-        durationSec: vid.durationSec,
-        recordedAt: vid.recordedAt,
-      });
-    }
     if (lastTvSnapshot) {
       postToEmbed({
         type: "edgebook:tv-trade-state",
@@ -607,11 +582,6 @@
         sessionId: activeJournalSessionId || undefined,
       });
     }
-    postToEmbed({
-      type: "edgebook:recording-state",
-      active: Boolean(mediaRecorder && mediaRecorder.state !== "inactive") || tabRecActive,
-      elapsedSec: recElapsedSec,
-    });
   }
 
   /* =====================================================================
@@ -1503,7 +1473,7 @@
   const scheduleTvPoll = debounce(pollTvState, 50);
   const tvObserver = new MutationObserver(() => {
     scanExecutionToasts();
-    if (win.open || isRecActive() || toastState.isOpen || peakTracker.wasOpen || /^\/chart/.test(location.pathname)) {
+    if (win.open || toastState.isOpen || peakTracker.wasOpen || /^\/chart/.test(location.pathname)) {
       scheduleTvPoll();
     }
   });
@@ -1511,256 +1481,10 @@
     tvObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
   setInterval(() => {
-    if (win.open || isRecActive() || peakTracker.wasOpen || /^\/chart/.test(location.pathname)) {
+    if (win.open || peakTracker.wasOpen || /^\/chart/.test(location.pathname)) {
       pollTvState();
     }
   }, 1000);
-
-  /* =====================================================================
-   * Screen recorder (button + shortcut -> attached to active trade)
-   * ===================================================================== */
-
-  function fmtRecTimer(sec) {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  }
-
-  function pickRecorderMime() {
-    if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) return "";
-    const candidates = [
-      "video/webm;codecs=vp9,opus",
-      "video/webm;codecs=vp8,opus",
-      "video/webm;codecs=vp9",
-      "video/webm;codecs=vp8",
-      "video/webm",
-      "video/mp4",
-    ];
-    return candidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
-  }
-
-  function stopMediaTracks() {
-    if (recStream) {
-      for (const t of recStream.getTracks()) t.stop();
-      recStream = null;
-    }
-    if (micStream) {
-      for (const t of micStream.getTracks()) t.stop();
-      micStream = null;
-    }
-  }
-
-  function stopMicRelay() {
-    if (!micRelay) return;
-    try { micRelay.proc?.disconnect(); } catch { /* ignore */ }
-    try { micRelay.src?.disconnect(); } catch { /* ignore */ }
-    try { void micRelay.ctx?.close(); } catch { /* ignore */ }
-    try { micRelay.port?.disconnect(); } catch { /* ignore */ }
-    if (micRelay.stream) {
-      for (const t of micRelay.stream.getTracks()) t.stop();
-    }
-    micRelay = null;
-  }
-
-  async function startMicRelay() {
-    stopMicRelay();
-    if (!navigator.mediaDevices?.getUserMedia || !api.runtime?.connect) return false;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-        video: false,
-      });
-      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
-      if (!Ctx) {
-        for (const t of stream.getTracks()) t.stop();
-        return false;
-      }
-      const ctx = new Ctx({ sampleRate: 48000 });
-      const src = ctx.createMediaStreamSource(stream);
-      const proc = ctx.createScriptProcessor(2048, 1, 1);
-      const mute = ctx.createGain();
-      mute.gain.value = 0;
-      const port = api.runtime.connect({ name: "eb-offscreen-mic" });
-      proc.onaudioprocess = (ev) => {
-        const f32 = ev.inputBuffer.getChannelData(0);
-        const samples = new Array(f32.length);
-        for (let i = 0; i < f32.length; i++) {
-          const s = Math.max(-1, Math.min(1, f32[i]));
-          samples[i] = Math.round(s * 32767);
-        }
-        try { port.postMessage({ type: "mic-pcm", samples }); } catch { /* ignore */ }
-      };
-      src.connect(proc);
-      proc.connect(mute);
-      mute.connect(ctx.destination);
-      micRelay = { stream, ctx, src, proc, port };
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function base64ToBlob(b64, mimeType) {
-    const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new Blob([bytes], { type: mimeType });
-  }
-
-  function isRecActive() {
-    return Boolean(mediaRecorder && mediaRecorder.state !== "inactive") || tabRecActive;
-  }
-
-  function emitRecorderState() {
-    const active = isRecActive();
-    renderTitlebar();
-    if (iframeReady) {
-      postToEmbed({ type: "edgebook:recording-state", active, elapsedSec: recElapsedSec });
-    }
-  }
-
-  function stopRecording() {
-    clearInterval(recTimer);
-    recTimer = 0;
-    if (tabRecActive) {
-      stopMicRelay();
-      void send({ type: "EDGEBOOK_TAB_CAPTURE_STOP" });
-      return;
-    }
-    if (mediaRecorder && mediaRecorder.state !== "inactive") {
-      try { mediaRecorder.stop(); } catch { /* ignore */ }
-    }
-    stopMediaTracks();
-  }
-
-  let finishAfterStop = false;
-
-  async function startRecording() {
-    if (isRecActive()) {
-      stopRecording();
-      return;
-    }
-    discardRecording = false;
-    finishAfterStop = false;
-    // In Brave/Chrome, prefer chrome.tabCapture + offscreen recorder (zero "Sharing this tab... Stop sharing" top bar)
-    if (!IS_SAFARI) {
-      tabRecB64Parts = [];
-      recStartAt = Date.now();
-      recElapsedSec = 0;
-      const started = await send({ type: "EDGEBOOK_TAB_CAPTURE_START" });
-      if (started?.ok && started.mode === "tabCapture") {
-        tabRecActive = true;
-        const hasVoice = started.hasMic || (await startMicRelay());
-        emitRecorderState();
-        toast(hasVoice ? `Recording screen + voice · ${hhmmNow()} NY` : `Recording screen · ${hhmmNow()} NY`);
-        return;
-      }
-      stopMicRelay();
-    }
-
-    if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === "undefined") {
-      toast("Screen recording isn’t supported in this browser", "error");
-      return;
-    }
-    try {
-      const displayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 15, max: 20 } },
-        preferCurrentTab: true,
-        audio: false,
-      });
-
-      // Capture microphone voice alongside screen video (gracefully falls back to video-only if denied)
-      let voiceStream = null;
-      if (navigator.mediaDevices?.getUserMedia) {
-        try {
-          voiceStream = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true },
-            video: false,
-          });
-        } catch { /* mic denied or unavailable */ }
-      }
-
-      recStream = displayStream;
-      micStream = voiceStream;
-      const combined = new MediaStream([
-        ...displayStream.getVideoTracks(),
-        ...(voiceStream ? voiceStream.getAudioTracks() : []),
-      ]);
-
-      recChunks = [];
-      recStartAt = Date.now();
-      recElapsedSec = 0;
-
-      const mime = pickRecorderMime();
-      const opts = mime
-        ? { mimeType: mime, videoBitsPerSecond: 750_000, audioBitsPerSecond: 64_000 }
-        : { videoBitsPerSecond: 750_000, audioBitsPerSecond: 64_000 };
-      const recorder = new MediaRecorder(combined, opts);
-      mediaRecorder = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) recChunks.push(ev.data);
-      };
-
-      recorder.onstop = () => {
-        clearInterval(recTimer);
-        recTimer = 0;
-        const durationSec = Math.max(1, Math.round((Date.now() - recStartAt) / 1000));
-        const finalMime = recorder.mimeType || mime || "video/webm";
-        const blob = new Blob(recChunks, { type: finalMime });
-        recChunks = [];
-        mediaRecorder = null;
-        recElapsedSec = 0;
-        stopMediaTracks();
-        emitRecorderState();
-
-        if (discardRecording) {
-          discardRecording = false;
-          finishAfterStop = false;
-          return;
-        }
-        if (blob.size > 0) {
-          const ny = nyTimeParts(recStartAt || Date.now());
-          const ext = finalMime.includes("mp4") ? "mp4" : "webm";
-          const fileName = `TradingView ${ny.hh}.${ny.mm}.${ny.ss} NY.${ext}`;
-          pendingVideos.push({ blob, fileName, mimeType: finalMime, durationSec, recordedAt: Date.now() });
-          if (!finishAfterStop) {
-            createWindow();
-            ensureIframe();
-            setOpen(true);
-          }
-          flushCaptures();
-          if (!finishAfterStop) toast("Recording attached to trade");
-        }
-        finishAfterStop = false;
-      };
-
-      for (const track of displayStream.getVideoTracks()) {
-        track.addEventListener("ended", () => stopRecording());
-      }
-
-      recorder.start(1000);
-      recTimer = setInterval(() => {
-        recElapsedSec = Math.max(0, Math.floor((Date.now() - recStartAt) / 1000));
-        emitRecorderState();
-      }, 1000);
-      emitRecorderState();
-      toast(voiceStream ? `Recording screen + voice · ${hhmmNow()} NY` : `Recording screen (mic off) · ${hhmmNow()} NY`);
-    } catch (err) {
-      stopMediaTracks();
-      mediaRecorder = null;
-      emitRecorderState();
-      const msg = String(err?.name || err?.message || "");
-      if (!/AbortError|NotAllowedError/i.test(msg)) {
-        toast("Couldn’t start screen recording", "error");
-      }
-    }
-  }
-
-  function toggleRecording() {
-    if (isRecActive()) stopRecording();
-    else void startRecording();
-  }
 
   function setLoad(state) {
     loadState = state;
@@ -2062,14 +1786,8 @@
   }
 
   function discardAndClose() {
-    if (isRecActive()) {
-      discardRecording = true;
-      finishAfterStop = false;
-      stopRecording();
-    }
     clearTradeTrackingState({ dismissCurrent: true });
     pendingCaptures = [];
-    pendingVideos = [];
     attachedCount = 0;
     updateBadge();
     needsFreshEmbedBoot = true;
@@ -2168,32 +1886,12 @@
   function kbdLabel(name) {
     const c = commands[name];
     if (c?.shortcut) return c.shortcut;
-    const key = name === "toggle-quick-plan" ? "P" : name === "capture-clean-chart" ? "E" : "R";
+    const key = name === "toggle-quick-plan" ? "P" : "E";
     return MAC ? `⌥⇧${key}` : `Alt+Shift+${key}`;
   }
 
   function iconButton(name, label, onClick, extra = "") {
     return h("button", { type: "button", class: `eb-qp-btn ${extra}`.trim(), title: label, "aria-label": label, onClick }, icon(name));
-  }
-
-  function recordingControl() {
-    const active = isRecActive();
-    if (!active) {
-      return iconButton("record", `Record screen (${kbdLabel("toggle-screen-recording")})`, toggleRecording);
-    }
-    const ny = nyTimeParts();
-    return h(
-      "button",
-      {
-        type: "button",
-        class: "eb-qp-rec-pill",
-        title: `Stop & attach recording (${kbdLabel("toggle-screen-recording")}) · ${ny.hh}:${ny.mm}:${ny.ss} NY`,
-        "aria-label": `Stop screen recording (${fmtRecTimer(recElapsedSec)} · ${ny.hh}:${ny.mm} NY)`,
-        onClick: toggleRecording,
-      },
-      h("span", { class: "eb-qp-rec-dot", "aria-hidden": "true" }),
-      h("span", { text: `${fmtRecTimer(recElapsedSec)} · ${ny.hh}:${ny.mm} NY` }),
-    );
   }
 
   function renderTitlebar() {
@@ -2202,12 +1900,10 @@
     titlebarEl.classList.toggle("is-pill", Boolean(win.minimized));
     badgeEl = h("span", { class: "eb-qp-badge", hidden: true });
     statusEl = h("span", { class: "eb-qp-status", role: "img" });
-    const isRec = isRecActive();
 
     if (win.minimized) {
       titlebarEl.append(
         h("div", { class: "eb-qp-pill" }, logo(), h("span", { class: "eb-qp-title", text: "Quick Plan" }), statusEl, badgeEl),
-        isRec ? recordingControl() : null,
         iconButton("expand", "Expand Quick Plan", () => setMinimized(false), "eb-qp-pill-btn"),
       );
     } else {
@@ -2228,7 +1924,6 @@
       const actions = h(
         "div",
         { class: "eb-qp-side eb-qp-actions" },
-        recordingControl(),
         iconButton("camera", `Capture clean chart (${kbdLabel("capture-clean-chart")})`, () => void send({ type: "EDGEBOOK_CAPTURE_REQUEST" })),
         iconButton("eye", "Hide for 6 s to take a screenshot (⌘⇧4, then ⌘V)", hideTemporarilyForNativeCapture),
         iconButton("sliders", "Settings", () => (sheetEl?.classList.contains("is-open") ? closeSheet() : openSheet()), "eb-qp-settings-btn"),
@@ -2442,13 +2137,9 @@
     c.statusText = { set: (s) => { statusDot.setAttribute("data-status", s.id); statusLabel.textContent = s.label; } };
     c.syncedText = h("span", { class: "eb-qp-muted" });
 
-    const shortcutRows = ["toggle-quick-plan", "capture-clean-chart", "toggle-screen-recording"].map((name) =>
+    const shortcutRows = ["toggle-quick-plan", "capture-clean-chart"].map((name) =>
       row(
-        name === "toggle-quick-plan"
-          ? "Show or hide"
-          : name === "capture-clean-chart"
-            ? "Capture clean chart"
-            : "Record screen",
+        name === "toggle-quick-plan" ? "Show or hide" : "Capture clean chart",
         keycaps(kbdLabel(name)),
       ),
     );
@@ -2549,7 +2240,7 @@
     if (sheetBuilt && sheetEl.classList.contains("is-open")) {
       // Re-render shortcut keycaps with the real, user-assigned shortcuts.
       const rows = sheetEl.querySelectorAll(".eb-qp-keys");
-      ["toggle-quick-plan", "capture-clean-chart", "toggle-screen-recording"].forEach((name, i) => rows[i]?.replaceWith(keycaps(kbdLabel(name))));
+      ["toggle-quick-plan", "capture-clean-chart"].forEach((name, i) => rows[i]?.replaceWith(keycaps(kbdLabel(name))));
       syncSheet();
     }
     renderTitlebar();
@@ -2648,7 +2339,7 @@
     if (changes[KEYS.ping]) handlePing(changes[KEYS.ping].newValue);
   });
 
-  const lastActionAt = { toggle: 0, record: 0 };
+  const lastActionAt = { toggle: 0 };
   function shouldRunAction(kind, windowMs = 250) {
     const now = Date.now();
     if (now - lastActionAt[kind] < windowMs) return false;
@@ -2666,11 +2357,6 @@
       case "EDGEBOOK_TOGGLE":
         if (shouldRunAction("toggle")) toggleWindow();
         sendResponse({ ok: true, open: win.open });
-        return false;
-
-      case "EDGEBOOK_TOGGLE_RECORDING":
-        if (shouldRunAction("record")) toggleRecording();
-        sendResponse({ ok: true });
         return false;
 
       case "EDGEBOOK_HIDE_FOR_CAPTURE": {
@@ -2718,48 +2404,6 @@
       case "EDGEBOOK_REFRESH_JOURNAL":
         if (msg.source === "site") handlePing({ origin: "site", id: msg.id || `m${Date.now()}` });
         break;
-      case "EDGEBOOK_TAB_REC_STATE":
-        tabRecActive = Boolean(msg.active);
-        recElapsedSec = Number(msg.elapsedSec) || 0;
-        emitRecorderState();
-        break;
-      case "EDGEBOOK_TAB_REC_CHUNK":
-        if (Number.isInteger(msg.index) && typeof msg.data === "string") {
-          tabRecB64Parts[msg.index] = msg.data;
-        }
-        break;
-      case "EDGEBOOK_TAB_REC_DONE": {
-        tabRecActive = false;
-        recElapsedSec = 0;
-        stopMicRelay();
-        emitRecorderState();
-        const b64 = tabRecB64Parts.join("");
-        tabRecB64Parts = [];
-        if (discardRecording) {
-          discardRecording = false;
-          finishAfterStop = false;
-          break;
-        }
-        if (!msg.empty && b64) {
-          const finalMime = msg.mimeType || "video/webm";
-          const blob = base64ToBlob(b64, finalMime);
-          if (blob.size > 0) {
-            const ny = nyTimeParts(recStartAt || Date.now());
-            const ext = finalMime.includes("mp4") ? "mp4" : "webm";
-            const fileName = `TradingView ${ny.hh}.${ny.mm}.${ny.ss} NY.${ext}`;
-            pendingVideos.push({ blob, fileName, mimeType: finalMime, durationSec: msg.durationSec || 1, recordedAt: msg.recordedAt || Date.now() });
-            if (!finishAfterStop) {
-              createWindow();
-              ensureIframe();
-              setOpen(true);
-            }
-            flushCaptures();
-            if (!finishAfterStop) toast("Recording attached to trade");
-          }
-        }
-        finishAfterStop = false;
-        break;
-      }
       default:
         break;
     }
@@ -2798,26 +2442,16 @@
       case "edgebook:capture-request":
         void send({ type: "EDGEBOOK_CAPTURE_REQUEST" });
         break;
-      case "edgebook:toggle-recording":
-        toggleRecording();
-        break;
-      case "edgebook:stop-recording-for-finish":
-        if (isRecActive()) {
-          finishAfterStop = true;
-          stopRecording();
-        }
-        break;
       case "edgebook:trade-saved":
         clearTradeTrackingState({ dismissCurrent: true });
         break;
       case "edgebook:finish-and-collapse":
         clearTradeTrackingState({ dismissCurrent: true });
         pendingCaptures = [];
-        pendingVideos = [];
         attachedCount = 0;
         updateBadge();
         setOpen(false);
-        toast("Trade & recording saved to Drive");
+        toast("Trade saved to Drive");
         break;
       case "edgebook:request-tv-state":
         if (typeof data.sessionId === "string" && data.sessionId) {
@@ -2841,10 +2475,6 @@
           if (shouldRunAction("toggle")) toggleWindow();
         } else if (data.action === "capture-clean-chart") {
           void send({ type: "EDGEBOOK_PAGE_HOTKEY", action: data.action });
-        } else if (data.action === "toggle-screen-recording") {
-          setTimeout(() => {
-            if (shouldRunAction("record")) toggleRecording();
-          }, 40);
         }
         break;
       case "edgebook:journal-synced": {
@@ -2883,12 +2513,6 @@
       } else if (e.code === "KeyE") {
         e.preventDefault();
         void send({ type: "EDGEBOOK_PAGE_HOTKEY", action: "capture-clean-chart" });
-      } else if (e.code === "KeyR") {
-        e.preventDefault();
-        // Yield briefly so browser commands.onCommand (which grants activeTab for tabCapture) runs first if bound
-        setTimeout(() => {
-          if (shouldRunAction("record")) toggleRecording();
-        }, 40);
       }
     },
     true,

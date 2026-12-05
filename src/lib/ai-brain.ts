@@ -102,7 +102,7 @@ export function computeBrainCalibration(
   };
 }
 
-export function buildPersonalBrain(entries: JournalEntry[], plans: TradePlan[], prevMemory?: AiBrainMemory | null) {
+export function buildPersonalBrain(entries: JournalEntry[], plans: TradePlan[], _prevMemory?: AiBrainMemory | null) {
   const planById = new Map(plans.map((p) => [p.id, p]));
   const planOf = (e: JournalEntry) =>
     (e.planId ? planById.get(e.planId) : undefined) ??
@@ -110,19 +110,8 @@ export function buildPersonalBrain(entries: JournalEntry[], plans: TradePlan[], 
     plans.find((p) => p.date === e.date);
 
   const tagCounts = new Map<MistakeKey, number>();
+  // Computed fresh from current entries/plans so deleted trades leave zero vocabulary traces.
   const tokenTagCounts = new Map<string, Map<MistakeKey, number>>();
-
-  if (prevMemory?.learnedVocabulary) {
-    for (const [word, mapObj] of Object.entries(prevMemory.learnedVocabulary)) {
-      const m = new Map<MistakeKey, number>();
-      for (const [k, cnt] of Object.entries(mapObj)) {
-        if (isMistakeKey(k) && typeof cnt === "number" && cnt > 0) {
-          m.set(k, Math.min(cnt, 3));
-        }
-      }
-      if (m.size > 0) tokenTagCounts.set(word, m);
-    }
-  }
 
   const emotionStats = new Map<string, { n: number; wins: number; pnl: number; mistakes: Map<MistakeKey, number> }>();
   const setupStats = new Map<string, { n: number; wins: number; pnl: number; mistakes: Map<MistakeKey, number> }>();

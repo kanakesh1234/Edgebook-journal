@@ -134,7 +134,43 @@ export function planChunks(startSec: number, endSec: number, fetchTf: string): D
   return chunks;
 }
 
-/** Hard cap so a typo can't spend the whole data plan. */
+/** Hard cap per single /api/market-data call so a typo can't spend the whole data plan. */
 export function maxWindowDays(fetchTf: string): number {
   return timeframeSecs(fetchTf) >= 3600 ? 3650 : 31;
+}
+
+/**
+ * Safe calendar-day batch size for client-side multi-slice fetching.
+ * Guarantees each /api/market-data call stays within maxWindowDays() AND well
+ * under MAX_CHUNKS (40) + serverless timeout limits.
+ */
+export function safeBatchDays(fetchTf: string): number {
+  const barSecs = Math.max(1, timeframeSecs(fetchTf));
+  if (barSecs >= 3600) return maxWindowDays(fetchTf);
+  if (barSecs <= 2) return 2;
+  const rowsPerDay = Math.max(1, Math.ceil(DAY / barSecs));
+  const daysPerChunk = Math.max(1, Math.floor(4000 / rowsPerDay));
+  return Math.min(maxWindowDays(fetchTf), Math.max(1, daysPerChunk * 15));
+}
+
+/** Split [startUtc, endUtc) into ordered sub-windows each <= safeBatchDays(fetchTf). */
+export function splitWindow(
+  startUtc: string,
+  endUtc: string,
+  fetchTf: string,
+): Array<{ startUtc: string; endUtc: string }> {
+  const startSec = Math.floor(Date.parse(startUtc) / 1000);
+  const endSec = Math.floor(Date.parse(endUtc) / 1000);
+  if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) return [];
+  const spanSec = safeBatchDays(fetchTf) * DAY;
+  if (endSec - startSec <= spanSec) return [{ startUtc, endUtc }];
+  const slices: Array<{ startUtc: string; endUtc: string }> = [];
+  for (let cur = startSec; cur < endSec; cur += spanSec) {
+    const nxt = Math.min(cur + spanSec, endSec);
+    slices.push({
+      startUtc: new Date(cur * 1000).toISOString(),
+      endUtc: new Date(nxt * 1000).toISOString(),
+    });
+  }
+  return slices;
 }

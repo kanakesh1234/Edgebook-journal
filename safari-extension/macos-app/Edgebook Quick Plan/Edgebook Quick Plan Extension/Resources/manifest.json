@@ -22,9 +22,7 @@
     "tabs",
     "activeTab",
     "scripting",
-    "alarms",
-    "tabCapture",
-    "offscreen"
+    "alarms"
   ],
   "host_permissions": [
     "https://*.tradingview.com/*",
@@ -44,13 +42,6 @@
         "mac": "Alt+Shift+E"
       },
       "description": "Hide Quick Plan, capture a clean TradingView chart and attach it"
-    },
-    "toggle-screen-recording": {
-      "suggested_key": {
-        "default": "Alt+Shift+R",
-        "mac": "Alt+Shift+R"
-      },
-      "description": "Start or stop screen recording and tag it to the trade"
     }
   },
   "content_scripts": [

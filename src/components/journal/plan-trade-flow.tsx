@@ -5,7 +5,6 @@ import { AnimatePresence, motion } from "motion/react";
 import { useApp, type EntryDraft } from "@/lib/store";
 import { useUi } from "@/lib/ui-store";
 import {
-  MAX_VIDEOS_PER_ENTRY,
   PLAN_EMOTIONS,
   setupRules,
   type JournalEntry,
@@ -23,7 +22,6 @@ import {
   dataStore,
   DriveSyncError,
   flushOfflineImages,
-  flushOfflineVideos,
   getSyncState,
   getSyncStatus,
   loadPlanDraftCache,
@@ -40,17 +38,12 @@ import { Sym } from "@/components/journal/symbols";
 import { cn, uid } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { dropImageUrl, processImageFile } from "@/lib/images";
-import { dropVideoUrl, processVideoFile, primeVideoUrl } from "@/lib/videos";
-import { useVideoUrls } from "@/lib/hooks";
 import {
   clearLatestTvSnapshot,
   postToEmbedHost,
   setActiveEmbedJournalSession,
-  stopAndWaitForEmbedVideo,
-  subscribeEmbedRecorderState,
   subscribeEmbedScreenshots,
   subscribeEmbedTvSnapshot,
-  subscribeEmbedVideos,
 } from "@/lib/embed-bridge";
 import {
   formatHoldDurationMs,
@@ -64,7 +57,7 @@ import {
   summarizeStopTrail,
   type TradingViewSnapshot,
 } from "@/lib/stop-trail";
-import { PeakProfitLinkCard, StopTrailInteractive, VideoRecorderPanel, type VideoUploadItem } from "./stop-trail-card";
+import { PeakProfitLinkCard, StopTrailInteractive } from "./stop-trail-card";
 import { toast } from "@/components/ui/toast";
 import { ImageUploader, type UploadItem } from "./image-uploader";
 import { AutopsyBody, useAutopsy } from "./autopsy";
@@ -405,9 +398,6 @@ export function PlanTradeFlow({
   const createdIdRef = useRef<string | null>(createdId);
   createdIdRef.current = createdId;
   const [images, setImages] = useState<UploadItem[]>([]);
-  const [videos, setVideos] = useState<VideoUploadItem[]>([]);
-  const [recState, setRecState] = useState<{ active: boolean; elapsedSec: number }>({ active: false, elapsedSec: 0 });
-  const localRecRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; micStream: MediaStream | null; timer: number; startAt: number; chunks: Blob[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -714,29 +704,11 @@ export function PlanTradeFlow({
     setImportError(null);
     setCreatedId(null);
     imagesRef.current = [];
-    videosRef.current = [];
     setImages([]);
-    setVideos([]);
-    setRecState({ active: false, elapsedSec: 0 });
     setSaving(false);
     setSaveError(null);
     planIdRef.current = null;
     planCreatedAtRef.current = null;
-  };
-
-  const abortLocalRecording = () => {
-    const active = localRecRef.current;
-    if (!active) return;
-    localRecRef.current = null;
-    window.clearInterval(active.timer);
-    active.recorder.onstop = null;
-    active.recorder.ondataavailable = null;
-    try {
-      if (active.recorder.state !== "inactive") active.recorder.stop();
-    } catch { /* ignore */ }
-    active.stream.getTracks().forEach((t) => t.stop());
-    active.micStream?.getTracks().forEach((t) => t.stop());
-    setRecState({ active: false, elapsedSec: 0 });
   };
 
   const discardSession = () => {
@@ -751,7 +723,6 @@ export function PlanTradeFlow({
     const nextSession = uid("jrn");
     journalSessionRef.current = nextSession;
     setActiveEmbedJournalSession(nextSession);
-    abortLocalRecording();
 
     const curStep = stepRef.current;
     const curCreatedId = createdIdRef.current;
@@ -759,21 +730,15 @@ export function PlanTradeFlow({
 
     if (curStep !== "done") {
       const imgIds = new Set<string>(imagesRef.current.map((i) => i.meta.id));
-      const vidIds = new Set<string>(videosRef.current.map((v) => v.meta.id));
       if (curCreatedId) {
         const entry = useApp.getState().entries.find((e) => e.id === curCreatedId);
         for (const img of entry?.images ?? []) imgIds.add(img.id);
         if (entry?.compareImage) imgIds.add(entry.compareImage.id);
-        for (const vid of entry?.videos ?? []) vidIds.add(vid.id);
         void useApp.getState().deleteEntry(curCreatedId).catch(() => undefined);
       }
       for (const id of imgIds) {
         dropImageUrl(id);
         void dataStore.deleteImage(id).catch(() => undefined);
-      }
-      for (const id of vidIds) {
-        dropVideoUrl(id);
-        void dataStore.deleteVideo(id).catch(() => undefined);
       }
       if (curPlanId) {
         void useApp.getState().deletePlan(curPlanId).catch(() => undefined);
@@ -861,7 +826,6 @@ export function PlanTradeFlow({
       setQuantity(cached.quantity || "1");
       setPnlDone(Boolean(cached.pnl));
       setImages((cached.images ?? []).map((meta) => ({ meta, blob: null })));
-      setVideos((cached.videos ?? []).map((meta) => ({ meta, blob: null })));
       setCreatedId(null);
       setSaving(false);
       setSaveError(null);
@@ -892,36 +856,6 @@ export function PlanTradeFlow({
   imagesRef.current = images;
   const updateImagesRef = useRef(updateImagesAndCache);
   updateImagesRef.current = updateImagesAndCache;
-
-  const videosRef = useRef(videos);
-  videosRef.current = videos;
-  const videoUrls = useVideoUrls(videos.map((v) => v.meta.id));
-
-  const attachRecordedFile = async (file: File, meta?: { durationSec?: number; recordedAt?: number }) => {
-    if (videosRef.current.length >= MAX_VIDEOS_PER_ENTRY) {
-      toast.info(`Already ${MAX_VIDEOS_PER_ENTRY} recordings attached`, "Remove one before adding another.");
-      return;
-    }
-    try {
-      const processed = await processVideoFile(file, meta);
-      primeVideoUrl(processed.meta.id, processed.blob);
-      const next = [...videosRef.current, { meta: processed.meta, blob: processed.blob }].slice(0, MAX_VIDEOS_PER_ENTRY);
-      videosRef.current = next;
-      setVideos(next);
-      void dataStore.putVideo(processed.meta.id, processed.blob).catch(() => undefined);
-      haptic.success();
-      toast.success("Recording attached", "Will auto-play when you open this trade in Journal.");
-    } catch {
-      toast.error("Couldn't attach recording");
-    }
-  };
-  const attachVideoRef = useRef(attachRecordedFile);
-  attachVideoRef.current = attachRecordedFile;
-
-  const removeVideo = (id: string) => {
-    setVideos((prev) => prev.filter((v) => v.meta.id !== id));
-    void dataStore.deleteVideo(id).catch(() => undefined);
-  };
 
   // Accept clean screenshots captured by the Safari Quick Plan extension (Option+Shift+E / camera button)
   // AND clipboard image pastes (⌘V) on any step (Steps 1–5) when ImageUploader is not currently mounted.
@@ -999,19 +933,6 @@ export function PlanTradeFlow({
     return () => {
       unsubScreenshots();
       document.removeEventListener("paste", onEmbedPaste);
-    };
-  }, [embedded, open]);
-
-  // Accept screen recordings captured by the TradingView extension (Option+Shift+R / record button)
-  useEffect(() => {
-    if (!embedded || !open) return;
-    const unsubVid = subscribeEmbedVideos((file, meta) => {
-      void attachVideoRef.current(file, meta);
-    });
-    const unsubRec = subscribeEmbedRecorderState((st) => setRecState(st));
-    return () => {
-      unsubVid();
-      unsubRec();
     };
   }, [embedded, open]);
 
@@ -1264,84 +1185,6 @@ export function PlanTradeFlow({
     });
   }, [embedded, open, step]);
 
-  const toggleRecording = async () => {
-    if (embedded) {
-      postToEmbedHost("edgebook:toggle-recording");
-      return;
-    }
-    // Standalone web app fallback using getDisplayMedia + microphone voice
-    const active = localRecRef.current;
-    if (active) {
-      window.clearInterval(active.timer);
-      if (active.recorder.state !== "inactive") active.recorder.stop();
-      active.stream.getTracks().forEach((t) => t.stop());
-      active.micStream?.getTracks().forEach((t) => t.stop());
-      localRecRef.current = null;
-      setRecState({ active: false, elapsedSec: 0 });
-      return;
-    }
-    if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === "undefined") {
-      toast.error("Screen recording isn't supported in this browser");
-      return;
-    }
-    try {
-      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 20 } }, audio: false });
-      let voiceStream: MediaStream | null = null;
-      if (navigator.mediaDevices?.getUserMedia) {
-        try {
-          voiceStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
-        } catch { /* mic denied or unavailable */ }
-      }
-      const combined = new MediaStream([
-        ...displayStream.getVideoTracks(),
-        ...(voiceStream ? voiceStream.getAudioTracks() : []),
-      ]);
-      const mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].find((m) =>
-        MediaRecorder.isTypeSupported(m),
-      );
-      const recorder = new MediaRecorder(
-        combined,
-        mime
-          ? { mimeType: mime, videoBitsPerSecond: 750_000, audioBitsPerSecond: 64_000 }
-          : { videoBitsPerSecond: 750_000, audioBitsPerSecond: 64_000 },
-      );
-      const chunks: Blob[] = [];
-      const startAt = Date.now();
-      recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
-      recorder.onstop = () => {
-        const dur = Math.max(1, Math.round((Date.now() - startAt) / 1000));
-        const finalMime = recorder.mimeType || mime || "video/webm";
-        const blob = new Blob(chunks, { type: finalMime });
-        if (blob.size > 0) {
-          const ext = finalMime.includes("mp4") ? "mp4" : "webm";
-          const ny = formatNyParts(startAt);
-          void attachVideoRef.current(new File([blob], `Trade recording ${ny.hh}.${ny.mm}.${ny.ss} NY.${ext}`, { type: finalMime }), {
-            durationSec: dur,
-            recordedAt: Date.now(),
-          });
-        }
-        if (localRecRef.current) {
-          window.clearInterval(localRecRef.current.timer);
-          localRecRef.current.stream.getTracks().forEach((t) => t.stop());
-          localRecRef.current.micStream?.getTracks().forEach((t) => t.stop());
-          localRecRef.current = null;
-        }
-        setRecState({ active: false, elapsedSec: 0 });
-      };
-      displayStream.getVideoTracks().forEach((t) => t.addEventListener("ended", () => {
-        if (recorder.state !== "inactive") recorder.stop();
-      }));
-      recorder.start(1000);
-      const timer = window.setInterval(() => {
-        setRecState({ active: true, elapsedSec: Math.max(0, Math.floor((Date.now() - startAt) / 1000)) });
-      }, 1000);
-      localRecRef.current = { recorder, stream: displayStream, micStream: voiceStream, timer, startAt, chunks };
-      setRecState({ active: true, elapsedSec: 0 });
-    } catch {
-      /* user cancelled picker */
-    }
-  };
-
   const effectivePhase: SyncPhase =
     saving || syncStatus.phase === "saving"
       ? "saving"
@@ -1355,8 +1198,8 @@ export function PlanTradeFlow({
 
   useEffect(() => {
     if (!embedded || !open) return;
-    postToEmbedHost("edgebook:state", { step, attachedCount: images.length + videos.length, syncPhase: effectivePhase });
-  }, [embedded, open, step, images.length, videos.length, effectivePhase]);
+    postToEmbedHost("edgebook:state", { step, attachedCount: images.length, syncPhase: effectivePhase });
+  }, [embedded, open, step, images.length, effectivePhase]);
 
   useEffect(() => {
     if (!open || discardingRef.current || createdId || step === "autopsy" || step === "done") return;
@@ -1391,7 +1234,6 @@ export function PlanTradeFlow({
         takeProfit,
         quantity,
         images: images.map((i) => i.meta),
-        videos: videos.map((v) => v.meta),
         stopAdjustments,
         maxProfit,
         maxProfitPrice,
@@ -1436,7 +1278,6 @@ export function PlanTradeFlow({
     takeProfit,
     quantity,
     images,
-    videos,
     stopAdjustments,
     maxProfit,
     maxProfitPrice,
@@ -1553,7 +1394,7 @@ export function PlanTradeFlow({
         if (!quantityOk) return { ok: false, hint: "Enter the quantity" };
         return { ok: true, hint: null };
       case "chart":
-        return images.length || videos.length || recState.active ? { ok: true, hint: null } : { ok: false, hint: "Add a chart or recording, or skip for now" };
+        return images.length ? { ok: true, hint: null } : { ok: false, hint: "Add a chart screenshot, or skip for now" };
       case "autopsy":
         return autopsy.ready ? { ok: true, hint: null } : { ok: false, hint: autopsy.hint };
       default:
@@ -1643,7 +1484,6 @@ export function PlanTradeFlow({
           useApp.getState().entries.find((e) => e.planId === plan.id);
         const blobs = new Map<string, Blob>();
         for (const item of images) if (item.blob) blobs.set(item.meta.id, item.blob);
-        for (const item of videos) if (item.blob) blobs.set(item.meta.id, item.blob);
         const trail = summarizeStopTrail(stopAdjustments, direction, entryN);
         const leftOptLabel = profitLeftReasonKey ? profitLeftReasonOption(profitLeftReasonKey)?.label : null;
         const leftCombinedReason = [leftOptLabel, profitLeftReason.trim() || null].filter(Boolean).join(" · ");
@@ -1657,7 +1497,7 @@ export function PlanTradeFlow({
           setupId: playbookId || undefined,
           notes: live?.notes || combinedThoughtsText || "",
           images: images.length ? images.map((i) => i.meta) : (live?.images ?? []),
-          videos: videos.length ? videos.map((v) => v.meta) : (live?.videos ?? []),
+          videos: live?.videos ?? [],
           compareImage: live?.compareImage,
           challengeId: challengeId(),
           planId: plan.id,
@@ -1787,42 +1627,9 @@ export function PlanTradeFlow({
     }
   };
 
-  const stopActiveRecordingFile = async (): Promise<{ file: File; meta?: { durationSec?: number; recordedAt?: number } } | null> => {
-    if (!recState.active) return null;
-    if (embedded) {
-      return stopAndWaitForEmbedVideo(6000);
-    }
-    const active = localRecRef.current;
-    if (!active) return null;
-    return new Promise((resolve) => {
-      const origStop = active.recorder.onstop;
-      active.recorder.onstop = () => {
-        const dur = Math.max(1, Math.round((Date.now() - active.startAt) / 1000));
-        const mime = active.recorder.mimeType || "video/webm";
-        const blob = new Blob(active.chunks, { type: mime });
-        window.clearInterval(active.timer);
-        active.stream.getTracks().forEach((t) => t.stop());
-        active.micStream?.getTracks().forEach((t) => t.stop());
-        localRecRef.current = null;
-        setRecState({ active: false, elapsedSec: 0 });
-        if (blob.size > 0) {
-          const ext = mime.includes("mp4") ? "mp4" : "webm";
-          const ny = formatNyParts(active.startAt);
-          resolve({ file: new File([blob], `Trade recording ${ny.hh}.${ny.mm}.${ny.ss} NY.${ext}`, { type: mime }), meta: { durationSec: dur, recordedAt: Date.now() } });
-        } else {
-          void origStop;
-          resolve(null);
-        }
-      };
-      if (active.recorder.state !== "inactive") active.recorder.stop();
-      else resolve(null);
-    });
-  };
-
   const saveCharts = async () => {
     const live = createdId ? useApp.getState().entries.find((e) => e.id === createdId) : undefined;
     if (!live) {
-      if (recState.active) await stopActiveRecordingFile();
       go("autopsy");
       return;
     }
@@ -1831,27 +1638,10 @@ export function PlanTradeFlow({
     try {
       const blobs = new Map<string, Blob>();
       for (const item of images) if (item.blob) blobs.set(item.meta.id, item.blob);
-      let nextVideos = [...videos];
-      for (const item of nextVideos) if (item.blob) blobs.set(item.meta.id, item.blob);
-
-      // Automatically stop any running recording when moving from Charts -> Autopsy
-      if (recState.active && nextVideos.length < MAX_VIDEOS_PER_ENTRY) {
-        const recorded = await stopActiveRecordingFile();
-        if (recorded) {
-          try {
-            const processed = await processVideoFile(recorded.file, recorded.meta);
-            primeVideoUrl(processed.meta.id, processed.blob);
-            nextVideos = [...nextVideos, { meta: processed.meta, blob: processed.blob }].slice(0, MAX_VIDEOS_PER_ENTRY);
-            videosRef.current = nextVideos;
-            setVideos(nextVideos);
-            blobs.set(processed.meta.id, processed.blob);
-          } catch { /* keep proceeding if video processing fails */ }
-        }
-      }
 
       await useApp.getState().updateEntryFast(
         live.id,
-        draftFromEntry(live, { images: images.map((i) => i.meta), videos: nextVideos.map((v) => v.meta) }),
+        draftFromEntry(live, { images: images.map((i) => i.meta) }),
         blobs,
       );
       go("autopsy");
@@ -1866,28 +1656,8 @@ export function PlanTradeFlow({
     if (!(await autopsy.submit())) return;
     setSaving(true);
     try {
-      // 1. Safety fallback if a screen recording was still active during Autopsy
-      if (recState.active) {
-        const recorded = await stopActiveRecordingFile();
-        if (recorded && createdId) {
-          const live = useApp.getState().entries.find((e) => e.id === createdId);
-          if (live && (live.videos?.length ?? 0) < MAX_VIDEOS_PER_ENTRY) {
-            try {
-              const processed = await processVideoFile(recorded.file, recorded.meta);
-              primeVideoUrl(processed.meta.id, processed.blob);
-              const nextVids = [...(live.videos ?? []), processed.meta].slice(0, MAX_VIDEOS_PER_ENTRY);
-              await useApp.getState().updateEntry(
-                live.id,
-                draftFromEntry(live, { videos: nextVids }),
-                new Map([[processed.meta.id, processed.blob]]),
-              );
-            } catch { /* keep cached in IDB if Drive transiently fails */ }
-          }
-        }
-      }
-
-      // 2. Flush any cached screenshots / recordings / journal writes to Google Drive safely
-      await Promise.allSettled([flushOfflineImages(), flushOfflineVideos()]);
+      // Flush any cached screenshots and journal writes to Google Drive safely
+      await Promise.allSettled([flushOfflineImages()]);
       await useApp.getState().retryDriveSync({ silent: true }).catch(() => undefined);
 
       clearAllDraftCaches();
@@ -1972,9 +1742,6 @@ export function PlanTradeFlow({
               onClick={() => {
                 for (const item of images) {
                   void dataStore.deleteImage(item.meta.id).catch(() => undefined);
-                }
-                for (const item of videos) {
-                  void dataStore.deleteVideo(item.meta.id).catch(() => undefined);
                 }
                 resetFresh();
               }}
@@ -3059,15 +2826,6 @@ export function PlanTradeFlow({
                     </kbd>
                   </button>
                 )}
-                <VideoRecorderPanel
-                  videos={videos}
-                  onRemove={removeVideo}
-                  embedded={embedded}
-                  recording={recState.active}
-                  elapsedSec={recState.elapsedSec}
-                  onToggleRecord={() => void toggleRecording()}
-                  videoUrls={videoUrls}
-                />
                 <ImageUploader items={images} onChange={updateImagesAndCache} max={2} />
               </div>
             )}

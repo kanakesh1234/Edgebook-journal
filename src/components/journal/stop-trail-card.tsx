@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import type { EntryVideo, JournalEntry, ProfitLeftReason, StopAdjustment, StopAdjustmentReason, TradeDirection } from "@/lib/types";
+import type { JournalEntry, ProfitLeftReason, StopAdjustment, StopAdjustmentReason, TradeDirection } from "@/lib/types";
 import {
   PROFIT_LEFT_REASON_OPTIONS,
   STOP_REASON_OPTIONS,
@@ -14,8 +14,7 @@ import {
   stopReasonOption,
   summarizeStopTrail,
 } from "@/lib/stop-trail";
-import { formatVideoDuration } from "@/lib/videos";
-import { bytesToSize, formatSignedMoney, nyHhmm, nyHhmmss } from "@/lib/format";
+import { formatSignedMoney, nyHhmm } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
 
 const fmtAtTime = (ts?: number) => {
@@ -23,7 +22,7 @@ const fmtAtTime = (ts?: number) => {
   return `${nyHhmm(ts)} NY`;
 };
 import { cn } from "@/lib/utils";
-import { Chip, FLOW_EXPAND, FLOW_FADE, IconCheck, IconTile, TextBox } from "./flow-ui";
+import { Chip, FLOW_EXPAND, IconCheck, IconTile, TextBox } from "./flow-ui";
 import { Sym } from "./symbols";
 
 const fmtPts = (n: number) => String(Math.round(n * 100) / 100);
@@ -35,18 +34,6 @@ const GlyphTrail = () => (
     <circle cx="20" cy="7" r="1.5" fill="currentColor" stroke="none" />
   </svg>
 );
-
-const GlyphFilm = () => (
-  <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <rect x="3" y="5.5" width="13.5" height="13" rx="2.5" />
-    <path d="m16.5 10 4.5-2.5v9l-4.5-2.5z" />
-  </svg>
-);
-
-export interface VideoUploadItem {
-  meta: EntryVideo;
-  blob: Blob | null;
-}
 
 /**
  * Interactive SL trail card (SL1 -> SL2 -> SL3...) for Plan & Record.
@@ -436,126 +423,6 @@ export function StopTrailInteractive({
   );
 }
 
-/**
- * Screen recording control + attached video previews for Plan & Record.
- * Uses the TradingView extension recorder when embedded, or native getDisplayMedia on the web app.
- */
-export function VideoRecorderPanel({
-  videos,
-  onRemove,
-  embedded,
-  recording,
-  elapsedSec,
-  onToggleRecord,
-  videoUrls,
-}: {
-  videos: VideoUploadItem[];
-  onRemove: (id: string) => void;
-  embedded: boolean;
-  recording: boolean;
-  elapsedSec: number;
-  onToggleRecord: () => void;
-  videoUrls: Record<string, string | null>;
-}) {
-  const fmt = `${String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:${String(elapsedSec % 60).padStart(2, "0")}`;
-
-  return (
-    <div className="space-y-3">
-      <button
-        type="button"
-        onClick={() => {
-          haptic.selection();
-          onToggleRecord();
-        }}
-        className={cn(
-          "flex w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition-all active:scale-[0.99]",
-          recording
-            ? "border-loss/45 bg-loss/[0.09]"
-            : "border-line bg-raised hover:border-line-strong",
-        )}
-      >
-        <span className="flex items-center gap-2.5">
-          <IconTile tile={recording ? "bg-loss" : "bg-[#ff375f]"} className="h-7 w-7 rounded-[8px]">
-            <GlyphFilm />
-          </IconTile>
-          <span>
-            <span className="block text-[13px] font-semibold text-ink">
-              {recording ? `Recording screen · ${fmt} · ${nyHhmmss()} NY` : "Record trade screen"}
-            </span>
-            <span className="block text-[11px] text-muted">
-              {recording
-                ? "New York time synced · Click to stop & attach"
-                : embedded
-                  ? "Captures TradingView in NY time & auto-plays in Journal"
-                  : "Record your screen in NY time & auto-play inside this trade"}
-            </span>
-          </span>
-        </span>
-        {recording ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-loss px-2.5 py-1 text-[11px] font-semibold text-white">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
-            Stop
-          </span>
-        ) : (
-          <kbd className="shrink-0 rounded-md border border-line-strong bg-surface/80 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted">
-            ⌥⇧R
-          </kbd>
-        )}
-      </button>
-
-      <AnimatePresence initial={false}>
-        {videos.length > 0 && (
-          <motion.ul
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={FLOW_FADE}
-            className="space-y-2"
-          >
-            {videos.map((v) => {
-              const url = videoUrls[v.meta.id];
-              return (
-                <li
-                  key={v.meta.id}
-                  className="flex items-center gap-3 overflow-hidden rounded-2xl border border-line bg-raised p-2.5"
-                >
-                  <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-xl bg-black/80">
-                    {url ? (
-                      <video src={url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-                    ) : (
-                      <div className="grid h-full w-full place-items-center text-white/60">
-                        <Sym name="play" className="h-4 w-4" />
-                      </div>
-                    )}
-                    {v.meta.durationSec != null && (
-                      <span className="absolute bottom-1 right-1 rounded-full bg-black/65 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
-                        {formatVideoDuration(v.meta.durationSec)}
-                      </span>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-semibold text-ink">{v.meta.name}</p>
-                    <p className="mt-0.5 text-[11.5px] text-muted">
-                      {formatVideoDuration(v.meta.durationSec)} · {bytesToSize(v.meta.size)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${v.meta.name}`}
-                    onClick={() => onRemove(v.meta.id)}
-                    className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-ink/[0.08] hover:text-ink"
-                  >
-                    <Sym name="xmark" className="h-3.5 w-3.5" />
-                  </button>
-                </li>
-              );
-            })}
-          </motion.ul>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
 
 /** Read-only Apple inset timeline for Stop Loss trail in Journal EntryDetailModal. */
 export function StopTrailSummary({

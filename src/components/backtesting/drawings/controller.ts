@@ -27,6 +27,7 @@ export interface ControllerDeps {
   getSymbol: () => string;
   getTick: () => number;
   getEnv: () => RenderEnv | null;
+  isActive?: () => boolean;
   /** Ask the UI to open the inline text editor for a text drawing. */
   editText: (id: string) => void;
   /** Replay "Jump to": user clicked a bar while selecting. */
@@ -527,6 +528,13 @@ export class DrawingController {
   private onKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (this.d.isActive && !this.d.isActive()) {
+      if (e.key === "Escape") {
+        if (this.creating) this.cancelCreate();
+        if (this.zoomStart) { this.zoomStart = null; this.d.primitive.set({ zoomBox: null }); }
+      }
+      return;
+    }
     const st = this.st();
     const sym = this.sym();
     const mod = e.ctrlKey || e.metaKey;

@@ -21,24 +21,18 @@ import type { TradingViewSnapshot } from "./stop-trail";
  */
 
 type ScreenshotHandler = (file: File) => void;
-type VideoHandler = (file: File, meta?: { durationSec?: number; recordedAt?: number }) => void;
 type TvSnapshotHandler = (snap: TradingViewSnapshot) => void;
-type RecorderStateHandler = (state: { active: boolean; elapsedSec: number }) => void;
 type TokenChangeHandler = (token: string | null) => void;
 
 let _initialized = false;
 let _embedToken: string | null = null;
 let _fetchPatched = false;
 const _screenshotHandlers = new Set<ScreenshotHandler>();
-const _videoHandlers = new Set<VideoHandler>();
 const _tvHandlers = new Set<TvSnapshotHandler>();
-const _recorderHandlers = new Set<RecorderStateHandler>();
 const _tokenHandlers = new Set<TokenChangeHandler>();
 const _queuedScreenshots: File[] = [];
-const _queuedVideos: Array<{ file: File; meta?: { durationSec?: number; recordedAt?: number } }> = [];
 let _latestTvSnapshot: TradingViewSnapshot | null = null;
 let _activeJournalSessionId: string | null = null;
-let _recorderState: { active: boolean; elapsedSec: number } = { active: false, elapsedSec: 0 };
 const EMBED_TOKEN_STORAGE_KEY = "edgebook:embed:session";
 
 function readSessionToken(): string | null {
@@ -131,38 +125,6 @@ export function subscribeEmbedScreenshots(fn: ScreenshotHandler): () => void {
   };
 }
 
-export function subscribeEmbedVideos(fn: VideoHandler): () => void {
-  _videoHandlers.add(fn);
-  while (_queuedVideos.length > 0) {
-    const item = _queuedVideos.shift();
-    if (item) fn(item.file, item.meta);
-  }
-  return () => {
-    _videoHandlers.delete(fn);
-  };
-}
-
-/** Stop an active extension screen recording and wait for the finalized File. */
-export function stopAndWaitForEmbedVideo(
-  timeoutMs = 6000,
-): Promise<{ file: File; meta?: { durationSec?: number; recordedAt?: number } } | null> {
-  if (typeof window === "undefined" || window.parent === window) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (res: { file: File; meta?: { durationSec?: number; recordedAt?: number } } | null) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      unsub();
-      resolve(res);
-    };
-    const timer = window.setTimeout(() => finish(null), timeoutMs);
-    const handler: VideoHandler = (file, meta) => finish({ file, meta });
-    _videoHandlers.add(handler);
-    const unsub = () => _videoHandlers.delete(handler);
-    postToEmbedHost("edgebook:stop-recording-for-finish");
-  });
-}
 
 export function subscribeEmbedTvSnapshot(fn: TvSnapshotHandler): () => void {
   _tvHandlers.add(fn);
@@ -183,33 +145,6 @@ export function setActiveEmbedJournalSession(sessionId: string | null): void {
 export function clearLatestTvSnapshot(): void {
   _latestTvSnapshot = null;
   _queuedScreenshots.length = 0;
-  _queuedVideos.length = 0;
-  _recorderState = { active: false, elapsedSec: 0 };
-}
-
-export function subscribeEmbedRecorderState(fn: RecorderStateHandler): () => void {
-  _recorderHandlers.add(fn);
-  fn(_recorderState);
-  return () => {
-    _recorderHandlers.delete(fn);
-  };
-}
-
-function emitRecordedVideo(
-  blobOrBuffer: Blob | ArrayBuffer,
-  opts?: { fileName?: string; mimeType?: string; durationSec?: number; recordedAt?: number },
-) {
-  const mime = opts?.mimeType || (blobOrBuffer instanceof Blob ? blobOrBuffer.type : "") || "video/webm";
-  const { hh, mm, ss } = formatNyParts(opts?.recordedAt ?? Date.now());
-  const ext = mime.includes("mp4") ? "mp4" : "webm";
-  const name = opts?.fileName || `TradingView recording ${hh}.${mm}.${ss} NY.${ext}`;
-  const file = new File([blobOrBuffer], name, { type: mime });
-  const meta = { durationSec: opts?.durationSec, recordedAt: opts?.recordedAt };
-  if (_videoHandlers.size === 0) {
-    _queuedVideos.push({ file, meta });
-    return;
-  }
-  _videoHandlers.forEach((fn) => fn(file, meta));
 }
 
 function dataUrlToFile(dataUrl: string, fileName: string): File | null {
@@ -332,15 +267,8 @@ export function bootstrapEmbedBridge(): void {
       theme?: string | null;
       dataUrl?: string;
       fileName?: string;
-      blob?: Blob;
-      buffer?: ArrayBuffer;
-      mimeType?: string;
-      durationSec?: number;
-      recordedAt?: number;
       snapshot?: TradingViewSnapshot;
       sessionId?: string;
-      active?: boolean;
-      elapsedSec?: number;
     } | null;
     if (!data || data.source !== "edgebook-quick-plan-host") return;
 
@@ -357,13 +285,6 @@ export function bootstrapEmbedBridge(): void {
       window.dispatchEvent(new CustomEvent("edgebook:discard-trade-draft"));
     } else if (data.type === "edgebook:captured-screenshot" && data.dataUrl) {
       emitCapturedScreenshot(data.dataUrl, data.fileName);
-    } else if (data.type === "edgebook:recorded-video" && (data.blob || data.buffer)) {
-      emitRecordedVideo(data.blob ?? data.buffer!, {
-        fileName: data.fileName,
-        mimeType: data.mimeType,
-        durationSec: data.durationSec,
-        recordedAt: data.recordedAt,
-      });
     } else if (data.type === "edgebook:tv-trade-state" && data.snapshot) {
       if (data.sessionId && _activeJournalSessionId && data.sessionId !== _activeJournalSessionId) {
         return;
@@ -373,9 +294,6 @@ export function bootstrapEmbedBridge(): void {
         : data.snapshot;
       _latestTvSnapshot = snapWithSession;
       _tvHandlers.forEach((fn) => fn(snapWithSession));
-    } else if (data.type === "edgebook:recording-state") {
-      _recorderState = { active: Boolean(data.active), elapsedSec: Number(data.elapsedSec) || 0 };
-      _recorderHandlers.forEach((fn) => fn(_recorderState));
     }
   });
 
@@ -395,9 +313,6 @@ export function bootstrapEmbedBridge(): void {
       } else if (e.code === "KeyE") {
         e.preventDefault();
         postToEmbedHost("edgebook:hotkey", { action: "capture-clean-chart" });
-      } else if (e.code === "KeyR") {
-        e.preventDefault();
-        postToEmbedHost("edgebook:hotkey", { action: "toggle-screen-recording" });
       }
     },
     true,

@@ -10,7 +10,7 @@ import { instrumentBySymbol } from '../instruments';
 import { aggregateCandles } from '../engine/candle-aggregator';
 import { cacheKey, getCachedCandles, setCachedCandles } from './cache';
 import { MarketDataError, lseProvider } from './lse-provider';
-import { planTimeframe, windowKey } from './timeframes';
+import { planTimeframe, splitWindow, windowKey } from './timeframes';
 import type { CandleData, CandleFetchMeta } from './types';
 
 export interface LoadResult {
@@ -22,6 +22,11 @@ export interface LoadResult {
   error: string | null;
   /** Set when data loaded but may be incomplete. */
   warning: string | null;
+}
+
+export interface LoadOptions {
+  /** Skip reading/writing the browser IndexedDB candle cache (used for throw-away journal replays). */
+  skipCache?: boolean;
 }
 
 const NY = 'America/New_York';
@@ -62,54 +67,36 @@ export function loadSymbolCandles(
   timeframe: string,
   startUtc: string,
   endUtc: string,
+  opts?: LoadOptions,
 ): Promise<LoadResult> {
-  const key = `${symbol}|${timeframe}|${windowKey(startUtc, endUtc)}`;
+  const skip = opts?.skipCache ? '1' : '0';
+  const key = `${symbol}|${timeframe}|${windowKey(startUtc, endUtc)}|${skip}`;
   const existing = inFlight.get(key);
   if (existing) return existing;
-  const p = loadOnce(symbol, timeframe, startUtc, endUtc).finally(() => inFlight.delete(key));
+  const p = loadOnce(symbol, timeframe, startUtc, endUtc, opts).finally(() => inFlight.delete(key));
   inFlight.set(key, p);
   return p;
 }
 
-async function loadOnce(
-  symbol: string,
-  timeframe: string,
+async function fetchSlice(
+  providerSymbol: string,
+  fetchTf: string,
   startUtc: string,
   endUtc: string,
-): Promise<LoadResult> {
-  const providerSymbol = instrumentBySymbol(symbol)?.providerSymbol || symbol;
-  const base = { symbol, fromCache: false, meta: null, warning: null } as const;
-
-  const plan = planTimeframe(timeframe);
-  if (!plan) {
-    return { ...base, candles: [], error: `Timeframe "${timeframe}" is not supported.` };
+  skipCache: boolean,
+): Promise<{ candles: CandleData[]; fromCache: boolean; meta: CandleFetchMeta | null; error?: string; fatal?: boolean }> {
+  const key = cacheKey('lse', providerSymbol, windowKey(startUtc, endUtc), fetchTf);
+  if (!skipCache) {
+    const cached = await getCachedCandles(key);
+    if (cached && cached.length > 0) return { candles: cached, fromCache: true, meta: null };
   }
-
-  const finish = (raw: CandleData[], fromCache: boolean, meta: CandleFetchMeta | null): LoadResult => {
-    const candles = plan.aggregateSecs ? aggregateCandles(raw, plan.aggregateSecs) : raw;
-    return {
-      symbol,
-      candles,
-      fromCache,
-      meta,
-      warning: meta?.truncated
-        ? 'The data provider cut this window short — shorten the date range for complete candles.'
-        : null,
-      error: candles.length === 0 ? describeEmpty(symbol, providerSymbol, startUtc, endUtc) : null,
-    };
-  };
-
-  // Cache is keyed by LSE symbol (MNQ and NQ share data), full window, native timeframe.
-  const key = cacheKey('lse', providerSymbol, windowKey(startUtc, endUtc), plan.fetchTf);
-  const cached = await getCachedCandles(key);
-  if (cached && cached.length > 0) return finish(cached, true, null);
 
   for (let attempt = 0; ; attempt++) {
     try {
-      const { candles, meta } = await lseProvider.getCandlesWithMeta(providerSymbol, plan.fetchTf, startUtc, endUtc);
+      const { candles, meta } = await lseProvider.getCandlesWithMeta(providerSymbol, fetchTf, startUtc, endUtc);
       // Don't cache empty or truncated results — they'd be served forever.
-      if (candles.length > 0 && !meta?.truncated) await setCachedCandles(key, candles);
-      return finish(candles, false, meta);
+      if (!skipCache && candles.length > 0 && !meta?.truncated) await setCachedCandles(key, candles);
+      return { candles, fromCache: false, meta };
     } catch (err) {
       // Rate limit / provider hiccup: the server already retried; wait and try once or twice more
       // before surfacing "No data to replay".
@@ -118,13 +105,115 @@ async function loadOnce(
         await sleep(RETRY_DELAYS_MS[attempt]);
         continue;
       }
+      const fatal = err instanceof MarketDataError && (err.status === 401 || err.status === 404 || err.status === 503);
       return {
-        ...base,
         candles: [],
+        fromCache: false,
+        meta: null,
         error: err instanceof Error ? err.message : 'Failed to load market data.',
+        fatal,
       };
     }
   }
+}
+
+async function loadOnce(
+  symbol: string,
+  timeframe: string,
+  startUtc: string,
+  endUtc: string,
+  opts?: LoadOptions,
+): Promise<LoadResult> {
+  const providerSymbol = instrumentBySymbol(symbol)?.providerSymbol || symbol;
+  const base = { symbol, fromCache: false, meta: null, warning: null } as const;
+  const skipCache = Boolean(opts?.skipCache);
+
+  const plan = planTimeframe(timeframe);
+  if (!plan) {
+    return { ...base, candles: [], error: `Timeframe "${timeframe}" is not supported.` };
+  }
+
+  const finish = (
+    raw: CandleData[],
+    fromCache: boolean,
+    meta: CandleFetchMeta | null,
+    extraWarning?: string | null,
+    explicitError?: string | null,
+  ): LoadResult => {
+    const candles = plan.aggregateSecs ? aggregateCandles(raw, plan.aggregateSecs) : raw;
+    const warnings = [
+      meta?.truncated ? 'The data provider cut this window short — shorten the date range for complete candles.' : null,
+      extraWarning ?? null,
+    ].filter((w): w is string => Boolean(w));
+    return {
+      symbol,
+      candles,
+      fromCache,
+      meta,
+      warning: warnings.length ? warnings.join(' ') : null,
+      error: candles.length === 0 ? (explicitError || describeEmpty(symbol, providerSymbol, startUtc, endUtc)) : null,
+    };
+  };
+
+  const slices = splitWindow(startUtc, endUtc, plan.fetchTf);
+  if (slices.length === 0) {
+    return { ...base, candles: [], error: 'The end must be after the start.' };
+  }
+
+  if (slices.length === 1) {
+    const res = await fetchSlice(providerSymbol, plan.fetchTf, slices[0].startUtc, slices[0].endUtc, skipCache);
+    if (res.error && res.candles.length === 0) {
+      return { ...base, candles: [], error: res.error };
+    }
+    return finish(res.candles, res.fromCache, res.meta);
+  }
+
+  // Multi-slice window (e.g. full year at 1m): fetch slices sequentially and stitch cleanly.
+  const byTime = new Map<number, CandleData>();
+  let allFromCache = true;
+  let anyTruncated = false;
+  let failedSlices = 0;
+  let firstError: string | null = null;
+  let totalChunks = 0;
+  let totalUpstream = 0;
+
+  for (const s of slices) {
+    const res = await fetchSlice(providerSymbol, plan.fetchTf, s.startUtc, s.endUtc, skipCache);
+    if (res.fatal) {
+      return { ...base, candles: [], error: res.error ?? 'Failed to load market data.' };
+    }
+    if (!res.fromCache) allFromCache = false;
+    if (res.meta?.truncated) anyTruncated = true;
+    totalChunks += res.meta?.chunks ?? 0;
+    totalUpstream += res.meta?.upstreamRows ?? res.candles.length;
+    if (res.error) {
+      failedSlices++;
+      if (!firstError) firstError = res.error;
+      continue;
+    }
+    for (const c of res.candles) byTime.set(c.time, c);
+  }
+
+  const merged = [...byTime.values()].sort((a, b) => a.time - b.time);
+  const meta: CandleFetchMeta = {
+    symbol,
+    providerSymbol,
+    timeframe: plan.fetchTf,
+    start: startUtc,
+    end: endUtc,
+    chunks: totalChunks,
+    upstreamRows: totalUpstream,
+    returned: merged.length,
+    truncated: anyTruncated,
+    firstTime: merged[0]?.time ?? null,
+    lastTime: merged[merged.length - 1]?.time ?? null,
+  };
+  const partialWarning =
+    merged.length > 0 && failedSlices > 0
+      ? 'Some dates could not be loaded — retry to fill gaps.'
+      : null;
+
+  return finish(merged, allFromCache, meta, partialWarning, merged.length === 0 ? firstError : null);
 }
 
 /** Index of the last candle with time <= t, or -1. Candles must be sorted. */

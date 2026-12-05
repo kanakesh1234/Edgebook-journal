@@ -19,7 +19,7 @@ const BACKTESTS_FILE = "backtests.json";
 const MAX_BYTES = 8 * 1024 * 1024;
 const TOMBSTONE_TTL_MS = 90 * 24 * 3600 * 1000;
 
-type Session = { id: string; updatedAt?: number; config?: { replayTrade?: unknown } } & Record<string, unknown>;
+type Session = { id: string; updatedAt?: number; config?: { replayTrade?: unknown; journalReplay?: boolean } } & Record<string, unknown>;
 type Doc = { version: 1; storedAt: number; sessions: Session[]; deleted: Record<string, number> };
 
 const ID = /^[A-Za-z0-9_.:-]{1,120}$/;
@@ -81,7 +81,7 @@ export async function PUT(request: Request) {
       const deleted = { ...cur.deleted };
       for (const id of deletes) { byId.delete(id); deleted[id] = now; }
       for (const s of upserts) {
-        if (s.config?.replayTrade) continue; // journal replays are throw-away
+        if (s.config?.journalReplay || s.config?.replayTrade) continue; // journal replays are throw-away
         if ((deleted[s.id] ?? 0) >= (s.updatedAt ?? 0)) continue; // deleted after this edit was made
         const prev = byId.get(s.id);
         if (!prev || (s.updatedAt ?? 0) >= (prev.updatedAt ?? 0)) { byId.set(s.id, s); delete deleted[s.id]; }

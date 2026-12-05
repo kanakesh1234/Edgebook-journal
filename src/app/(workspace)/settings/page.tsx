@@ -9,7 +9,7 @@ import { dataStore } from "@/lib/services/storage";
 import { primaryChallenge } from "@/lib/challenges";
 import { haptic } from "@/lib/haptics";
 import { CandlestickIcon, InfoIcon, ShieldIcon, SparklesIcon, UserIcon } from "@/components/ui/icons";
-import { AppearanceGlyph, DatabaseGlyph } from "@/components/settings/icons";
+import { AppearanceGlyph, DatabaseGlyph, PuzzleGlyph } from "@/components/settings/icons";
 import { Avatar, BackButton, Group, Row } from "@/components/settings/primitives";
 import {
   PANE_TITLES,
@@ -180,6 +180,7 @@ function SettingsList({
         <Row {...item("appearance")} icon={<AppearanceGlyph />} tone="ink" value={themeLabel(choice)} />
         <Row {...item("minato")} icon={<SparklesIcon />} tone="gold" />
         <Row {...item("trading")} icon={<CandlestickIcon />} tone="profit" value={challenge?.name} />
+        <Row {...item("extensions")} icon={<PuzzleGlyph />} tone="gold" value="ZIP" />
       </Group>
 
       <Group>

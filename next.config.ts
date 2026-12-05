@@ -14,6 +14,14 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false, // don't advertise the framework in every response
   ...(root ? { turbopack: { root }, outputFileTracingRoot: root } : {}),
+  outputFileTracingIncludes: {
+    "/api/extension/download": [
+      "./safari-extension/extension/**/*",
+      "./safari-extension/macos-app/**/*",
+      "./safari-extension/install.sh",
+      "./safari-extension/README.md",
+    ],
+  },
   // Matrix is one mode of Practice now: trade pickers, mode pickers and per-trade tests are gone.
   // Any old link or bookmark lands on the Practice home, where the coach picks what is next.
   async redirects() {

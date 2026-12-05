@@ -10,7 +10,9 @@ import { mistakeOf as bucketOf } from "@/lib/mistakes";
 import { dayRisk } from "@/lib/risk";
 import { reviewPlanForEntry } from "@/lib/plan-review";
 import { RiskMeter } from "./risk-meter";
-import { useImageUrls, useVideoUrls } from "@/lib/hooks";
+import { useImageUrls } from "@/lib/hooks";
+import { dataStore } from "@/lib/services/storage";
+import { formatVideoDuration, resolveVideoUrl } from "@/lib/videos";
 import { PeakProfitSummary, StopTrailSummary } from "./stop-trail-card";
 import { Lightbox } from "@/components/ui/lightbox";
 import { TradeReviewFlow } from "./trade-review-flow";
@@ -63,7 +65,6 @@ export function EntryDetailModal({
   const [page, setPage] = useState<Page>("main");
   const [mediaRetry, setMediaRetry] = useState(0);
   const urls = useImageUrls(entry?.images.map((i) => i.id) ?? [], mediaRetry);
-  const videoUrls = useVideoUrls(entry?.videos?.map((v) => v.id) ?? [], mediaRetry);
   const visible = open && !!entry;
   const covered = !!zoomed || reflecting;
   useEffect(() => setMounted(true), []);
@@ -145,7 +146,7 @@ export function EntryDetailModal({
                 transition={{ type: "spring", stiffness: 420, damping: 38 }}
                 className={cn("min-h-0 flex-1 overflow-y-auto lg:overflow-hidden", hasImg && "lg:grid lg:grid-cols-[minmax(0,1.6fr)_minmax(380px,1fr)] lg:grid-rows-[minmax(0,1fr)]")}
               >
-                {hasImg && <Stage entry={entry} urls={urls} videoUrls={videoUrls} onZoom={setZoomed} onRetryMedia={() => setMediaRetry((n) => n + 1)} replay={replay} />}
+                {hasImg && <Stage entry={entry} urls={urls} onZoom={setZoomed} onRetryMedia={() => setMediaRetry((n) => n + 1)} replay={replay} />}
                 <Story
                   entry={entry} page={page} onPage={setPage} scroll={hasImg} replay={replay} canEdit={!!onEdit}
                   showReplayRow={!hasImg}
@@ -174,47 +175,60 @@ export function EntryDetailModal({
   );
 }
 
-/* ───────────── Left: the chart & auto-playing recording stage ───────────── */
+/* ───────────── Left: the chart & on-demand recording stage ───────────── */
 const glass = "bg-surface/80 text-ink shadow-[0_1px_4px_rgb(0_0_0/0.12),0_0_0_0.5px_rgb(0_0_0/0.08)] backdrop-blur-xl hover:bg-surface/95 dark:shadow-[0_1px_4px_rgb(0_0_0/0.5),0_0_0_0.5px_rgb(255_255_255/0.14)]";
 type StageMedia =
-  | { kind: "video"; id: string; name: string }
+  | { kind: "video"; id: string; name: string; durationSec?: number }
   | { kind: "image"; id: string; name: string };
 
 function Stage({
   entry,
   urls,
-  videoUrls,
   onZoom,
   onRetryMedia,
   replay,
 }: {
   entry: JournalEntry;
   urls: Record<string, string | null>;
-  videoUrls: Record<string, string | null>;
   onZoom: (target: { url: string; kind: "image" | "video" }) => void;
   onRetryMedia: () => void;
   replay: Replay;
 }) {
   const media: StageMedia[] = useMemo(
     () => [
-      ...(entry.videos ?? []).map((v): StageMedia => ({ kind: "video", id: v.id, name: v.name })),
       ...entry.images.map((im): StageMedia => ({ kind: "image", id: im.id, name: im.name })),
+      ...(entry.videos ?? []).map((v): StageMedia => ({ kind: "video", id: v.id, name: v.name, durationSec: v.durationSec })),
     ],
-    [entry.videos, entry.images],
+    [entry.images, entry.videos],
   );
   const [active, setActive] = useState(0);
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(false);
   const [rate, setRate] = useState<1 | 1.5 | 2>(1);
+  const [loadedVideos, setLoadedVideos] = useState<Record<string, string | null>>({});
+  const [loadingVideos, setLoadingVideos] = useState<Record<string, boolean>>({});
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     setActive(0);
+    setLoadedVideos({});
+    setLoadingVideos({});
   }, [entry.id]);
+
+  const loadVideoOnDemand = async (id: string) => {
+    setLoadingVideos((prev) => ({ ...prev, [id]: true }));
+    try {
+      const resolved = await resolveVideoUrl(id, (vidId) => dataStore.getVideo(vidId));
+      setLoadedVideos((prev) => ({ ...prev, [id]: resolved }));
+    } finally {
+      setLoadingVideos((prev) => ({ ...prev, [id]: false }));
+    }
+  };
 
   const n = media.length;
   const i = Math.min(active, Math.max(0, n - 1));
   const item = media[i];
-  const url = item ? (item.kind === "video" ? videoUrls[item.id] : urls[item.id]) : null;
+  const videoRequested = item?.kind === "video" && (item.id in loadedVideos || Boolean(loadingVideos[item.id]));
+  const url = item ? (item.kind === "video" ? loadedVideos[item.id] : urls[item.id]) : null;
   const go = (d: 1 | -1) => setActive((a) => (Math.min(a, n - 1) + d + n) % n);
   const reveal = "opacity-0 transition-[opacity,transform] duration-200 focus-visible:opacity-100 group-hover/stage:opacity-100 [@media(hover:none)]:opacity-100";
 
@@ -228,15 +242,35 @@ function Stage({
     <section aria-label="Chart and recording" className="group/stage relative aspect-[16/10] overflow-hidden bg-ink/[0.03] lg:aspect-auto">
       {item?.kind === "video" ? (
         <div className="absolute inset-0 flex items-center justify-center p-5 pb-16 sm:p-7 sm:pb-16">
-          {url ? (
+          {!videoRequested ? (
+            <div className="flex max-w-[300px] flex-col items-center gap-3 rounded-2xl border border-line bg-surface/90 px-6 py-5 text-center shadow-panel">
+              <div className="grid h-11 w-11 place-items-center rounded-full bg-gold/15 text-gold">
+                <Sym name="play" className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 max-w-full">
+                <p className="truncate text-[13.5px] font-semibold text-ink">{item.name || "Saved recording"}</p>
+                {item.durationSec != null && (
+                  <p className="mt-0.5 text-[12px] tabular-nums text-muted">{formatVideoDuration(item.durationSec)}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadVideoOnDemand(item.id)}
+                className="rounded-full bg-gold-strong px-4 py-1.5 text-[12.5px] font-semibold text-on-gold transition-opacity hover:opacity-90"
+              >
+                Play recording
+              </button>
+            </div>
+          ) : loadingVideos[item.id] ? (
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-ink/15 border-t-ink/60" />
+          ) : url ? (
             <AnimatePresence mode="popLayout" initial={false}>
               <motion.video
                 ref={videoRef}
                 key={item.id}
                 src={url}
-                autoPlay
+                preload="none"
                 muted={muted}
-                loop
                 playsInline
                 controls
                 initial={{ opacity: 0, scale: 0.985 }}
@@ -246,19 +280,17 @@ function Stage({
                 className="max-h-full max-w-full rounded-[16px] bg-black object-contain shadow-[0_24px_56px_-22px_rgb(0_0_0/0.4),0_0_0_0.5px_rgb(0_0_0/0.08)]"
               />
             </AnimatePresence>
-          ) : url === null ? (
+          ) : (
             <div className="flex flex-col items-center gap-2 text-center text-[12.5px] text-faint">
               <span>Recording unavailable in Drive</span>
               <button
                 type="button"
-                onClick={onRetryMedia}
+                onClick={() => void loadVideoOnDemand(item.id)}
                 className="rounded-full border border-line-strong bg-surface/80 px-3 py-1 text-[11.5px] font-medium text-ink hover:bg-ink/[0.06]"
               >
                 Retry
               </button>
             </div>
-          ) : (
-            <span className="h-5 w-5 animate-spin rounded-full border-2 border-ink/15 border-t-ink/60" />
           )}
         </div>
       ) : (

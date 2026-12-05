@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
-import { instrumentBySymbol } from "@/lib/backtesting/instruments";
+import { INSTRUMENTS, instrumentBySymbol } from "@/lib/backtesting/instruments";
+import { CHART_LAYOUTS, type ChartLayoutId } from "@/lib/backtesting/layouts";
 import { setThemeChoice, useTheme } from "@/lib/theme";
 import { formatMoney } from "@/lib/format";
 import type { ChartType, Timeframe } from "@/lib/backtesting/types";
@@ -80,6 +81,20 @@ function Dropdown({
 
 const fmtPnl = (v: number) => `${v > 0 ? "+" : ""}${formatMoney(v)}`;
 
+function LayoutGlyph({ id, size = 18 }: { id: ChartLayoutId; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      {id === "1" && <rect x="2.5" y="3.5" width="15" height="13" rx="2" />}
+      {id === "2v" && (<><rect x="2.5" y="3.5" width="6.7" height="13" rx="1.6" /><rect x="10.8" y="3.5" width="6.7" height="13" rx="1.6" /></>)}
+      {id === "2h" && (<><rect x="2.5" y="3.5" width="15" height="5.7" rx="1.6" /><rect x="2.5" y="10.8" width="15" height="5.7" rx="1.6" /></>)}
+      {id === "3l" && (<><rect x="2.5" y="3.5" width="6.7" height="13" rx="1.6" /><rect x="10.8" y="3.5" width="6.7" height="5.7" rx="1.6" /><rect x="10.8" y="10.8" width="6.7" height="5.7" rx="1.6" /></>)}
+      {id === "3t" && (<><rect x="2.5" y="3.5" width="15" height="5.7" rx="1.6" /><rect x="2.5" y="10.8" width="6.7" height="5.7" rx="1.6" /><rect x="10.8" y="10.8" width="6.7" height="5.7" rx="1.6" /></>)}
+      {id === "3v" && (<><rect x="2" y="3.5" width="4.4" height="13" rx="1.3" /><rect x="7.8" y="3.5" width="4.4" height="13" rx="1.3" /><rect x="13.6" y="3.5" width="4.4" height="13" rx="1.3" /></>)}
+      {id === "4" && (<><rect x="2.5" y="3.5" width="6.7" height="5.7" rx="1.5" /><rect x="10.8" y="3.5" width="6.7" height="5.7" rx="1.5" /><rect x="2.5" y="10.8" width="6.7" height="5.7" rx="1.5" /><rect x="10.8" y="10.8" width="6.7" height="5.7" rx="1.5" /></>)}
+    </svg>
+  );
+}
+
 interface Props {
   onBack: () => void;
   replayOpen: boolean;
@@ -100,6 +115,8 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
   const changeTimeframe = useBacktest((s) => s.changeTimeframe);
   const chartType = useBacktest((s) => s.chartType);
   const setChartType = useBacktest((s) => s.setChartType);
+  const layout = useBacktest((s) => s.layout);
+  const setLayout = useBacktest((s) => s.setLayout);
   const account = useBacktest((s) => s.accountState);
   const alerts = useBacktest((s) => s.alerts);
   const addAlert = useBacktest((s) => s.addAlert);
@@ -136,7 +153,9 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
 
   const handleEnd = async () => {
     endSession();
-    await saveSession();
+    if (!config?.journalReplay && !config?.replayTrade) {
+      await saveSession();
+    }
     setShowResults(true);
   };
 
@@ -147,21 +166,34 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
       <i className="tv-sep" />
 
       {/* Symbol */}
-      <Dropdown title="Change symbol" sheetTitle="Select symbol" searchable button={<span className="tv-symbol">{active || "—"}</span>}>
-        {(close) => (
-          <>
-            <div className="tv-menu-head">Session instruments</div>
-            {instruments.map((sym) => {
-              const sp = instrumentBySymbol(sym);
-              return (
-                <button key={sym} type="button" role="menuitemradio" aria-checked={sym === active} className={`tv-menu-item${sym === active ? " is-active" : ""}`} onClick={() => { switchInstrument(sym); close(); }}>
-                  <span><b>{sym}</b> <span className="ej-dim">{sp?.name}</span></span>
-                  <span className="ej-trail"><kbd>{sp?.exchange}</kbd>{sym === active && <I name="check" size={16} />}</span>
-                </button>
-              );
-            })}
-          </>
-        )}
+      <Dropdown title="Change symbol (active pane)" sheetTitle="Select symbol" searchable button={<span className="tv-symbol">{active || "—"}</span>}>
+        {(close) => {
+          const extras = INSTRUMENTS.map((i) => i.symbol).filter((sym) => !instruments.includes(sym));
+          return (
+            <>
+              <div className="tv-menu-head">Session</div>
+              {instruments.map((sym) => {
+                const sp = instrumentBySymbol(sym);
+                return (
+                  <button key={sym} type="button" role="menuitemradio" aria-checked={sym === active} className={`tv-menu-item${sym === active ? " is-active" : ""}`} onClick={() => { switchInstrument(sym); close(); }}>
+                    <span><b>{sym}</b> <span className="ej-dim">{sp?.name}</span></span>
+                    <span className="ej-trail"><kbd>{sp?.exchange}</kbd>{sym === active && <I name="check" size={16} />}</span>
+                  </button>
+                );
+              })}
+              {extras.length > 0 && <div className="tv-menu-head">Watchlist</div>}
+              {extras.map((sym) => {
+                const sp = instrumentBySymbol(sym);
+                return (
+                  <button key={sym} type="button" role="menuitemradio" aria-checked={sym === active} className={`tv-menu-item${sym === active ? " is-active" : ""}`} onClick={() => { switchInstrument(sym); close(); }}>
+                    <span><b>{sym}</b> <span className="ej-dim">{sp?.name}</span></span>
+                    <span className="ej-trail"><kbd>{sp?.exchange}</kbd>{sym === active && <I name="check" size={16} />}</span>
+                  </button>
+                );
+              })}
+            </>
+          );
+        }}
       </Dropdown>
       <i className="tv-sep" />
 
@@ -369,6 +401,32 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
       {mobile && <i className="tv-sep" />}
       <span className="tv-session-name" data-tip={config?.sessionName ?? "Session"}>{config?.sessionName ?? "Session"}</span>
 
+      {!mobile && (
+        <Dropdown
+          title="Chart layout"
+          align="right"
+          active={layout !== "1"}
+          button={<LayoutGlyph id={layout} size={18} />}
+        >
+          {(close) => (
+            <div className="ej-layout-grid" role="group" aria-label="Chart layout">
+              {CHART_LAYOUTS.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  data-tip={l.label}
+                  aria-label={l.label}
+                  aria-pressed={layout === l.id}
+                  className={`ej-layout-opt${layout === l.id ? " is-active" : ""}`}
+                  onClick={() => { setLayout(l.id); close(); }}
+                >
+                  <LayoutGlyph id={l.id} size={20} />
+                </button>
+              ))}
+            </div>
+          )}
+        </Dropdown>
+      )}
       {!mobile && <button type="button" className="tv-tbtn" data-tip="Settings" aria-label="Settings" onClick={onOpenSettings}><I name="settings" size={18} /></button>}
       {!mobile && <button type="button" className="tv-tbtn" data-tip="Toggle light / dark" aria-label="Toggle light or dark theme" onClick={() => setThemeChoice(theme === "dark" ? "light" : "dark")}>
         <I name={theme === "dark" ? "sun" : "moon"} size={18} />

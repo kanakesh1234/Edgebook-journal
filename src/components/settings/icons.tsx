@@ -67,3 +67,10 @@ export const ArrowUpRightGlyph = (p: P) => (
     <path d="M8.5 7H17v8.5" />
   </Svg>
 );
+
+/** puzzlepiece.extension */
+export const PuzzleGlyph = (p: P) => (
+  <Svg {...p}>
+    <path d="M10 4.5a2 2 0 1 1 4 0v1h3.5A1.5 1.5 0 0 1 19 7v3.5h-1a2 2 0 1 0 0 4h1V18a1.5 1.5 0 0 1-1.5 1.5H14v-1a2 2 0 1 0-4 0v1H6.5A1.5 1.5 0 0 1 5 18v-3.5h1a2 2 0 1 0 0-4H5V7a1.5 1.5 0 0 1 1.5-1.5H10v-1Z" />
+  </Svg>
+);

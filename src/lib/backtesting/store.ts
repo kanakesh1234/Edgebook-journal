@@ -26,7 +26,16 @@ import { AccountTracker, type AccountState, type AccountConfig } from './engine/
 import type { OrderSide, OrderType } from './types';
 import type { PlaybackSpeed } from './engine/clock';
 import type { PersistedSession } from './persistence';
-import { instrumentBySymbol } from './instruments';
+import { INSTRUMENTS, instrumentBySymbol } from './instruments';
+import {
+  CHART_LAYOUTS,
+  createDefaultPanes,
+  DEFAULT_PANE_SCALE,
+  type ChartLayoutId,
+  type ChartPaneConfig,
+  type ChartScaleState,
+} from './layouts';
+import { timeframeToSeconds } from './engine/candle-aggregator';
 import { utcToNyDateKey, navigateToNextSession, navigateToPreviousSession, utcToNyTimeStr } from './engine/session-manager';
 import { uid } from '../utils';
 import { barCovers, timeframeSec } from './journal-replay';
@@ -41,15 +50,38 @@ import { barCovers, timeframeSec } from './journal-replay';
 /*  those snapshots. One OrderEngine per instrument (contract specs    */
 /*  differ), one shared AccountTracker for the whole session.          */
 /* ------------------------------------------------------------------ */
-/** Close of the last bar at or before `time` (the price the Buy/Sell buttons show). */
-function priceAt(candles: CandleData[] | undefined, time: number): number | null {
-  if (!candles || candles.length === 0) return null;
+/** Index of the last candle with time <= t, or -1 (O(log N) on sorted candles). */
+function idxAtOrBefore(candles: CandleData[] | undefined, time: number): number {
+  if (!candles || candles.length === 0) return -1;
   let lo = 0, hi = candles.length - 1, ans = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     if (candles[mid].time <= time) { ans = mid; lo = mid + 1; } else hi = mid - 1;
   }
-  return ans >= 0 ? candles[ans].close : null;
+  return ans;
+}
+
+/** First candle with time > t, or null (O(log N)). */
+function firstCandleAfter(candles: CandleData[] | undefined, time: number): CandleData | null {
+  if (!candles || candles.length === 0) return null;
+  let lo = 0, hi = candles.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (candles[mid].time > time) { ans = mid; hi = mid - 1; } else lo = mid + 1;
+  }
+  return ans >= 0 ? candles[ans] : null;
+}
+
+/** Exact candle at `time`, or null (O(log N)). */
+function candleAtTime(candles: CandleData[] | undefined, time: number): CandleData | null {
+  const idx = idxAtOrBefore(candles, time);
+  return idx >= 0 && candles![idx].time === time ? candles![idx] : null;
+}
+
+/** Close of the last bar at or before `time` (the price the Buy/Sell buttons show). */
+function priceAt(candles: CandleData[] | undefined, time: number): number | null {
+  const ans = idxAtOrBefore(candles, time);
+  return ans >= 0 ? candles![ans].close : null;
 }
 
 /** Id of the position the journal-trade script opened (so it can close exactly that one). */
@@ -138,6 +170,17 @@ export interface BacktestStoreState {
   timeframe: Timeframe;
   chartType: ChartType;
 
+  /* --- Multi-chart panes --- */
+  layout: ChartLayoutId;
+  activePaneId: string;
+  panes: ChartPaneConfig[];
+  /** Daily left-hand context bars per symbol (always strictly < replay start day). */
+  dailyHistoryCandles: Record<string, CandleData[]>;
+  /** Sub-minute candle cache keyed by `${symbol}:${tf}` when a pane selects < 1m. */
+  subCandles: Record<string, CandleData[]>;
+  /** True while lazily loading a symbol added via pane picker or ArrowUp/Down. */
+  symbolLoading: Record<string, boolean>;
+
   /* --- Drawings --- */
   drawings: Record<string, DrawingObject[]>; // per instrument
   activeDrawingTool: ActiveTool;
@@ -191,10 +234,22 @@ export interface BacktestStoreState {
 
   /** Switch active instrument. */
   switchInstrument: (symbol: string) => void;
-  /** Switch to next instrument in list (wrap-around). */
+  /** Switch to next instrument in watchlist (wrap-around). */
   nextInstrument: () => void;
-  /** Switch to previous instrument in list (wrap-around). */
+  /** Switch to previous instrument in watchlist (wrap-around). */
   prevInstrument: () => void;
+  /** Cycle active pane symbol through the futures watchlist. */
+  cyclePaneSymbol: (dir: 1 | -1) => void;
+  /** Switch multi-chart pane layout. */
+  setLayout: (layout: ChartLayoutId) => void;
+  /** Focus a pane so toolbars, hotkeys, and scale controls target it. */
+  setActivePane: (paneId: string) => void;
+  /** Patch a pane's symbol/timeframe/chartType/scale. */
+  updatePane: (paneId: string, patch: Partial<ChartPaneConfig>) => void;
+  /** Ensure base 1m data, order engine, and context history exist for `symbol`. */
+  ensureSymbolLoaded: (symbol: string) => Promise<void>;
+  /** Lazy-load sub-minute candles (< 1m) for a pane when selected. */
+  ensureSubCandles: (symbol: string, tf: Timeframe) => Promise<void>;
 
   /** Clock controls. */
   setPlaying: (playing: boolean) => void;
@@ -277,7 +332,7 @@ export interface BacktestStoreState {
   /** Fast-forward the replay (through the order engine, bar by bar) to a bar time. Forward only. */
   advanceTo: (time: number) => void;
   /** Fetch bars before the replay window for left-hand context. Never throws. */
-  loadHistory: () => Promise<void>;
+  loadHistory: (onlySymbols?: string[]) => Promise<void>;
 
   /** Session navigation. */
   navigateNextDay: () => Promise<void>;
@@ -408,6 +463,14 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   timeframe: '1m',
   chartType: 'candlestick',
 
+  // Multi-chart panes
+  layout: '1',
+  activePaneId: 'pane-1',
+  panes: [{ id: 'pane-1', symbol: '', timeframe: '1m', chartType: 'candlestick', scale: { ...DEFAULT_PANE_SCALE } }],
+  dailyHistoryCandles: {},
+  subCandles: {},
+  symbolLoading: {},
+
   // Drawings
   drawings: {},
   activeDrawingTool: 'cursor',
@@ -450,6 +513,20 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       instruments,
       activeInstrument: instruments[0],
       timeframe: config.timeframe,
+      chartType: 'candlestick',
+      scale: { ...DEFAULT_PANE_SCALE },
+      layout: '1',
+      activePaneId: 'pane-1',
+      panes: [{
+        id: 'pane-1',
+        symbol: instruments[0],
+        timeframe: config.timeframe,
+        chartType: 'candlestick',
+        scale: { ...DEFAULT_PANE_SCALE },
+      }],
+      dailyHistoryCandles: {},
+      subCandles: {},
+      symbolLoading: {},
       currentTime: 0,
       playing: false,
       speed: 1,
@@ -484,9 +561,31 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     const { loadBacktestSession } = await import('./persistence');
     const session = await loadBacktestSession(sessionId);
     if (!session) return;
-    const instruments = session.config.instruments?.length
+    const baseInstruments = session.config.instruments?.length
       ? session.config.instruments
       : [session.config.instrumentSymbol];
+    const fallbackTf = (session.timeframe || session.config.timeframe) as Timeframe;
+    const fallbackChartType = session.chartSettings?.chartType || 'candlestick';
+    const restoredPanes: ChartPaneConfig[] = session.panes?.length
+      ? session.panes.map((p, idx) => ({
+          id: p.id || `pane-${idx + 1}`,
+          symbol: p.symbol || session.activeInstrument || baseInstruments[0],
+          timeframe: (p.timeframe || fallbackTf) as Timeframe,
+          chartType: (p.chartType || fallbackChartType) as ChartType,
+          scale: { ...DEFAULT_PANE_SCALE, ...(p.scale || {}) },
+        }))
+      : [{
+          id: 'pane-1',
+          symbol: session.activeInstrument || baseInstruments[0],
+          timeframe: fallbackTf,
+          chartType: fallbackChartType,
+          scale: { ...DEFAULT_PANE_SCALE },
+        }];
+    const instruments = Array.from(new Set([...baseInstruments, ...restoredPanes.map((p) => p.symbol)]));
+    const activePaneId = restoredPanes.some((p) => p.id === session.activePaneId)
+      ? (session.activePaneId as string)
+      : restoredPanes[0].id;
+    const activePane = restoredPanes.find((p) => p.id === activePaneId) ?? restoredPanes[0];
     // Rebuild engines and replay closed trades so balance/drawdown/win-rate
     // reflect history exactly (open positions/pending orders aren't
     // persisted yet, so they start flat on reopen).
@@ -502,7 +601,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       config: session.config,
       status: session.status,
       instruments,
-      activeInstrument: session.activeInstrument || instruments[0],
+      activeInstrument: activePane.symbol,
       currentTime: session.clockPosition,
       closedTrades: session.trades,
       accountState: engineRegistry.accountTracker?.state ?? session.accountState,
@@ -511,10 +610,18 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       selectedDrawingId: null,
       drawHistory: { past: {}, future: {} },
       alerts: session.alerts || [],
-      tradeScript: resumeTradeScript(session.config, session.trades.length, session.clockPosition, (session.timeframe || session.config.timeframe) as string),
+      tradeScript: resumeTradeScript(session.config, session.trades.length, session.clockPosition, activePane.timeframe),
       tradePanelOpen: false,
       historyCandles: {},
-      timeframe: (session.timeframe || session.config.timeframe) as any,
+      dailyHistoryCandles: {},
+      subCandles: {},
+      symbolLoading: {},
+      layout: session.layout ?? '1',
+      activePaneId,
+      panes: restoredPanes,
+      timeframe: activePane.timeframe,
+      chartType: activePane.chartType,
+      scale: { ...activePane.scale },
       speed: (session.playbackSpeed || 1) as PlaybackSpeed,
       playing: false,
     });
@@ -522,7 +629,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
   saveSession: async () => {
     const state = get();
-    if (!state.sessionId || !state.config) return;
+    if (!state.sessionId || !state.config || state.config.journalReplay || state.config.replayTrade) return;
     const { saveBacktestSession } = await import('./persistence');
     const session: PersistedSession = {
       id: state.sessionId,
@@ -537,6 +644,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       alerts: state.alerts,
       timeframe: state.timeframe,
       playbackSpeed: state.speed,
+      layout: state.layout,
+      activePaneId: state.activePaneId,
+      panes: state.panes,
       createdAt: Date.now(), // will be overwritten if already exists
       updatedAt: Date.now(),
     };
@@ -563,6 +673,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   deleteSession: async (id) => {
     const { deleteBacktestSession } = await import('./persistence');
     await deleteBacktestSession(id);
+    if (get().sessionId === id) get().reset();
     set(s => ({ sessions: s.sessions.filter(ss => ss.id !== id) }));
   },
 
@@ -576,31 +687,182 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     const { allCandles, currentTime } = get();
     const visible: Record<string, CandleData[]> = {};
     for (const [sym, candles] of Object.entries(allCandles)) {
-      visible[sym] = candles.filter(c => c.time <= currentTime);
+      const idx = idxAtOrBefore(candles, currentTime);
+      visible[sym] = idx >= 0 ? candles.slice(0, idx + 1) : [];
     }
     set({ candleData: visible });
   },
 
   switchInstrument: (symbol) => {
-    if (get().instruments.includes(symbol)) {
-      set({ activeInstrument: symbol });
-    }
+    const st = get();
+    if (!instrumentBySymbol(symbol) && !st.instruments.includes(symbol)) return;
+    st.updatePane(st.activePaneId, { symbol });
   },
 
   nextInstrument: () => {
-    const { instruments, activeInstrument } = get();
-    if (instruments.length === 0) return;
-    const idx = instruments.indexOf(activeInstrument);
-    const next = (idx + 1) % instruments.length;
-    set({ activeInstrument: instruments[next] });
+    get().cyclePaneSymbol(1);
   },
 
   prevInstrument: () => {
-    const { instruments, activeInstrument } = get();
-    if (instruments.length === 0) return;
-    const idx = instruments.indexOf(activeInstrument);
-    const prev = (idx - 1 + instruments.length) % instruments.length;
-    set({ activeInstrument: instruments[prev] });
+    get().cyclePaneSymbol(-1);
+  },
+
+  cyclePaneSymbol: (dir) => {
+    const st = get();
+    const watchlist = INSTRUMENTS.map((i) => i.symbol);
+    for (const sym of st.instruments) {
+      if (!watchlist.includes(sym)) watchlist.push(sym);
+    }
+    if (watchlist.length === 0) return;
+    const idx = watchlist.indexOf(st.activeInstrument);
+    const next = idx < 0 ? 0 : (idx + dir + watchlist.length) % watchlist.length;
+    st.updatePane(st.activePaneId, { symbol: watchlist[next] });
+  },
+
+  setLayout: (layout) => {
+    const st = get();
+    const def = CHART_LAYOUTS.find((l) => l.id === layout) ?? CHART_LAYOUTS[0];
+    const watchlist = Array.from(new Set([...st.instruments, ...INSTRUMENTS.map((i) => i.symbol)]));
+    const nextPanes = createDefaultPanes(
+      def.count,
+      st.panes,
+      st.activeInstrument || st.instruments[0] || watchlist[0],
+      st.timeframe,
+      st.chartType,
+      st.scale,
+      watchlist,
+    );
+    const nextActiveId = nextPanes.some((p) => p.id === st.activePaneId)
+      ? st.activePaneId
+      : nextPanes[0].id;
+    const activePane = nextPanes.find((p) => p.id === nextActiveId) ?? nextPanes[0];
+    set({
+      layout,
+      panes: nextPanes,
+      activePaneId: nextActiveId,
+      activeInstrument: activePane.symbol,
+      timeframe: activePane.timeframe,
+      chartType: activePane.chartType,
+      scale: { ...activePane.scale },
+    });
+    for (const p of nextPanes) {
+      void get().ensureSymbolLoaded(p.symbol);
+      if (timeframeToSeconds(p.timeframe) < 60) {
+        void get().ensureSubCandles(p.symbol, p.timeframe);
+      }
+    }
+  },
+
+  setActivePane: (paneId) => {
+    const st = get();
+    const pane = st.panes.find((p) => p.id === paneId);
+    if (!pane) return;
+    set({
+      activePaneId: paneId,
+      selectedDrawingId: null,
+      activeInstrument: pane.symbol,
+      timeframe: pane.timeframe,
+      chartType: pane.chartType,
+      scale: { ...pane.scale },
+    });
+  },
+
+  updatePane: (paneId, patch) => {
+    const st = get();
+    const idx = st.panes.findIndex((p) => p.id === paneId);
+    if (idx < 0) return;
+    const prevPane = st.panes[idx];
+    const nextPane: ChartPaneConfig = {
+      ...prevPane,
+      ...patch,
+      scale: patch.scale ? { ...prevPane.scale, ...patch.scale } : prevPane.scale,
+    };
+    const nextPanes = st.panes.map((p, i) => (i === idx ? nextPane : p));
+    const isActive = paneId === st.activePaneId;
+    set({
+      panes: nextPanes,
+      ...(isActive ? {
+        activeInstrument: nextPane.symbol,
+        timeframe: nextPane.timeframe,
+        chartType: nextPane.chartType,
+        scale: { ...nextPane.scale },
+      } : {}),
+    });
+    if (patch.symbol && patch.symbol !== prevPane.symbol) {
+      void get().ensureSymbolLoaded(patch.symbol);
+    }
+    const targetTf = nextPane.timeframe;
+    if (timeframeToSeconds(targetTf) < 60) {
+      void get().ensureSubCandles(nextPane.symbol, targetTf);
+    }
+  },
+
+  ensureSymbolLoaded: async (symbol) => {
+    const st = get();
+    if (!symbol || !st.config?.periodStartUtc || !st.config?.periodEndUtc) return;
+    if (!st.instruments.includes(symbol)) {
+      const spec = instrumentBySymbol(symbol);
+      if (spec && !engineRegistry.orderEngines[symbol]) {
+        engineRegistry.orderEngines[symbol] = new OrderEngine(spec);
+      }
+      set((s) => ({
+        instruments: s.instruments.includes(symbol) ? s.instruments : [...s.instruments, symbol],
+        drawings: s.drawings[symbol] ? s.drawings : { ...s.drawings, [symbol]: [] },
+      }));
+    }
+    if ((get().allCandles[symbol]?.length ?? 0) > 0 || get().symbolLoading[symbol]) return;
+
+    set((s) => ({ symbolLoading: { ...s.symbolLoading, [symbol]: true } }));
+    try {
+      const { loadSymbolCandles } = await import('./data/loader');
+      const skipCache = Boolean(st.config.journalReplay || st.config.replayTrade);
+      const r = await loadSymbolCandles(
+        symbol,
+        '1m',
+        st.config.periodStartUtc,
+        st.config.periodEndUtc,
+        { skipCache },
+      );
+      set((s) => {
+        const nextAll = { ...s.allCandles, [symbol]: r.candles };
+        const revIdx = idxAtOrBefore(r.candles, s.currentTime);
+        return {
+          allCandles: nextAll,
+          candleData: { ...s.candleData, [symbol]: revIdx >= 0 ? r.candles.slice(0, revIdx + 1) : [] },
+          symbolLoading: { ...s.symbolLoading, [symbol]: false },
+        };
+      });
+      void get().loadHistory([symbol]);
+    } catch {
+      set((s) => ({ symbolLoading: { ...s.symbolLoading, [symbol]: false } }));
+    }
+  },
+
+  ensureSubCandles: async (symbol, tf) => {
+    const st = get();
+    if (!symbol || timeframeToSeconds(tf) >= 60) return;
+    if (!st.config?.periodStartUtc || !st.config?.periodEndUtc) return;
+    const key = `${symbol}:${tf}`;
+    if ((st.subCandles[key]?.length ?? 0) > 0 || st.symbolLoading[key]) return;
+
+    set((s) => ({ symbolLoading: { ...s.symbolLoading, [key]: true } }));
+    try {
+      const { loadSymbolCandles } = await import('./data/loader');
+      const skipCache = Boolean(st.config.journalReplay || st.config.replayTrade);
+      const r = await loadSymbolCandles(
+        symbol,
+        tf,
+        st.config.periodStartUtc,
+        st.config.periodEndUtc,
+        { skipCache },
+      );
+      set((s) => ({
+        subCandles: { ...s.subCandles, [key]: r.candles },
+        symbolLoading: { ...s.symbolLoading, [key]: false },
+      }));
+    } catch {
+      set((s) => ({ symbolLoading: { ...s.symbolLoading, [key]: false } }));
+    }
   },
 
   setPlaying: (playing) => set({ playing }),
@@ -610,7 +872,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   advanceClock: () => {
     const { allCandles, activeInstrument, currentTime, instruments } = get();
     const candles = allCandles[activeInstrument] || [];
-    const nextCandle = candles.find(c => c.time > currentTime);
+    const nextCandle = firstCandleAfter(candles, currentTime);
     if (nextCandle) {
       runTradeScript(nextCandle.time, 'pre');
       // Process every instrument's engine against its candle at (or up to)
@@ -620,9 +882,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         const engine = engineRegistry.orderEngines[symbol];
         if (!engine) continue;
         const symbolCandles = allCandles[symbol] || [];
-        const candleAtTime = symbolCandles.find(c => c.time === nextCandle.time);
-        if (candleAtTime) {
-          const trades = engine.processCandle(candleAtTime);
+        const candle = candleAtTime(symbolCandles, nextCandle.time);
+        if (candle) {
+          const trades = engine.processCandle(candle);
           for (const trade of trades) {
             engineRegistry.accountTracker?.recordTrade(
               trade,
@@ -645,7 +907,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         let fired: PriceAlert | null = null;
         const nextAlerts = get().alerts.map((a) => {
           if (a.triggered) return a;
-          const bar = (allCandles[a.symbol] || []).find((c) => c.time === nextCandle.time);
+          const bar = candleAtTime(allCandles[a.symbol], nextCandle.time);
           if (!bar) return a;
           const hit = a.direction === 'up' ? bar.high >= a.price : bar.low <= a.price;
           if (!hit) return a;
@@ -674,17 +936,20 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   stepBack: () => {
     const { allCandles, activeInstrument, currentTime } = get();
     const candles = allCandles[activeInstrument] || [];
-    const prevCandles = candles.filter(c => c.time < currentTime);
-    if (prevCandles.length > 0) {
+    const prevIdx = idxAtOrBefore(candles, currentTime - 1);
+    if (prevIdx >= 0) {
       // Note: stepping back does not unwind engine fills — historical
       // order simulation is forward-only, same as a real replay tape.
-      set({ currentTime: prevCandles[prevCandles.length - 1].time });
+      set({ currentTime: candles[prevIdx].time });
       get().updateVisibleCandles();
     }
   },
 
-  setTimeframe: (tf) => set({ timeframe: tf }),
-  setChartType: (ct) => set({ chartType: ct }),
+  setTimeframe: (tf) => get().changeTimeframe(tf),
+  setChartType: (ct) => {
+    const st = get();
+    st.updatePane(st.activePaneId, { chartType: ct });
+  },
 
   addTrade: (trade) => set(s => ({ closedTrades: [...s.closedTrades, trade] })),
   setAccountState: (state) => set({ accountState: state }),
@@ -907,43 +1172,124 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     else if (!enabled && tradeScript === 'pending') set({ tradeScript: 'off' });
   },
 
-  setScale: (patch) => set(s => ({ scale: { ...s.scale, ...patch } })),
+  setScale: (patch) => {
+    const st = get();
+    const active = st.panes.find((p) => p.id === st.activePaneId);
+    const nextScale: ChartScaleState = { ...(active?.scale ?? st.scale), ...patch };
+    st.updatePane(st.activePaneId, { scale: nextScale });
+  },
   setSelectingBar: (v) => set({ selectingBar: v }),
   setTradePanelOpen: (v) => set({ tradePanelOpen: v }),
 
   advanceTo: (time) => {
-    const noticeAtStart = get().alertNotice?.id;
-    let guard = 0;
     set({ playing: false });
-    while (guard++ < 100000) {
-      const st = get();
-      if (st.currentTime >= time || st.status === 'completed' || st.status === 'breached') break;
-      const before = st.currentTime;
-      st.advanceClock();
-      const after = get();
-      if (after.currentTime === before) break;
-      if (after.alertNotice?.id !== noticeAtStart) break;
+    const st0 = get();
+    const candles = st0.allCandles[st0.activeInstrument] || [];
+    const targetIdx = idxAtOrBefore(candles, time);
+    if (targetIdx < 0) return;
+
+    const instruments = st0.instruments;
+    let curIdx = idxAtOrBefore(candles, st0.currentTime);
+    if (curIdx >= targetIdx) return;
+
+    let alerts = st0.alerts;
+    let alertNotice = st0.alertNotice;
+    let breached = false;
+    let curTime = st0.currentTime;
+
+    while (curIdx < targetIdx) {
+      curIdx++;
+      const nextCandle = candles[curIdx];
+      if (!nextCandle) break;
+      curTime = nextCandle.time;
+
+      runTradeScript(curTime, 'pre');
+      let totalOpenPnl = 0;
+      for (const symbol of instruments) {
+        const engine = engineRegistry.orderEngines[symbol];
+        if (!engine) continue;
+        const bar = candleAtTime(st0.allCandles[symbol], curTime);
+        if (bar) {
+          const trades = engine.processCandle(bar);
+          for (const trade of trades) {
+            engineRegistry.accountTracker?.recordTrade(
+              trade,
+              utcToNyDateKey(trade.exitTime ?? trade.entryTime),
+            );
+          }
+        }
+        totalOpenPnl += engine.openPositions.reduce((sum, p) => sum + p.unrealizedPnl, 0);
+      }
+      engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, curTime);
+      set({ currentTime: curTime });
+      runTradeScript(curTime, 'post');
+
+      const pendingAlerts = alerts.filter((a) => !a.triggered);
+      if (pendingAlerts.length) {
+        let fired: PriceAlert | null = null;
+        alerts = alerts.map((a) => {
+          if (a.triggered) return a;
+          const bar = candleAtTime(st0.allCandles[a.symbol], curTime);
+          if (!bar) return a;
+          const hit = a.direction === 'up' ? bar.high >= a.price : bar.low <= a.price;
+          if (!hit) return a;
+          fired = fired ?? a;
+          return { ...a, triggered: true, triggeredAt: curTime };
+        });
+        if (fired) {
+          const f = fired as PriceAlert;
+          alertNotice = { id: uid('alert'), text: `${f.symbol} crossed ${f.price.toFixed(2)}` };
+          break;
+        }
+      }
+
+      if (engineRegistry.accountTracker?.state?.breached) {
+        breached = true;
+        break;
+      }
     }
+
+    set({
+      currentTime: curTime,
+      alerts,
+      alertNotice,
+      ...(breached ? { status: 'breached' as const } : {}),
+    });
+    get().updateVisibleCandles();
+    get().syncEngineState();
   },
 
-  loadHistory: async () => {
+  loadHistory: async (onlySymbols) => {
     try {
-      const { config, instruments, timeframe, allCandles } = get();
+      const { config, instruments, allCandles } = get();
       if (!config) return;
       const { loadSymbolCandles } = await import('./data/loader');
-      const days = lookbackDays(timeframe);
-      for (const symbol of instruments) {
+      const skipCache = Boolean(config.journalReplay || config.replayTrade);
+      const targets = onlySymbols?.length ? onlySymbols : instruments;
+      const days1m = lookbackDays('1m');
+      const days1d = lookbackDays('1D');
+
+      await Promise.all(targets.map(async (symbol) => {
         const first = (allCandles[symbol] || [])[0]?.time;
-        if (!first) continue;
-        const startIso = new Date((first - days * 86400) * 1000).toISOString();
-        const endIso = new Date(first * 1000).toISOString();
-        const r = await loadSymbolCandles(symbol, timeframe, startIso, endIso);
-        // Session may have moved on (day navigation / timeframe change) while we waited.
-        if ((get().allCandles[symbol] || [])[0]?.time !== first || get().timeframe !== timeframe) continue;
+        if (!first) return;
+        const firstDayBucket = Math.floor(first / 86400) * 86400;
+        const start1mIso = new Date((first - days1m * 86400) * 1000).toISOString();
+        const end1mIso = new Date(first * 1000).toISOString();
+        const start1dIso = new Date((firstDayBucket - days1d * 86400) * 1000).toISOString();
+        const end1dIso = new Date(firstDayBucket * 1000).toISOString();
+
+        const [res1m, res1d] = await Promise.all([
+          loadSymbolCandles(symbol, '1m', start1mIso, end1mIso, { skipCache }),
+          loadSymbolCandles(symbol, '1D', start1dIso, end1dIso, { skipCache }),
+        ]);
+
+        // Session may have moved on (day navigation) while we waited.
+        if ((get().allCandles[symbol] || [])[0]?.time !== first) return;
         set(s => ({
-          historyCandles: { ...s.historyCandles, [symbol]: r.candles.filter(c => c.time < first) },
+          historyCandles: { ...s.historyCandles, [symbol]: res1m.candles.filter(c => c.time < first) },
+          dailyHistoryCandles: { ...s.dailyHistoryCandles, [symbol]: res1d.candles.filter(c => c.time < firstDayBucket) },
         }));
-      }
+      }));
     } catch {
       /* context bars are optional — a failed fetch must never break the replay */
     }
@@ -967,15 +1313,22 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       : Infinity;
     if (nextSession.startUtc > periodEndSec) return;
 
-    // Fetch data for the new day
-    set({ dataLoading: true, playing: false, historyCandles: {}, tradeScript: get().tradeScript === 'done' ? 'done' : 'off' });
+    // Fetch base 1m data for the new day
+    set({
+      dataLoading: true,
+      playing: false,
+      historyCandles: {},
+      dailyHistoryCandles: {},
+      subCandles: {},
+      tradeScript: get().tradeScript === 'done' ? 'done' : 'off',
+    });
     const syms = state.instruments;
     const { loadSymbolCandles } = await import('./data/loader');
     const newStartUtc = new Date(nextSession.startUtc * 1000).toISOString();
     const newEndUtc = new Date(nextSession.endUtc * 1000).toISOString();
 
     const results = await Promise.all(
-      syms.map((symbol) => loadSymbolCandles(symbol, state.timeframe, newStartUtc, newEndUtc)),
+      syms.map((symbol) => loadSymbolCandles(symbol, '1m', newStartUtc, newEndUtc)),
     );
     const failed = results.filter((r) => r.candles.length === 0);
     const firstCandles = results[0]?.candles ?? [];
@@ -1015,14 +1368,21 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       : 0;
     if (prevSession.endUtc < periodStartSec) return;
 
-    set({ dataLoading: true, playing: false, historyCandles: {}, tradeScript: get().tradeScript === 'done' ? 'done' : 'off' });
+    set({
+      dataLoading: true,
+      playing: false,
+      historyCandles: {},
+      dailyHistoryCandles: {},
+      subCandles: {},
+      tradeScript: get().tradeScript === 'done' ? 'done' : 'off',
+    });
     const syms = state.instruments;
     const { loadSymbolCandles } = await import('./data/loader');
     const newStartUtc = new Date(prevSession.startUtc * 1000).toISOString();
     const newEndUtc = new Date(prevSession.endUtc * 1000).toISOString();
 
     const results = await Promise.all(
-      syms.map((symbol) => loadSymbolCandles(symbol, state.timeframe, newStartUtc, newEndUtc)),
+      syms.map((symbol) => loadSymbolCandles(symbol, '1m', newStartUtc, newEndUtc)),
     );
     const failed = results.filter((r) => r.candles.length === 0);
     const firstCandles = results[0]?.candles ?? [];
@@ -1044,22 +1404,13 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   },
 
   changeTimeframe: (tf) => {
-    const state = get();
-    set({ timeframe: tf });
-    // If we have candle data, re-aggregate may be needed
-    // For now, re-fetch is triggered by the session page effect
-    // which watches config.timeframe changes. We just update the store.
-    if (state.config) {
-      // Trigger refetch by updating config timeframe
-      set(s => ({
-        config: s.config ? { ...s.config, timeframe: tf } : null,
-      }));
-    }
+    const st = get();
+    st.updatePane(st.activePaneId, { timeframe: tf });
   },
 
   endSession: () => {
     set({ playing: false, status: 'completed', showResults: true });
-    get().saveSession();
+    if (!get().config?.journalReplay && !get().config?.replayTrade) get().saveSession();
   },
 
   setShowResults: (show) => set({ showResults: show }),
@@ -1099,6 +1450,12 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       alerts: [],
       alertNotice: null,
       historyCandles: {},
+      dailyHistoryCandles: {},
+      subCandles: {},
+      symbolLoading: {},
+      layout: '1',
+      activePaneId: 'pane-1',
+      panes: [{ id: 'pane-1', symbol: '', timeframe: '1m', chartType: 'candlestick', scale: { ...DEFAULT_PANE_SCALE } }],
       selectingBar: false,
       showResults: false,
     });
@@ -1122,10 +1479,10 @@ function runTradeScript(barTime: number, phase: 'pre' | 'post'): void {
   const symbol = st.config!.instrumentSymbol;
   const engine = engineRegistry.orderEngines[symbol];
   if (!engine) return;
-  const bar = (st.allCandles[symbol] || []).find((c) => c.time === barTime);
+  const bar = candleAtTime(st.allCandles[symbol], barTime);
   if (!bar) return;
 
-  const barSec = timeframeSec(st.timeframe);
+  const barSec = timeframeSec(st.dataResolution || '1m');
   const record = (trades: ReturnType<OrderEngine['executeMarket']>) => {
     for (const t of trades) {
       engineRegistry.accountTracker?.recordTrade(t, utcToNyDateKey(t.exitTime ?? t.entryTime));

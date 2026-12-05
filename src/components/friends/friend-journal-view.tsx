@@ -51,10 +51,16 @@ export function FriendJournalView({
   const [nonce, setNonce] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [videoMuted, setVideoMuted] = useState(false);
+  const [loadedVideos, setLoadedVideos] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setSelectedId(null);
+    setLoadedVideos({});
   }, [handle]);
+
+  useEffect(() => {
+    setLoadedVideos({});
+  }, [selectedId]);
 
   const loadJournal = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -221,22 +227,39 @@ export function FriendJournalView({
           <div className="space-y-2.5">
             {vids.map((v) => (
               <div key={v.id} className="overflow-hidden rounded-2xl border border-line bg-black">
-                <div className="relative">
-                  <video
-                    src={`/api/friends/media/video/${encodeURIComponent(v.id)}?handle=${encodeURIComponent(handle)}`}
-                    controls
-                    playsInline
-                    muted={videoMuted}
-                    className="max-h-[300px] w-full object-contain"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setVideoMuted((m) => !m)}
-                    className="absolute left-2.5 top-2.5 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur"
-                  >
-                    {videoMuted ? "Muted" : "Sound"}
-                  </button>
-                </div>
+                {loadedVideos[v.id] ? (
+                  <div className="relative">
+                    <video
+                      src={`/api/friends/media/video/${encodeURIComponent(v.id)}?handle=${encodeURIComponent(handle)}`}
+                      controls
+                      playsInline
+                      preload="none"
+                      muted={videoMuted}
+                      className="max-h-[300px] w-full object-contain"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setVideoMuted((m) => !m)}
+                      className="absolute left-2.5 top-2.5 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur"
+                    >
+                      {videoMuted ? "Muted" : "Sound"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3 bg-surface/90 px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-[13px] font-medium text-ink">{v.name || "Saved recording"}</p>
+                      <p className="text-[11.5px] text-muted">Load recording on demand</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLoadedVideos((prev) => ({ ...prev, [v.id]: true }))}
+                      className="shrink-0 rounded-full bg-gold-strong px-3.5 py-1.5 text-[12px] font-semibold text-on-gold transition-opacity hover:opacity-90"
+                    >
+                      Play recording
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
             {imgs.length > 0 && (

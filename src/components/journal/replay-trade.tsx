@@ -40,8 +40,8 @@ export function useReplayTrade(entry: JournalEntry | null) {
       await purgeReplaySessions();
       const st = useBacktest.getState();
       st.initSession(plan.config);
-      await useBacktest.getState().saveSession();
-      router.push(`/backtesting/session?id=${useBacktest.getState().sessionId}`);
+      try { sessionStorage.setItem("edgebook.backtesting.pendingConfig", JSON.stringify(plan.config)); } catch { /* ignore */ }
+      router.push(`/backtesting/session?replay=1`);
     } catch {
       toast.error("Couldn’t open the replay", "Please try again.");
       setBusy(false);

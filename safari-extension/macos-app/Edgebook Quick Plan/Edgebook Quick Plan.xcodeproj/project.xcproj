@@ -13,7 +13,7 @@
   "files": [
     {
       "kind": "group",
-      "path": "../../../../pictures/ox-test/safari-extension/macos-app/Edgebook Quick Plan/Edgebook Quick Plan",
+      "path": "Edgebook Quick Plan",
       "children": [
         { "path": "AppDelegate.swift", "target-membership": [ "Edgebook Quick Plan/compile-sources" ] },
         { "path": "ViewController.swift", "target-membership": [ "Edgebook Quick Plan/compile-sources" ] },
@@ -55,11 +55,11 @@
       ],
     }, {
       "kind": "group",
-      "path": "../../../../pictures/ox-test/safari-extension/macos-app/Edgebook Quick Plan/Edgebook Quick Plan Extension",
+      "path": "Edgebook Quick Plan Extension",
       "children": [
         {
           "kind": "group",
-          "path": "<PROJECT>/../../../../pictures/ox-test/safari-extension/macos-app/Edgebook Quick Plan/Edgebook Quick Plan Extension",
+          "path": "<PROJECT>/Edgebook Quick Plan Extension",
           "name": "Resources",
           "children": [
             { "path": "<PROJECT>/Edgebook Quick Plan Extension/Resources/tradingview-overlay.js", "target-membership": [ "Edgebook Quick Plan Extension/resources" ] },

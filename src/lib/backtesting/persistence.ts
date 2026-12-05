@@ -18,6 +18,7 @@
 /*  leftover is swept by purgeReplaySessions().                         */
 /* ------------------------------------------------------------------ */
 
+import type { ChartLayoutId, ChartPaneConfig } from './layouts';
 import type { BacktestSessionSummary, BacktestConfig, BacktestStatus, ChartSettings, DrawingObject, PriceAlert } from './types';
 import type { SimTrade } from './engine/order-engine';
 import type { AccountState } from './engine/account-tracker';
@@ -37,6 +38,10 @@ export interface PersistedSession {
   alerts?: PriceAlert[];
   timeframe: string;
   playbackSpeed: number;
+  /** Multi-chart layout & per-pane settings (optional — older sessions default to single chart). */
+  layout?: ChartLayoutId;
+  activePaneId?: string;
+  panes?: ChartPaneConfig[];
   createdAt: number;
   updatedAt: number;
 }
@@ -47,9 +52,9 @@ const DB_VERSION = 1;
 
 /* ------------------------------ helpers ------------------------------ */
 
-/** A session created by "Replay this trade" in the journal. */
-export function isJournalReplay(s: { config?: { replayTrade?: unknown } | null } | null | undefined): boolean {
-  return !!s?.config?.replayTrade;
+/** A session created by "Replay this trade" / "Open day" in the journal. */
+export function isJournalReplay(s: { config?: { replayTrade?: unknown; journalReplay?: boolean } | null } | null | undefined): boolean {
+  return Boolean(s?.config?.journalReplay || s?.config?.replayTrade);
 }
 
 /** Replay ids that were discarded in this tab — a late auto-save must never bring them back. */
@@ -195,16 +200,22 @@ export async function syncBacktestsWithCloud(): Promise<boolean> {
     // Deleted on another device
     for (const [id, ts] of Object.entries(tomb)) {
       const l = localById.get(id);
-      if (l && (l.updatedAt ?? 0) <= ts && !dirty.has(id)) { await idbDelete(id); changed = true; }
+      if (l && !dirty.has(id) && (l.updatedAt ?? 0) <= ts + 60_000) { await idbDelete(id); changed = true; }
+    }
+    // Strip any legacy journal replays that ever reached Drive before journalReplay flag existed
+    for (const s of data.sessions ?? []) {
+      if (s?.id && isJournalReplay(s)) pendingDeletes.add(s.id);
     }
     // local → Drive (never-uploaded sessions, or newer local edits)
     const cloudById = new Map(cloud.map((s) => [s.id, s]));
     for (const l of local) {
-      if (isJournalReplay(l) || tomb[l.id] != null && (tomb[l.id] ?? 0) >= (l.updatedAt ?? 0)) continue;
+      if (isJournalReplay(l)) { void idbDelete(l.id).catch(() => undefined); continue; }
+      if (pendingDeletes.has(l.id) || (tomb[l.id] != null && (tomb[l.id] ?? 0) + 60_000 >= (l.updatedAt ?? 0))) continue;
       const c = cloudById.get(l.id);
       if (!c || (l.updatedAt ?? 0) > (c.updatedAt ?? 0)) dirty.add(l.id);
     }
     writeSet(DIRTY_KEY, dirty);
+    writeSet(DELETE_KEY, pendingDeletes);
     if (dirty.size || pendingDeletes.size) await flushBacktestsToCloud();
     return changed;
   } catch {
@@ -227,12 +238,11 @@ async function fetchSessionFromCloud(id: string): Promise<PersistedSession | nul
 /* ------------------------------ public API ------------------------------ */
 
 export async function saveBacktestSession(session: PersistedSession): Promise<void> {
-  if (isJournalReplay(session) && discarded.has(session.id)) return; // user already left this replay
+  if (isJournalReplay(session)) return; // journal replays are never saved to IndexedDB or Drive
   // The store stamps createdAt = now on every save; keep the original so "created" never drifts.
   const prev = await idbGet(session.id).catch(() => null);
   const stamped: PersistedSession = { ...session, createdAt: prev?.createdAt ?? session.createdAt, updatedAt: Date.now() };
   await idbPut(stamped);
-  if (isJournalReplay(stamped)) return; // journal replays stay on this device only, and only until they are left
   const dirty = readSet(DIRTY_KEY);
   dirty.add(stamped.id);
   writeSet(DIRTY_KEY, dirty);
@@ -240,9 +250,15 @@ export async function saveBacktestSession(session: PersistedSession): Promise<vo
 }
 
 export async function loadBacktestSession(id: string): Promise<PersistedSession | null> {
+  if (discarded.has(id) || readSet(DELETE_KEY).has(id)) return null;
   const local = await idbGet(id);
-  if (local) return local;
-  return fetchSessionFromCloud(id);
+  if (local) {
+    if (isJournalReplay(local)) { void idbDelete(id).catch(() => undefined); return null; }
+    return local;
+  }
+  const cloud = await fetchSessionFromCloud(id);
+  if (cloud && isJournalReplay(cloud)) return null;
+  return cloud;
 }
 
 /** Local sessions, newest first. Journal replays are never returned (and are cleaned out on the way). */
@@ -262,10 +278,11 @@ export async function deleteBacktestSession(id: string): Promise<void> {
   const replay = isJournalReplay(existing);
   if (replay) discarded.add(id);
   await idbDelete(id);
-  if (replay) return; // never reached Drive
   const dirty = readSet(DIRTY_KEY); dirty.delete(id); writeSet(DIRTY_KEY, dirty);
   const del = readSet(DELETE_KEY); del.add(id); writeSet(DELETE_KEY, del);
-  schedulePush();
+  // Flush deletion to Google Drive immediately so closing/reloading never leaves a trace.
+  if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
+  await flushBacktestsToCloud();
 }
 
 /** The trader left a journal replay: it has done its job. */

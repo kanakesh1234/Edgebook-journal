@@ -163,6 +163,7 @@ export function planJournalReplay(entry: JournalEntry, opts: ReplayPlanOptions):
     periodEndUtc: new Date(endUtc * 1000).toISOString(),
     timeframe: "1m",
     replayTrade: ref,
+    journalReplay: true,
   };
   return { ok: true, mode, config };
 }

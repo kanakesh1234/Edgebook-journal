@@ -140,6 +140,8 @@ export interface BacktestConfig {
   timeframe: Timeframe;
   /** Set when this session was opened from a journal trade ("Replay this trade"). */
   replayTrade?: ReplayTradeRef;
+  /** True for any throw-away replay launched from the Journal (both trade and day modes). */
+  journalReplay?: boolean;
 }
 
 /* -------------------------------- Backtest state -------------------------------- */

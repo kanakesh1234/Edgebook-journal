@@ -46,7 +46,7 @@ import {
 
 /* ------------------------------ registry ------------------------------ */
 
-export type PaneId = "profile" | "account" | "appearance" | "minato" | "trading" | "privacy" | "data" | "about";
+export type PaneId = "profile" | "account" | "appearance" | "minato" | "trading" | "extensions" | "privacy" | "data" | "about";
 
 export const PANE_TITLES: Record<PaneId, string> = {
   profile: "Profile",
@@ -54,6 +54,7 @@ export const PANE_TITLES: Record<PaneId, string> = {
   appearance: "Appearance",
   minato: "MINATO",
   trading: "Trading Preferences",
+  extensions: "Quick Plan",
   privacy: "Privacy",
   data: "Data",
   about: "About",
@@ -618,6 +619,128 @@ function TradingPane() {
   );
 }
 
+/* =============================== QUICK PLAN =============================== */
+
+type BrowserKey = "chrome" | "brave" | "edge" | "safari" | "firefox";
+
+const BROWSER_INFO: Record<BrowserKey, { name: string; hint: string }> = {
+  chrome: { name: "Chrome", hint: "Unzip → chrome://extensions → Developer mode → Load unpacked." },
+  brave: { name: "Brave", hint: "Unzip → brave://extensions → Developer mode → Load unpacked." },
+  edge: { name: "Edge", hint: "Unzip → edge://extensions → Developer mode → Load unpacked." },
+  safari: { name: "Safari", hint: "Unzip → run ./install.sh in Terminal → enable in Safari Extensions." },
+  firefox: { name: "Firefox", hint: "Unzip → about:debugging → This Firefox → Load Temporary Add-on." },
+};
+
+const BROWSER_ORDER: BrowserKey[] = ["chrome", "brave", "edge", "safari", "firefox"];
+
+async function detectBrowser(): Promise<BrowserKey> {
+  if (typeof window === "undefined") return "chrome";
+  const ua = navigator.userAgent || "";
+  if (/Edg\//i.test(ua)) return "edge";
+  if (/Firefox\//i.test(ua)) return "firefox";
+  try {
+    const nav = navigator as Navigator & { brave?: { isBrave?: () => Promise<boolean> } };
+    if (await nav.brave?.isBrave?.()) return "brave";
+  } catch { /* ignore */ }
+  if (/Chrome\/|Chromium\//i.test(ua)) return "chrome";
+  if (/Safari\//i.test(ua)) return "safari";
+  return "chrome";
+}
+
+function ExtensionsPane() {
+  const [recommended, setRecommended] = useState<BrowserKey>("chrome");
+  const [sizes, setSizes] = useState<Partial<Record<BrowserKey, number>>>({});
+  const [downloading, setDownloading] = useState<BrowserKey | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void detectBrowser().then((b) => { if (alive) setRecommended(b); });
+    void fetch("/api/extension/download?meta=1")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { browsers?: Array<{ browser: BrowserKey; sizeBytes: number }> } | null) => {
+        if (!alive || !d?.browsers) return;
+        const next: Partial<Record<BrowserKey, number>> = {};
+        for (const item of d.browsers) next[item.browser] = item.sizeBytes;
+        setSizes(next);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  const downloadZip = async (browser: BrowserKey) => {
+    if (downloading) return;
+    setDownloading(browser);
+    haptic.selection();
+    try {
+      const res = await fetch(`/api/extension/download?browser=${browser}`);
+      if (!res.ok) throw new Error("Download failed");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `edgebook-quick-plan-${browser}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      haptic.success();
+      toast.success(`Downloaded for ${BROWSER_INFO[browser].name}`, BROWSER_INFO[browser].hint);
+    } catch {
+      haptic.error();
+      toast.error("Download failed", "Please try again.");
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const rec = BROWSER_INFO[recommended];
+  const recSize = sizes[recommended];
+  const others = BROWSER_ORDER.filter((b) => b !== recommended);
+
+  return (
+    <>
+      <Group title="Recommended for this browser" footer={rec.hint}>
+        <Row
+          icon={<DownloadIcon />}
+          tone="gold"
+          title={
+            <span className="inline-flex items-center gap-2">
+              <span>{rec.name}</span>
+              <span className="rounded-full bg-gold/15 px-2 py-0.5 text-[10.5px] font-semibold tracking-tight text-gold">
+                Recommended
+              </span>
+            </span>
+          }
+          subtitle={recSize != null ? `${formatBytes(recSize)} · TradingView overlay` : "TradingView overlay"}
+          value={downloading === recommended ? "Preparing…" : "ZIP"}
+          busy={downloading === recommended}
+          onClick={() => void downloadZip(recommended)}
+          chevron
+        />
+      </Group>
+
+      <Group title="Other browsers" footer="Shareable link: /api/extension/download">
+        {others.map((b) => {
+          const info = BROWSER_INFO[b];
+          const sz = sizes[b];
+          return (
+            <Row
+              key={b}
+              icon={<DownloadIcon />}
+              tone="ink"
+              title={info.name}
+              subtitle={sz != null ? formatBytes(sz) : "ZIP"}
+              busy={downloading === b}
+              onClick={() => void downloadZip(b)}
+              chevron
+            />
+          );
+        })}
+      </Group>
+    </>
+  );
+}
+
 /* ================================= PRIVACY ================================ */
 
 function PrivacyPane() {
@@ -844,6 +967,7 @@ export function PaneView({ id, usage }: { id: PaneId; usage: number | null }) {
     case "appearance": return <AppearancePane />;
     case "minato": return <MinatoPane />;
     case "trading": return <TradingPane />;
+    case "extensions": return <ExtensionsPane />;
     case "privacy": return <PrivacyPane />;
     case "data": return <DataPane usage={usage} />;
     case "about": return <AboutPane />;

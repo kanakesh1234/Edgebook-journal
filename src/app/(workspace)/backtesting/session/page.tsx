@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, Suspense } from "react";
+import { useEffect, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useBacktest } from "@/lib/backtesting/store";
 import { loadSymbolCandles, resolveClock } from "@/lib/backtesting/data/loader";
-import { instrumentBySymbol } from "@/lib/backtesting/instruments";
 import { useTheme } from "@/lib/theme";
-import BacktestChart from "@/components/backtesting/chart";
+import ChartPane from "@/components/backtesting/chart-pane";
+import IntervalPrompt from "@/components/backtesting/interval-prompt";
 import TopToolbar from "@/components/backtesting/top-toolbar";
 import LeftToolbar from "@/components/backtesting/left-toolbar";
 import ReplayToolbar from "@/components/backtesting/replay-toolbar";
@@ -41,9 +41,9 @@ function BacktestWorkspaceInner() {
   const config = useBacktest((s) => s.config);
   const status = useBacktest((s) => s.status);
   const activeInstrument = useBacktest((s) => s.activeInstrument);
-  const allCandles = useBacktest((s) => s.allCandles);
-  const candleData = useBacktest((s) => s.candleData);
-  const historyCandles = useBacktest((s) => s.historyCandles);
+  const layout = useBacktest((s) => s.layout);
+  const panes = useBacktest((s) => s.panes);
+  const activePaneId = useBacktest((s) => s.activePaneId);
   const dataLoading = useBacktest((s) => s.dataLoading);
   const dataError = useBacktest((s) => s.dataError);
   const dataWarning = useBacktest((s) => s.dataWarning);
@@ -61,8 +61,6 @@ function BacktestWorkspaceInner() {
   const updateVisibleCandles = useBacktest((s) => s.updateVisibleCandles);
   const saveSession = useBacktest((s) => s.saveSession);
   const setStatus = useBacktest((s) => s.setStatus);
-  const updatePositionRisk = useBacktest((s) => s.updatePositionRisk);
-  const updatePendingOrder = useBacktest((s) => s.updatePendingOrder);
   const speed = useBacktest((s) => s.speed);
   const tradePanelOpen = useBacktest((s) => s.tradePanelOpen);
   const setTradePanelOpen = useBacktest((s) => s.setTradePanelOpen);
@@ -71,14 +69,18 @@ function BacktestWorkspaceInner() {
   const favVisible = useUiPrefs((p) => p.fav.visible);
 
   const [retryNonce, setRetryNonce] = useState(0);
+  const [intervalSeed, setIntervalSeed] = useState<string | null>(null);
 
-  // Leaving the workspace. A session opened from a JOURNAL trade ("Replay this trade") is throw-away:
-  // delete it on the way out and go back to the journal. Normal backtests are saved and return to the Lab.
+  // Leaving the workspace. A session opened from the journal ("Replay this trade" / "Open day") is throw-away:
+  // never saved to IndexedDB or Drive; reset memory and return to the journal. Normal backtests are saved and return to the Lab.
+  const isJournalReplaySession = Boolean(config?.journalReplay || config?.replayTrade);
   const leave = async () => {
     const st = useBacktest.getState();
-    if (st.config?.replayTrade) {
+    if (st.config?.journalReplay || st.config?.replayTrade) {
       const { discardReplaySession } = await import("@/lib/backtesting/persistence");
       await discardReplaySession(st.sessionId);
+      try { sessionStorage.removeItem("edgebook.backtesting.pendingConfig"); } catch { /* ignore */ }
+      st.reset();
       router.push("/journal");
       return;
     }
@@ -135,12 +137,16 @@ function BacktestWorkspaceInner() {
     }
   }, [config]);
 
-  // Fetch candle data from LSE when config is ready (or timeframe / retry changes)
+  // Fetch base 1m candle data from LSE when config window is ready (never re-fetch on timeframe switches)
   useEffect(() => {
     if (!config) return;
-    const syms = config.instruments?.length ? config.instruments : [config.instrumentSymbol];
+    const storeSyms = useBacktest.getState().instruments;
+    const syms = Array.from(new Set([
+      ...(config.instruments?.length ? config.instruments : [config.instrumentSymbol]),
+      ...storeSyms,
+    ]));
     if (!config.periodStartUtc || !config.periodEndUtc) return;
-    const { periodStartUtc, periodEndUtc, timeframe } = config;
+    const { periodStartUtc, periodEndUtc } = config;
 
     let cancelled = false;
     async function fetchData() {
@@ -149,7 +155,7 @@ function BacktestWorkspaceInner() {
       setDataWarning(null);
 
       const results = await Promise.all(
-        syms.map((sym) => loadSymbolCandles(sym, timeframe, periodStartUtc!, periodEndUtc!)),
+        syms.map((sym) => loadSymbolCandles(sym, "1m", periodStartUtc!, periodEndUtc!, { skipCache: isJournalReplaySession })),
       );
       if (cancelled) return;
 
@@ -170,22 +176,28 @@ function BacktestWorkspaceInner() {
         ...results.filter((r) => r.warning).map((r) => r.warning as string),
       ];
       if (notes.length) setDataWarning(notes.join(" "));
-      if (anchor.symbol !== syms[0]) useBacktest.getState().switchInstrument(anchor.symbol);
+      if (anchor.symbol !== syms[0] && !useBacktest.getState().panes.some((p) => p.symbol === syms[0] && (results.find((r) => r.symbol === p.symbol)?.candles.length ?? 0) > 0)) {
+        useBacktest.getState().switchInstrument(anchor.symbol);
+      }
 
-      // Keep the replay position on resume / timeframe change; only a fresh
+      // Keep the replay position on resume; only a fresh
       // session (or a position outside the loaded range) starts at the first candle.
       const st = useBacktest.getState();
       setCurrentTime(resolveClock(anchor.candles, st.currentTime));
       updateVisibleCandles();
       if (st.status === "ready") setStatus("paused");
-      // Left-hand context bars (best effort, never blocks the replay).
+      // Lazy-load any sub-minute panes if restored on a <1m timeframe
+      for (const p of st.panes) {
+        if (/^\d+s$/i.test(p.timeframe)) void st.ensureSubCandles(p.symbol, p.timeframe);
+      }
+      // Left-hand context bars (1m + 1D, best effort, never blocks the replay).
       void useBacktest.getState().loadHistory();
     }
 
     fetchData();
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config?.periodStartUtc, config?.periodEndUtc, config?.timeframe, retryNonce]);
+  }, [config?.periodStartUtc, config?.periodEndUtc, retryNonce]);
 
   // Playback timer — ONE interval, owned by this effect (no shared ref), so
   // pausing / changing speed always clears exactly the interval that was started.
@@ -223,9 +235,12 @@ function BacktestWorkspaceInner() {
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      if (e.key === "ArrowUp") { e.preventDefault(); st.prevInstrument(); }
-      else if (e.key === "ArrowDown") { e.preventDefault(); st.nextInstrument(); }
-      else if (e.key === " ") {
+      if (e.key === "ArrowUp") { e.preventDefault(); st.cyclePaneSymbol(-1); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); st.cyclePaneSymbol(1); }
+      else if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        setIntervalSeed(e.key);
+      } else if (e.key === " ") {
         e.preventDefault();
         if (st.status !== "completed" && st.status !== "breached") st.setPlaying(!st.playing);
       } else if (e.key === "ArrowRight") { e.preventDefault(); if (!st.playing) st.advanceClock(); }
@@ -239,10 +254,11 @@ function BacktestWorkspaceInner() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Auto-save periodically
+  // Auto-save periodically (skip throw-away journal replays)
   useEffect(() => {
+    if (!config || config.journalReplay || config.replayTrade) return;
     const timer = setInterval(() => {
-      if (config) saveSession();
+      if (config && !config.journalReplay && !config.replayTrade) saveSession();
     }, 30_000);
     return () => clearInterval(timer);
   }, [config, saveSession]);
@@ -255,23 +271,7 @@ function BacktestWorkspaceInner() {
     return () => clearTimeout(id);
   }, [alertNotice]);
 
-  /* Chart input: context bars + replayed bars, and the time axis incl. unrevealed bars. */
-  const all = allCandles[activeInstrument];
-  const visible = candleData[activeInstrument];
-  const history = historyCandles[activeInstrument];
-  const anchorTime = all?.[0]?.time ?? 0;
-  const chartCandles = useMemo(() => {
-    const v = visible ?? [];
-    const first = v[0]?.time ?? Infinity;
-    const h = (history ?? []).filter((c) => c.time < first);
-    return h.length ? h.concat(v) : v;
-  }, [visible, history]);
-  const allTimes = useMemo(() => {
-    const a = all ?? [];
-    const first = a[0]?.time ?? Infinity;
-    const h = (history ?? []).filter((c) => c.time < first).map((c) => c.time);
-    return h.concat(a.map((c) => c.time));
-  }, [all, history]);
+  // (Multi-pane candle projection now runs cleanly inside each ChartPane)
 
   if (!config) {
     return (
@@ -309,15 +309,16 @@ function BacktestWorkspaceInner() {
           )}
 
           <div className="tv-stage">
-            <BacktestChart
-              candles={chartCandles}
-              allTimes={allTimes}
-              symbol={activeInstrument}
-              anchorTime={anchorTime}
-              tickSize={instrumentBySymbol(activeInstrument)?.tickSize}
-              onUpdatePositionRisk={(id, updates) => updatePositionRisk(activeInstrument, id, updates)}
-              onUpdatePendingOrderPrice={(id, price) => updatePendingOrder(activeInstrument, id, { price })}
-            />
+            <div className="tv-panes" data-layout={layout}>
+              {panes.map((pane) => (
+                <ChartPane
+                  key={pane.id}
+                  pane={{ ...pane, symbol: pane.symbol || activeInstrument }}
+                  isMulti={panes.length > 1}
+                  isActive={pane.id === activePaneId}
+                />
+              ))}
+            </div>
 
             {compactDock && favVisible && !panelsHidden && <FavoritesBar />}
             {panelsHidden && !favVisible && (
@@ -426,6 +427,17 @@ function BacktestWorkspaceInner() {
 
       <TooltipLayer />
       <ToastHost />
+
+      {intervalSeed !== null && (
+        <IntervalPrompt
+          initialValue={intervalSeed}
+          onConfirm={(tf) => {
+            useBacktest.getState().changeTimeframe(tf);
+            setIntervalSeed(null);
+          }}
+          onClose={() => setIntervalSeed(null)}
+        />
+      )}
 
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
 
