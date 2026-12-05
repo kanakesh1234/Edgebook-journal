@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import type { CandleData } from "@/lib/backtesting/data/types";
 import type { ChartPaneConfig } from "@/lib/backtesting/layouts";
 import { useBacktest } from "@/lib/backtesting/store";
-import { INSTRUMENTS, instrumentBySymbol } from "@/lib/backtesting/instruments";
+import { instrumentBySymbol } from "@/lib/backtesting/instruments";
 import {
   buildProjectedTimeframeBase,
   candleIdxAtOrBefore,
@@ -35,11 +35,9 @@ export default function ChartPane({
   const dailyHist = useBacktest((s) => s.dailyHistoryCandles[pane.symbol]) ?? EMPTY_CANDLES;
   const subBars = useBacktest((s) => s.subCandles[`${pane.symbol}:${pane.timeframe}`]) ?? EMPTY_CANDLES;
   const currentTime = useBacktest((s) => s.currentTime);
-  const instruments = useBacktest((s) => s.instruments);
   const symbolLoading = useBacktest((s) => s.symbolLoading);
 
   const setActivePane = useBacktest((s) => s.setActivePane);
-  const updatePane = useBacktest((s) => s.updatePane);
   const toggleExpandPane = useBacktest((s) => s.toggleExpandPane);
   const updatePositionRisk = useBacktest((s) => s.updatePositionRisk);
   const updatePendingOrder = useBacktest((s) => s.updatePendingOrder);
@@ -70,12 +68,6 @@ export default function ChartPane({
   const allTimes = isSubMinute ? subAllTimes : (projectedBase?.allTimes ?? []);
   const anchorTime = isSubMinute ? (subBars[0]?.time ?? 0) : (base1m[0]?.time ?? 0);
 
-  const symbolChoices = useMemo(() => {
-    const set = new Set<string>(instruments);
-    for (const inst of INSTRUMENTS) set.add(inst.symbol);
-    return Array.from(set);
-  }, [instruments]);
-
   return (
     <div
       className={`tv-pane${isMulti && !isExpanded ? " is-multi" : ""}${isActive ? " is-active" : ""}${isHidden ? " is-pane-hidden" : ""}`}
@@ -86,9 +78,7 @@ export default function ChartPane({
         isActive={isActive}
         isMulti={isMulti}
         isExpanded={isExpanded}
-        symbolChoices={symbolChoices}
         onToggleExpand={() => toggleExpandPane(pane.id)}
-        onPaneChange={(patch) => updatePane(pane.id, patch)}
         onFocusPane={() => { if (!isActive) setActivePane(pane.id); }}
         timeframe={pane.timeframe}
         chartType={pane.chartType}

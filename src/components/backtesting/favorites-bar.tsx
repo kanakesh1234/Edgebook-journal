@@ -33,10 +33,8 @@ type Pop = { kind: "menu" | "item"; x: number; y: number; tool?: string };
 /** Favorites toolbar: compact slim strip outside the chart space on Desktop; floating sheet on mobile. */
 export default function FavoritesBar({
   docked = false,
-  onExitFullscreen,
 }: {
   docked?: boolean;
-  onExitFullscreen?: () => void;
 }) {
   const visible = useUiPrefs((p) => p.fav.visible);
   const vertical = useUiPrefs((p) => p.fav.vertical);
@@ -315,14 +313,6 @@ export default function FavoritesBar({
           onClick={(e) => (pop ? setPop(null) : openMenu(e.currentTarget))}>
           <I name="more" size={docked ? 15 : 20} />
         </button>
-        {onExitFullscreen && (
-          <>
-            <i className="ej-fav-sep" />
-            <button type="button" className="ej-fav-btn" aria-label="Exit fullscreen" data-tip="Show panels (Esc)" data-tip-side="bottom" onClick={onExitFullscreen}>
-              <I name="fullscreenExit" size={15} />
-            </button>
-          </>
-        )}
       </div>
 
       {pop && barRef.current?.closest(".tv-root") && createPortal(

@@ -25,7 +25,7 @@ import {
 } from "lightweight-charts";
 import type { CandleData } from "@/lib/backtesting/data/types";
 import type { ChartType, DrawingObject, Timeframe } from "@/lib/backtesting/types";
-import type { ChartPaneConfig, ChartScaleState } from "@/lib/backtesting/layouts";
+import type { ChartScaleState } from "@/lib/backtesting/layouts";
 import { candleIdxAtOrBefore } from "@/lib/backtesting/engine/candle-aggregator";
 import { useBacktest } from "@/lib/backtesting/store";
 import { useFormationMode } from "@/lib/backtesting/playback-fx";
@@ -43,7 +43,6 @@ import { Projector, timeframeSeconds } from "./drawings/projector";
 import { fmtPrice, fmtSigned } from "./drawings/render";
 import { emitCrosshairSync, onChartCommand, onCrosshairSync } from "./chart-bus";
 import { TOOLS } from "@/lib/backtesting/drawings/tools";
-import { useOutside } from "./tv-ui";
 import { I } from "./tv-icons";
 import ChartContextMenu, { type ContextTarget } from "./context-menu";
 import DrawingToolbar from "./drawing-toolbar";
@@ -77,14 +76,21 @@ const nyTickMark = (time: Time, type: TickMarkType): string => {
 const FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
 const TV_BLUE = "#2962FF";
 
-const PANE_TF_CHOICES: readonly Timeframe[] = [
-  "1s", "5s", "15s",
-  "1m", "3m", "5m",
-  "15m", "30m", "1h",
-  "2h", "4h", "1D",
-];
-
 const clampCoord = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+/** Logical bar index of `barTime` on the full timeline (O(1) when aligned). */
+function tipLogicalIdx(times: readonly number[], barTime: number | undefined, fallbackIdx: number): number {
+  if (barTime === undefined || times.length === 0) return fallbackIdx;
+  if (fallbackIdx >= 0 && fallbackIdx < times.length && times[fallbackIdx] === barTime) return fallbackIdx;
+  let lo = 0, hi = times.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (times[mid] === barTime) return mid;
+    if (times[mid] < barTime) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return fallbackIdx;
+}
 
 function coordLabelsFor(d: DrawingObject): string[] {
   if (d.type === "long-position" || d.type === "short-position") {
@@ -105,10 +111,6 @@ interface ChartProps {
   isExpanded?: boolean;
   /** Called when user expands or restores this pane. */
   onToggleExpand?: () => void;
-  /** Available instruments to pick in this pane's header. */
-  symbolChoices?: string[];
-  /** Update this pane's symbol or timeframe directly from its header. */
-  onPaneChange?: (patch: Partial<ChartPaneConfig>) => void;
   /** Called when the user interacts with this pane so it becomes active. */
   onFocusPane?: () => void;
   /** Timeframe & display overrides for this pane (fall back to active store values). */
@@ -293,8 +295,6 @@ export default function BacktestChart({
   isMulti = false,
   isExpanded = false,
   onToggleExpand,
-  symbolChoices,
-  onPaneChange,
   onFocusPane,
   timeframe: paneTimeframe,
   chartType: paneChartType,
@@ -329,6 +329,7 @@ export default function BacktestChart({
   const orderQty = useBacktest((s) => s.orderQty);
   const setOrderQty = useBacktest((s) => s.setOrderQty);
   const placeOrder = useBacktest((s) => s.placeOrder);
+  const hasIndicators = useIndicators((s) => s.list.length > 0);
 
   const { resolved: theme } = useTheme();
   const appearance = useChartAppearance();
@@ -340,10 +341,10 @@ export default function BacktestChart({
   const wrapRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const symPopRef = useRef<HTMLDivElement>(null);
-  const tfPopRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
+  const timeGridSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const lastTimeGridRef = useRef<number[] | null>(null);
   const primitiveRef = useRef<DrawingsPrimitive | null>(null);
   const projRef = useRef<Projector | null>(null);
   const markersRef = useRef<{ setMarkers: (m: SeriesMarker<Time>[]) => void } | null>(null);
@@ -360,7 +361,7 @@ export default function BacktestChart({
   const liveRef = useRef<Record<string, LiveHandle>>({});
   const hoverRef = useRef<string | null>(null);
   const glideRef = useRef(0);
-  const glideToRef = useRef<number | null>(null);
+  const glideToRef = useRef<{ from: number; to: number } | null>(null);
   const formation = useFormationMode();
   const formationRef = useRef(formation); formationRef.current = formation;
 
@@ -389,10 +390,6 @@ export default function BacktestChart({
   const [priceEdit, setPriceEdit] = useState<{
     id: string; title: string; x: number; y: number; labels: string[]; values: string[];
   } | null>(null);
-  const [symMenuOpen, setSymMenuOpen] = useState(false);
-  const [tfMenuOpen, setTfMenuOpen] = useState(false);
-  useOutside(symPopRef, symMenuOpen, () => setSymMenuOpen(false));
-  useOutside(tfPopRef, tfMenuOpen, () => setTfMenuOpen(false));
 
   const controllerRef = useRef<DrawingController | null>(null);
 
@@ -418,7 +415,7 @@ export default function BacktestChart({
         vertLine: { color: pal.crosshair, width: 1, style: LineStyle.Dashed, labelBackgroundColor: pal.crosshairLabel },
         horzLine: { color: pal.crosshair, width: 1, style: LineStyle.Dashed, labelBackgroundColor: pal.crosshairLabel },
       },
-      rightPriceScale: { borderColor: pal.border, scaleMargins: { top: 0.1, bottom: 0.1 }, minimumWidth: 72 },
+      rightPriceScale: { borderColor: pal.border, scaleMargins: { top: 0.14, bottom: 0.1 }, minimumWidth: 72 },
       localization: { timeFormatter: (t: Time) => fmtTick.full.format(toDate(t)) },
       timeScale: {
         tickMarkFormatter: nyTickMark,
@@ -582,6 +579,16 @@ export default function BacktestChart({
     window.addEventListener("touchend", onAxisEnd, { passive: true });
     window.addEventListener("touchcancel", onAxisEnd, { passive: true });
 
+    const timeGridSeries = chart.addSeries(LineSeries, {
+      color: "transparent",
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+      autoscaleInfoProvider: () => null,
+    });
+    timeGridSeriesRef.current = timeGridSeries;
+
     chartRef.current = chart;
     seriesRef.current = series;
     primitiveRef.current = primitive;
@@ -590,6 +597,7 @@ export default function BacktestChart({
     markersRef.current = null;
     priceLinesRef.current = [];
     lastSetRef.current = null;
+    lastTimeGridRef.current = null;
     setEpoch((e) => e + 1);
 
     return () => {
@@ -609,6 +617,8 @@ export default function BacktestChart({
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
+      timeGridSeriesRef.current = null;
+      lastTimeGridRef.current = null;
       primitiveRef.current = null;
       projRef.current = null;
       controllerRef.current = null;
@@ -620,16 +630,15 @@ export default function BacktestChart({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme, chartType, appearance]);
 
-  /* ---------------- candle data ---------------- */
+  /* ---------------- timeline + candle data ---------------- */
   useEffect(() => {
     const series = seriesRef.current;
     const chart = chartRef.current;
+    const gridSeries = timeGridSeriesRef.current;
     if (!series || !chart) return;
-    if (candles.length === 0) {
-      series.setData([]);
-      lastSetRef.current = null;
-      return;
-    }
+
+    const ts = chart.timeScale();
+    const key = `${symbol}|${timeframe}|${anchorTime}`;
     const prev = lastSetRef.current;
     const n = candles.length;
     const appended =
@@ -638,13 +647,36 @@ export default function BacktestChart({
     const updatedInPlace =
       prev && prev.type === chartType && n === prev.len && n > 0 &&
       candles[0].time === prev.first && candles[n - 1].time === prev.last;
+    const prependedHistory = prev && !appended && !updatedInPlace && n > 0 && candles[0].time < prev.first;
+    const willReframe = !dataLoading && (key !== dataKeyRef.current || prependedHistory);
+
+    // Sync forward timeline whitespace points BEFORE any logical-range math so
+    // future market timestamps show on the time axis without revealing future prices.
+    if (gridSeries && allTimes !== lastTimeGridRef.current) {
+      const keepVisible = !willReframe && !savedRangeRef.current ? ts.getVisibleLogicalRange() : null;
+      lastTimeGridRef.current = allTimes;
+      gridSeries.setData(allTimes.length ? allTimes.map((t) => ({ time: t as UTCTimestamp })) : []);
+      if (keepVisible) ts.setVisibleLogicalRange(keepVisible);
+    }
+
+    if (n === 0) {
+      series.setData([]);
+      lastSetRef.current = null;
+      return;
+    }
+
     const fx = formationRef.current;
-    const ts = chart.timeScale();
     const animate = appended && fx !== "off" && typeof document !== "undefined" && !document.hidden &&
       !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    // Was the latest bar in view? (then the view follows the new bar, like TradingView)
-    const sp = glideToRef.current ?? ts.scrollPosition();
-    const follow = !!appended && sp !== null && sp >= 0;
+
+    // Was the previous tip bar in view? Measured against candles (NOT allTimes) so
+    // forward timestamps in timeGridSeries never break replay auto-follow.
+    const prevTipIdx = appended ? tipLogicalIdx(allTimes, candles[n - 2].time, n - 2) : -1;
+    const curTipIdx = tipLogicalIdx(allTimes, candles[n - 1].time, n - 1);
+    const barShift = appended && prevTipIdx >= 0 ? Math.max(1, curTipIdx - prevTipIdx) : 1;
+    const baseRange = glideToRef.current ?? ts.getVisibleLogicalRange();
+    const follow = !!appended && baseRange !== null && prevTipIdx >= 0 && baseRange.to >= prevTipIdx - 0.5;
+
     if (animate) {
       // Visual only: the engine already processed the final bar; we just form it progressively.
       if (!animRef.current) {
@@ -661,21 +693,33 @@ export default function BacktestChart({
       // Use (almost) the whole bar interval so one candle melts into the next, no dead gap.
       const dur = Math.min(8000, Math.max(80, interval * 0.97));
       animRef.current.start(series, candles[n - 1], isPriceType(chartType), dur, fx);
-      if (follow && sp !== null) {
+      if (follow && baseRange) {
         const ms = Math.min(900, Math.max(0, dur * 0.7));
-        if (ms < 160) { cancelAnimationFrame(glideRef.current); glideToRef.current = null; ts.scrollToPosition(sp, false); }
-        else {
+        const targetRange = { from: baseRange.from + barShift, to: baseRange.to + barShift };
+        if (ms < 160) {
           cancelAnimationFrame(glideRef.current);
-          const from = sp - 1, to = sp, t0 = performance.now();
-          let expected = from;
-          glideToRef.current = to;
-          ts.scrollToPosition(from, false);
+          glideToRef.current = null;
+          ts.setVisibleLogicalRange(targetRange);
+        } else {
+          cancelAnimationFrame(glideRef.current);
+          const startRange = { from: baseRange.from, to: baseRange.to };
+          const t0 = performance.now();
+          let expectedTo = startRange.to;
+          glideToRef.current = targetRange;
+          ts.setVisibleLogicalRange(startRange);
           const step = (now: number) => {
-            if (Math.abs(ts.scrollPosition() - expected) > 0.6) { glideToRef.current = null; return; } // user took over
+            const liveRange = ts.getVisibleLogicalRange();
+            if (!liveRange || Math.abs(liveRange.to - expectedTo) > 0.6) {
+              glideToRef.current = null;
+              return; // user took over
+            }
             const k = Math.min(1, (now - t0) / ms);
-            expected = from + (to - from) * (0.5 - 0.5 * Math.cos(Math.PI * k)); // smooth in-out
-            ts.scrollToPosition(expected, false);
-            if (k < 1) glideRef.current = requestAnimationFrame(step); else glideToRef.current = null;
+            const ease = 0.5 - 0.5 * Math.cos(Math.PI * k);
+            const delta = barShift * ease;
+            expectedTo = startRange.to + delta;
+            ts.setVisibleLogicalRange({ from: startRange.from + delta, to: expectedTo });
+            if (k < 1) glideRef.current = requestAnimationFrame(step);
+            else glideToRef.current = null;
           };
           glideRef.current = requestAnimationFrame(step);
         }
@@ -685,32 +729,33 @@ export default function BacktestChart({
       cancelAnimationFrame(glideRef.current); glideToRef.current = null;
       if (appended || updatedInPlace) {
         series.update(toPoint(chartType, candles[n - 1]) as never);
-        if (appended && follow && sp !== null) ts.scrollToPosition(sp, false);
-      } else series.setData(candles.map((c) => toPoint(chartType, c)) as never);
+        if (appended && follow && baseRange) {
+          ts.setVisibleLogicalRange({ from: baseRange.from + barShift, to: baseRange.to + barShift });
+        }
+      } else {
+        series.setData(candles.map((c) => toPoint(chartType, c)) as never);
+      }
     }
     lastSetRef.current = { len: n, first: candles[0].time, last: candles[n - 1].time, type: chartType };
 
     // Frame the view: on a new replay window / timeframe / symbol, or when context bars arrive.
-    const key = `${symbol}|${timeframe}|${anchorTime}`;
-    const prependedHistory = prev && !appended && !updatedInPlace && candles[0].time < prev.first;
     // While a (re)load is in flight the bars on screen are the old dataset — frame once the new one lands.
-    if (!dataLoading && (key !== dataKeyRef.current || prependedHistory)) {
+    if (willReframe) {
       const keepRange = savedRangeRef.current && key === dataKeyRef.current;
       dataKeyRef.current = key;
-      const anchorIdx = Math.max(0, candles.findIndex((c) => c.time >= anchorTime));
-      const idx = anchorIdx >= 0 ? Math.max(anchorIdx, n - 1) : n - 1;
+      const idx = curTipIdx;
       const width = chart.paneSize().width || 900;
       const bars = Math.max(30, Math.floor(width / 8));
       if (keepRange && savedRangeRef.current) {
-        chart.timeScale().setVisibleLogicalRange(savedRangeRef.current);
+        ts.setVisibleLogicalRange(savedRangeRef.current);
       } else {
-        chart.timeScale().setVisibleLogicalRange({ from: idx - bars * 0.72, to: idx + bars * 0.28 });
+        ts.setVisibleLogicalRange({ from: idx - bars * 0.72, to: idx + bars * 0.28 });
       }
     } else if (savedRangeRef.current) {
-      chart.timeScale().setVisibleLogicalRange(savedRangeRef.current);
+      ts.setVisibleLogicalRange(savedRangeRef.current);
     }
     savedRangeRef.current = null;
-  }, [candles, epoch, chartType, symbol, timeframe, anchorTime, dataLoading]);
+  }, [candles, allTimes, epoch, chartType, symbol, timeframe, anchorTime, dataLoading]);
 
   /* ---------------- drawings → primitive ---------------- */
   useEffect(() => {
@@ -1065,7 +1110,7 @@ export default function BacktestChart({
       const proj = projRef.current;
       if (!chart || !proj) return;
       const cs = candlesRef.current;
-      const lastIdx = Math.max(0, cs.length - 1);
+      const lastIdx = tipLogicalIdx(timesRef.current, cs[cs.length - 1]?.time, Math.max(0, cs.length - 1));
       const frame = (fromIdx: number) => {
         chart.timeScale().setVisibleLogicalRange({ from: fromIdx, to: lastIdx + 14 });
         const curScale = scaleRef.current;
@@ -1079,10 +1124,13 @@ export default function BacktestChart({
         useBacktest.getState().updatePane(paneIdRef.current, { scale: { mode: "normal", auto: true, invert: false } });
         chart.priceScale("right").applyOptions({ mode: PriceScaleMode.Normal, invertScale: false, autoScale: true });
       } else if (cmd.type === "scroll-latest") {
-        chart.timeScale().scrollToRealTime();
+        const curLr = chart.timeScale().getVisibleLogicalRange();
+        const w = chart.paneSize().width || 900;
+        const span = curLr ? Math.max(15, curLr.to - curLr.from) : Math.max(30, Math.floor(w / 8));
+        chart.timeScale().setVisibleLogicalRange({ from: lastIdx + 12 - span, to: lastIdx + 12 });
       } else if (cmd.type === "range") {
         if (cs.length === 0) return;
-        const last = cs[lastIdx].time;
+        const last = cs[cs.length - 1].time;
         let from = cs[0].time;
         if (cmd.seconds === "ytd") {
           from = Date.UTC(new Date(last * 1000).getUTCFullYear(), 0, 1) / 1000;
@@ -1246,8 +1294,7 @@ export default function BacktestChart({
     setPriceEdit(null);
   };
 
-  const showHeaderSelectors = isMulti || isExpanded;
-  const availableSyms = symbolChoices && symbolChoices.length > 0 ? symbolChoices : [symbol];
+  const showFloatingLegend = appearance.showLegend || (appearance.showTradePill && last !== null) || hasIndicators;
 
   return (
     <div
@@ -1256,141 +1303,65 @@ export default function BacktestChart({
       style={{ background: pal.bg }}
       onPointerDownCapture={() => focusCbRef.current?.()}
     >
-      <header className="ej-chart-head" style={{ color: pal.text }}>
-        <div className="ej-chart-head-main">
-          <div className="ej-chart-head-info">
-            <div className="ej-chart-head-top">
-              <span className="tv-legend-title">{spec?.name ?? symbol}</span>
-              <span className="tv-legend-dot">·</span>
-              <span>{tfLabel}</span>
-              {spec?.exchange && (
-                <>
-                  <span className="tv-legend-dot ej-chart-sub">·</span>
-                  <span className="ej-chart-sub">{spec.exchange}</span>
-                </>
-              )}
-            </div>
+      <div ref={stageRef} className="tv-chart-stage" onContextMenu={onContextMenu}>
+        <div ref={containerRef} className="tv-chart-canvas" />
+        <IndicatorLayer chartRef={chartRef} candles={candles} epoch={epoch} />
 
-            {appearance.showLegend && bar && (
-              <div className="tv-legend-ohlc" style={{ color: legendColor }}>
-                {!isPriceType(chartType) ? (
+        {/* Legend + quick trade (floating top-left directly on chart, like TradingView) */}
+        {showFloatingLegend && (
+          <div className="tv-legend" style={{ color: pal.text }}>
+            {appearance.showLegend && (
+              <div className="tv-legend-row">
+                <span className="tv-legend-title">{spec?.name ?? symbol}</span>
+                <span className="tv-legend-dot">·</span>
+                <span className="tv-legend-meta">{tfLabel}</span>
+                {spec?.exchange && (
                   <>
+                    <span className="tv-legend-dot">·</span>
+                    <span className="tv-legend-meta">{spec.exchange}</span>
+                  </>
+                )}
+                {bar && !isPriceType(chartType) && (
+                  <span className="tv-legend-ohlc" style={{ color: legendColor }}>
                     <span>O<b>{fmtPrice(bar.c.open)}</b></span>
                     <span>H<b>{fmtPrice(bar.c.high)}</b></span>
                     <span>L<b>{fmtPrice(bar.c.low)}</b></span>
                     <span>C<b>{fmtPrice(bar.c.close)}</b></span>
-                  </>
-                ) : (
-                  <span>C<b>{fmtPrice(bar.c.close)}</b></span>
+                    <span>{fmtSigned(bar.change)} ({bar.pct >= 0 ? "+" : "−"}{Math.abs(bar.pct).toFixed(2)}%)</span>
+                  </span>
                 )}
-                <span>{fmtSigned(bar.change)} ({bar.pct >= 0 ? "+" : "−"}{Math.abs(bar.pct).toFixed(2)}%)</span>
+                {bar && isPriceType(chartType) && (
+                  <span className="tv-legend-ohlc" style={{ color: legendColor }}>
+                    <span>C<b>{fmtPrice(bar.c.close)}</b></span>
+                    <span>{fmtSigned(bar.change)} ({bar.pct >= 0 ? "+" : "−"}{Math.abs(bar.pct).toFixed(2)}%)</span>
+                  </span>
+                )}
               </div>
             )}
-          </div>
 
-          {showHeaderSelectors && (
-            <div className="ej-chart-head-right">
-              <div className="ej-chart-controls">
-                <div className="ej-pane-pop" ref={symPopRef}>
-                  <button
-                    type="button"
-                    className="ej-pane-chip"
-                    aria-label={`Symbol ${symbol}`}
-                    onClick={() => { setTfMenuOpen(false); setSymMenuOpen((o) => !o); }}
-                  >
-                    <span>{symbol}</span>
-                    <I name="chevronDown" size={12} />
-                  </button>
-                  {symMenuOpen && (
-                    <div className="ej-pane-menu ej-pane-menu-right" role="menu">
-                      {availableSyms.map((sym) => (
-                        <button
-                          key={sym}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={sym === symbol}
-                          className={`ej-pane-opt${sym === symbol ? " is-active" : ""}`}
-                          onClick={() => { onPaneChange?.({ symbol: sym }); setSymMenuOpen(false); }}
-                        >
-                          {sym}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <div className="ej-pane-pop" ref={tfPopRef}>
-                  <button
-                    type="button"
-                    className="ej-pane-chip is-tf"
-                    aria-label={`Timeframe ${timeframe}`}
-                    onClick={() => { setSymMenuOpen(false); setTfMenuOpen((o) => !o); }}
-                  >
-                    <span>{tfLabel}</span>
-                    <I name="chevronDown" size={12} />
-                  </button>
-                  {tfMenuOpen && (
-                    <div className="ej-pane-menu ej-pane-menu-right ej-pane-tf-grid" role="menu">
-                      {PANE_TF_CHOICES.map((tf) => (
-                        <button
-                          key={tf}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={tf === timeframe}
-                          className={`ej-pane-opt ej-num${tf === timeframe ? " is-active" : ""}`}
-                          onClick={() => { onPaneChange?.({ timeframe: tf }); setTfMenuOpen(false); }}
-                        >
-                          {tf.replace("1D", "D")}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+            {appearance.showTradePill && last !== null && (
+              <div className="tv-pill">
+                <button
+                  type="button" disabled={!canTrade} className="tv-pill-sell"
+                  onClick={() => placeOrder("sell", orderQty, { symbol })} data-tip={`Sell ${orderQty} at market (Shift+S)`} aria-label={`Sell ${orderQty} at market`}
+                >
+                  <b ref={sellPxRef}>{fmtPrice(last)}</b><span>SELL</span>
+                </button>
+                <input
+                  aria-label="Quantity" className="tv-pill-qty" type="number" min={1} value={orderQty}
+                  onChange={(e) => setOrderQty(Number(e.target.value))}
+                />
+                <button
+                  type="button" disabled={!canTrade} className="tv-pill-buy"
+                  onClick={() => placeOrder("buy", orderQty, { symbol })} data-tip={`Buy ${orderQty} at market (Shift+B)`} aria-label={`Buy ${orderQty} at market`}
+                >
+                  <b ref={buyPxRef}>{fmtPrice(last)}</b><span>BUY</span>
+                </button>
               </div>
-            </div>
-          )}
-        </div>
-
-        {appearance.showLegend && appearance.showTradePill && (
-          <div className="ej-chart-pill-row">
-            <div className="tv-pill">
-              <button
-                type="button"
-                disabled={!canTrade || last === null}
-                className="tv-pill-sell"
-                onClick={() => placeOrder("sell", orderQty, { symbol })}
-                data-tip={`Sell ${orderQty} at market (Shift+S)`}
-                aria-label={`Sell ${orderQty} at market`}
-              >
-                <b ref={sellPxRef}>{last !== null ? fmtPrice(last) : "—"}</b><span>SELL</span>
-              </button>
-              <input
-                aria-label="Quantity"
-                className="tv-pill-qty"
-                type="number"
-                min={1}
-                value={orderQty}
-                onChange={(e) => setOrderQty(Number(e.target.value))}
-              />
-              <button
-                type="button"
-                disabled={!canTrade || last === null}
-                className="tv-pill-buy"
-                onClick={() => placeOrder("buy", orderQty, { symbol })}
-                data-tip={`Buy ${orderQty} at market (Shift+B)`}
-                aria-label={`Buy ${orderQty} at market`}
-              >
-                <b ref={buyPxRef}>{last !== null ? fmtPrice(last) : "—"}</b><span>BUY</span>
-              </button>
-            </div>
+            )}
+            <IndicatorLegend candles={candles} onOpen={() => useIndicators.getState().setPanel(true)} />
           </div>
         )}
-
-        {appearance.showLegend && <IndicatorLegend candles={candles} onOpen={() => useIndicators.getState().setPanel(true)} />}
-      </header>
-
-      <div ref={stageRef} className="tv-chart-stage" onContextMenu={onContextMenu}>
-        <div ref={containerRef} className="tv-chart-canvas" />
-        <IndicatorLayer chartRef={chartRef} candles={candles} epoch={epoch} />
 
         {/* Live P&L tag on every open position + one-click SL / TP / close */}
         <PositionTags
@@ -1482,7 +1453,7 @@ export default function BacktestChart({
             y={menu.clientY}
             symbol={symbol}
             paneId={paneId}
-            canExpand={showHeaderSelectors}
+            canExpand={isMulti || isExpanded}
             isExpanded={isExpanded}
             lastPrice={last}
             onClose={() => setMenu(null)}

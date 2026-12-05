@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
 import { uid } from "@/lib/utils";
 import { TOOLS } from "@/lib/backtesting/drawings/tools";
@@ -32,6 +32,7 @@ interface Props {
 export default function ChartContextMenu({ target, x, y, symbol, paneId, canExpand = false, isExpanded = false, lastPrice, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const mobile = useMobileUI();
+  const [pos, setPos] = useState<{ left: number; top: number }>(() => ({ left: Math.max(4, x), top: Math.max(4, y) }));
   const st = useBacktest.getState();
   const qty = st.orderQty;
   const canTrade = st.status === "paused" || st.status === "running";
@@ -112,11 +113,24 @@ export default function ChartContextMenu({ target, x, y, symbol, paneId, canExpa
     items.push(
       "sep",
       isExpanded
-        ? { label: "Restore Layout", onClick: run(() => st.restoreLayout()) }
+        ? { label: "Restore Layout", hint: "Esc", onClick: run(() => st.restoreLayout()) }
         : { label: "Expand Chart", onClick: run(() => st.expandPane(paneId)) },
     );
   }
   items.push("sep", { label: "Settings…", onClick: run(() => emitChartCommand({ type: "settings", paneId })) });
+
+  useLayoutEffect(() => {
+    if (mobile) return;
+    const el = ref.current;
+    const parent = el?.parentElement;
+    if (!el || !parent) return;
+    const maxL = Math.max(4, parent.clientWidth - el.offsetWidth - 6);
+    const maxT = Math.max(4, parent.clientHeight - el.offsetHeight - 6);
+    setPos({
+      left: Math.max(4, Math.min(x, maxL)),
+      top: Math.max(4, Math.min(y, maxT)),
+    });
+  }, [x, y, items.length, mobile]);
 
   if (mobile) {
     return (
@@ -135,12 +149,8 @@ export default function ChartContextMenu({ target, x, y, symbol, paneId, canExpa
     );
   }
 
-  // Keep the menu on screen.
-  const left = Math.min(x, (ref.current?.parentElement?.clientWidth ?? 1200) - 300);
-  const top = Math.min(y, (ref.current?.parentElement?.clientHeight ?? 800) - items.length * 30 - 20);
-
   return (
-    <div ref={ref} className="tv-menu tv-ctx" role="menu" aria-label="Chart actions" onKeyDown={(e) => onMenuKeyDown(e, ref.current, onClose)} style={{ left: Math.max(4, left), top: Math.max(4, top) }} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={ref} className="tv-menu tv-ctx" role="menu" aria-label="Chart actions" onKeyDown={(e) => onMenuKeyDown(e, ref.current, onClose)} style={{ left: pos.left, top: pos.top }} onContextMenu={(e) => e.preventDefault()}>
       {items.map((it, i) =>
         it === "sep" ? <div key={i} className="tv-menu-sep" role="separator" /> : (
           <button key={i} type="button" role="menuitem" className={`tv-menu-item${it.danger ? " is-danger" : ""}`} disabled={it.disabled} onClick={it.onClick}>

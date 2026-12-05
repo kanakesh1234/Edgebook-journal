@@ -279,6 +279,7 @@ function BacktestWorkspaceInner() {
       else if (e.key === "ArrowLeft") { e.preventDefault(); if (!st.playing) st.stepBack(); }
       else if (e.key === "Escape") {
         if (panelsRef.current.hidden) { panelsRef.current.toggle(); return; }
+        if (st.expandedPaneId) { st.restoreLayout(); return; }
         st.setActiveDrawingTool("cursor");
       }
     }
@@ -335,9 +336,9 @@ function BacktestWorkspaceInner() {
         {!panelsHidden && <LeftToolbar symbol={activeInstrument} />}
 
         <div className="tv-main">
-          {/* Favorites bar sits compactly above the chart frame — never inside the chart space; in fullscreen only appears if explicitly toggled */}
-          {favVisible && !compactDock && (
-            <FavoritesBar docked onExitFullscreen={panelsHidden ? showPanels : undefined} />
+          {/* Favorites bar sits compactly above the chart frame — hidden in fullscreen (Esc exits) */}
+          {!panelsHidden && favVisible && !compactDock && (
+            <FavoritesBar docked />
           )}
 
           <div className="tv-stage">
@@ -355,17 +356,6 @@ function BacktestWorkspaceInner() {
             </div>
 
             {compactDock && favVisible && !panelsHidden && <FavoritesBar />}
-            {panelsHidden && !favVisible && (
-              <button
-                type="button"
-                className="ej-fs-exit"
-                aria-label="Exit fullscreen (Esc)"
-                data-tip="Exit fullscreen (Esc)"
-                onClick={showPanels}
-              >
-                <I name="fullscreenExit" size={16} />
-              </button>
-            )}
             {replayOpen && <ReplayToolbar shifted={!!selectedDrawingId} onClose={() => setReplayOpen(false)} />}
             {ticketOpen && compactDock && <OrderTicket onClose={() => setTicketOpen(false)} />}
 
