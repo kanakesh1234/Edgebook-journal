@@ -39,6 +39,7 @@ import { timeframeToSeconds } from './engine/candle-aggregator';
 import { utcToNyDateKey, navigateToNextSession, navigateToPreviousSession, utcToNyTimeStr } from './engine/session-manager';
 import { uid } from '../utils';
 import { barCovers, timeframeSec } from './journal-replay';
+import { clearAllLiveTicks, getLiveExecutionPrice, snapPriceToTick } from './live-tick';
 
 /* ------------------------------------------------------------------ */
 /*  Engine registry — lives outside Zustand state.                    */
@@ -988,6 +989,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     const candles = allCandles[activeInstrument] || [];
     const prevIdx = idxAtOrBefore(candles, currentTime - 1);
     if (prevIdx >= 0) {
+      clearAllLiveTicks();
       // Note: stepping back does not unwind engine fills — historical
       // order simulation is forward-only, same as a real replay tape.
       set({ currentTime: candles[prevIdx].time });
@@ -1015,14 +1017,21 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
     const type = opts?.type ?? 'market';
     if (type === 'market') {
-      // Fill immediately at the price on the Buy/Sell buttons: the close of the
-      // bar the replay is sitting on. (Previously this re-ran the current bar
-      // through the engine, which filled at that bar's OPEN.)
-      const price = priceAt(get().allCandles[symbol], currentTime);
+      // Fill immediately at the exact live forming price displayed on screen
+      // when active, falling back to the settled bar close when idle/paused at close.
+      const spec = instrumentBySymbol(symbol);
+      const price =
+        opts?.price !== undefined && Number.isFinite(opts.price)
+          ? snapPriceToTick(opts.price, spec?.tickSize)
+          : getLiveExecutionPrice(symbol, currentTime, spec?.tickSize) ??
+            priceAt(get().allCandles[symbol], currentTime);
       if (price === null) return;
       const trades = engine.executeMarket(side, quantity, price, currentTime, opts?.stopLoss, opts?.takeProfit);
       for (const trade of trades) {
         engineRegistry.accountTracker?.recordTrade(trade, utcToNyDateKey(trade.exitTime ?? trade.entryTime));
+      }
+      if (engine.openPositions.length > 0) {
+        engine.markToMarket(price);
       }
     } else {
       // Limit / stop orders rest until a bar that is revealed AFTER now touches
@@ -1041,7 +1050,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       ? engine.openPositions.filter((p) => p.orderId === orderId)
       : engine.openPositions;
     if (targets.length === 0) return;
-    const price = priceAt(allCandles[sym], currentTime);
+    const spec = instrumentBySymbol(sym);
+    const price =
+      getLiveExecutionPrice(sym, currentTime, spec?.tickSize) ??
+      priceAt(allCandles[sym], currentTime);
     for (const pos of targets) {
       const trade = engine.closePosition(pos.orderId, price ?? pos.entryPrice, currentTime);
       if (trade) {
@@ -1083,7 +1095,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       const { allCandles, currentTime } = get();
       let totalOpenPnl = 0;
       for (const [sym, engine] of Object.entries(orderEngines)) {
-        const px = priceAt(allCandles[sym], currentTime);
+        const spec = instrumentBySymbol(sym);
+        const px =
+          getLiveExecutionPrice(sym, currentTime, spec?.tickSize) ??
+          priceAt(allCandles[sym], currentTime);
         if (px !== null) engine.markToMarket(px);
         totalOpenPnl += engine.openPnl;
       }
@@ -1459,6 +1474,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   },
 
   endSession: () => {
+    clearAllLiveTicks();
     set({ playing: false, status: 'completed', showResults: true });
     if (!get().config?.journalReplay && !get().config?.replayTrade) get().saveSession();
   },
@@ -1471,6 +1487,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   setDataWarning: (warning) => set({ dataWarning: warning }),
 
   reset: () => {
+    clearAllLiveTicks();
     engineRegistry.orderEngines = {};
     engineRegistry.accountTracker = null;
     set({

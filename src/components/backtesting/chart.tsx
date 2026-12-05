@@ -29,6 +29,7 @@ import type { ChartScaleState } from "@/lib/backtesting/layouts";
 import { candleIdxAtOrBefore } from "@/lib/backtesting/engine/candle-aggregator";
 import { useBacktest } from "@/lib/backtesting/store";
 import { useFormationMode } from "@/lib/backtesting/playback-fx";
+import { clearLiveTick, getLiveExecutionPrice, publishLiveTick, setLiveTickPaused, snapPriceToTick } from "@/lib/backtesting/live-tick";
 import { haptic } from "@/lib/haptics";
 import { CandleAnimator } from "./candle-animator";
 import RiskHandles, { type LiveHandle } from "./risk-handles";
@@ -170,7 +171,7 @@ const rgba = (hex: string, a: number) => {
 /*  Position tags — live P&L pinned to each open position's entry line  */
 /* ------------------------------------------------------------------ */
 
-type LivePx = { px: number; time: number; at: number };
+type LivePx = { px: number; time: number; at: number; paused?: boolean };
 
 function PositionTags({
   symbol, chartRef, seriesRef, candlesRef, livePxRef, pointValue, tick, epoch, onSetRisk,
@@ -214,13 +215,14 @@ function PositionTags({
           // ---- live, delayed P&L ----
           const id = el.dataset.id || "";
           const engine = parseFloat(el.dataset.pnl || "0");
+          const entry = parseFloat(el.dataset.entry || "NaN");
           const dir = el.dataset.long === "1" ? 1 : -1;
           const qty = parseFloat(el.dataset.qty || "1");
           const cs = candlesRef.current, lastBar = cs[cs.length - 1];
           const lp = livePxRef.current;
-          const live = lp && lastBar && lp.time === lastBar.time && now - lp.at < 400 ? lp.px : null;
-          // target = engine P&L (exact at rest) + how far the forming candle currently is from its final close
-          const target = live !== null && lastBar ? engine + (live - lastBar.close) * dir * pointValue * qty : engine;
+          const live = lp && lastBar && lp.time === lastBar.time && (lp.paused || now - lp.at < 400) ? lp.px : null;
+          // Exact live P&L against the position's true entry price when forming/paused mid-bar.
+          const target = live !== null && Number.isFinite(entry) ? (live - entry) * dir * pointValue * qty : engine;
           let v = glide.current.get(id);
           if (v === undefined || reduce || !Number.isFinite(v)) v = target;
           else {
@@ -268,7 +270,7 @@ function PositionTags({
         const long = p.side === "buy";
         const pnl = p.unrealizedPnl;
         return (
-          <div key={p.orderId} data-price={p.entryPrice} data-id={p.orderId} data-pnl={pnl} data-long={long ? "1" : "0"} data-qty={p.quantity} className="tv-ptag">
+          <div key={p.orderId} data-price={p.entryPrice} data-entry={p.entryPrice} data-id={p.orderId} data-pnl={pnl} data-long={long ? "1" : "0"} data-qty={p.quantity} className="tv-ptag">
             <span className="tv-ptag-pnl" />
             <span className="tv-ptag-side">{long ? "Long" : "Short"} <b>{p.quantity}</b></span>
             <button
@@ -325,6 +327,7 @@ export default function BacktestChart({
   const timeframe = paneTimeframe ?? storeTimeframe;
   const selectingBar = useBacktest((s) => s.selectingBar);
   const status = useBacktest((s) => s.status);
+  const playing = useBacktest((s) => s.playing);
   const dataLoading = useBacktest((s) => s.dataLoading) || isLoading;
   const orderQty = useBacktest((s) => s.orderQty);
   const setOrderQty = useBacktest((s) => s.setOrderQty);
@@ -370,6 +373,7 @@ export default function BacktestChart({
   const barSecRef = useRef(timeframeSeconds(timeframe)); barSecRef.current = timeframeSeconds(timeframe);
   const tickRef = useRef(tickSize); tickRef.current = tickSize;
   const livePxRef = useRef<LivePx | null>(null);
+  const wasPlayingRef = useRef(playing);
   const pointValueRef = useRef(spec?.pointValue ?? 1); pointValueRef.current = spec?.pointValue ?? 1;
   const darkRef = useRef(pal.darkBg); darkRef.current = pal.darkBg;
   const symbolRef = useRef(symbol); symbolRef.current = symbol;
@@ -385,7 +389,7 @@ export default function BacktestChart({
 
   const [epoch, setEpoch] = useState(0);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
-  const [menu, setMenu] = useState<(ContextTarget & { clientX: number; clientY: number }) | null>(null);
+  const [menu, setMenu] = useState<(ContextTarget & { clientX: number; clientY: number; lastPrice: number | null }) | null>(null);
   const [textEdit, setTextEdit] = useState<{ id: string; x: number; y: number; value: string } | null>(null);
   const [priceEdit, setPriceEdit] = useState<{
     id: string; title: string; x: number; y: number; labels: string[]; values: string[];
@@ -660,6 +664,8 @@ export default function BacktestChart({
     }
 
     if (n === 0) {
+      livePxRef.current = null;
+      clearLiveTick(symbolRef.current);
       series.setData([]);
       lastSetRef.current = null;
       return;
@@ -678,12 +684,16 @@ export default function BacktestChart({
     const follow = !!appended && baseRange !== null && prevTipIdx >= 0 && baseRange.to >= prevTipIdx - 0.5;
 
     if (animate) {
-      // Visual only: the engine already processed the final bar; we just form it progressively.
+      // Sync visual candle formation with the unified live-tick execution price.
       if (!animRef.current) {
-        animRef.current = new CandleAnimator((px) => {
-          const lb = candlesRef.current[candlesRef.current.length - 1];
-          if (lb) livePxRef.current = { px, time: lb.time as number, at: performance.now() };
-          const t = fmtPrice(px);
+        animRef.current = new CandleAnimator((px, barTime) => {
+          const st = useBacktest.getState();
+          const paused = !!animRef.current?.isPaused;
+          livePxRef.current = { px, time: barTime, at: performance.now(), paused };
+          if (isActiveRef.current || !st.panes.some((p) => p.symbol === symbolRef.current && p.id === st.activePaneId)) {
+            publishLiveTick(symbolRef.current, px, barTime, st.currentTime, paused);
+          }
+          const t = fmtPrice(snapPriceToTick(px, tickRef.current));
           if (sellPxRef.current) sellPxRef.current.textContent = t;
           if (buyPxRef.current) buyPxRef.current.textContent = t;
         });
@@ -727,6 +737,11 @@ export default function BacktestChart({
     } else {
       animRef.current?.cancel();
       cancelAnimationFrame(glideRef.current); glideToRef.current = null;
+      livePxRef.current = null;
+      clearLiveTick(symbolRef.current);
+      const settledTxt = fmtPrice(candles[n - 1].close);
+      if (sellPxRef.current) sellPxRef.current.textContent = settledTxt;
+      if (buyPxRef.current) buyPxRef.current.textContent = settledTxt;
       if (appended || updatedInPlace) {
         series.update(toPoint(chartType, candles[n - 1]) as never);
         if (appended && follow && baseRange) {
@@ -756,6 +771,26 @@ export default function BacktestChart({
     }
     savedRangeRef.current = null;
   }, [candles, allTimes, epoch, chartType, symbol, timeframe, anchorTime, dataLoading]);
+
+  /* ---------------- pause / resume mid-candle formation ---------------- */
+  useEffect(() => {
+    const prev = wasPlayingRef.current;
+    wasPlayingRef.current = playing;
+    if (prev && !playing) {
+      const frozenPx = animRef.current?.pause() ?? null;
+      if (frozenPx !== null && livePxRef.current) {
+        livePxRef.current.paused = true;
+      }
+      setLiveTickPaused(symbol, true);
+    } else if (!prev && playing) {
+      setLiveTickPaused(symbol, false);
+      if (livePxRef.current) {
+        livePxRef.current.paused = false;
+        livePxRef.current.at = performance.now();
+      }
+      animRef.current?.resume();
+    }
+  }, [playing, symbol]);
 
   /* ---------------- drawings → primitive ---------------- */
   useEffect(() => {
@@ -1190,12 +1225,17 @@ export default function BacktestChart({
     const hit = controllerRef.current?.hitAt({ x, y });
     if (hit) useBacktest.getState().selectDrawing(hit.d.id);
     const tk = tickRef.current || 0.25;
+    const st = useBacktest.getState();
+    const instantLast =
+      getLiveExecutionPrice(symbolRef.current, st.currentTime, tk) ??
+      (candlesRef.current.at(-1)?.close ?? null);
     setMenu({
       price: Math.round(raw / tk) * tk,
       time: proj.xToTime(x) ?? 0,
       drawingId: hit?.d.id ?? null,
       clientX: clientX - (stageRef.current?.getBoundingClientRect().left ?? 0),
       clientY: clientY - (stageRef.current?.getBoundingClientRect().top ?? 0),
+      lastPrice: instantLast,
     });
     return true;
   }, []);
@@ -1455,7 +1495,7 @@ export default function BacktestChart({
             paneId={paneId}
             canExpand={isMulti || isExpanded}
             isExpanded={isExpanded}
-            lastPrice={last}
+            lastPrice={menu.lastPrice}
             onClose={() => setMenu(null)}
           />
         )}

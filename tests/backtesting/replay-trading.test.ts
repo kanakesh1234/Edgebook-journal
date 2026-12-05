@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { useBacktest } from "../../src/lib/backtesting/store.ts";
+import { clearAllLiveTicks, publishLiveTick, setLiveTickPaused } from "../../src/lib/backtesting/live-tick.ts";
 
 // End-to-end through the real store: what the Buy/Sell pill, the chart tags and the account bar use.
 const S = () => useBacktest.getState();
@@ -61,5 +62,28 @@ const [a, b] = S().openPositions;
 S().closePositionForSymbol("NQ", b.orderId);
 assert.equal(S().openPositions.length, 1);
 assert.equal(S().openPositions[0].orderId, a.orderId, "only the clicked one closed");
+S().closePositionForSymbol("NQ");
+
+// 6) live intra-bar instant price execution (active & paused mid-candle) + clean close fallback
+useBacktest.setState({ currentTime: 60, status: "running" });
+S().updateVisibleCandles();
+publishLiveTick("NQ", 30789.37, 60, 60, false); // snaps to 0.25 tick -> 30789.25
+S().placeOrder("buy", 1);
+assert.equal(S().openPositions[0].entryPrice, 30789.25, "fills at exact live instant price, not candle close");
+assert.equal(S().accountState!.openPnl, 0);
+
+// Pause mid-candle and close at a new frozen instant price
+setLiveTickPaused("NQ", true);
+publishLiveTick("NQ", 30795.1, 60, 60, true); // snaps to 30795.00
+S().closePositionForSymbol("NQ");
+const instantClosed = S().closedTrades.find((x) => x.entryPrice === 30789.25)!;
+assert.equal(instantClosed.exitPrice, 30795, "closes at exact paused instant price");
+assert.equal(instantClosed.grossPnl, (30795 - 30789.25) * 20);
+
+// Clearing live ticks (or mismatching replayTime) falls back cleanly to candle close (30771.25)
+clearAllLiveTicks();
+useBacktest.setState({ currentTime: 60, status: "paused" });
+S().placeOrder("sell", 1);
+assert.equal(S().openPositions[0].entryPrice, 30771.25, "falls back to settled close when idle");
 
 console.log("replay-trading tests passed");
