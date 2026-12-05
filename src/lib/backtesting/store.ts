@@ -173,6 +173,7 @@ export interface BacktestStoreState {
   /* --- Multi-chart panes --- */
   layout: ChartLayoutId;
   activePaneId: string;
+  expandedPaneId: string | null;
   panes: ChartPaneConfig[];
   /** Daily left-hand context bars per symbol (always strictly < replay start day). */
   dailyHistoryCandles: Record<string, CandleData[]>;
@@ -244,6 +245,12 @@ export interface BacktestStoreState {
   setLayout: (layout: ChartLayoutId) => void;
   /** Focus a pane so toolbars, hotkeys, and scale controls target it. */
   setActivePane: (paneId: string) => void;
+  /** Temporarily expand one pane in multi-chart mode to full workspace. */
+  expandPane: (paneId: string) => void;
+  /** Restore the multi-chart layout from expanded view. */
+  restoreLayout: () => void;
+  /** Toggle expand/restore for one pane when a multi-chart layout is active. */
+  toggleExpandPane: (paneId: string) => void;
   /** Patch a pane's symbol/timeframe/chartType/scale. */
   updatePane: (paneId: string, patch: Partial<ChartPaneConfig>) => void;
   /** Ensure base 1m data, order engine, and context history exist for `symbol`. */
@@ -466,6 +473,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   // Multi-chart panes
   layout: '1',
   activePaneId: 'pane-1',
+  expandedPaneId: null,
   panes: [{ id: 'pane-1', symbol: '', timeframe: '1m', chartType: 'candlestick', scale: { ...DEFAULT_PANE_SCALE } }],
   dailyHistoryCandles: {},
   subCandles: {},
@@ -517,6 +525,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       scale: { ...DEFAULT_PANE_SCALE },
       layout: '1',
       activePaneId: 'pane-1',
+      expandedPaneId: null,
       panes: [{
         id: 'pane-1',
         symbol: instruments[0],
@@ -618,6 +627,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       symbolLoading: {},
       layout: session.layout ?? '1',
       activePaneId,
+      expandedPaneId: null,
       panes: restoredPanes,
       timeframe: activePane.timeframe,
       chartType: activePane.chartType,
@@ -740,6 +750,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       layout,
       panes: nextPanes,
       activePaneId: nextActiveId,
+      expandedPaneId: null,
       activeInstrument: activePane.symbol,
       timeframe: activePane.timeframe,
       chartType: activePane.chartType,
@@ -765,6 +776,32 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       chartType: pane.chartType,
       scale: { ...pane.scale },
     });
+  },
+
+  expandPane: (paneId) => {
+    const st = get();
+    if (st.layout === '1' || st.panes.length <= 1) return;
+    const pane = st.panes.find((p) => p.id === paneId);
+    if (!pane) return;
+    set({
+      expandedPaneId: paneId,
+      activePaneId: paneId,
+      selectedDrawingId: null,
+      activeInstrument: pane.symbol,
+      timeframe: pane.timeframe,
+      chartType: pane.chartType,
+      scale: { ...pane.scale },
+    });
+  },
+
+  restoreLayout: () => {
+    if (get().expandedPaneId !== null) set({ expandedPaneId: null });
+  },
+
+  toggleExpandPane: (paneId) => {
+    const st = get();
+    if (st.expandedPaneId === paneId) st.restoreLayout();
+    else st.expandPane(paneId);
   },
 
   updatePane: (paneId, patch) => {
@@ -1455,6 +1492,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       symbolLoading: {},
       layout: '1',
       activePaneId: 'pane-1',
+      expandedPaneId: null,
       panes: [{ id: 'pane-1', symbol: '', timeframe: '1m', chartType: 'candlestick', scale: { ...DEFAULT_PANE_SCALE } }],
       selectingBar: false,
       showResults: false,

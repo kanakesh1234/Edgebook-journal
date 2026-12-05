@@ -44,6 +44,7 @@ function BacktestWorkspaceInner() {
   const layout = useBacktest((s) => s.layout);
   const panes = useBacktest((s) => s.panes);
   const activePaneId = useBacktest((s) => s.activePaneId);
+  const expandedPaneId = useBacktest((s) => s.expandedPaneId);
   const dataLoading = useBacktest((s) => s.dataLoading);
   const dataError = useBacktest((s) => s.dataError);
   const dataWarning = useBacktest((s) => s.dataWarning);
@@ -309,13 +310,15 @@ function BacktestWorkspaceInner() {
           )}
 
           <div className="tv-stage">
-            <div className="tv-panes" data-layout={layout}>
+            <div className="tv-panes" data-layout={expandedPaneId ? "1" : layout}>
               {panes.map((pane) => (
                 <ChartPane
                   key={pane.id}
                   pane={{ ...pane, symbol: pane.symbol || activeInstrument }}
                   isMulti={panes.length > 1}
                   isActive={pane.id === activePaneId}
+                  isExpanded={expandedPaneId === pane.id}
+                  isHidden={Boolean(expandedPaneId && expandedPaneId !== pane.id)}
                 />
               ))}
             </div>

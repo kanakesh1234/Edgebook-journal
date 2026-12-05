@@ -4,14 +4,13 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { crc32 } from "../zip";
 
-export type ExtensionBrowser = "safari" | "chrome" | "brave" | "edge" | "firefox";
+export type ExtensionBrowser = "safari" | "chrome" | "brave" | "edge";
 
 export const EXTENSION_BROWSERS: readonly ExtensionBrowser[] = [
   "chrome",
   "brave",
   "edge",
   "safari",
-  "firefox",
 ] as const;
 
 export function isExtensionBrowser(v: string | null | undefined): v is ExtensionBrowser {
@@ -208,13 +207,17 @@ export function minifyJs(src: string): string {
     .join("\n");
 }
 
+/**
+ * Safely strips CSS comments and blank/indented lines WITHOUT altering selectors,
+ * combinators (like descendant spaces before `:where`), or `calc(...)` expressions.
+ */
 export function minifyCss(src: string): string {
   return src
     .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\s+/g, " ")
-    .replace(/\s*([{}:;,>+~])\s*/g, "$1")
-    .replace(/;}/g, "}")
-    .trim();
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .join("\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -356,15 +359,6 @@ function readMinifiedExtensionFiles(browser: ExtensionBrowser): ZipFile[] {
       "48": "icons/icon-48.png",
       "96": "icons/icon-96.png",
       "128": "icons/icon-128.png",
-    };
-  }
-  if (browser === "firefox") {
-    manifest.background = { scripts: ["background.js"] };
-    manifest.browser_specific_settings = {
-      gecko: {
-        id: "quickplan@edgebook.app",
-        strict_min_version: "128.0",
-      },
     };
   }
 

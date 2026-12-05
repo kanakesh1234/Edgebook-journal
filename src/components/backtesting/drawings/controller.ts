@@ -30,6 +30,10 @@ export interface ControllerDeps {
   isActive?: () => boolean;
   /** Ask the UI to open the inline text editor for a text drawing. */
   editText: (id: string) => void;
+  /** Ask the UI to edit exact price coordinates on a drawing (double-click). */
+  editDrawing?: (id: string) => void;
+  /** Double-clicking empty chart canvas (used to expand/restore in multi-chart mode). */
+  onBlankDblClick?: () => void;
   /** Replay "Jump to": user clicked a bar while selecting. */
   pickBar: (time: number) => void;
 }
@@ -519,9 +523,14 @@ export class DrawingController {
     const p = this.pos(e);
     if (!this.inPane(p)) return;
     const hit = this.pick(p);
-    if (hit?.d.type === "text" && !this.locked(hit.d)) {
+    if (hit && !this.locked(hit.d)) {
       e.stopPropagation();
-      this.d.editText(hit.d.id);
+      if (hit.d.type === "text") this.d.editText(hit.d.id);
+      else this.d.editDrawing?.(hit.d.id);
+      return;
+    }
+    if (!hit) {
+      this.d.onBlankDblClick?.();
     }
   };
 

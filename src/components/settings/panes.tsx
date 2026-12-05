@@ -621,30 +621,28 @@ function TradingPane() {
 
 /* =============================== QUICK PLAN =============================== */
 
-type BrowserKey = "chrome" | "brave" | "edge" | "safari" | "firefox";
+type BrowserKey = "chrome" | "brave" | "edge" | "safari";
 
 const BROWSER_INFO: Record<BrowserKey, { name: string; hint: string }> = {
   chrome: { name: "Chrome", hint: "Unzip → chrome://extensions → Developer mode → Load unpacked." },
   brave: { name: "Brave", hint: "Unzip → brave://extensions → Developer mode → Load unpacked." },
   edge: { name: "Edge", hint: "Unzip → edge://extensions → Developer mode → Load unpacked." },
   safari: { name: "Safari", hint: "Unzip → run ./install.sh in Terminal → enable in Safari Extensions." },
-  firefox: { name: "Firefox", hint: "Unzip → about:debugging → This Firefox → Load Temporary Add-on." },
 };
 
-const BROWSER_ORDER: BrowserKey[] = ["chrome", "brave", "edge", "safari", "firefox"];
+const BROWSER_ORDER: BrowserKey[] = ["chrome", "brave", "edge", "safari"];
 
 async function detectBrowser(): Promise<BrowserKey> {
   if (typeof window === "undefined") return "chrome";
   const ua = navigator.userAgent || "";
   if (/Edg\//i.test(ua)) return "edge";
-  if (/Firefox\//i.test(ua)) return "firefox";
   try {
     const nav = navigator as Navigator & { brave?: { isBrave?: () => Promise<boolean> } };
     if (await nav.brave?.isBrave?.()) return "brave";
   } catch { /* ignore */ }
   if (/Chrome\/|Chromium\//i.test(ua)) return "chrome";
   if (/Safari\//i.test(ua)) return "safari";
-  return "chrome";
+  return /Macintosh|Mac OS/i.test(ua) ? "safari" : "chrome";
 }
 
 function ExtensionsPane() {
@@ -719,7 +717,7 @@ function ExtensionsPane() {
         />
       </Group>
 
-      <Group title="Other browsers" footer="Shareable link: /api/extension/download">
+      <Group title="Other supported browsers" footer="Available for Chrome, Brave, Edge & Safari · /api/extension/download">
         {others.map((b) => {
           const info = BROWSER_INFO[b];
           const sz = sizes[b];

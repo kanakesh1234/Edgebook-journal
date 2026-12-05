@@ -42,6 +42,8 @@ import { DrawingController } from "./drawings/controller";
 import { Projector, timeframeSeconds } from "./drawings/projector";
 import { fmtPrice, fmtSigned } from "./drawings/render";
 import { emitCrosshairSync, onChartCommand, onCrosshairSync } from "./chart-bus";
+import { TOOLS } from "@/lib/backtesting/drawings/tools";
+import { useOutside } from "./tv-ui";
 import { I } from "./tv-icons";
 import ChartContextMenu, { type ContextTarget } from "./context-menu";
 import DrawingToolbar from "./drawing-toolbar";
@@ -75,11 +77,38 @@ const nyTickMark = (time: Time, type: TickMarkType): string => {
 const FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
 const TV_BLUE = "#2962FF";
 
+const PANE_TF_CHOICES: readonly Timeframe[] = [
+  "1s", "5s", "15s",
+  "1m", "3m", "5m",
+  "15m", "30m", "1h",
+  "2h", "4h", "1D",
+];
+
+const clampCoord = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+function coordLabelsFor(d: DrawingObject): string[] {
+  if (d.type === "long-position" || d.type === "short-position") {
+    return d.points.map((_, i) => (i === 0 ? "Entry" : i === 1 ? "Profit" : "Stop"));
+  }
+  if (d.points.length <= 1) return ["Price"];
+  return d.points.map((_, i) => `Point ${i + 1}`);
+}
+
 interface ChartProps {
   /** Unique identifier of this chart pane in a multi-chart layout. */
   paneId?: string;
   /** Whether this pane is the focused pane for toolbars/shortcuts. */
   isActive?: boolean;
+  /** True when multiple charts are part of the session layout. */
+  isMulti?: boolean;
+  /** True when this pane is currently expanded to full workspace. */
+  isExpanded?: boolean;
+  /** Called when user expands or restores this pane. */
+  onToggleExpand?: () => void;
+  /** Available instruments to pick in this pane's header. */
+  symbolChoices?: string[];
+  /** Update this pane's symbol or timeframe directly from its header. */
+  onPaneChange?: (patch: Partial<ChartPaneConfig>) => void;
   /** Called when the user interacts with this pane so it becomes active. */
   onFocusPane?: () => void;
   /** Timeframe & display overrides for this pane (fall back to active store values). */
@@ -261,6 +290,11 @@ function PositionTags({
 export default function BacktestChart({
   paneId = "pane-1",
   isActive = true,
+  isMulti = false,
+  isExpanded = false,
+  onToggleExpand,
+  symbolChoices,
+  onPaneChange,
   onFocusPane,
   timeframe: paneTimeframe,
   chartType: paneChartType,
@@ -304,7 +338,10 @@ export default function BacktestChart({
 
   /* ---------------- refs ---------------- */
   const wrapRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const symPopRef = useRef<HTMLDivElement>(null);
+  const tfPopRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
   const primitiveRef = useRef<DrawingsPrimitive | null>(null);
@@ -339,6 +376,8 @@ export default function BacktestChart({
   const isActiveRef = useRef(isActive); isActiveRef.current = isActive;
   const scaleRef = useRef(scale); scaleRef.current = scale;
   const focusCbRef = useRef(onFocusPane); focusCbRef.current = onFocusPane;
+  const toggleExpandCbRef = useRef(onToggleExpand); toggleExpandCbRef.current = onToggleExpand;
+  const canExpandRef = useRef(isMulti || isExpanded); canExpandRef.current = isMulti || isExpanded;
   const syncingCrosshairRef = useRef(false);
   const riskCbRef = useRef(onUpdatePositionRisk); riskCbRef.current = onUpdatePositionRisk;
   const orderCbRef = useRef(onUpdatePendingOrderPrice); orderCbRef.current = onUpdatePendingOrderPrice;
@@ -347,6 +386,13 @@ export default function BacktestChart({
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [menu, setMenu] = useState<(ContextTarget & { clientX: number; clientY: number }) | null>(null);
   const [textEdit, setTextEdit] = useState<{ id: string; x: number; y: number; value: string } | null>(null);
+  const [priceEdit, setPriceEdit] = useState<{
+    id: string; title: string; x: number; y: number; labels: string[]; values: string[];
+  } | null>(null);
+  const [symMenuOpen, setSymMenuOpen] = useState(false);
+  const [tfMenuOpen, setTfMenuOpen] = useState(false);
+  useOutside(symPopRef, symMenuOpen, () => setSymMenuOpen(false));
+  useOutside(tfPopRef, tfMenuOpen, () => setTfMenuOpen(false));
 
   const controllerRef = useRef<DrawingController | null>(null);
 
@@ -468,6 +514,25 @@ export default function BacktestChart({
         const d = (useBacktest.getState().drawings[symbolRef.current] || []).find((x) => x.id === id);
         const p = d && proj.toPt(d.points[0].time, d.points[0].price);
         if (d && p) setTextEdit({ id, x: p.x, y: p.y, value: d.text ?? "" });
+      },
+      editDrawing: (id) => {
+        const d = (useBacktest.getState().drawings[symbolRef.current] || []).find((x) => x.id === id);
+        if (!d || d.points.length === 0) return;
+        const p = proj.toPt(d.points[0].time, d.points[0].price);
+        const { w, h } = proj.paneSize();
+        const x = clampCoord(p ? p.x : w * 0.5, 12, Math.max(12, w - 260));
+        const y = clampCoord(p ? p.y : h * 0.4, 12, Math.max(12, h - 180));
+        setPriceEdit({
+          id,
+          title: TOOLS[d.type]?.label ?? "Drawing",
+          x,
+          y,
+          labels: coordLabelsFor(d),
+          values: d.points.map((pt) => pt.price.toFixed(2)),
+        });
+      },
+      onBlankDblClick: () => {
+        if (canExpandRef.current) toggleExpandCbRef.current?.();
       },
       pickBar: (time) => {
         const st = useBacktest.getState();
@@ -1073,8 +1138,8 @@ export default function BacktestChart({
       price: Math.round(raw / tk) * tk,
       time: proj.xToTime(x) ?? 0,
       drawingId: hit?.d.id ?? null,
-      clientX: clientX - (wrapRef.current?.getBoundingClientRect().left ?? 0),
-      clientY: clientY - (wrapRef.current?.getBoundingClientRect().top ?? 0),
+      clientX: clientX - (stageRef.current?.getBoundingClientRect().left ?? 0),
+      clientY: clientY - (stageRef.current?.getBoundingClientRect().top ?? 0),
     });
     return true;
   }, []);
@@ -1150,7 +1215,7 @@ export default function BacktestChart({
   const legendColor = bar ? (bar.c.close >= bar.c.open ? upCol : dnCol) : pal.text;
   const tfLabel = timeframe.replace(/^(\d+)m$/, "$1").replace("1D", "D");
 
-  /* ---------------- text drawing editor ---------------- */
+  /* ---------------- text & price coordinate editors ---------------- */
   const commitText = (value: string) => {
     if (!textEdit) return;
     const st = useBacktest.getState();
@@ -1160,123 +1225,276 @@ export default function BacktestChart({
     setTextEdit(null);
   };
 
+  const commitPriceEdit = () => {
+    if (!priceEdit) return;
+    const st = useBacktest.getState();
+    const d = (st.drawings[symbol] || []).find((x) => x.id === priceEdit.id);
+    if (!d) { setPriceEdit(null); return; }
+    const nextPoints = d.points.map((pt, i) => {
+      const parsed = parseFloat(priceEdit.values[i] ?? "");
+      return Number.isFinite(parsed) ? { ...pt, price: parsed } : pt;
+    });
+    st.updateDrawing(symbol, priceEdit.id, { points: nextPoints }, true);
+    setPriceEdit(null);
+  };
+
+  const showHeaderSelectors = isMulti || isExpanded;
+  const availableSyms = symbolChoices && symbolChoices.length > 0 ? symbolChoices : [symbol];
+
   return (
     <div
       ref={wrapRef}
       className="tv-chart-wrap"
       style={{ background: pal.bg }}
       onPointerDownCapture={() => focusCbRef.current?.()}
-      onContextMenu={onContextMenu}
     >
-      <div ref={containerRef} className="tv-chart-canvas" />
-      <IndicatorLayer chartRef={chartRef} candles={candles} epoch={epoch} />
+      <header className="ej-chart-head" style={{ color: pal.text }}>
+        <div className="ej-chart-head-main">
+          <div className="ej-chart-head-info">
+            <div className="ej-chart-head-top">
+              {showHeaderSelectors ? (
+                <div className="ej-chart-controls">
+                  <div className="ej-pane-pop" ref={symPopRef}>
+                    <button
+                      type="button"
+                      className="ej-pane-chip"
+                      aria-label={`Symbol ${symbol}`}
+                      onClick={() => { setTfMenuOpen(false); setSymMenuOpen((o) => !o); }}
+                    >
+                      <span>{symbol}</span>
+                      <I name="chevronDown" size={12} />
+                    </button>
+                    {symMenuOpen && (
+                      <div className="ej-pane-menu" role="menu">
+                        {availableSyms.map((sym) => (
+                          <button
+                            key={sym}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={sym === symbol}
+                            className={`ej-pane-opt${sym === symbol ? " is-active" : ""}`}
+                            onClick={() => { onPaneChange?.({ symbol: sym }); setSymMenuOpen(false); }}
+                          >
+                            {sym}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="ej-pane-pop" ref={tfPopRef}>
+                    <button
+                      type="button"
+                      className="ej-pane-chip is-tf"
+                      aria-label={`Timeframe ${timeframe}`}
+                      onClick={() => { setSymMenuOpen(false); setTfMenuOpen((o) => !o); }}
+                    >
+                      <span>{tfLabel}</span>
+                      <I name="chevronDown" size={12} />
+                    </button>
+                    {tfMenuOpen && (
+                      <div className="ej-pane-menu ej-pane-tf-grid" role="menu">
+                        {PANE_TF_CHOICES.map((tf) => (
+                          <button
+                            key={tf}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={tf === timeframe}
+                            className={`ej-pane-opt ej-num${tf === timeframe ? " is-active" : ""}`}
+                            onClick={() => { onPaneChange?.({ timeframe: tf }); setTfMenuOpen(false); }}
+                          >
+                            {tf.replace("1D", "D")}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <span className="tv-legend-title">{spec?.name ?? symbol}</span>
+                  <span className="tv-legend-dot">·</span>
+                  <span>{tfLabel}</span>
+                  <span className="tv-legend-dot">·</span>
+                  <span>{spec?.exchange ?? ""}</span>
+                </>
+              )}
+              {showHeaderSelectors && (
+                <>
+                  <span className="ej-chart-sub">{spec?.name ?? symbol}</span>
+                  {spec?.exchange && <span className="tv-legend-dot ej-chart-sub">·</span>}
+                  {spec?.exchange && <span className="ej-chart-sub">{spec.exchange}</span>}
+                </>
+              )}
+            </div>
 
-      {/* Legend + quick trade (top-left, like TradingView) */}
-      {appearance.showLegend && (
-        <div className="tv-legend" style={{ color: pal.text }}>
-          <div className="tv-legend-row">
-            <span className="tv-legend-title">{spec?.name ?? symbol}</span>
-            <span className="tv-legend-dot">·</span>
-            <span>{tfLabel}</span>
-            <span className="tv-legend-dot">·</span>
-            <span>{spec?.exchange ?? ""}</span>
-            {bar && !isPriceType(chartType) && (
-              <span className="tv-legend-ohlc" style={{ color: legendColor }}>
-                <span>O<b>{fmtPrice(bar.c.open)}</b></span>
-                <span>H<b>{fmtPrice(bar.c.high)}</b></span>
-                <span>L<b>{fmtPrice(bar.c.low)}</b></span>
-                <span>C<b>{fmtPrice(bar.c.close)}</b></span>
+            {appearance.showLegend && bar && (
+              <div className="tv-legend-ohlc" style={{ color: legendColor }}>
+                {!isPriceType(chartType) ? (
+                  <>
+                    <span>O<b>{fmtPrice(bar.c.open)}</b></span>
+                    <span>H<b>{fmtPrice(bar.c.high)}</b></span>
+                    <span>L<b>{fmtPrice(bar.c.low)}</b></span>
+                    <span>C<b>{fmtPrice(bar.c.close)}</b></span>
+                  </>
+                ) : (
+                  <span>C<b>{fmtPrice(bar.c.close)}</b></span>
+                )}
                 <span>{fmtSigned(bar.change)} ({bar.pct >= 0 ? "+" : "−"}{Math.abs(bar.pct).toFixed(2)}%)</span>
-              </span>
-            )}
-            {bar && isPriceType(chartType) && (
-              <span className="tv-legend-ohlc" style={{ color: legendColor }}>
-                <span>C<b>{fmtPrice(bar.c.close)}</b></span>
-                <span>{fmtSigned(bar.change)} ({bar.pct >= 0 ? "+" : "−"}{Math.abs(bar.pct).toFixed(2)}%)</span>
-              </span>
+              </div>
             )}
           </div>
 
-          {appearance.showTradePill && last !== null && (
-            <div className="tv-pill">
+          <div className="ej-chart-head-right">
+            {(isMulti || isExpanded) && onToggleExpand && (
               <button
-                type="button" disabled={!canTrade} className="tv-pill-sell"
-                onClick={() => placeOrder("sell", orderQty, { symbol })} data-tip={`Sell ${orderQty} at market (Shift+S)`} aria-label={`Sell ${orderQty} at market`}
+                type="button"
+                className={`ej-chart-expand-btn${isExpanded ? " is-expanded" : ""}`}
+                onClick={onToggleExpand}
+                data-tip={isExpanded ? "Restore Layout" : "Expand Chart"}
+                aria-label={isExpanded ? "Restore Layout" : "Expand Chart"}
               >
-                <b ref={sellPxRef}>{fmtPrice(last)}</b><span>SELL</span>
+                <I name={isExpanded ? "fullscreenExit" : "fullscreen"} size={14} />
+                <span>{isExpanded ? "Restore Layout" : "Expand Chart"}</span>
               </button>
-              <input
-                aria-label="Quantity" className="tv-pill-qty" type="number" min={1} value={orderQty}
-                onChange={(e) => setOrderQty(Number(e.target.value))}
-              />
-              <button
-                type="button" disabled={!canTrade} className="tv-pill-buy"
-                onClick={() => placeOrder("buy", orderQty, { symbol })} data-tip={`Buy ${orderQty} at market (Shift+B)`} aria-label={`Buy ${orderQty} at market`}
-              >
-                <b ref={buyPxRef}>{fmtPrice(last)}</b><span>BUY</span>
-              </button>
+            )}
+            {appearance.showTradePill && (
+              <div className="tv-pill">
+                <button
+                  type="button"
+                  disabled={!canTrade || last === null}
+                  className="tv-pill-sell"
+                  onClick={() => placeOrder("sell", orderQty, { symbol })}
+                  data-tip={`Sell ${orderQty} at market (Shift+S)`}
+                  aria-label={`Sell ${orderQty} at market`}
+                >
+                  <b ref={sellPxRef}>{last !== null ? fmtPrice(last) : "—"}</b><span>SELL</span>
+                </button>
+                <input
+                  aria-label="Quantity"
+                  className="tv-pill-qty"
+                  type="number"
+                  min={1}
+                  value={orderQty}
+                  onChange={(e) => setOrderQty(Number(e.target.value))}
+                />
+                <button
+                  type="button"
+                  disabled={!canTrade || last === null}
+                  className="tv-pill-buy"
+                  onClick={() => placeOrder("buy", orderQty, { symbol })}
+                  data-tip={`Buy ${orderQty} at market (Shift+B)`}
+                  aria-label={`Buy ${orderQty} at market`}
+                >
+                  <b ref={buyPxRef}>{last !== null ? fmtPrice(last) : "—"}</b><span>BUY</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+        {appearance.showLegend && <IndicatorLegend candles={candles} onOpen={() => useIndicators.getState().setPanel(true)} />}
+      </header>
+
+      <div ref={stageRef} className="tv-chart-stage" onContextMenu={onContextMenu}>
+        <div ref={containerRef} className="tv-chart-canvas" />
+        <IndicatorLayer chartRef={chartRef} candles={candles} epoch={epoch} />
+
+        {/* Live P&L tag on every open position + one-click SL / TP / close */}
+        <PositionTags
+          livePxRef={livePxRef} pointValue={spec?.pointValue ?? 1}
+          symbol={symbol} chartRef={chartRef} seriesRef={seriesRef} candlesRef={candlesRef}
+          tick={tickSize} epoch={epoch}
+          onSetRisk={(id, u) => riskCbRef.current?.(id, u)}
+        />
+
+        {/* EJ risk handles: floating SL / TP / order labels, guides and zones */}
+        <RiskHandles
+          symbol={symbol} chartRef={chartRef} seriesRef={seriesRef} candlesRef={candlesRef}
+          liveRef={liveRef} hoverRef={hoverRef} pointValue={spec?.pointValue ?? 1} epoch={epoch}
+          onRemove={(id, kind) => riskCbRef.current?.(id, kind === "sl" ? { stopLoss: null } : { takeProfit: null })}
+        />
+
+        {/* Properties toolbar for the selected drawing (focused pane only) */}
+        {isActive && <DrawingToolbar symbol={symbol} />}
+
+        {/* Replay "Jump to" guide */}
+        <div ref={selectLineRef} className={cn("tv-select-line", selectingBar && "is-on")}>
+          <span>Click a bar to jump there</span>
+        </div>
+
+        {isLoading && candles.length === 0 && (
+          <div className="ej-pane-loading" role="status" aria-live="polite">
+            <span className="tv-spinner" style={{ width: 14, height: 14 }} />
+            <span>{symbol}</span>
+          </div>
+        )}
+
+        {textEdit && (
+          <textarea
+            autoFocus
+            wrap="soft"
+            className="tv-text-edit overflow-x-hidden whitespace-pre-wrap break-words"
+            style={{ left: textEdit.x, top: textEdit.y - 12 }}
+            defaultValue={textEdit.value}
+            placeholder="Add text"
+            onBlur={(e) => commitText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") { e.preventDefault(); setTextEdit(null); const st = useBacktest.getState(); if (!textEdit.value) st.removeDrawing(symbol, textEdit.id); }
+              else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitText((e.target as HTMLTextAreaElement).value); }
+            }}
+          />
+        )}
+
+        {priceEdit && (
+          <div
+            className="ej-coord-pop"
+            style={{ left: priceEdit.x, top: priceEdit.y }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Escape") setPriceEdit(null);
+              else if (e.key === "Enter") { e.preventDefault(); commitPriceEdit(); }
+            }}
+          >
+            <div className="ej-coord-head">
+              <span>{priceEdit.title} · Coordinates</span>
+              <button type="button" onClick={() => setPriceEdit(null)} aria-label="Close"><I name="close" size={14} /></button>
             </div>
-          )}
-          <IndicatorLegend candles={candles} onOpen={() => useIndicators.getState().setPanel(true)} />
-        </div>
-      )}
+            {priceEdit.labels.map((lbl, idx) => (
+              <div key={idx} className="ej-coord-row">
+                <label>{lbl}</label>
+                <input
+                  autoFocus={idx === 0}
+                  type="number"
+                  step={tickSize}
+                  value={priceEdit.values[idx] ?? ""}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setPriceEdit((prev) => prev ? { ...prev, values: prev.values.map((old, j) => (j === idx ? v : old)) } : null);
+                  }}
+                />
+              </div>
+            ))}
+            <div className="ej-coord-actions">
+              <button type="button" className="tv-btn" style={{ padding: "0 10px", height: 28 }} onClick={() => setPriceEdit(null)}>Cancel</button>
+              <button type="button" className="tv-btn primary" style={{ padding: "0 12px", height: 28 }} onClick={commitPriceEdit}>Apply</button>
+            </div>
+          </div>
+        )}
 
-      {/* Live P&L tag on every open position + one-click SL / TP / close */}
-      <PositionTags
-        livePxRef={livePxRef} pointValue={spec?.pointValue ?? 1}
-        symbol={symbol} chartRef={chartRef} seriesRef={seriesRef} candlesRef={candlesRef}
-        tick={tickSize} epoch={epoch}
-        onSetRisk={(id, u) => riskCbRef.current?.(id, u)}
-      />
-
-      {/* EJ risk handles: floating SL / TP / order labels, guides and zones */}
-      <RiskHandles
-        symbol={symbol} chartRef={chartRef} seriesRef={seriesRef} candlesRef={candlesRef}
-        liveRef={liveRef} hoverRef={hoverRef} pointValue={spec?.pointValue ?? 1} epoch={epoch}
-        onRemove={(id, kind) => riskCbRef.current?.(id, kind === "sl" ? { stopLoss: null } : { takeProfit: null })}
-      />
-
-      {/* Properties toolbar for the selected drawing (focused pane only) */}
-      {isActive && <DrawingToolbar symbol={symbol} />}
-
-      {/* Replay "Jump to" guide */}
-      <div ref={selectLineRef} className={cn("tv-select-line", selectingBar && "is-on")}>
-        <span>Click a bar to jump there</span>
+        {menu && (
+          <ChartContextMenu
+            target={menu}
+            x={menu.clientX}
+            y={menu.clientY}
+            symbol={symbol}
+            paneId={paneId}
+            canExpand={showHeaderSelectors}
+            isExpanded={isExpanded}
+            lastPrice={last}
+            onClose={() => setMenu(null)}
+          />
+        )}
       </div>
-
-      {isLoading && candles.length === 0 && (
-        <div className="ej-pane-loading" role="status" aria-live="polite">
-          <span className="tv-spinner" style={{ width: 14, height: 14 }} />
-          <span>{symbol}</span>
-        </div>
-      )}
-
-      {textEdit && (
-        <textarea
-          autoFocus
-          wrap="soft"
-          className="tv-text-edit overflow-x-hidden whitespace-pre-wrap break-words"
-          style={{ left: textEdit.x, top: textEdit.y - 12 }}
-          defaultValue={textEdit.value}
-          placeholder="Add text"
-          onBlur={(e) => commitText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") { e.preventDefault(); setTextEdit(null); const st = useBacktest.getState(); if (!textEdit.value) st.removeDrawing(symbol, textEdit.id); }
-            else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitText((e.target as HTMLTextAreaElement).value); }
-          }}
-        />
-      )}
-
-      {menu && (
-        <ChartContextMenu
-          target={menu}
-          x={menu.clientX}
-          y={menu.clientY}
-          symbol={symbol}
-          lastPrice={last}
-          onClose={() => setMenu(null)}
-        />
-      )}
     </div>
   );
 }

@@ -21,12 +21,15 @@ interface Props {
   x: number;
   y: number;
   symbol: string;
+  paneId?: string;
+  canExpand?: boolean;
+  isExpanded?: boolean;
   lastPrice: number | null;
   onClose: () => void;
 }
 
 /** Right-click / touch long-press menu: place orders at price, add alerts/lines, manage drawings. */
-export default function ChartContextMenu({ target, x, y, symbol, lastPrice, onClose }: Props) {
+export default function ChartContextMenu({ target, x, y, symbol, paneId, canExpand = false, isExpanded = false, lastPrice, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const mobile = useMobileUI();
   const st = useBacktest.getState();
@@ -68,18 +71,18 @@ export default function ChartContextMenu({ target, x, y, symbol, lastPrice, onCl
 
   if (lastPrice !== null) {
     items.push(
-      { label: `Buy ${qty} ${symbol} @ market`, hint: "Shift+B", disabled: !canTrade, onClick: run(() => st.placeOrder("buy", qty)) },
-      { label: `Sell ${qty} ${symbol} @ market`, hint: "Shift+S", disabled: !canTrade, onClick: run(() => st.placeOrder("sell", qty)) },
+      { label: `Buy ${qty} ${symbol} @ market`, hint: "Shift+B", disabled: !canTrade, onClick: run(() => st.placeOrder("buy", qty, { symbol })) },
+      { label: `Sell ${qty} ${symbol} @ market`, hint: "Shift+S", disabled: !canTrade, onClick: run(() => st.placeOrder("sell", qty, { symbol })) },
     );
     if (above) {
       items.push(
-        { label: `Sell ${qty} ${symbol} @ ${price} limit`, disabled: !canTrade, onClick: run(() => st.placeOrder("sell", qty, { type: "limit", price: p })) },
-        { label: `Buy ${qty} ${symbol} @ ${price} stop`, disabled: !canTrade, onClick: run(() => st.placeOrder("buy", qty, { type: "stop", price: p })) },
+        { label: `Sell ${qty} ${symbol} @ ${price} limit`, disabled: !canTrade, onClick: run(() => st.placeOrder("sell", qty, { symbol, type: "limit", price: p })) },
+        { label: `Buy ${qty} ${symbol} @ ${price} stop`, disabled: !canTrade, onClick: run(() => st.placeOrder("buy", qty, { symbol, type: "stop", price: p })) },
       );
     } else {
       items.push(
-        { label: `Buy ${qty} ${symbol} @ ${price} limit`, disabled: !canTrade, onClick: run(() => st.placeOrder("buy", qty, { type: "limit", price: p })) },
-        { label: `Sell ${qty} ${symbol} @ ${price} stop`, disabled: !canTrade, onClick: run(() => st.placeOrder("sell", qty, { type: "stop", price: p })) },
+        { label: `Buy ${qty} ${symbol} @ ${price} limit`, disabled: !canTrade, onClick: run(() => st.placeOrder("buy", qty, { symbol, type: "limit", price: p })) },
+        { label: `Sell ${qty} ${symbol} @ ${price} stop`, disabled: !canTrade, onClick: run(() => st.placeOrder("sell", qty, { symbol, type: "stop", price: p })) },
       );
     }
     items.push("sep");
@@ -105,7 +108,15 @@ export default function ChartContextMenu({ target, x, y, symbol, lastPrice, onCl
   );
   const drawCount = (st.drawings[symbol] || []).length;
   if (drawCount > 0) items.push({ label: `Remove ${drawCount} drawing${drawCount === 1 ? "" : "s"}`, danger: true, onClick: run(() => { st.clearDrawings(symbol); toast({ kind: "info", text: `Removed ${drawCount} drawing${drawCount === 1 ? "" : "s"}`, action: { label: "Undo", run: () => useBacktest.getState().undoDrawing(symbol) } }); }) });
-  items.push("sep", { label: "Settings…", onClick: run(() => emitChartCommand({ type: "settings" })) });
+  if (canExpand && paneId) {
+    items.push(
+      "sep",
+      isExpanded
+        ? { label: "Restore Layout", onClick: run(() => st.restoreLayout()) }
+        : { label: "Expand Chart", onClick: run(() => st.expandPane(paneId)) },
+    );
+  }
+  items.push("sep", { label: "Settings…", onClick: run(() => emitChartCommand({ type: "settings", paneId })) });
 
   if (mobile) {
     return (

@@ -41,12 +41,12 @@ export default function ReplayToolbar({ shifted, onClose }: { shifted: boolean; 
   const closeSpeed = useCallback(() => setSpeedOpen(false), []);
   useOutside(ref, speedOpen && !mobile, closeSpeed);
 
-  const { ref: barRef, gripProps } = useDraggable("replay");
+  const { ref: barRef, gripProps, surfaceProps } = useDraggable("replay", { fullViewport: true });
   const finished = status === "completed" || status === "breached";
   const [moreOpen, setMoreOpen] = useState(false);
 
   return (
-    <div ref={barRef} role="toolbar" aria-label="Replay controls" className={`tv-replay${shifted ? " is-shifted" : ""}`} onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={barRef} role="toolbar" aria-label="Replay controls" className={`tv-replay${shifted ? " is-shifted" : ""}`} {...surfaceProps}>
       <span className="tv-grip" {...gripProps} />
       <button type="button" className={`tv-tbtn${selecting ? " is-on" : ""}`} data-tip="Jump to bar — forward only" aria-label="Jump to bar" aria-pressed={selecting} disabled={finished || playing} style={{ touchAction: "manipulation" }} onClick={() => setSelecting(!selecting)}>
         <I name="jump" size={20} /><span className="tv-hide-sm">Jump to</span>

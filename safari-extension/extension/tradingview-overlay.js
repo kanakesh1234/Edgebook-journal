@@ -38,6 +38,7 @@
   const MAX_W = 640;
   const MAX_H = 900;
   const PILL_H = 40;
+  const BUBBLE_SIZE = 56;
 
   const SIZES = { compact: [340, 500], standard: [380, 560], large: [440, 680] };
   const SIZE_ORDER = ["compact", "standard", "large"];
@@ -59,6 +60,7 @@
     accent: "gold", // preset id or #rrggbb
     opacity: 100, // 60–100
     fadeIdle: false,
+    autoMinimize: false,
     radius: 22, // 12–30
     size: "standard", // compact | standard | large | custom
     controls: "mac", // mac | minimal
@@ -184,6 +186,7 @@
       accent: own(ACCENTS, s.accent) || HEX.test(String(s.accent)) ? s.accent : "gold",
       opacity: num(s.opacity, 60, 100, 100),
       fadeIdle: bool(s.fadeIdle, false),
+      autoMinimize: bool(s.autoMinimize, false),
       radius: num(s.radius, 12, 30, 22),
       size: own(SIZES, s.size) || s.size === "custom" ? s.size : "standard",
       controls: s.controls === "minimal" ? "minimal" : "mac",
@@ -224,6 +227,15 @@
   let manualHideTimer = 0;
   let agoTimer = 0;
   let sizeAnimTimer = 0;
+  let autoMinTimer = 0;
+  let autoExpandBlockUntil = 0;
+  let sloshAngle = 0;
+  let sloshVel = 0;
+  let sloshY = 0;
+  let sloshVelY = 0;
+  let sloshRaf = 0;
+  let sloshLastX = 0;
+  let sloshLastY = 0;
   let pendingCaptures = [];
   let attachedCount = 0;
   let lastToggleAt = 0;
@@ -1541,12 +1553,40 @@
     };
   }
 
+  function kickBubblePhysics(dx, dy) {
+    if (!rootEl || settings.reduceMotion || !win.minimized || !settings.autoMinimize) return;
+    sloshVel = clamp(sloshVel + dx * 0.45, -24, 24);
+    sloshVelY = clamp(sloshVelY + dy * 0.25, -14, 14);
+    if (sloshRaf) return;
+    const step = () => {
+      // Underdamped harmonic spring for natural water meniscus slosh
+      const k = 0.14;
+      const damp = 0.86;
+      sloshVel = (sloshVel - sloshAngle * k) * damp;
+      sloshAngle += sloshVel;
+      sloshVelY = (sloshVelY - sloshY * 0.18) * 0.84;
+      sloshY += sloshVelY;
+      rootEl?.style.setProperty("--eb-slosh-tilt", `${clamp(sloshAngle, -22, 22).toFixed(2)}deg`);
+      rootEl?.style.setProperty("--eb-slosh-y", `${clamp(sloshY, -10, 10).toFixed(2)}px`);
+      if (Math.abs(sloshAngle) > 0.08 || Math.abs(sloshVel) > 0.08 || Math.abs(sloshY) > 0.08 || Math.abs(sloshVelY) > 0.08) {
+        sloshRaf = requestAnimationFrame(step);
+      } else {
+        sloshRaf = 0;
+        rootEl?.style.setProperty("--eb-slosh-tilt", "0deg");
+        rootEl?.style.setProperty("--eb-slosh-y", "0px");
+      }
+    };
+    sloshRaf = requestAnimationFrame(step);
+  }
+
   function layout() {
     if (!rootEl) return;
     const w = clamp(win.width, MIN_W, Math.max(MIN_W, innerWidth - 16));
     const hgt = clamp(win.height, MIN_H, Math.max(MIN_H, innerHeight - 16));
+    const bubbleMode = Boolean(win.minimized && settings.autoMinimize);
     rootEl.classList.toggle("is-open", Boolean(win.open));
     rootEl.classList.toggle("is-minimized", Boolean(win.minimized));
+    rootEl.classList.toggle("is-water-bubble", bubbleMode);
     if (win.minimized) {
       rootEl.style.width = "";
       rootEl.style.height = "";
@@ -1554,8 +1594,8 @@
       rootEl.style.width = `${w}px`;
       rootEl.style.height = `${hgt}px`;
     }
-    const bw = win.minimized ? rootEl.offsetWidth || 190 : w;
-    const bh = win.minimized ? PILL_H : hgt;
+    const bw = bubbleMode ? BUBBLE_SIZE : win.minimized ? rootEl.offsetWidth || 190 : w;
+    const bh = bubbleMode ? BUBBLE_SIZE : win.minimized ? PILL_H : hgt;
     const p = clampPos(win.left, win.top, bw, bh);
     win.left = p.left;
     win.top = p.top;
@@ -1612,7 +1652,10 @@
       const dx = ev.clientX - sx;
       const dy = ev.clientY - sy;
       if (!moved && Math.hypot(dx, dy) < 4) return;
-      if (!moved) { moved = true; rootEl.classList.add("is-dragging"); }
+      if (!moved) { moved = true; rootEl.classList.add("is-dragging"); sloshLastX = ev.clientX; sloshLastY = ev.clientY; }
+      kickBubblePhysics(ev.clientX - sloshLastX, ev.clientY - sloshLastY);
+      sloshLastX = ev.clientX;
+      sloshLastY = ev.clientY;
       const p = clampPos(ol + dx, ot + dy, w, hgt);
       nx = p.left;
       ny = p.top;
@@ -1626,6 +1669,7 @@
       if (moved) {
         win.left = nx;
         win.top = ny;
+        if (win.minimized) autoExpandBlockUntil = Date.now() + 260;
         if (settings.snap) snapToCorner(w, hgt);
         saveWindow();
       } else if (clickToRestore) {
@@ -1813,14 +1857,36 @@
     }
   }
 
-  function setMinimized(next) {
-    closeSheet();
-    win.minimized = Boolean(next);
+  function setMinimized(next, { auto = false } = {}) {
+    clearTimeout(autoMinTimer);
+    autoMinTimer = 0;
+    if (!auto) closeSheet();
+    const target = Boolean(next);
+    if (win.minimized === target) return;
+    win.minimized = target;
     renderTitlebar();
     layout();
-    // pill width is only known after render
-    if (win.minimized) requestAnimationFrame(layout);
-    saveWindow();
+    if (win.minimized) {
+      requestAnimationFrame(() => {
+        layout();
+        kickBubblePhysics(6, 5);
+      });
+    }
+    if (!auto) saveWindow();
+  }
+
+  function scheduleAutoMinimize() {
+    clearTimeout(autoMinTimer);
+    if (!settings.autoMinimize || !win.open || win.minimized) return;
+    if (rootEl?.classList.contains("is-dragging") || rootEl?.classList.contains("is-resizing")) return;
+    if (sheetEl?.classList.contains("is-open")) return;
+    autoMinTimer = setTimeout(() => {
+      autoMinTimer = 0;
+      if (!settings.autoMinimize || !win.open || win.minimized) return;
+      if (rootEl?.matches?.(":hover")) return;
+      if (sheetEl?.classList.contains("is-open")) return;
+      setMinimized(true, { auto: true });
+    }, 360);
   }
 
   function cycleSize() {
@@ -1897,11 +1963,24 @@
   function renderTitlebar() {
     if (!titlebarEl) return;
     titlebarEl.replaceChildren();
-    titlebarEl.classList.toggle("is-pill", Boolean(win.minimized));
+    const isBubble = Boolean(win.minimized && settings.autoMinimize);
+    titlebarEl.classList.toggle("is-pill", Boolean(win.minimized && !isBubble));
+    titlebarEl.classList.toggle("is-bubble", isBubble);
     badgeEl = h("span", { class: "eb-qp-badge", hidden: true });
     statusEl = h("span", { class: "eb-qp-status", role: "img" });
 
-    if (win.minimized) {
+    if (isBubble) {
+      titlebarEl.append(
+        h(
+          "div",
+          { class: "eb-qp-water-wrap", "aria-hidden": "true" },
+          h("div", { class: "eb-qp-water-wave is-back" }),
+          h("div", { class: "eb-qp-water-wave" }),
+        ),
+        h("div", { class: "eb-qp-bubble-gloss", "aria-hidden": "true" }),
+        h("div", { class: "eb-qp-bubble-core" }, logo(), statusEl, badgeEl),
+      );
+    } else if (win.minimized) {
       titlebarEl.append(
         h("div", { class: "eb-qp-pill" }, logo(), h("span", { class: "eb-qp-title", text: "Quick Plan" }), statusEl, badgeEl),
         iconButton("expand", "Expand Quick Plan", () => setMinimized(false), "eb-qp-pill-btn"),
@@ -2004,6 +2083,22 @@
     titlebarEl.addEventListener("pointerdown", (e) => startDrag(e, titlebarEl, { clickToRestore: win.minimized }));
     titlebarEl.addEventListener("dblclick", (e) => {
       if (!e.target.closest("button") && !win.minimized) setMinimized(true);
+    });
+    rootEl.addEventListener("pointerenter", () => {
+      clearTimeout(autoMinTimer);
+      autoMinTimer = 0;
+      if (settings.autoMinimize && win.open && win.minimized && Date.now() >= autoExpandBlockUntil && !rootEl.classList.contains("is-dragging")) {
+        setMinimized(false, { auto: true });
+      }
+    });
+    rootEl.addEventListener("pointerleave", (e) => {
+      if (e.pointerType === "touch") return;
+      scheduleAutoMinimize();
+    });
+    rootEl.addEventListener("pointermove", (e) => {
+      if (win.minimized && settings.autoMinimize) {
+        kickBubblePhysics(e.movementX || 0, e.movementY || 0);
+      }
     });
     rootEl.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && sheetEl.classList.contains("is-open")) {
@@ -2127,6 +2222,7 @@
     c.size = segmented([["compact", "Compact"], ["standard", "Standard"], ["large", "Large"]], (v) => updateSettings({ size: v }), "Window size");
     c.controls = segmented([["mac", "macOS"], ["minimal", "Minimal"]], (v) => updateSettings({ controls: v }), "Window controls");
     c.snap = switchControl("Snap to corners", (v) => updateSettings({ snap: v }));
+    c.autoMinimize = switchControl("Auto-minimize bubble", (v) => updateSettings({ autoMinimize: v }));
     c.preload = switchControl("Instant open", (v) => updateSettings({ preload: v }));
     c.rememberOpen = switchControl("Reopen where I left off", (v) => updateSettings({ rememberOpen: v }));
     c.autoOpen = switchControl("Open automatically on charts", (v) => updateSettings({ autoOpen: v }));
@@ -2162,6 +2258,7 @@
         row("Size", c.size.el),
         row("Controls", c.controls.el),
         row("Snap to corners", c.snap.el),
+        row("Auto-minimize bubble", c.autoMinimize.el, { sub: "Shrink to a water bubble when cursor leaves; hover to expand" }),
         row("Instant open", c.preload.el, { sub: "Keeps Plan Trade loaded in the background" }),
         row("Reopen where I left off", c.rememberOpen.el),
         row("Open automatically on charts", c.autoOpen.el),
@@ -2204,6 +2301,7 @@
     c.size.set(settings.size);
     c.controls.set(settings.controls);
     c.snap.set(settings.snap);
+    c.autoMinimize.set(settings.autoMinimize);
     c.preload.set(settings.preload);
     c.rememberOpen.set(settings.rememberOpen);
     c.autoOpen.set(settings.autoOpen);

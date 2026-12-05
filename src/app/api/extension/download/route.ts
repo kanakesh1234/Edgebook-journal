@@ -10,11 +10,10 @@ export const dynamic = "force-dynamic";
 
 function detectBrowserFromUa(ua: string): ExtensionBrowser {
   if (/Edg\//i.test(ua)) return "edge";
-  if (/Firefox\//i.test(ua)) return "firefox";
   if (/Brave\//i.test(ua)) return "brave";
   if (/Chrome\/|Chromium\//i.test(ua)) return "chrome";
   if (/Safari\//i.test(ua)) return "safari";
-  return "chrome";
+  return /Macintosh|Mac OS/i.test(ua) ? "safari" : "chrome";
 }
 
 /**

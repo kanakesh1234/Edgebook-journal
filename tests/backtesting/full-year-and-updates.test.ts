@@ -12,7 +12,7 @@ import { purgeTradeTraces } from "../../src/lib/cleanup.ts";
 import { syncAiBrainMemory } from "../../src/lib/ai-brain.ts";
 import { emptyBrain } from "../../src/lib/minato/brain-ml.ts";
 import { defaultSettings, type JournalEntry, type JournalSettings } from "../../src/lib/types.ts";
-import { buildExtensionZip, EXTENSION_BROWSERS, minifyJs } from "../../src/lib/server/extension-zip.ts";
+import { buildExtensionZip, EXTENSION_BROWSERS, minifyCss, minifyJs } from "../../src/lib/server/extension-zip.ts";
 import { generateBashScript, generatePowerShellScript, mergeCliBundles, type ExportBundle } from "../../src/lib/server/cli-bridge-scripts.ts";
 
 // 1. Full-year 335-day 1m slicing: every slice <= maxWindowDays & <= 40 LSE chunks
@@ -189,21 +189,24 @@ import { generateBashScript, generatePowerShellScript, mergeCliBundles, type Exp
     }
   }
 
-  // Verify Firefox manifest inside ZIP contains gecko settings
-  const ffBytes = buildExtensionZip("firefox").bytes;
-  // Locate manifest.json entry & inflate its payload
-  const nameIdx = ffBytes.indexOf("edgebook-quick-plan-firefox/manifest.json");
+  // Verify Chrome manifest + CSS integrity inside ZIP (never distorts descendant selectors)
+  const rawCss = fs.readFileSync(path.join(process.cwd(), "safari-extension", "extension", "tradingview-overlay.css"), "utf8");
+  const minCss = minifyCss(rawCss);
+  assert.ok(minCss.includes(".eb-qp-root :where("), "minifyCss must preserve descendant space before :where");
+  assert.ok(!minCss.includes(".eb-qp-root:where("), "minifyCss must never turn descendant into self selector");
+
+  const chromeBytes = buildExtensionZip("chrome").bytes;
+  const nameIdx = chromeBytes.indexOf("edgebook-quick-plan-chrome/manifest.json");
   assert.ok(nameIdx > 0);
-  const compSize = ffBytes.readUInt32LE(nameIdx - 12);
-  const method = ffBytes.readUInt16LE(nameIdx - 22);
-  const nameLen = ffBytes.readUInt16LE(nameIdx - 4);
-  const extraLen = ffBytes.readUInt16LE(nameIdx - 2);
+  const compSize = chromeBytes.readUInt32LE(nameIdx - 12);
+  const method = chromeBytes.readUInt16LE(nameIdx - 22);
+  const nameLen = chromeBytes.readUInt16LE(nameIdx - 4);
+  const extraLen = chromeBytes.readUInt16LE(nameIdx - 2);
   const dataStart = nameIdx + nameLen + extraLen;
-  const rawPayload = ffBytes.subarray(dataStart, dataStart + compSize);
+  const rawPayload = chromeBytes.subarray(dataStart, dataStart + compSize);
   const manifestText = (method === 8 ? zlib.inflateRawSync(rawPayload) : rawPayload).toString("utf8");
-  const manifestJson = JSON.parse(manifestText) as { background?: { scripts?: string[] }; browser_specific_settings?: { gecko?: { id?: string } } };
-  assert.deepEqual(manifestJson.background?.scripts, ["background.js"]);
-  assert.equal(manifestJson.browser_specific_settings?.gecko?.id, "quickplan@edgebook.app");
+  const manifestJson = JSON.parse(manifestText) as { background?: { service_worker?: string } };
+  assert.equal(manifestJson.background?.service_worker, "background.js");
 }
 
 // 5. Cross-platform CLI bridge scripts (bash + Windows PowerShell)

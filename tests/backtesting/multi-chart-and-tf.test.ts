@@ -129,6 +129,17 @@ import type { DrawingObject } from "../../src/lib/backtesting/types.ts";
   useBacktest.getState().cyclePaneSymbol(-1);
   assert.equal(useBacktest.getState().activeInstrument, before);
 
+  // Expand / Restore layout preserves all panes & timeframes intact
+  assert.equal(useBacktest.getState().expandedPaneId, null);
+  useBacktest.getState().expandPane("pane-1");
+  assert.equal(useBacktest.getState().expandedPaneId, "pane-1");
+  assert.equal(useBacktest.getState().activePaneId, "pane-1");
+  assert.equal(useBacktest.getState().panes[1].symbol, "MES");
+  assert.equal(useBacktest.getState().panes[1].timeframe, "1D");
+  useBacktest.getState().restoreLayout();
+  assert.equal(useBacktest.getState().expandedPaneId, null);
+  assert.equal(useBacktest.getState().panes.length, 2);
+
   // Check createDefaultPanes retains existing pane configs cleanly
   const panes4 = createDefaultPanes(4, useBacktest.getState().panes, "MNQ", "15m", "candlestick", DEFAULT_PANE_SCALE, ["MNQ", "MES", "NQ", "ES"]);
   assert.equal(panes4.length, 4);
