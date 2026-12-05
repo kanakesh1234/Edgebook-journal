@@ -27,6 +27,10 @@ export interface LoadResult {
 export interface LoadOptions {
   /** Skip reading/writing the browser IndexedDB candle cache (used for throw-away journal replays). */
   skipCache?: boolean;
+  /** Emits cumulative sorted candles after each chunk so large windows render in <10s while streaming the rest. */
+  onChunk?: (partialCandles: CandleData[]) => void;
+  /** Optional abort signal to halt background slices if the user leaves the session. */
+  signal?: AbortSignal;
 }
 
 const NY = 'America/New_York';
@@ -71,10 +75,13 @@ export function loadSymbolCandles(
 ): Promise<LoadResult> {
   const skip = opts?.skipCache ? '1' : '0';
   const key = `${symbol}|${timeframe}|${windowKey(startUtc, endUtc)}|${skip}`;
-  const existing = inFlight.get(key);
+  // Only share an exact promise when the caller isn't attaching a fresh progressive stream callback.
+  const existing = !opts?.onChunk ? inFlight.get(key) : undefined;
   if (existing) return existing;
-  const p = loadOnce(symbol, timeframe, startUtc, endUtc, opts).finally(() => inFlight.delete(key));
-  inFlight.set(key, p);
+  const p = loadOnce(symbol, timeframe, startUtc, endUtc, opts).finally(() => {
+    if (inFlight.get(key) === p) inFlight.delete(key);
+  });
+  if (!opts?.onChunk) inFlight.set(key, p);
   return p;
 }
 
@@ -155,9 +162,26 @@ async function loadOnce(
     };
   };
 
-  const slices = splitWindow(startUtc, endUtc, plan.fetchTf);
+  let slices = splitWindow(startUtc, endUtc, plan.fetchTf);
   if (slices.length === 0) {
     return { ...base, candles: [], error: 'The end must be after the start.' };
+  }
+
+  // For multi-month / large 1m ranges with streaming enabled, split slice 0 into an instant
+  // initial 7-day chunk so the chart renders rapidly (<10s) before fetching later months.
+  if (opts?.onChunk && plan.fetchTf === '1m') {
+    const first = slices[0];
+    const s0 = Date.parse(first.startUtc);
+    const e0 = Date.parse(first.endUtc);
+    const INITIAL_CHUNK_MS = 7 * 86400_000;
+    if (Number.isFinite(s0) && Number.isFinite(e0) && e0 - s0 > INITIAL_CHUNK_MS) {
+      const splitIso = new Date(s0 + INITIAL_CHUNK_MS).toISOString();
+      slices = [
+        { startUtc: first.startUtc, endUtc: splitIso },
+        { startUtc: splitIso, endUtc: first.endUtc },
+        ...slices.slice(1),
+      ];
+    }
   }
 
   if (slices.length === 1) {
@@ -165,10 +189,12 @@ async function loadOnce(
     if (res.error && res.candles.length === 0) {
       return { ...base, candles: [], error: res.error };
     }
-    return finish(res.candles, res.fromCache, res.meta);
+    const done = finish(res.candles, res.fromCache, res.meta);
+    if (done.candles.length > 0) opts?.onChunk?.(done.candles);
+    return done;
   }
 
-  // Multi-slice window (e.g. full year at 1m): fetch slices sequentially and stitch cleanly.
+  // Multi-slice window (e.g. full year at 1m): fetch chunks sequentially, emit partial progress immediately.
   const byTime = new Map<number, CandleData>();
   let allFromCache = true;
   let anyTruncated = false;
@@ -178,9 +204,15 @@ async function loadOnce(
   let totalUpstream = 0;
 
   for (const s of slices) {
+    if (opts?.signal?.aborted) break;
     const res = await fetchSlice(providerSymbol, plan.fetchTf, s.startUtc, s.endUtc, skipCache);
+    if (opts?.signal?.aborted) break;
     if (res.fatal) {
-      return { ...base, candles: [], error: res.error ?? 'Failed to load market data.' };
+      if (byTime.size === 0) {
+        return { ...base, candles: [], error: res.error ?? 'Failed to load market data.' };
+      }
+      failedSlices++;
+      break;
     }
     if (!res.fromCache) allFromCache = false;
     if (res.meta?.truncated) anyTruncated = true;
@@ -192,6 +224,11 @@ async function loadOnce(
       continue;
     }
     for (const c of res.candles) byTime.set(c.time, c);
+    if (opts?.onChunk && byTime.size > 0) {
+      const partialSorted = [...byTime.values()].sort((a, b) => a.time - b.time);
+      const projected = plan.aggregateSecs ? aggregateCandles(partialSorted, plan.aggregateSecs) : partialSorted;
+      opts.onChunk(projected);
+    }
   }
 
   const merged = [...byTime.values()].sort((a, b) => a.time - b.time);

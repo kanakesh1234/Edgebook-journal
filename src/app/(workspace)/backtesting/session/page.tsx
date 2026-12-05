@@ -150,17 +150,50 @@ function BacktestWorkspaceInner() {
     const { periodStartUtc, periodEndUtc } = config;
 
     let cancelled = false;
+    const ctrl = new AbortController();
     async function fetchData() {
       setDataLoading(true);
       setDataError(null);
       setDataWarning(null);
+      let firstPaintDone = false;
+      const resumeTarget = useBacktest.getState().currentTime;
+      const historyStarted = new Set<string>();
 
       const results = await Promise.all(
-        syms.map((sym) => loadSymbolCandles(sym, "1m", periodStartUtc!, periodEndUtc!, { skipCache: isJournalReplaySession })),
+        syms.map((sym) =>
+          loadSymbolCandles(sym, "1m", periodStartUtc!, periodEndUtc!, {
+            skipCache: isJournalReplaySession,
+            signal: ctrl.signal,
+            onChunk: (partial) => {
+              if (cancelled || partial.length === 0) return;
+              setCandleData(sym, partial);
+              const firstT = partial[0].time;
+              const lastT = partial[partial.length - 1].time;
+              const hasTarget = !resumeTarget || (resumeTarget >= firstT && resumeTarget <= lastT);
+              if (!firstPaintDone && hasTarget) {
+                firstPaintDone = true;
+                setDataLoading(false);
+                const st = useBacktest.getState();
+                setCurrentTime(resolveClock(partial, resumeTarget));
+                updateVisibleCandles();
+                if (st.status === "ready") setStatus("paused");
+                for (const p of st.panes) {
+                  if (/^\d+s$/i.test(p.timeframe)) void st.ensureSubCandles(p.symbol, p.timeframe);
+                }
+              } else if (firstPaintDone) {
+                updateVisibleCandles();
+              }
+              if (!historyStarted.has(sym)) {
+                historyStarted.add(sym);
+                void useBacktest.getState().loadHistory([sym]);
+              }
+            },
+          }),
+        ),
       );
       if (cancelled) return;
 
-      // Store every result — empty ones too, so stale candles never linger.
+      // Store every final result — empty ones too, so stale candles never linger.
       for (const r of results) setCandleData(r.symbol, r.candles);
       setDataLoading(false);
 
@@ -181,22 +214,20 @@ function BacktestWorkspaceInner() {
         useBacktest.getState().switchInstrument(anchor.symbol);
       }
 
-      // Keep the replay position on resume; only a fresh
-      // session (or a position outside the loaded range) starts at the first candle.
+      // Final clock / visible alignment after all slices finish.
       const st = useBacktest.getState();
       setCurrentTime(resolveClock(anchor.candles, st.currentTime));
       updateVisibleCandles();
       if (st.status === "ready") setStatus("paused");
-      // Lazy-load any sub-minute panes if restored on a <1m timeframe
       for (const p of st.panes) {
         if (/^\d+s$/i.test(p.timeframe)) void st.ensureSubCandles(p.symbol, p.timeframe);
       }
-      // Left-hand context bars (1m + 1D, best effort, never blocks the replay).
-      void useBacktest.getState().loadHistory();
+      const missingHist = syms.filter((s) => !historyStarted.has(s));
+      if (missingHist.length) void useBacktest.getState().loadHistory(missingHist);
     }
 
     fetchData();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; ctrl.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config?.periodStartUtc, config?.periodEndUtc, retryNonce]);
 

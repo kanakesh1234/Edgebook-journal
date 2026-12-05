@@ -581,7 +581,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
           symbol: p.symbol || session.activeInstrument || baseInstruments[0],
           timeframe: (p.timeframe || fallbackTf) as Timeframe,
           chartType: (p.chartType || fallbackChartType) as ChartType,
-          scale: { ...DEFAULT_PANE_SCALE, ...(p.scale || {}) },
+          // Like TradingView, always reset price scale auto-fit cleanly on page refresh.
+          scale: { ...DEFAULT_PANE_SCALE, ...(p.scale || {}), auto: true },
         }))
       : [{
           id: 'pane-1',
@@ -858,7 +859,19 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         '1m',
         st.config.periodStartUtc,
         st.config.periodEndUtc,
-        { skipCache },
+        {
+          skipCache,
+          onChunk: (partial) => {
+            set((s) => {
+              const revIdx = idxAtOrBefore(partial, s.currentTime);
+              return {
+                allCandles: { ...s.allCandles, [symbol]: partial },
+                candleData: { ...s.candleData, [symbol]: revIdx >= 0 ? partial.slice(0, revIdx + 1) : [] },
+                symbolLoading: { ...s.symbolLoading, [symbol]: false },
+              };
+            });
+          },
+        },
       );
       set((s) => {
         const nextAll = { ...s.allCandles, [symbol]: r.candles };

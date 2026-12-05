@@ -569,8 +569,14 @@ export default function BacktestChart({
       requestAnimationFrame(syncAutoScale);
     };
     const onAxisDbl = () => requestAnimationFrame(syncAutoScale);
+    const onAxisWheel = (e: WheelEvent) => {
+      const rect = el.getBoundingClientRect();
+      if (e.clientX - rect.left >= chart.paneSize().width) requestAnimationFrame(syncAutoScale);
+    };
+    el.addEventListener("pointerdown", onAxisDown, { passive: true, capture: true });
     el.addEventListener("mousedown", onAxisDown, { passive: true, capture: true });
     el.addEventListener("touchstart", onAxisDown, { passive: true, capture: true });
+    el.addEventListener("wheel", onAxisWheel, { passive: true, capture: true });
     el.addEventListener("dblclick", onAxisDbl, { passive: true });
     window.addEventListener("mouseup", onAxisEnd, { passive: true });
     window.addEventListener("touchend", onAxisEnd, { passive: true });
@@ -590,8 +596,10 @@ export default function BacktestChart({
       try { savedRangeRef.current = chart.timeScale().getVisibleLogicalRange(); } catch { /* chart already gone */ }
       animRef.current?.cancel();
       cancelAnimationFrame(glideRef.current); glideToRef.current = null;
+      el.removeEventListener("pointerdown", onAxisDown, true);
       el.removeEventListener("mousedown", onAxisDown, true);
       el.removeEventListener("touchstart", onAxisDown, true);
+      el.removeEventListener("wheel", onAxisWheel, true);
       el.removeEventListener("dblclick", onAxisDbl);
       window.removeEventListener("mouseup", onAxisEnd);
       window.removeEventListener("touchend", onAxisEnd);
@@ -1252,77 +1260,13 @@ export default function BacktestChart({
         <div className="ej-chart-head-main">
           <div className="ej-chart-head-info">
             <div className="ej-chart-head-top">
-              {showHeaderSelectors ? (
-                <div className="ej-chart-controls">
-                  <div className="ej-pane-pop" ref={symPopRef}>
-                    <button
-                      type="button"
-                      className="ej-pane-chip"
-                      aria-label={`Symbol ${symbol}`}
-                      onClick={() => { setTfMenuOpen(false); setSymMenuOpen((o) => !o); }}
-                    >
-                      <span>{symbol}</span>
-                      <I name="chevronDown" size={12} />
-                    </button>
-                    {symMenuOpen && (
-                      <div className="ej-pane-menu" role="menu">
-                        {availableSyms.map((sym) => (
-                          <button
-                            key={sym}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={sym === symbol}
-                            className={`ej-pane-opt${sym === symbol ? " is-active" : ""}`}
-                            onClick={() => { onPaneChange?.({ symbol: sym }); setSymMenuOpen(false); }}
-                          >
-                            {sym}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <div className="ej-pane-pop" ref={tfPopRef}>
-                    <button
-                      type="button"
-                      className="ej-pane-chip is-tf"
-                      aria-label={`Timeframe ${timeframe}`}
-                      onClick={() => { setSymMenuOpen(false); setTfMenuOpen((o) => !o); }}
-                    >
-                      <span>{tfLabel}</span>
-                      <I name="chevronDown" size={12} />
-                    </button>
-                    {tfMenuOpen && (
-                      <div className="ej-pane-menu ej-pane-tf-grid" role="menu">
-                        {PANE_TF_CHOICES.map((tf) => (
-                          <button
-                            key={tf}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={tf === timeframe}
-                            className={`ej-pane-opt ej-num${tf === timeframe ? " is-active" : ""}`}
-                            onClick={() => { onPaneChange?.({ timeframe: tf }); setTfMenuOpen(false); }}
-                          >
-                            {tf.replace("1D", "D")}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ) : (
+              <span className="tv-legend-title">{spec?.name ?? symbol}</span>
+              <span className="tv-legend-dot">·</span>
+              <span>{tfLabel}</span>
+              {spec?.exchange && (
                 <>
-                  <span className="tv-legend-title">{spec?.name ?? symbol}</span>
-                  <span className="tv-legend-dot">·</span>
-                  <span>{tfLabel}</span>
-                  <span className="tv-legend-dot">·</span>
-                  <span>{spec?.exchange ?? ""}</span>
-                </>
-              )}
-              {showHeaderSelectors && (
-                <>
-                  <span className="ej-chart-sub">{spec?.name ?? symbol}</span>
-                  {spec?.exchange && <span className="tv-legend-dot ej-chart-sub">·</span>}
-                  {spec?.exchange && <span className="ej-chart-sub">{spec.exchange}</span>}
+                  <span className="tv-legend-dot ej-chart-sub">·</span>
+                  <span className="ej-chart-sub">{spec.exchange}</span>
                 </>
               )}
             </div>
@@ -1344,53 +1288,103 @@ export default function BacktestChart({
             )}
           </div>
 
-          <div className="ej-chart-head-right">
-            {(isMulti || isExpanded) && onToggleExpand && (
+          {showHeaderSelectors && (
+            <div className="ej-chart-head-right">
+              <div className="ej-chart-controls">
+                <div className="ej-pane-pop" ref={symPopRef}>
+                  <button
+                    type="button"
+                    className="ej-pane-chip"
+                    aria-label={`Symbol ${symbol}`}
+                    onClick={() => { setTfMenuOpen(false); setSymMenuOpen((o) => !o); }}
+                  >
+                    <span>{symbol}</span>
+                    <I name="chevronDown" size={12} />
+                  </button>
+                  {symMenuOpen && (
+                    <div className="ej-pane-menu ej-pane-menu-right" role="menu">
+                      {availableSyms.map((sym) => (
+                        <button
+                          key={sym}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={sym === symbol}
+                          className={`ej-pane-opt${sym === symbol ? " is-active" : ""}`}
+                          onClick={() => { onPaneChange?.({ symbol: sym }); setSymMenuOpen(false); }}
+                        >
+                          {sym}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="ej-pane-pop" ref={tfPopRef}>
+                  <button
+                    type="button"
+                    className="ej-pane-chip is-tf"
+                    aria-label={`Timeframe ${timeframe}`}
+                    onClick={() => { setSymMenuOpen(false); setTfMenuOpen((o) => !o); }}
+                  >
+                    <span>{tfLabel}</span>
+                    <I name="chevronDown" size={12} />
+                  </button>
+                  {tfMenuOpen && (
+                    <div className="ej-pane-menu ej-pane-menu-right ej-pane-tf-grid" role="menu">
+                      {PANE_TF_CHOICES.map((tf) => (
+                        <button
+                          key={tf}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={tf === timeframe}
+                          className={`ej-pane-opt ej-num${tf === timeframe ? " is-active" : ""}`}
+                          onClick={() => { onPaneChange?.({ timeframe: tf }); setTfMenuOpen(false); }}
+                        >
+                          {tf.replace("1D", "D")}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {appearance.showLegend && appearance.showTradePill && (
+          <div className="ej-chart-pill-row">
+            <div className="tv-pill">
               <button
                 type="button"
-                className={`ej-chart-expand-btn${isExpanded ? " is-expanded" : ""}`}
-                onClick={onToggleExpand}
-                data-tip={isExpanded ? "Restore Layout" : "Expand Chart"}
-                aria-label={isExpanded ? "Restore Layout" : "Expand Chart"}
+                disabled={!canTrade || last === null}
+                className="tv-pill-sell"
+                onClick={() => placeOrder("sell", orderQty, { symbol })}
+                data-tip={`Sell ${orderQty} at market (Shift+S)`}
+                aria-label={`Sell ${orderQty} at market`}
               >
-                <I name={isExpanded ? "fullscreenExit" : "fullscreen"} size={14} />
-                <span>{isExpanded ? "Restore Layout" : "Expand Chart"}</span>
+                <b ref={sellPxRef}>{last !== null ? fmtPrice(last) : "—"}</b><span>SELL</span>
               </button>
-            )}
-            {appearance.showTradePill && (
-              <div className="tv-pill">
-                <button
-                  type="button"
-                  disabled={!canTrade || last === null}
-                  className="tv-pill-sell"
-                  onClick={() => placeOrder("sell", orderQty, { symbol })}
-                  data-tip={`Sell ${orderQty} at market (Shift+S)`}
-                  aria-label={`Sell ${orderQty} at market`}
-                >
-                  <b ref={sellPxRef}>{last !== null ? fmtPrice(last) : "—"}</b><span>SELL</span>
-                </button>
-                <input
-                  aria-label="Quantity"
-                  className="tv-pill-qty"
-                  type="number"
-                  min={1}
-                  value={orderQty}
-                  onChange={(e) => setOrderQty(Number(e.target.value))}
-                />
-                <button
-                  type="button"
-                  disabled={!canTrade || last === null}
-                  className="tv-pill-buy"
-                  onClick={() => placeOrder("buy", orderQty, { symbol })}
-                  data-tip={`Buy ${orderQty} at market (Shift+B)`}
-                  aria-label={`Buy ${orderQty} at market`}
-                >
-                  <b ref={buyPxRef}>{last !== null ? fmtPrice(last) : "—"}</b><span>BUY</span>
-                </button>
-              </div>
-            )}
+              <input
+                aria-label="Quantity"
+                className="tv-pill-qty"
+                type="number"
+                min={1}
+                value={orderQty}
+                onChange={(e) => setOrderQty(Number(e.target.value))}
+              />
+              <button
+                type="button"
+                disabled={!canTrade || last === null}
+                className="tv-pill-buy"
+                onClick={() => placeOrder("buy", orderQty, { symbol })}
+                data-tip={`Buy ${orderQty} at market (Shift+B)`}
+                aria-label={`Buy ${orderQty} at market`}
+              >
+                <b ref={buyPxRef}>{last !== null ? fmtPrice(last) : "—"}</b><span>BUY</span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
+
         {appearance.showLegend && <IndicatorLegend candles={candles} onOpen={() => useIndicators.getState().setPanel(true)} />}
       </header>
 

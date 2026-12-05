@@ -576,6 +576,16 @@ kbd, .tv-menu-item kbd {
   flex: 0 0 auto;
   margin-left: auto;
 }
+.ej-chart-pill-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-top: 2px;
+}
+.ej-pane-menu.ej-pane-menu-right {
+  left: auto;
+  right: 0;
+}
 .ej-chart-head .tv-pill {
   margin-top: 0;
 }

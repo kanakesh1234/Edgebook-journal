@@ -216,6 +216,7 @@
   let toastEl = null;
   let badgeEl = null;
   let statusEl = null;
+  let waterWrapEl = null;
   let errorSubEl = null;
   let controls = {};
   let sheetBuilt = false;
@@ -1562,26 +1563,27 @@
   }
 
   function kickBubblePhysics(dx, dy) {
-    if (!rootEl || settings.reduceMotion || !win.minimized || !settings.autoMinimize) return;
+    if (!rootEl || !waterWrapEl || settings.reduceMotion || !win.minimized || !settings.autoMinimize) return;
     sloshVel = clamp(sloshVel + dx * 0.45, -24, 24);
     sloshVelY = clamp(sloshVelY + dy * 0.25, -14, 14);
     if (sloshRaf) return;
     const step = () => {
-      // Underdamped harmonic spring for natural water meniscus slosh
+      if (!waterWrapEl) { sloshRaf = 0; return; }
+      // GPU-composited spring physics on .eb-qp-water-wrap directly (zero root style recalc or layout)
       const k = 0.14;
       const damp = 0.86;
       sloshVel = (sloshVel - sloshAngle * k) * damp;
       sloshAngle += sloshVel;
       sloshVelY = (sloshVelY - sloshY * 0.18) * 0.84;
       sloshY += sloshVelY;
-      rootEl?.style.setProperty("--eb-slosh-tilt", `${clamp(sloshAngle, -22, 22).toFixed(2)}deg`);
-      rootEl?.style.setProperty("--eb-slosh-y", `${clamp(sloshY, -10, 10).toFixed(2)}px`);
+      const deg = clamp(sloshAngle, -22, 22).toFixed(2);
+      const py = clamp(sloshY, -8, 8).toFixed(2);
+      waterWrapEl.style.transform = `translate3d(0, ${py}px, 0) rotate(${deg}deg)`;
       if (Math.abs(sloshAngle) > 0.08 || Math.abs(sloshVel) > 0.08 || Math.abs(sloshY) > 0.08 || Math.abs(sloshVelY) > 0.08) {
         sloshRaf = requestAnimationFrame(step);
       } else {
         sloshRaf = 0;
-        rootEl?.style.setProperty("--eb-slosh-tilt", "0deg");
-        rootEl?.style.setProperty("--eb-slosh-y", "0px");
+        if (waterWrapEl) waterWrapEl.style.transform = "translate3d(0, 0px, 0) rotate(0deg)";
       }
     };
     sloshRaf = requestAnimationFrame(step);
@@ -1681,10 +1683,11 @@
     let ny = ot;
     try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
 
+    const dragThreshold = draggingBubble ? 2 : 4;
     const move = (ev) => {
       const dx = ev.clientX - sx;
       const dy = ev.clientY - sy;
-      if (!moved && Math.hypot(dx, dy) < 4) return;
+      if (!moved && Math.hypot(dx, dy) < dragThreshold) return;
       if (!moved) {
         moved = true;
         clearTimeout(autoExpandTimer);
@@ -2049,22 +2052,25 @@
     statusEl = h("span", { class: "eb-qp-status", role: "img" });
 
     if (isBubble) {
+      waterWrapEl = h(
+        "div",
+        { class: "eb-qp-water-wrap", "aria-hidden": "true" },
+        h("div", { class: "eb-qp-water-wave is-back" }),
+        h("div", { class: "eb-qp-water-wave" }),
+      );
       titlebarEl.append(
-        h(
-          "div",
-          { class: "eb-qp-water-wrap", "aria-hidden": "true" },
-          h("div", { class: "eb-qp-water-wave is-back" }),
-          h("div", { class: "eb-qp-water-wave" }),
-        ),
+        waterWrapEl,
         h("div", { class: "eb-qp-bubble-gloss", "aria-hidden": "true" }),
         h("div", { class: "eb-qp-bubble-core" }, logo(), statusEl, badgeEl),
       );
     } else if (win.minimized) {
+      waterWrapEl = null;
       titlebarEl.append(
         h("div", { class: "eb-qp-pill" }, logo(), h("span", { class: "eb-qp-title", text: "Quick Plan" }), statusEl, badgeEl),
         iconButton("expand", "Expand Quick Plan", () => setMinimized(false), "eb-qp-pill-btn"),
       );
     } else {
+      waterWrapEl = null;
       const minimal = settings.controls === "minimal";
       const light = (kind, label, glyph, fn) =>
         h("button", { type: "button", class: `eb-qp-light is-${kind}`, title: label, "aria-label": label, onClick: fn }, icon(glyph));
@@ -2329,25 +2335,22 @@
       ? "Change these in Safari → Settings → Extensions → Edgebook Quick Plan → Shortcuts."
       : "Change these at brave://extensions/shortcuts (chrome://extensions/shortcuts in Chrome).";
 
-    const done = h("button", { type: "button", class: "eb-qp-done", text: "Done", onClick: closeSheet });
-    const content = h(
+    let advOpen = false;
+    const advVal = h("span", { class: "eb-qp-muted", text: "Show" });
+    const advPanel = h(
       "div",
-      { class: "eb-qp-sheet-scroll" },
+      { class: "eb-qp-adv-panel", hidden: true },
       group("Appearance", [
-        row("Theme", c.theme.el, { sub: "Auto follows your Edgebook theme" }),
-        row("Accent", accentPicker(), { stack: true }),
         row("Window opacity", c.opacity.el, { stack: true }),
         row("Corner radius", c.radius.el, { stack: true }),
-        row("Fade when idle", c.fadeIdle.el, { sub: "Dim the window while your pointer is elsewhere" }),
+        row("Fade when idle", c.fadeIdle.el, { sub: "Dim while cursor is elsewhere" }),
       ]),
       group("Window", [
         row("Size", c.size.el),
         row("Controls", c.controls.el),
         row("Snap to corners", c.snap.el),
-        row("Auto-minimize bubble", c.autoMinimize.el, { sub: "Shrink to a water bubble when cursor leaves; hover to expand" }),
-        row("Instant open", c.preload.el, { sub: "Keeps Plan Trade loaded in the background" }),
+        row("Instant open", c.preload.el, { sub: "Keeps Plan Trade preloaded" }),
         row("Reopen where I left off", c.rememberOpen.el),
-        row("Open automatically on charts", c.autoOpen.el),
         row("Reduce motion", c.reduceMotion.el),
       ]),
       group(
@@ -2355,13 +2358,47 @@
         [...shortcutRows, IS_SAFARI ? null : actionRow("Change shortcuts…", "external", () => void send({ type: "EDGEBOOK_OPEN_SHORTCUTS" }))],
         shortcutHelp,
       ),
+      group(null, [
+        row("Last synced", c.syncedText),
+        actionRow("Open Edgebook", "external", () => void send({ type: "EDGEBOOK_OPEN_EDGEBOOK" })),
+        actionRow("Reset all settings", null, resetSettings, "is-destructive"),
+      ], `Quick Plan ${api.runtime.getManifest?.().version || ""}`.trim()),
+    );
+    const advBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "eb-qp-row is-action",
+        "aria-expanded": "false",
+        onClick: () => {
+          advOpen = !advOpen;
+          advPanel.hidden = !advOpen;
+          advBtn.setAttribute("aria-expanded", String(advOpen));
+          advVal.textContent = advOpen ? "Hide" : "Show";
+        },
+      },
+      h("span", { class: "eb-qp-row-label", text: "Advanced settings" }),
+      advVal,
+    );
+
+    const done = h("button", { type: "button", class: "eb-qp-done", text: "Done", onClick: closeSheet });
+    const content = h(
+      "div",
+      { class: "eb-qp-sheet-scroll" },
+      group("Appearance", [
+        row("Theme", c.theme.el, { sub: "Auto follows Edgebook" }),
+        row("Accent", accentPicker(), { stack: true }),
+      ]),
+      group("Behavior", [
+        row("Auto-minimize bubble", c.autoMinimize.el, { sub: "Shrink to bubble when cursor leaves" }),
+        row("Open automatically on charts", c.autoOpen.el),
+      ]),
       group("Sync", [
         row("Edgebook", h("span", { class: "eb-qp-status-text" }, statusDot, statusLabel)),
-        row("Last synced", c.syncedText),
         actionRow("Sync now", "refresh", syncNow),
-        actionRow("Open Edgebook", "external", () => void send({ type: "EDGEBOOK_OPEN_EDGEBOOK" })),
       ]),
-      group(null, [actionRow("Reset all settings", null, resetSettings, "is-destructive")], `Quick Plan ${api.runtime.getManifest?.().version || ""}`.trim()),
+      group(null, [advBtn]),
+      advPanel,
     );
 
     const sheet = h(
