@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { useApp } from "@/lib/store";
 import {
@@ -89,14 +89,24 @@ export function PassOddsView() {
   const activeFirm = useMemo(() => firmMetaById(activePreset.firmId), [activePreset.firmId]);
   const rules = useMemo(() => monteCarloRulesFromPreset(activePreset), [activePreset]);
 
+  const minRiskPerTradeUsd = Math.max(1, Math.round(rules.maxDrawdownUsd * 0.05));
+  const maxRiskPerTradeUsd = Math.max(1500, minRiskPerTradeUsd);
+  const riskStepUsd = minRiskPerTradeUsd % 25 === 0 ? 25 : 5;
+
   const [winRatePct, setWinRatePct] = useState<number>(52);
   const [avgWinR, setAvgWinR] = useState<number>(1.6);
   const [riskPerTradeUsd, setRiskPerTradeUsd] = useState<number>(() =>
-    clamp(Math.round((rules.maxDrawdownUsd * 0.125) / 25) * 25, 50, 1500),
+    clamp(Math.round((rules.maxDrawdownUsd * 0.125) / 25) * 25, minRiskPerTradeUsd, maxRiskPerTradeUsd),
   );
   const [tradesPerDay, setTradesPerDay] = useState<number>(3);
   const [seed, setSeed] = useState<number>(42);
   const [usingMyStats, setUsingMyStats] = useState<boolean>(false);
+
+  useEffect(() => {
+    setRiskPerTradeUsd((prev) => clamp(prev, minRiskPerTradeUsd, maxRiskPerTradeUsd));
+  }, [minRiskPerTradeUsd, maxRiskPerTradeUsd]);
+
+  const effectiveRiskPerTradeUsd = clamp(riskPerTradeUsd, minRiskPerTradeUsd, maxRiskPerTradeUsd);
 
   const userStats = useMemo(() => {
     const decided = entries.filter((e) => e.pnl !== 0);
@@ -118,13 +128,13 @@ export function PassOddsView() {
       const meanLoss = losses.reduce((a, b) => a + Math.abs(b.pnl), 0) / losses.length;
       if (meanLoss > 0) derivedWinR = meanWin / meanLoss;
     }
-    derivedWinR = clamp(Math.round(derivedWinR * 10) / 10, 0.5, 4.0);
+    derivedWinR = Math.max(0.5, Math.round(derivedWinR * 10) / 10);
 
     const meanLossUsd =
       losses.length > 0
         ? losses.reduce((a, b) => a + Math.abs(b.pnl), 0) / losses.length
         : rules.maxDrawdownUsd * 0.125;
-    const derivedRisk = clamp(Math.round(meanLossUsd / 25) * 25, 50, 1500);
+    const derivedRisk = clamp(Math.round(meanLossUsd / 25) * 25, minRiskPerTradeUsd, maxRiskPerTradeUsd);
 
     const uniqueDays = new Set(entries.map((e) => e.date)).size;
     const derivedTpd = clamp(Math.round(entries.length / Math.max(1, uniqueDays)), 1, 10);
@@ -136,7 +146,7 @@ export function PassOddsView() {
       riskPerTradeUsd: derivedRisk,
       tradesPerDay: derivedTpd,
     };
-  }, [entries, rules.maxDrawdownUsd]);
+  }, [entries, rules.maxDrawdownUsd, minRiskPerTradeUsd, maxRiskPerTradeUsd]);
 
   const result = useMemo(
     () =>
@@ -145,17 +155,18 @@ export function PassOddsView() {
         winRate: winRatePct / 100,
         avgWinR,
         avgLossR: 1,
-        riskPerTradeUsd,
+        riskPerTradeUsd: effectiveRiskPerTradeUsd,
+        minRiskPerTradeUsd,
         tradesPerDay,
         runs: 1000,
         maxDays: 60,
         seed,
       }),
-    [rules, winRatePct, avgWinR, riskPerTradeUsd, tradesPerDay, seed],
+    [rules, winRatePct, avgWinR, effectiveRiskPerTradeUsd, minRiskPerTradeUsd, tradesPerDay, seed],
   );
 
   const expectancyR = (winRatePct / 100) * avgWinR - (1 - winRatePct / 100) * 1;
-  const expectancyUsd = expectancyR * riskPerTradeUsd;
+  const expectancyUsd = expectancyR * effectiveRiskPerTradeUsd;
 
   const handleFirmChange = (nextFirmId: string) => {
     haptic.selection();
@@ -200,7 +211,7 @@ export function PassOddsView() {
       ? Math.max(0, 100 - result.passRatePct)
       : result.failRatePct;
 
-  const simKey = `${activePreset.id}-${winRatePct}-${avgWinR}-${riskPerTradeUsd}-${tradesPerDay}-${seed}`;
+  const simKey = `${activePreset.id}-${winRatePct}-${avgWinR}-${effectiveRiskPerTradeUsd}-${tradesPerDay}-${seed}`;
 
   return (
     <div className="space-y-6">
@@ -256,7 +267,7 @@ export function PassOddsView() {
       </div>
 
       {/* Main 12-col Split */}
-      <div className="grid gap-5 lg:grid-cols-12">
+      <div className="grid items-start gap-5 lg:grid-cols-12">
         {/* Left 8 cols: KPIs + Fan Chart + Sensitivity */}
         <div className="space-y-5 lg:col-span-8">
           <motion.section
@@ -264,6 +275,7 @@ export function PassOddsView() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.28, ease: EASE_IOS }}
             className="lb-card p-5 sm:p-6"
+            style={{ height: "auto" }}
           >
             {/* Headline KPI strip */}
             <div className="mb-5 grid grid-cols-3 gap-4 border-b border-line-soft pb-5">
@@ -337,6 +349,7 @@ export function PassOddsView() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, delay: 0.05, ease: EASE_IOS }}
             className="lb-card p-5"
+            style={{ height: "auto" }}
           >
             <div className="mb-3 flex items-center justify-between">
               <p className="text-[11px] font-semibold uppercase tracking-[0.11em] text-faint">
@@ -383,7 +396,8 @@ export function PassOddsView() {
           initial={reduce ? false : { opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3, delay: 0.08, ease: EASE_IOS }}
-          className="lb-card flex flex-col justify-between p-5 sm:p-6 lg:col-span-4"
+          className="lb-card flex flex-col p-5 sm:p-6 lg:col-span-4"
+          style={{ height: "auto" }}
         >
           <div className="space-y-5">
             {/* Preset selectors */}
@@ -493,26 +507,28 @@ export function PassOddsView() {
                 label="Avg win"
                 display={`${avgWinR.toFixed(1)}R`}
                 min={0.5}
-                max={4.0}
+                max={Math.max(20, Math.ceil(avgWinR))}
                 step={0.1}
                 value={avgWinR}
+                editableSuffix="R"
                 onChange={(v) => {
                   setUsingMyStats(false);
-                  setAvgWinR(v);
+                  setAvgWinR(Math.max(0.5, Math.round(v * 10) / 10));
                 }}
               />
 
               {/* Risk / Trade */}
               <SliderControl
                 label="Risk / trade"
-                display={formatMoney(riskPerTradeUsd, currency)}
-                min={50}
-                max={1500}
-                step={25}
-                value={riskPerTradeUsd}
+                hint={`min ${formatMoney(minRiskPerTradeUsd, currency)}`}
+                display={formatMoney(effectiveRiskPerTradeUsd, currency)}
+                min={minRiskPerTradeUsd}
+                max={maxRiskPerTradeUsd}
+                step={riskStepUsd}
+                value={effectiveRiskPerTradeUsd}
                 onChange={(v) => {
                   setUsingMyStats(false);
-                  setRiskPerTradeUsd(v);
+                  setRiskPerTradeUsd(clamp(v, minRiskPerTradeUsd, maxRiskPerTradeUsd));
                 }}
               />
 
@@ -553,29 +569,81 @@ export function PassOddsView() {
 
 function SliderControl({
   label,
+  hint,
   display,
   min,
   max,
   step,
   value,
+  editableSuffix,
   onChange,
 }: {
   label: string;
+  hint?: string;
   display: string;
   min: number;
   max: number;
   step: number;
   value: number;
+  editableSuffix?: string;
   onChange: (v: number) => void;
 }) {
   const [dragging, setDragging] = useState(false);
-  const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const pct = max > min ? clamp(((value - min) / (max - min)) * 100, 0, 100) : 0;
+
+  const commitDraft = () => {
+    const parsed = Number.parseFloat(draft);
+    if (Number.isFinite(parsed) && parsed >= min) {
+      onChange(parsed);
+    }
+    setEditing(false);
+  };
 
   return (
-    <label className="block space-y-2.5">
+    <div className="block space-y-2.5">
       <div className="flex items-center justify-between text-[13px]">
-        <span className="font-medium text-muted">{label}</span>
-        <span className="num font-semibold text-ink">{display}</span>
+        <span className="font-medium text-muted">
+          {label}
+          {hint && <span className="num ml-1.5 text-[11px] font-normal text-faint">({hint})</span>}
+        </span>
+        {editableSuffix && editing ? (
+          <span className="inline-flex items-center gap-0.5">
+            <input
+              type="number"
+              inputMode="decimal"
+              min={min}
+              step={step}
+              value={draft}
+              autoFocus
+              aria-label={label}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitDraft}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commitDraft();
+                if (e.key === "Escape") setEditing(false);
+              }}
+              className="num w-14 rounded-md border border-gold/55 bg-raised px-1.5 py-0.5 text-right text-[13px] font-semibold text-ink outline-none"
+            />
+            <span className="num text-[13px] font-semibold text-ink">{editableSuffix}</span>
+          </span>
+        ) : editableSuffix ? (
+          <button
+            type="button"
+            title={`Click to enter custom ${label.toLowerCase()}`}
+            onClick={() => {
+              setDraft(String(value));
+              setEditing(true);
+            }}
+            className="num cursor-text rounded px-1 py-0.5 font-semibold text-ink transition-colors hover:bg-raised"
+          >
+            {display}
+          </button>
+        ) : (
+          <span className="num font-semibold text-ink">{display}</span>
+        )}
       </div>
       <div className="relative flex h-6 items-center">
         <div className="gold-slider-track relative h-1.5 w-full overflow-hidden rounded-full">
@@ -589,6 +657,7 @@ function SliderControl({
         />
         <input
           type="range"
+          aria-label={label}
           min={min}
           max={max}
           step={step}
@@ -600,6 +669,6 @@ function SliderControl({
           className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
         />
       </div>
-    </label>
+    </div>
   );
 }

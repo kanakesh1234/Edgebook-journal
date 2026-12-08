@@ -20,6 +20,8 @@ export interface MonteCarloInput {
   /** Average losing trade in R multiples (default 1.0). */
   avgLossR?: number;
   riskPerTradeUsd: number;
+  /** Optional minimum permitted risk floor for sensitivity scenarios. */
+  minRiskPerTradeUsd?: number;
   tradesPerDay: number;
   runs?: number;
   maxDays?: number;
@@ -165,15 +167,23 @@ function simulateRuns(input: MonteCarloInput): Omit<MonteCarloResult, "sensitivi
 export function runMonteCarlo(input: MonteCarloInput): MonteCarloResult {
   const base = simulateRuns(input);
 
+  const minRiskFloor = Math.max(1, Math.round(input.minRiskPerTradeUsd ?? 25));
+  const currentRisk = Math.round(input.riskPerTradeUsd);
+  const reducedRisk = Math.max(minRiskFloor, Math.round(input.riskPerTradeUsd * 0.8));
+  const altRiskUsd =
+    reducedRisk < currentRisk
+      ? reducedRisk
+      : Math.max(currentRisk + 25, Math.round(input.riskPerTradeUsd * 1.25));
+
   const betterWin = simulateRuns({
     ...input,
     runs: Math.min(500, input.runs ?? 1000),
     winRate: Math.min(0.95, input.winRate + 0.04),
   });
-  const lowerRisk = simulateRuns({
+  const altRisk = simulateRuns({
     ...input,
     runs: Math.min(500, input.runs ?? 1000),
-    riskPerTradeUsd: Math.max(25, Math.round(input.riskPerTradeUsd * 0.8)),
+    riskPerTradeUsd: altRiskUsd,
   });
   const biggerWinners = simulateRuns({
     ...input,
@@ -185,7 +195,7 @@ export function runMonteCarlo(input: MonteCarloInput): MonteCarloResult {
     ...base,
     sensitivities: [
       { label: `Win +4% (${Math.round(Math.min(0.95, input.winRate + 0.04) * 100)}%)`, passRatePct: betterWin.passRatePct },
-      { label: `Risk $${Math.max(25, Math.round(input.riskPerTradeUsd * 0.8))} instead of $${Math.round(input.riskPerTradeUsd)}`, passRatePct: lowerRisk.passRatePct },
+      { label: `Risk $${altRiskUsd} instead of $${currentRisk}`, passRatePct: altRisk.passRatePct },
       { label: `Let winners run to ${(input.avgWinR + 0.2).toFixed(1)}R`, passRatePct: biggerWinners.passRatePct },
     ],
   };
