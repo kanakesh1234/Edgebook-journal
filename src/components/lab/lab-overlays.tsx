@@ -226,80 +226,98 @@ export function LabProvider({
     <Ctx.Provider value={actions}>
       {children}
 
-      <SetupSheet
-        info={openSetup}
-        open={!!openSetup && !editingSetupNow}
-        locked={confirming}
-        onClose={() => setOpenSetupId(null)}
-        onEdit={() => openSetup && actions.editSetup(openSetup.setup)}
-        onDelete={() => openSetup && actions.deleteSetup(openSetup.setup)}
-      />
-      <SetupEditorSheet
-        draft={editingSetup}
-        isNew={creatingSetup}
-        formKey={setupFormKey}
-        onCancel={() => setEditingSetup(null)}
-        onSave={(s) => void saveSetup(s)}
-      />
+      {openSetup && !editingSetupNow && (
+        <SetupSheet
+          info={openSetup}
+          open
+          locked={confirming}
+          onClose={() => setOpenSetupId(null)}
+          onEdit={() => actions.editSetup(openSetup.setup)}
+          onDelete={() => actions.deleteSetup(openSetup.setup)}
+        />
+      )}
+      {editingSetup && (
+        <SetupEditorSheet
+          draft={editingSetup}
+          isNew={creatingSetup}
+          formKey={setupFormKey}
+          onCancel={() => setEditingSetup(null)}
+          onSave={(s) => void saveSetup(s)}
+        />
+      )}
 
-      <ChallengeSheet
-        info={openChallenge}
-        open={!!openChallenge && !editingChallengeNow}
-        locked={confirming}
-        onClose={() => setOpenChallengeId(null)}
-        onMakePrimary={() => openChallenge && void makePrimary(openChallenge.challenge.id)}
-        onEdit={() => openChallenge && actions.editChallenge(openChallenge.challenge)}
-        onDelete={() => openChallenge && actions.deleteChallenge(openChallenge.challenge)}
-        onLogFee={(kind, cid) => actions.openFeeModal(kind, cid)}
-      />
-      <ChallengeFormSheet state={challengeForm} formKey={challengeFormKey} onClose={() => setChallengeForm(null)} />
-      <FeeEntryModal
-        open={feeModalOpen}
-        editing={editingFee}
-        presetKind={feePresetKind}
-        presetChallengeId={feePresetChallengeId}
-        onClose={() => setFeeModalOpen(false)}
-      />
+      {openChallenge && !editingChallengeNow && (
+        <ChallengeSheet
+          info={openChallenge}
+          open
+          locked={confirming}
+          onClose={() => setOpenChallengeId(null)}
+          onMakePrimary={() => void makePrimary(openChallenge.challenge.id)}
+          onEdit={() => actions.editChallenge(openChallenge.challenge)}
+          onDelete={() => actions.deleteChallenge(openChallenge.challenge)}
+          onLogFee={(kind, cid) => actions.openFeeModal(kind, cid)}
+        />
+      )}
+      {challengeForm && (
+        <ChallengeFormSheet state={challengeForm} formKey={challengeFormKey} onClose={() => setChallengeForm(null)} />
+      )}
+      {feeModalOpen && (
+        <FeeEntryModal
+          open
+          editing={editingFee}
+          presetKind={feePresetKind}
+          presetChallengeId={feePresetChallengeId}
+          onClose={() => setFeeModalOpen(false)}
+        />
+      )}
 
-      <ConfirmDialog
-        open={!!deletingSetup}
-        onClose={() => setDeletingSetup(null)}
-        onConfirm={() => void confirmDeleteSetup()}
-        title={`Remove "${deletingSetup?.name ?? ""}"?`}
-        body="The setup will be removed from your playbook. Past journal entries keep their setup labels — no trades are deleted."
-        confirmLabel="Remove setup"
-      />
-      <ConfirmDialog
-        open={!!deletingChallenge}
-        onClose={() => setDeletingChallenge(null)}
-        onConfirm={() => void confirmDeleteChallenge()}
-        busy={deleteBusy}
-        title={`Delete "${deletingChallenge?.name ?? ""}"?`}
-        body={
-          deletingTradeCount > 0
-            ? `This permanently deletes the challenge AND its ${deletingTradeCount} linked trade${deletingTradeCount === 1 ? "" : "s"} — notes, screenshots, reviews, plans and Practise history for them. This cannot be undone.`
-            : "No trades are linked to this challenge. Only the challenge itself will be removed."
-        }
-        confirmLabel={deletingTradeCount > 0 ? `Delete challenge + ${deletingTradeCount} trade${deletingTradeCount === 1 ? "" : "s"}` : "Delete challenge"}
-      />
-      <ConfirmDialog
-        open={!!deletingSession}
-        onClose={() => !sessionBusy && setDeletingSession(null)}
-        onConfirm={() => void confirmDeleteSession()}
-        busy={sessionBusy}
-        title={`Delete "${deletingSession?.sessionName ?? ""}"?`}
-        body="This permanently deletes the session and its replay results. This cannot be undone."
-        confirmLabel="Delete session"
-      />
-      <ConfirmDialog
-        open={!!deletingSessions && deletingSessions.length > 0}
-        onClose={() => !sessionBusy && setDeletingSessions(null)}
-        onConfirm={() => void confirmDeleteSessions()}
-        busy={sessionBusy}
-        title={`Delete ${deletingSessions?.length ?? 0} session${(deletingSessions?.length ?? 0) === 1 ? "" : "s"}?`}
-        body="This permanently deletes all selected backtesting sessions, drawings, and replay results. This cannot be undone."
-        confirmLabel={`Delete ${deletingSessions?.length ?? 0} session${(deletingSessions?.length ?? 0) === 1 ? "" : "s"}`}
-      />
+      {deletingSetup && (
+        <ConfirmDialog
+          open
+          onClose={() => setDeletingSetup(null)}
+          onConfirm={() => void confirmDeleteSetup()}
+          title={`Remove "${deletingSetup.name}"?`}
+          body="The setup will be removed from your playbook. Past journal entries keep their setup labels — no trades are deleted."
+          confirmLabel="Remove setup"
+        />
+      )}
+      {deletingChallenge && (
+        <ConfirmDialog
+          open
+          onClose={() => setDeletingChallenge(null)}
+          onConfirm={() => void confirmDeleteChallenge()}
+          busy={deleteBusy}
+          title={`Delete "${deletingChallenge.name}"?`}
+          body={
+            deletingTradeCount > 0
+              ? `This permanently deletes the challenge AND its ${deletingTradeCount} linked trade${deletingTradeCount === 1 ? "" : "s"} — notes, screenshots, reviews, plans and Practise history for them. This cannot be undone.`
+              : "No trades are linked to this challenge. Only the challenge itself will be removed."
+          }
+          confirmLabel={deletingTradeCount > 0 ? `Delete challenge + ${deletingTradeCount} trade${deletingTradeCount === 1 ? "" : "s"}` : "Delete challenge"}
+        />
+      )}
+      {deletingSession && (
+        <ConfirmDialog
+          open
+          onClose={() => !sessionBusy && setDeletingSession(null)}
+          onConfirm={() => void confirmDeleteSession()}
+          busy={sessionBusy}
+          title={`Delete "${deletingSession.sessionName}"?`}
+          body="This permanently deletes the session and its replay results. This cannot be undone."
+          confirmLabel="Delete session"
+        />
+      )}
+      {deletingSessions && deletingSessions.length > 0 && (
+        <ConfirmDialog
+          open
+          onClose={() => !sessionBusy && setDeletingSessions(null)}
+          onConfirm={() => void confirmDeleteSessions()}
+          busy={sessionBusy}
+          title={`Delete ${deletingSessions.length} session${deletingSessions.length === 1 ? "" : "s"}?`}
+          body="This permanently deletes all selected backtesting sessions, drawings, and replay results. This cannot be undone."
+          confirmLabel={`Delete ${deletingSessions.length} session${deletingSessions.length === 1 ? "" : "s"}`}
+        />
+      )}
     </Ctx.Provider>
   );
 }

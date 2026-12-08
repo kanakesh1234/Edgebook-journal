@@ -162,28 +162,32 @@ export function Minato() {
     }
   }, [open, pathname, router, setOpen]);
 
-  // ⌘J anywhere on Desktop toggles /minato cleanly
+  // ⌘J anywhere toggles /minato on Desktop or the overlay sheet on Mobile/Tablet
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || typeof window === "undefined") return;
       const t = e.target as HTMLElement | null;
       if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
-      if (!window.matchMedia("(min-width: 1280px)").matches) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
         e.preventDefault();
-        if (pathname === "/minato") {
-          if (window.history.length > 1) router.back();
-          else router.push("/dashboard");
-        } else {
-          router.push("/minato");
+        if (window.matchMedia("(min-width: 1280px)").matches) {
+          if (pathname === "/minato") {
+            if (window.history.length > 1) router.back();
+            else router.push("/dashboard");
+          } else {
+            router.push("/minato");
+          }
+        } else if (pathname !== "/minato") {
+          setOpen(!useUi.getState().minatoOpen);
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pathname, router]);
+  }, [pathname, router, setOpen]);
 
-  if (pathname === "/minato") return <MinatoReminderPopup />;
+  const isDesktop = typeof window !== "undefined" && window.matchMedia("(min-width: 1280px)").matches;
+  if (pathname === "/minato" || !open || isDesktop) return <MinatoReminderPopup />;
   return <MinatoInner mode="overlay" />;
 }
 

@@ -67,7 +67,6 @@ export function Overview({
   });
   const heroOpacity = useTransform(scrollYProgress, [0, 0.25, 0.9], [1, 1, 0.14]);
   const heroScale = useTransform(scrollYProgress, [0, 0.9], [1, 0.975]);
-  const heroBlur = useTransform(scrollYProgress, [0.18, 0.88], ["blur(0px)", "blur(9px)"]);
 
   const evaluations = useMemo(
     () =>
@@ -189,7 +188,7 @@ export function Overview({
         style={
           reduce
             ? { opacity: heroOpacity }
-            : { opacity: heroOpacity, scale: heroScale, filter: heroBlur }
+            : { opacity: heroOpacity, scale: heroScale }
         }
         aria-label="Trading Lab Overview"
         className="flex min-h-[calc(100dvh-7.5rem)] flex-col justify-between gap-7 pt-1 origin-top will-change-transform"

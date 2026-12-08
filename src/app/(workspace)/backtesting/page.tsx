@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useApp } from "@/lib/store";
 import { useBacktest } from "@/lib/backtesting/store";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
@@ -12,28 +11,23 @@ import { FilterSortMenu, SearchField, btnPrimary, type MenuGroup } from "@/compo
 import {
   BT_FILTERS,
   BT_SORTS,
-  buildChallengeInfos,
-  buildSetupInfos,
   type BtFilter,
   type BtSort,
+  type ChallengeInfo,
+  type SetupInfo,
 } from "@/components/lab/lab-model";
 import "@/components/lab/lab.css";
+
+const EMPTY_SETUPS: SetupInfo[] = [];
+const EMPTY_CHALLENGES: ChallengeInfo[] = [];
 
 /**
  * Dedicated Backtesting workspace — independent main sidebar destination.
  * Preserves the replay engine, session creation, and saved session library.
  */
 export default function BacktestingPage() {
-  const entries = useApp((s) => s.entries);
-  const settings = useApp((s) => s.settings);
-  const setups = useMemo(() => buildSetupInfos(settings.playbook ?? [], entries), [settings.playbook, entries]);
-  const challenges = useMemo(
-    () => buildChallengeInfos(settings.challenges ?? [], entries, settings.primaryChallengeId ?? null),
-    [settings.challenges, entries, settings.primaryChallengeId],
-  );
-
   return (
-    <LabProvider setups={setups} challenges={challenges}>
+    <LabProvider setups={EMPTY_SETUPS} challenges={EMPTY_CHALLENGES}>
       <BacktestingWorkspace />
     </LabProvider>
   );

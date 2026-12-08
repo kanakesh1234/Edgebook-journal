@@ -454,15 +454,12 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   async signOut() {
+    await auth.signOut();
     try {
       await fetch("/api/auth/google/signout", { method: "POST" });
     } catch {
       /* offline */
     }
-    await auth.signOut();
-    try {
-      await fetch("/api/auth/google/signout", { method: "POST" });
-    } catch { /* offline */ }
     set({ status: "guest", user: null, entries: [], settings: defaultSettings(), dayLogs: [], plans: [] });
   },
 

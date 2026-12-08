@@ -240,19 +240,39 @@ function useDelayedFlag(flag: boolean, open: boolean, delayMs = REVEAL_LEVELS_DE
   return on;
 }
 
-export function EntryFormModal({
-  open: openProp,
-  onClose: onCloseProp,
-  entry: entryProp,
-  presetDate,
-}: {
+type EntryFormModalProps = {
   open?: boolean;
   onClose?: () => void;
   entry?: JournalEntry | null;
   presetDate?: string | null;
-} = {}) {
+};
+
+export function EntryFormModal(props: EntryFormModalProps = {}) {
   const globalOpen = useUi((s) => s.newEntryOpen);
   const closeGlobal = useUi((s) => s.closeNewEntry);
+  const open = props.open ?? globalOpen;
+  if (!open) return null;
+  return (
+    <EntryFormModalInner
+      open={open}
+      onClose={props.onClose ?? closeGlobal}
+      entry={props.entry ?? null}
+      presetDate={props.presetDate}
+    />
+  );
+}
+
+function EntryFormModalInner({
+  open,
+  onClose,
+  entry: editing,
+  presetDate,
+}: {
+  open: boolean;
+  onClose: () => void;
+  entry: JournalEntry | null;
+  presetDate?: string | null;
+}) {
   const settings = useApp((s) => s.settings);
   const entries = useApp((s) => s.entries);
   const plans = useApp((s) => s.plans);
@@ -262,10 +282,6 @@ export function EntryFormModal({
   const desktop = useIsDesktop();
   const syncState = useSyncExternalStore(subscribeSyncState, getSyncState, () => "synced");
   const isOffline = syncState === "offline-cached";
-
-  const open = openProp ?? globalOpen;
-  const onClose = onCloseProp ?? closeGlobal;
-  const editing = entryProp ?? null;
 
   const [step, setStep] = useState<StepId>("trade");
   const [dir, setDir] = useState<1 | -1>(1);

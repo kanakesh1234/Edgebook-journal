@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import type { CandleData } from "@/lib/backtesting/data/types";
 import type { ChartPaneConfig } from "@/lib/backtesting/layouts";
 import { useBacktest } from "@/lib/backtesting/store";
@@ -67,6 +67,21 @@ export default function ChartPane({
 
   const allTimes = isSubMinute ? subAllTimes : (projectedBase?.allTimes ?? []);
   const anchorTime = isSubMinute ? (subBars[0]?.time ?? 0) : (base1m[0]?.time ?? 0);
+  const tickSize = useMemo(() => resolveInstrumentSpec(pane.symbol).tickSize, [pane.symbol]);
+
+  const handleToggleExpand = useCallback(() => toggleExpandPane(pane.id), [toggleExpandPane, pane.id]);
+  const handleFocusPane = useCallback(() => {
+    if (!isActive) setActivePane(pane.id);
+  }, [isActive, setActivePane, pane.id]);
+  const handleUpdatePositionRisk = useCallback(
+    (id: string, updates: { stopLoss?: number | null; takeProfit?: number | null }) =>
+      updatePositionRisk(pane.symbol, id, updates),
+    [updatePositionRisk, pane.symbol],
+  );
+  const handleUpdatePendingOrderPrice = useCallback(
+    (id: string, price: number) => updatePendingOrder(pane.symbol, id, { price }),
+    [updatePendingOrder, pane.symbol],
+  );
 
   return (
     <div
@@ -78,8 +93,8 @@ export default function ChartPane({
         isActive={isActive}
         isMulti={isMulti}
         isExpanded={isExpanded}
-        onToggleExpand={() => toggleExpandPane(pane.id)}
-        onFocusPane={() => { if (!isActive) setActivePane(pane.id); }}
+        onToggleExpand={handleToggleExpand}
+        onFocusPane={handleFocusPane}
         timeframe={pane.timeframe}
         chartType={pane.chartType}
         scale={pane.scale}
@@ -88,9 +103,9 @@ export default function ChartPane({
         allTimes={allTimes}
         symbol={pane.symbol}
         anchorTime={anchorTime}
-        tickSize={resolveInstrumentSpec(pane.symbol).tickSize}
-        onUpdatePositionRisk={(id, updates) => updatePositionRisk(pane.symbol, id, updates)}
-        onUpdatePendingOrderPrice={(id, price) => updatePendingOrder(pane.symbol, id, { price })}
+        tickSize={tickSize}
+        onUpdatePositionRisk={handleUpdatePositionRisk}
+        onUpdatePendingOrderPrice={handleUpdatePendingOrderPrice}
       />
     </div>
   );

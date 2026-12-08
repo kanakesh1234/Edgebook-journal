@@ -164,6 +164,36 @@ function computePopoverCoords(
   };
 }
 
+// Shared single-entry memo cache so the 3 mounted switcher instances (sidebar, rail, mobile bar)
+// do not recompute prop-rule evaluations 3x on every trade or settings update.
+let _evalCacheKey: {
+  challenges: unknown;
+  entries: unknown;
+  feeLedger: unknown;
+} | null = null;
+let _evalCacheVal: AccountEvaluation[] = [];
+
+function getMemoizedEvaluations(
+  challenges: Parameters<typeof buildAccountEvaluation>[0][],
+  entries: Parameters<typeof buildAccountEvaluation>[1],
+  feeLedger: Parameters<typeof buildAccountEvaluation>[2],
+): AccountEvaluation[] {
+  if (
+    _evalCacheKey &&
+    _evalCacheKey.challenges === challenges &&
+    _evalCacheKey.entries === entries &&
+    _evalCacheKey.feeLedger === feeLedger
+  ) {
+    return _evalCacheVal;
+  }
+  const next = sortAccountsByProximity(
+    challenges.map((c) => buildAccountEvaluation(c, entries, feeLedger)),
+  );
+  _evalCacheKey = { challenges, entries, feeLedger };
+  _evalCacheVal = next;
+  return next;
+}
+
 export function AccountSwitcher({
   variant,
   collapsed = false,
@@ -183,10 +213,7 @@ export function AccountSwitcher({
   const primaryId = settings.primaryChallengeId ?? null;
 
   const evaluations = useMemo(
-    () =>
-      sortAccountsByProximity(
-        challenges.map((c) => buildAccountEvaluation(c, entries, feeLedger)),
-      ),
+    () => getMemoizedEvaluations(challenges, entries, feeLedger),
     [challenges, entries, feeLedger],
   );
 
@@ -501,9 +528,10 @@ export function AccountSwitcher({
 
       {/* ---------------- Viewport-Safe Glass Portal Popover ---------------- */}
       {mounted &&
+        open &&
+        coords &&
         createPortal(
           <AnimatePresence>
-            {open && coords && (
               <motion.div
                 ref={popoverRef}
                 role="dialog"
@@ -732,7 +760,6 @@ export function AccountSwitcher({
                   </button>
                 </div>
               </motion.div>
-            )}
           </AnimatePresence>,
           document.body,
         )}

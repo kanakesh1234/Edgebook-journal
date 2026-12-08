@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
@@ -298,16 +298,18 @@ export default function CreateBacktestPage() {
   };
 
   // ⌘↵ / Ctrl↵ starts the replay, same shortcut as Plan Trade.
+  const onCreateRef = useRef(onCreate);
+  onCreateRef.current = onCreate;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
-        void onCreate();
+        void onCreateRef.current();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, []);
 
   const firstError = errors[0]?.message ?? null;
   const rangeText = hasRange ? (fromDate === toDate ? DAY_FMT.format(toUtc(fromDate)) : `${DAY_FMT.format(toUtc(fromDate))} – ${DAY_FMT.format(toUtc(toDate))}`) : "";
