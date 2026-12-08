@@ -17,7 +17,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import type { CurrencyCode } from "@/lib/types";
-import { formatDateMedium, formatMoney, formatSignedMoney, parseDateKey } from "@/lib/format";
+import { formatDateMedium, formatMoney, formatSignedMoney } from "@/lib/format";
+import { calendarUtcDate } from "@/lib/tz";
 import { glass } from "@/components/journal/flow-ui";
 import { cn } from "@/lib/utils";
 
@@ -90,10 +91,10 @@ function niceStep(raw: number): number {
 }
 
 function dayMonth(key: string, withYear: boolean): string {
-  const d = parseDateKey(key);
+  const d = calendarUtcDate(key);
   return withYear
-    ? d.toLocaleDateString("en-GB", { month: "short", year: "numeric" })
-    : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    ? d.toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" })
+    : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -102,7 +103,9 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 
 export function EquityCurve({
   points,
+  comparisonPoints,
   currency,
+  unit = "currency",
   tone,
   baselineLabel,
   emptyLabel,
@@ -112,7 +115,10 @@ export function EquityCurve({
   spacious = false,
 }: {
   points: CurvePoint[];
+  /** Optional counterfactual/baseline comparison series rendered as a muted dashed curve. */
+  comparisonPoints?: CurvePoint[];
   currency: CurrencyCode;
+  unit?: "currency" | "r";
   tone: CurveTone;
   /** Shown beside the baseline, e.g. "Starting equity". */
   baselineLabel: string;
@@ -124,14 +130,24 @@ export function EquityCurve({
   /** Gives the dashboard's primary curve a little more editorial breathing room. */
   spacious?: boolean;
 }) {
+  const fmtValue = (v: number, compact = false) =>
+    unit === "r"
+      ? `${v < 0 ? "\u2212" : ""}${Math.abs(v).toFixed(1)}R`
+      : formatMoney(v, currency, compact ? { compact: true, decimals: 0 } : undefined);
+  const fmtSigned = (v: number) =>
+    unit === "r"
+      ? `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${Math.abs(v).toFixed(2)}R`
+      : formatSignedMoney(v, currency);
   const reduce = useReducedMotion();
   const clipId = `eq-clip-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [active, setActive] = useState<number | null>(null);
   // Once the draw-in finishes the line becomes a plain stroke, so nothing
-  // downstream depends on dash-array precision.
-  const [drawn, setDrawn] = useState(false);
+  // downstream depends on dash-array precision. Keying by rangeKey ensures
+  // the animation starts from 0 on the very first frame of a new rangeKey.
+  const [drawnKey, setDrawnKey] = useState<string | null>(null);
+  const drawn = drawnKey === rangeKey;
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -158,7 +174,6 @@ export function EquityCurve({
   // A new period invalidates any scrub position.
   useEffect(() => {
     setScrub(null);
-    setDrawn(false);
   }, [rangeKey, setScrub]);
 
   const color = TONE_VAR[tone];
@@ -169,16 +184,20 @@ export function EquityCurve({
   const hasCurve = n >= 2;
 
   /* ---- scales ---- */
+  const comp = comparisonPoints && comparisonPoints.length >= 2 ? comparisonPoints : null;
   let lo = 0;
   let hi = 1;
   if (n > 0) {
-    lo = Math.min(...points.map((p) => p.equity));
-    hi = Math.max(...points.map((p) => p.equity));
+    const allVals = comp ? [...points.map((p) => p.equity), ...comp.map((p) => p.equity)] : points.map((p) => p.equity);
+    lo = Math.min(...allVals);
+    hi = Math.max(...allVals);
   }
   const span = hi - lo || Math.max(1, Math.abs(hi) * 0.02);
   const dLo = lo - span * 0.14;
   const dHi = hi + span * 0.14;
   const xAt = (i: number) => PAD.left + (n <= 1 ? 0 : (i / (n - 1)) * plotW);
+  const xAtComp = (i: number) =>
+    PAD.left + (!comp || comp.length <= 1 ? 0 : (i / (comp.length - 1)) * plotW);
   const yAt = (v: number) => PAD.top + (1 - (v - dLo) / (dHi - dLo)) * plotH;
 
   const baseline = n > 0 ? points[0]!.equity : 0;
@@ -193,6 +212,8 @@ export function EquityCurve({
 
   const xy: [number, number][] = ready && hasCurve ? points.map((p, i) => [xAt(i), yAt(p.equity)]) : [];
   const line = monotonePath(xy);
+  const compXy: [number, number][] = ready && comp ? comp.map((p, i) => [xAtComp(i), yAt(p.equity)]) : [];
+  const compLine = monotonePath(compXy);
   const bottom = PAD.top + plotH;
   const area = xy.length > 1 ? `${line} L${xAt(n - 1)},${bottom} L${xAt(0)},${bottom} Z` : "";
 
@@ -207,7 +228,7 @@ export function EquityCurve({
   const xLabelIdx = hasCurve
     ? Array.from(new Set(Array.from({ length: xLabelCount }, (_, k) => Math.round((k / (xLabelCount - 1)) * (n - 1)))))
     : [];
-  const longSpan = hasCurve && (parseDateKey(points[n - 1]!.date).getTime() - parseDateKey(points[0]!.date).getTime()) / 86_400_000 > 240;
+  const longSpan = hasCurve && (calendarUtcDate(points[n - 1]!.date).getTime() - calendarUtcDate(points[0]!.date).getTime()) / 86_400_000 > 240;
 
   /* ---- interaction ---- */
   const indexFromClientX = (clientX: number) => {
@@ -263,7 +284,7 @@ export function EquityCurve({
       aria-valuemax={hasCurve ? n - 1 : undefined}
       aria-valuenow={hasCurve ? (active ?? n - 1) : undefined}
       aria-valuetext={
-        hasCurve ? `${formatDateMedium(points[active ?? n - 1]!.date)}: ${formatMoney(points[active ?? n - 1]!.equity, currency)}` : undefined
+        hasCurve ? `${formatDateMedium(points[active ?? n - 1]!.date)}: ${fmtValue(points[active ?? n - 1]!.equity)}` : undefined
       }
       onKeyDown={onKeyDown}
       onBlur={() => setScrub(null)}
@@ -297,7 +318,7 @@ export function EquityCurve({
             <g key={v}>
               <line x1={PAD.left} x2={PAD.left + plotW} y1={yAt(v)} y2={yAt(v)} stroke="var(--line)" strokeOpacity={0.45} shapeRendering="crispEdges" />
               <text x={w - PAD.right + 12} y={yAt(v) + 3.5} fill="var(--faint)" fontSize={11} fontWeight={500} letterSpacing={0.1} fontFamily="var(--font-sans)" className="tabular">
-                {formatMoney(v, currency, { compact: true, decimals: 0 })}
+                {fmtValue(v, true)}
               </text>
             </g>
           ))}
@@ -307,7 +328,7 @@ export function EquityCurve({
             <g>
               <line x1={PAD.left} x2={PAD.left + plotW} y1={yBase} y2={yBase} stroke="var(--line-strong)" strokeOpacity={0.8} strokeDasharray="1 6" strokeLinecap="round" />
               <text x={w - PAD.right + 12} y={yBase + 3.5} fill="var(--muted)" fontSize={11} fontWeight={600} letterSpacing={0.1} fontFamily="var(--font-sans)" className="tabular">
-                {formatMoney(baseline, currency, { compact: true, decimals: 0 })}
+                {fmtValue(baseline, true)}
               </text>
             </g>
           )}
@@ -331,6 +352,21 @@ export function EquityCurve({
 
           {hasCurve && (
             <g key={rangeKey}>
+              {compLine && (
+                <motion.path
+                  d={compLine}
+                  fill="none"
+                  stroke="var(--muted)"
+                  strokeOpacity={active != null ? 0.35 : 0.6}
+                  strokeWidth={1.5}
+                  strokeDasharray="4 4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  initial={reduce ? false : { pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={reduce ? { duration: 0 } : { duration: 0.75, ease: [0.32, 0.72, 0, 1] }}
+                />
+              )}
               <motion.path d={area} fill={`url(#eq-fill-${tone})`} initial={{ opacity: reduce ? 1 : 0 }} animate={{ opacity: 1 }} transition={{ duration: reduce ? 0 : 0.8, delay: reduce ? 0 : 0.25 }} />
               <g style={{ filter: lineShadow }}>
                 {drawn ? (
@@ -352,7 +388,7 @@ export function EquityCurve({
                     initial={{ pathLength: reduce ? 1 : 0 }}
                     animate={{ pathLength: 1 }}
                     transition={draw}
-                    onAnimationComplete={() => setDrawn(true)}
+                    onAnimationComplete={() => setDrawnKey(rangeKey)}
                   />
                 )}
               </g>
@@ -373,7 +409,7 @@ export function EquityCurve({
                 letterSpacing={0.1}
                 fontFamily="var(--font-sans)"
               >
-                Peak {formatMoney(points[peakIdx]!.equity, currency, { compact: true, decimals: 0 })}
+                Peak {fmtValue(points[peakIdx]!.equity, true)}
               </text>
             </g>
           )}
@@ -416,7 +452,7 @@ export function EquityCurve({
             {cur.kind === "start" ? baselineLabel : formatDateMedium(cur.date)}
             {cur.kind === "day" && (
               <span className={cn("num ml-2 text-[12px]", cur.pnl > 0 ? "text-profit" : cur.pnl < 0 ? "text-loss" : "text-muted")}>
-                {formatSignedMoney(cur.pnl, currency)}
+                {fmtSigned(cur.pnl)}
               </span>
             )}
           </motion.div>

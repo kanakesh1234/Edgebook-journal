@@ -8,6 +8,7 @@ import { CalendarIcon, PlusIcon } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/misc";
 import { CalendarView } from "@/components/calendar/calendar-view";
+import { NewsStrip } from "@/components/calendar/news-strip";
 import { EntryFormModal } from "@/components/journal/entry-form-modal";
 
 /**
@@ -72,6 +73,8 @@ export default function CalendarPage() {
           {unreviewedCount} {unreviewedCount === 1 ? "trade" : "trades"} awaiting review — click any active day to inspect or review.
         </p>
       )}
+
+      <NewsStrip entries={entries} currency={settings.currency} />
 
       <CalendarView
         entries={entries}

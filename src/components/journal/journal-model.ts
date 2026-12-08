@@ -1,12 +1,15 @@
-import type { JournalEntry } from "@/lib/types";
+import type { JournalEntry, NoTradeLog, TradePlan } from "@/lib/types";
 import { reviewStatusOf } from "@/lib/types";
-import { formatDateMedium, monthName } from "@/lib/format";
+import { addDays, formatDateMedium, monthName } from "@/lib/format";
+import { calendarUtcDate } from "@/lib/tz";
 import { mistakeSearchText, mistakesOfEntry } from "@/lib/review/mistakes";
 
 /**
  * Pure view-model helpers. Everything here is derived from `useApp().entries` —
  * the Journal owns no data of its own, only a lens over the store.
  */
+export type JournalSurfaceMode = "trades" | "days";
+export type DayFilter = "all" | "planned" | "reviewed" | "to-review";
 export type Outcome = "all" | "win" | "loss" | "flat";
 export type SortKey = "newest" | "oldest" | "best" | "worst" | "rr" | "mistake";
 /** "all" = no filter, "any" = has a mistake, "none" = clean, otherwise one mistake key. */
@@ -29,9 +32,8 @@ export const tradesForLesson = (lessonId: string, list: JournalEntry[]) => list.
 export const needsReview = (e: JournalEntry) => (e.reviewStatus ?? reviewStatusOf(e)) !== "reviewed";
 
 const parts = (date: string) => date.split("-").map(Number) as [number, number, number];
-const asDate = (date: string) => { const [y, m, d] = parts(date); return new Date(y, m - 1, d); };
-export const dayShort = (date: string) => asDate(date).toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "short" });
-export const dayLong = (date: string) => asDate(date).toLocaleDateString("en-US", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+export const dayShort = (date: string) => calendarUtcDate(date).toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+export const dayLong = (date: string) => calendarUtcDate(date).toLocaleDateString("en-US", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 export const monthLabel = (ym: string) => { const [y, m] = parts(ym + "-01"); return `${monthName(m - 1)} ${y}`; };
 
 /** Human name for a path: "" | "2026" | "2026-08" | "2026-08-12". */
@@ -175,3 +177,153 @@ export function resolveInstrument(instrument: string, date?: string): string {
   const v = instrument.trim().toUpperCase();
   return v && v !== "—" ? v : "MNQ";
 }
+
+/* ───────── Day-first Plan -> Trade -> Review helpers ───────── */
+
+export interface DayRecord {
+  date: string;
+  trades: JournalEntry[];
+  plans: TradePlan[];
+  noTrade: NoTradeLog | null;
+  net: number;
+  wins: number;
+  avgR: number | null;
+  hasPlan: boolean;
+  reviewedCount: number;
+  unreviewedCount: number;
+  reviewState: "reviewed" | "to-review" | "no-trade" | "empty";
+}
+
+/** Build day-first records keyed by NY YYYY-MM-DD, newest first. */
+export function buildDayRecords(
+  entries: JournalEntry[],
+  plans: TradePlan[],
+  dayLogs: NoTradeLog[],
+): DayRecord[] {
+  const tradeMap = new Map<string, JournalEntry[]>();
+  const planMap = new Map<string, TradePlan[]>();
+  const noTradeMap = new Map<string, NoTradeLog>();
+  const dates = new Set<string>();
+
+  for (const e of entries) {
+    dates.add(e.date);
+    const list = tradeMap.get(e.date);
+    if (list) list.push(e);
+    else tradeMap.set(e.date, [e]);
+  }
+  for (const p of plans) {
+    if (!p.date) continue;
+    dates.add(p.date);
+    const list = planMap.get(p.date);
+    if (list) list.push(p);
+    else planMap.set(p.date, [p]);
+  }
+  for (const l of dayLogs) {
+    if (!l.date) continue;
+    dates.add(l.date);
+    noTradeMap.set(l.date, l);
+  }
+
+  return [...dates]
+    .sort((a, b) => b.localeCompare(a))
+    .map((date) => {
+      const trades = (tradeMap.get(date) ?? []).sort((a, b) => a.createdAt - b.createdAt);
+      const dayPlans = (planMap.get(date) ?? []).sort((a, b) => b.updatedAt - a.updatedAt);
+      const noTrade = noTradeMap.get(date) ?? null;
+
+      let net = 0;
+      let wins = 0;
+      let rSum = 0;
+      let rN = 0;
+      let reviewedCount = 0;
+      let unreviewedCount = 0;
+
+      for (const t of trades) {
+        net += t.pnl;
+        if (t.pnl > 0) wins++;
+        if (t.rr != null) {
+          rSum += t.rr;
+          rN++;
+        }
+        if ((t.reviewStatus ?? reviewStatusOf(t)) === "reviewed") reviewedCount++;
+        else unreviewedCount++;
+      }
+
+      const reviewState: DayRecord["reviewState"] =
+        trades.length > 0
+          ? unreviewedCount === 0
+            ? "reviewed"
+            : "to-review"
+          : noTrade != null
+            ? "no-trade"
+            : "empty";
+
+      return {
+        date,
+        trades,
+        plans: dayPlans,
+        noTrade,
+        net,
+        wins,
+        avgR: rN > 0 ? rSum / rN : null,
+        hasPlan: dayPlans.length > 0,
+        reviewedCount,
+        unreviewedCount,
+        reviewState,
+      };
+    });
+}
+
+export function filterDayRecords(records: DayRecord[], filter: DayFilter): DayRecord[] {
+  switch (filter) {
+    case "planned":
+      return records.filter((r) => r.hasPlan);
+    case "reviewed":
+      return records.filter((r) => r.reviewState === "reviewed" || r.reviewState === "no-trade");
+    case "to-review":
+      return records.filter((r) => r.reviewState === "to-review");
+    default:
+      return records;
+  }
+}
+
+/**
+ * Consecutive Mon–Fri streak of disciplined journal days (planned, no-trade logged,
+ * or all trades reviewed) ending at `today` (or the prior weekday if today has no activity yet).
+ */
+export function computeJournalStreak(
+  recordsByDate: Map<string, DayRecord>,
+  today: string,
+): number {
+  const isDisciplined = (d: string) => {
+    const r = recordsByDate.get(d);
+    if (!r) return false;
+    return r.hasPlan || r.reviewState === "reviewed" || r.reviewState === "no-trade";
+  };
+
+  const prevWeekday = (d: string): string => {
+    let cur = addDays(d, -1);
+    while (true) {
+      const dow = calendarUtcDate(cur).getUTCDay();
+      if (dow !== 0 && dow !== 6) return cur;
+      cur = addDays(cur, -1);
+    }
+  };
+
+  let cursor = today;
+  const todayDow = calendarUtcDate(cursor).getUTCDay();
+  if (todayDow === 0 || todayDow === 6) {
+    cursor = prevWeekday(cursor);
+  } else if (!isDisciplined(cursor)) {
+    cursor = prevWeekday(cursor);
+  }
+
+  let streak = 0;
+  for (let i = 0; i < 260; i++) {
+    if (!isDisciplined(cursor)) break;
+    streak++;
+    cursor = prevWeekday(cursor);
+  }
+  return streak;
+}
+

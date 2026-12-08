@@ -5,6 +5,7 @@ import {
 import { TOOLS, isDrawingTool } from "../../src/lib/backtesting/drawings/tools.ts";
 import { Projector, timeframeSeconds } from "../../src/components/backtesting/drawings/projector.ts";
 import { useBacktest } from "../../src/lib/backtesting/store.ts";
+import { snapPriceToTick } from "../../src/lib/backtesting/live-tick.ts";
 import type { DrawingObject } from "../../src/lib/backtesting/types.ts";
 
 // ---- geometry
@@ -73,10 +74,15 @@ assert.equal(st().drawings[S].find((d) => d.id === "a")!.points[0].time, 1, "one
 st().selectDrawing("a"); st().removeDrawing(S, "a");
 assert.equal(st().selectedDrawingId, null, "removing the selected drawing clears selection");
 st().addDrawing(S, mk("m", { temp: true }));
-st().removeTempDrawings(S);
-assert.ok(!st().drawings[S].some((d) => d.temp), "measure drawings vanish on next click");
+assert.equal(st().drawHistory.past[S].length, 3, "temp measure drawings do not pollute undo history");
+st().setActiveDrawingTool("trend-line");
+assert.ok(!st().drawings[S].some((d) => d.temp), "switching tool clears temporary measure drawings");
+st().setActiveDrawingTool("cursor");
+useBacktest.setState({ panes: [{ id: "pane-1", symbol: S, timeframe: "1h", chartType: "candlestick", scale: { mode: "normal", auto: true, invert: false } }], activePaneId: "pane-1", timeframe: "1h" });
 const clone = st().cloneDrawing(S, "c")!;
 assert.notEqual(clone, "c");
+assert.equal(st().drawings[S].find((d) => d.id === clone)!.points[0].time, 1 + 10800, "clone offsets by 3x active timeframe bars");
+assert.equal(snapPriceToTick(30789.3, 0.1), 30789.3, "tick snapping eliminates float noise");
 st().updateDrawing(S, "c", { hidden: true });
 st().setDrawingsHidden(true); st().setDrawingsHidden(false);
 assert.ok(!st().drawings[S].some((d) => d.hidden), "showing all drawings revives individually hidden ones");
@@ -114,4 +120,11 @@ for (const def of Object.values(TOOLS)) {
   assert.equal(hitTest({ ...d, hidden: true }, S[0], env, false), null, `${def.id} hidden is not pickable`);
   assert.equal(hitTest(d, { x: -500, y: -500 }, env, false), null, `${def.id} far miss`);
 }
+// fib-retracement interior between levels must not block chart pan/drawings underneath
+const fib: DrawingObject = {
+  id: "fib-interior", type: "fib-retracement", color: "#787B86", lineWidth: 1,
+  points: [{ time: 1000, price: 200 }, { time: 1180, price: 100 }],
+};
+// x=2, y=888 (price=112, midway between 0=100 and 0.236=123.6, >6px from all levels and the diagonal)
+assert.equal(hitTest(fib, { x: 2, y: 888 }, env, false), null, "fib interior gap does not capture clicks");
 console.log("renderer smoke ok");

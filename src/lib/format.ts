@@ -1,12 +1,20 @@
 import { CURRENCY_SYMBOLS, type CurrencyCode } from "./types";
+import { calendarUtcDate, nyDateKey } from "./tz";
 
 /* ------------------------------ currency ------------------------------ */
+
+export const MASKED_BALANCE = "••••";
 
 export function currencySymbol(code: CurrencyCode): string {
   return CURRENCY_SYMBOLS[code] ?? "$";
 }
 
-export function formatMoney(value: number, code: CurrencyCode = "USD", opts?: { compact?: boolean; decimals?: number }): string {
+export function formatMoney(
+  value: number,
+  code: CurrencyCode = "USD",
+  opts?: { compact?: boolean; decimals?: number; masked?: boolean },
+): string {
+  if (opts?.masked) return MASKED_BALANCE;
   const sym = currencySymbol(code);
   const abs = Math.abs(value);
   let body: string;
@@ -23,7 +31,12 @@ export function formatMoney(value: number, code: CurrencyCode = "USD", opts?: { 
   return `${sign}${sym}${body}`;
 }
 
-export function formatSignedMoney(value: number, code: CurrencyCode = "USD", opts?: { compact?: boolean }): string {
+export function formatSignedMoney(
+  value: number,
+  code: CurrencyCode = "USD",
+  opts?: { compact?: boolean; masked?: boolean },
+): string {
+  if (opts?.masked) return MASKED_BALANCE;
   const base = formatMoney(Math.abs(value), code, opts);
   if (value > 0) return `+${base}`;
   if (value < 0) return `\u2212${base}`;
@@ -49,8 +62,9 @@ export function parseDateKey(key: string): Date {
   return new Date(y, m - 1, d);
 }
 
+/** Today's calendar date key `YYYY-MM-DD` in America/New_York trading time. */
 export function todayKey(): string {
-  return dateKey(new Date());
+  return nyDateKey(new Date());
 }
 
 const NY_TIME_FMT = new Intl.DateTimeFormat("en-US", {
@@ -94,10 +108,10 @@ const MONTHS_LONG = [
 ];
 
 export function weekdayLong(key: string): string {
-  return WEEKDAYS_LONG[parseDateKey(key).getDay()];
+  return WEEKDAYS_LONG[calendarUtcDate(key).getUTCDay()];
 }
 export function weekdayShort(key: string): string {
-  return WEEKDAYS_SHORT[parseDateKey(key).getDay()];
+  return WEEKDAYS_SHORT[calendarUtcDate(key).getUTCDay()];
 }
 export function monthName(index: number): string {
   return MONTHS_LONG[((index % 12) + 12) % 12];
@@ -105,29 +119,27 @@ export function monthName(index: number): string {
 
 /** "Mon 12 May" */
 export function formatDateMedium(key: string): string {
-  const d = parseDateKey(key);
-  return `${WEEKDAYS_SHORT[d.getDay()]} ${d.getDate()} ${MONTHS_LONG[d.getMonth()].slice(0, 3)}`;
+  const d = calendarUtcDate(key);
+  return `${WEEKDAYS_SHORT[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS_LONG[d.getUTCMonth()].slice(0, 3)}`;
 }
 
 /** "Monday, 12 May 2025" */
 export function formatDateFull(key: string): string {
-  const d = parseDateKey(key);
-  return `${WEEKDAYS_LONG[d.getDay()]}, ${d.getDate()} ${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`;
+  const d = calendarUtcDate(key);
+  return `${WEEKDAYS_LONG[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTHS_LONG[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
 export function relativeDayLabel(key: string): string | null {
   const t = todayKey();
   if (key === t) return "Today";
-  const y = new Date();
-  y.setDate(y.getDate() - 1);
-  if (key === dateKey(y)) return "Yesterday";
+  if (key === addDays(t, -1)) return "Yesterday";
   return null;
 }
 
 export function addDays(key: string, days: number): string {
-  const d = parseDateKey(key);
-  d.setDate(d.getDate() + days);
-  return dateKey(d);
+  const d = calendarUtcDate(key);
+  d.setUTCDate(d.getUTCDate() + days);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 
 export function monthLabel(year: number, monthIndex0: number): string {

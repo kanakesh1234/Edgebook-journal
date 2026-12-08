@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
+import { getLiveExecutionPrice } from "@/lib/backtesting/live-tick";
+import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import { formatMoney } from "@/lib/format";
 import { fmtDuration, fmtPrice } from "./drawings/render";
 import { I } from "./tv-icons";
@@ -24,6 +26,7 @@ export default function PaperPanel() {
   const orders = useBacktest((s) => s.pendingOrders);
   const trades = useBacktest((s) => s.closedTrades);
   const candleData = useBacktest((s) => s.candleData);
+  const currentTime = useBacktest((s) => s.currentTime);
   const closePosition = useBacktest((s) => s.closePositionForSymbol);
   const cancelOrder = useBacktest((s) => s.cancelPendingOrder);
   const [tab, setTab] = useState<Tab>("positions");
@@ -38,7 +41,9 @@ export default function PaperPanel() {
     prevCompactRef.current = compactDock;
   }, [compactDock, setOpen]);
 
-  const lastOf = (sym: string) => (candleData[sym] || []).at(-1)?.close;
+  const lastOf = (sym: string) =>
+    getLiveExecutionPrice(sym, currentTime, resolveInstrumentSpec(sym).tickSize) ??
+    (candleData[sym] || []).at(-1)?.close;
   const pick = (t: Tab) => { setTab(t); setOpen(true); };
 
   if (compactDock && !open) return null;

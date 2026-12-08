@@ -114,10 +114,16 @@ export class OrderEngine {
     this._spec = spec;
   }
 
-  get pendingOrders(): SimOrder[] { return [...this._pendingOrders]; }
-  get filledOrders(): SimOrder[] { return [...this._filledOrders]; }
-  get openPositions(): SimPosition[] { return [...this._openPositions]; }
+  get pendingOrders(): SimOrder[] { return this._pendingOrders.map(o => ({ ...o })); }
+  get filledOrders(): SimOrder[] { return this._filledOrders.map(o => ({ ...o })); }
+  get openPositions(): SimPosition[] { return this._openPositions.map(p => ({ ...p })); }
   get closedTrades(): SimTrade[] { return [...this._closedTrades]; }
+
+  /** Restore open positions and pending orders when re-opening a persisted session. */
+  hydrateState(state: { openPositions?: SimPosition[]; pendingOrders?: SimOrder[] }): void {
+    this._openPositions = (state.openPositions ?? []).map(p => ({ ...p }));
+    this._pendingOrders = (state.pendingOrders ?? []).map(o => ({ ...o }));
+  }
 
   /** Submit a new order. Market orders fill on the next candle. */
   submitOrder(
@@ -228,7 +234,12 @@ export class OrderEngine {
       if (closeQty >= pos.quantity) {
         this._openPositions = this._openPositions.filter(p => p !== pos);
       } else {
-        pos.quantity -= closeQty;
+        const remainQty = pos.quantity - closeQty;
+        const ratio = remainQty / pos.quantity;
+        pos.quantity = remainQty;
+        pos.mae *= ratio;
+        pos.mfe *= ratio;
+        pos.unrealizedPnl *= ratio;
       }
       remaining -= closeQty;
     }

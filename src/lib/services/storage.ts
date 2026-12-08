@@ -328,11 +328,17 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
     notDeleted(s.id, s.updatedAt ?? s.createdAt ?? 0, deletedSetups),
   );
   const challenges = byUpdated(
-    (cloud.settings?.challenges ?? []).map((c) => ({ ...c, updatedAt: c.createdAt })),
-    (local.settings?.challenges ?? []).map((c) => ({ ...c, updatedAt: c.createdAt })),
+    (cloud.settings?.challenges ?? []).map((c) => ({ ...c, updatedAt: c.updatedAt ?? c.createdAt })),
+    (local.settings?.challenges ?? []).map((c) => ({ ...c, updatedAt: c.updatedAt ?? c.createdAt })),
   )
-    .filter((c) => notDeleted(c.id, c.createdAt ?? 0, deletedChallenges))
-    .map(({ updatedAt: _u, ...c }) => c);
+    .filter((c) => notDeleted(c.id, c.updatedAt ?? c.createdAt ?? 0, deletedChallenges))
+    .map((c) => c);
+
+  const feeLedger = byUpdated(cloud.settings?.feeLedger ?? [], local.settings?.feeLedger ?? []);
+  const dismissedRenewals = {
+    ...(cloud.settings?.dismissedRenewals ?? {}),
+    ...(local.settings?.dismissedRenewals ?? {}),
+  };
 
   const nextStoredAt = Math.max(cloud.storedAt ?? 0, local.storedAt ?? 0);
 
@@ -347,6 +353,8 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
       ...(local.settings ?? {}),
       playbook,
       challenges,
+      ...(feeLedger.length > 0 ? { feeLedger } : {}),
+      ...(Object.keys(dismissedRenewals).length > 0 ? { dismissedRenewals } : {}),
     },
     ...(Object.keys(deletedMap).length > 0 ? { deletedEntryIds: deletedMap } : {}),
     ...(Object.keys(deletedPlans).length > 0 ? { deletedPlanIds: deletedPlans } : {}),

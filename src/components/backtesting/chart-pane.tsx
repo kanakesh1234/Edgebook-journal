@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import type { CandleData } from "@/lib/backtesting/data/types";
 import type { ChartPaneConfig } from "@/lib/backtesting/layouts";
 import { useBacktest } from "@/lib/backtesting/store";
-import { instrumentBySymbol } from "@/lib/backtesting/instruments";
+import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import {
   buildProjectedTimeframeBase,
   candleIdxAtOrBefore,
@@ -88,7 +88,7 @@ export default function ChartPane({
         allTimes={allTimes}
         symbol={pane.symbol}
         anchorTime={anchorTime}
-        tickSize={instrumentBySymbol(pane.symbol)?.tickSize}
+        tickSize={resolveInstrumentSpec(pane.symbol).tickSize}
         onUpdatePositionRisk={(id, updates) => updatePositionRisk(pane.symbol, id, updates)}
         onUpdatePendingOrderPrice={(id, price) => updatePendingOrder(pane.symbol, id, { price })}
       />

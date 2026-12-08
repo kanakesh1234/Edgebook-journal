@@ -1,0 +1,88 @@
+"use client";
+
+import { useState } from "react";
+import type { PropFirmMeta } from "@/lib/prop-presets";
+import { cn } from "@/lib/utils";
+
+/** Local official icon paths for firms in PROP_FIRMS (monogram fallback when absent). */
+export const FIRM_LOGO_SRC: Record<string, string> = {
+  topstep: "/firms/topstep.png",
+  apex: "/firms/apex.jpg",
+  myfundedfutures: "/firms/myfundedfutures.png",
+  "lucid-trading": "/firms/lucid-trading.png",
+  "alpha-futures": "/firms/alpha-futures.jpg",
+  tradeify: "/firms/tradeify.png",
+  "take-profit-trader": "/firms/take-profit-trader.png",
+  fundednext: "/firms/fundednext.png",
+  tradeday: "/firms/tradeday.png",
+  earn2trade: "/firms/earn2trade.png",
+  bulenox: "/firms/bulenox.png",
+  ftmo: "/firms/ftmo.png",
+  the5ers: "/firms/the5ers.png",
+  "blue-guardian": "/firms/blue-guardian.jpg",
+  fxify: "/firms/fxify.png",
+  brightfunded: "/firms/brightfunded.png",
+  fundingpips: "/firms/fundingpips.png",
+  "e8-markets": "/firms/e8-markets.png",
+  "funded-trading-plus": "/firms/funded-trading-plus.png",
+  "alpha-capital-group": "/firms/alpha-capital-group.png",
+  "elite-trader-funding": "/firms/elite-trader-funding.png",
+  "top-one-futures": "/firms/top-one-futures.png",
+  "vest-markets": "/firms/vest-markets.svg",
+  myfundedperps: "/firms/myfundedperps.png",
+  "tradeify-perps": "/firms/tradeify-perps.png",
+};
+
+const SIZE_STYLES = {
+  sm: "h-8 w-8 rounded-[10px] text-[10.5px]",
+  md: "h-10 w-10 rounded-[12px] text-[12px]",
+  lg: "h-11 w-11 rounded-[13px] text-[13px]",
+} as const;
+
+export function FirmLogo({
+  firm,
+  fallbackMonogram,
+  size = "md",
+  className,
+}: {
+  firm?: Pick<PropFirmMeta, "id" | "name" | "monogram" | "accent"> | null;
+  fallbackMonogram?: string;
+  size?: "sm" | "md" | "lg";
+  className?: string;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const src = firm ? FIRM_LOGO_SRC[firm.id] : undefined;
+  const showImage = Boolean(src && failedSrc !== src);
+  const monogram = firm?.monogram ?? fallbackMonogram ?? "AC";
+
+  return (
+    <span
+      className={cn(
+        "relative grid shrink-0 place-items-center overflow-hidden border border-line bg-raised font-mono font-semibold tracking-tight text-ink select-none",
+        SIZE_STYLES[size],
+        className,
+      )}
+      style={
+        firm
+          ? {
+              borderColor: `${firm.accent}55`,
+              backgroundColor: showImage ? undefined : `${firm.accent}12`,
+            }
+          : undefined
+      }
+    >
+      {showImage ? (
+        <img
+          src={src}
+          alt={firm ? `${firm.name} logo` : ""}
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailedSrc(src ?? null)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        monogram
+      )}
+    </span>
+  );
+}

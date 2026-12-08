@@ -524,8 +524,7 @@ export function hitTest(
         const xl = Math.min(a.x, b.x), xr = Math.max(a.x, b.x);
         if (distToSegment(p, a, b) <= tol) return true;
         const ys = FIB_LEVELS.map((lv) => b.y - (b.y - a.y) * lv.v);
-        if (p.x >= xl - tol && p.x <= xr + tol && ys.some((y) => Math.abs(p.y - y) <= tol)) return true;
-        return inRect(p, { x: xl, y: Math.min(...ys), w: xr - xl, h: Math.max(...ys) - Math.min(...ys) });
+        return p.x >= xl - tol && p.x <= xr + tol && ys.some((y) => Math.abs(p.y - y) <= tol);
       }
       case "long-position": case "short-position": {
         if (S.length < 3) return false;

@@ -1,59 +1,61 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useApp } from "@/lib/store";
 import { useBacktest } from "@/lib/backtesting/store";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
-import { CandlestickIcon, FlagIcon, FlaskIcon, PlusIcon } from "@/components/ui/icons";
+import { ArrowLeftIcon, PlusIcon } from "@/components/ui/icons";
 import { LabProvider, useLab } from "@/components/lab/lab-overlays";
 import { Overview } from "@/components/lab/overview";
 import { SetupsView } from "@/components/lab/playbook";
-import { ChallengesView } from "@/components/lab/challenges";
-import { BacktestsView } from "@/components/lab/backtesting";
-import { FilterSortMenu, MenuItem, Popover, SPRING, SearchField, Segmented, btnPrimary, type MenuGroup } from "@/components/lab/lab-ui";
+import { AccountsView } from "@/components/lab/accounts-view";
+import { FeeTrackerView } from "@/components/lab/fee-tracker-view";
+import { PassOddsView } from "@/components/lab/pass-odds-view";
 import {
-  BT_FILTERS,
-  BT_SORTS,
-  CHALLENGE_FILTERS,
-  CHALLENGE_SORTS,
+  FilterSortMenu,
+  SearchField,
+  btnPrimary,
+  type MenuGroup,
+} from "@/components/lab/lab-ui";
+import {
   SETUP_SORTS,
   TABS,
   TAB_HASH,
   buildChallengeInfos,
   buildSetupInfos,
   tabFromHash,
-  type BtFilter,
-  type BtSort,
-  type ChallengeFilter,
-  type ChallengeSort,
   type LabTab,
   type SetupSort,
 } from "@/components/lab/lab-model";
 import "@/components/lab/lab.css";
 
-/** Survives navigating into a backtest and back, so the Lab is where you left it. Resets on full reload. */
+/** Survives navigating within the session so Lab remembers the active environment. */
 let remembered: LabTab = "overview";
 
 /**
- * Trading Lab — the place where you define, test and measure your edge.
- *   Overview    → the primary challenge, what's in flight, a short look at everything else
- *   Setups      → your playbook: rules, details and how each setup performs
- *   Challenges  → trading periods with an objective, drawdown floor and limits
- *   Backtests   → replay sessions you can pick up where you left off
- * Everything reads and writes the same stores as before; this file only owns view state.
- * `/lab#backtesting`, `#challenges` and `#setups` deep-link straight to a tab.
+ * Trading Lab — Dedicated Environments:
+ *   - Overview    (Full-viewport Command Centre + scroll-blurred transition into Spatial Hub)
+ *   - Accounts    (22 Prop Firm Presets, Room-to-Fail, Daily Loss, Consistency, Cards/List)
+ *   - Fee Tracker (Prop Net, Cumulative Crossover Chart, Renewals, Ledger & CSV Export)
+ *   - Playbook    (Setups, Rules, Per-setup Stats)
+ * Note: Backtesting is an independent sidebar destination (`/backtesting`).
  */
 export default function LabPage() {
   const entries = useApp((s) => s.entries);
   const settings = useApp((s) => s.settings);
   const playbook = settings.playbook;
   const challengeList = settings.challenges;
+  const feeLedger = settings.feeLedger;
   const primaryId = settings.primaryChallengeId ?? null;
 
   const setups = useMemo(() => buildSetupInfos(playbook ?? [], entries), [playbook, entries]);
-  const challenges = useMemo(() => buildChallengeInfos(challengeList ?? [], entries, primaryId), [challengeList, entries, primaryId]);
+  const challenges = useMemo(
+    () => buildChallengeInfos(challengeList ?? [], entries, primaryId, feeLedger ?? []),
+    [challengeList, entries, primaryId, feeLedger],
+  );
 
   return (
     <LabProvider setups={setups} challenges={challenges}>
@@ -72,107 +74,79 @@ function Lab({
   entryCount: number;
 }) {
   const lab = useLab();
+  const router = useRouter();
   const reduce = useReducedMotion();
 
   const sessions = useBacktest((s) => s.sessions);
-  const sessionsLoading = useBacktest((s) => s.sessionsLoading);
   const loadSessionList = useBacktest((s) => s.loadSessionList);
   useEffect(() => {
     void loadSessionList();
   }, [loadSessionList]);
 
-  /* ------------------------------ tab + hash ------------------------------ */
-
   const [tab, setTabState] = useState<LabTab>(remembered);
 
-  // Deep links (/lab#backtesting) are read after mount, once the router has updated the URL.
   useLayoutEffect(() => {
-    const fromHash = tabFromHash(window.location.hash);
-    if (fromHash) {
-      remembered = fromHash;
-      setTabState(fromHash);
-    }
-    const onHash = () => {
-      const t = tabFromHash(window.location.hash);
-      if (t) {
-        remembered = t;
-        setTabState(t);
+    const syncHash = () => {
+      const h = window.location.hash.replace(/^#/, "").toLowerCase();
+      if (h === "backtesting" || h === "backtests") {
+        router.replace("/backtesting");
+        return;
+      }
+      if (h === "accounts-new") {
+        remembered = "accounts";
+        setTabState("accounts");
+        lab.newChallenge();
+        window.history.replaceState(window.history.state, "", `${window.location.pathname}#accounts`);
+        return;
+      }
+      const fromHash = tabFromHash(window.location.hash);
+      if (fromHash) {
+        remembered = fromHash;
+        setTabState(fromHash);
       }
     };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, [lab, router]);
 
   const setTab = useCallback((t: LabTab) => {
     haptic.selection();
     remembered = t;
     setTabState(t);
     const h = TAB_HASH[t];
-    window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}${h ? `#${h}` : ""}`);
+    window.history.pushState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${window.location.search}${h ? `#${h}` : ""}`,
+    );
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
-
-  /* ------------------------------ filters per tab ------------------------------ */
-
-  const [queries, setQueries] = useState<Record<LabTab, string>>({ overview: "", setups: "", challenges: "", backtests: "" });
-  const query = queries[tab];
-  const setQuery = useCallback((v: string) => setQueries((q) => ({ ...q, [tab]: v })), [tab]);
-
-  const [setupSort, setSetupSort] = useState<SetupSort>("playbook");
-  const [challengeSort, setChallengeSort] = useState<ChallengeSort>("default");
-  const [challengeStatus, setChallengeStatus] = useState<ChallengeFilter>("all");
-  const [btSort, setBtSort] = useState<BtSort>("recent");
-  const [btStatus, setBtStatus] = useState<BtFilter>("all");
-
-  const clearTab = useCallback(() => {
-    setQueries((q) => ({ ...q, [tab]: "" }));
-    if (tab === "challenges") {
-      setChallengeStatus("all");
-      setChallengeSort("default");
-    }
-    if (tab === "backtests") {
-      setBtStatus("all");
-      setBtSort("recent");
-    }
-    if (tab === "setups") setSetupSort("playbook");
-  }, [tab]);
-
-  const menu = useMemo(() => {
-    const groups: MenuGroup[] = [];
-    let dirty = false;
-    let label = "Sort";
-    if (tab === "setups") {
-      groups.push({ label: "Sort by", value: setupSort, options: SETUP_SORTS, onChange: (id) => setSetupSort(id as SetupSort) });
-      dirty = setupSort !== "playbook";
-    } else if (tab === "challenges") {
-      label = "Filter";
-      groups.push({ label: "Status", value: challengeStatus, options: CHALLENGE_FILTERS, onChange: (id) => setChallengeStatus(id as ChallengeFilter) });
-      groups.push({ label: "Sort by", value: challengeSort, options: CHALLENGE_SORTS, onChange: (id) => setChallengeSort(id as ChallengeSort) });
-      dirty = challengeStatus !== "all" || challengeSort !== "default";
-    } else if (tab === "backtests") {
-      label = "Filter";
-      groups.push({ label: "Status", value: btStatus, options: BT_FILTERS, onChange: (id) => setBtStatus(id as BtFilter) });
-      groups.push({ label: "Sort by", value: btSort, options: BT_SORTS, onChange: (id) => setBtSort(id as BtSort) });
-      dirty = btStatus !== "all" || btSort !== "recent";
-    }
-    return { groups, dirty, label };
-  }, [tab, setupSort, challengeStatus, challengeSort, btStatus, btSort]);
-
-  /* ------------------------------ sticky bar + keys ------------------------------ */
-
-  const sentinelRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [stuck, setStuck] = useState(false);
 
   useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el) return;
-    const top = window.matchMedia("(min-width: 1024px)").matches ? 0 : 56;
-    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting), { rootMargin: `-${top + 1}px 0px 0px 0px` });
-    io.observe(el);
-    return () => io.disconnect();
+    const onPop = () => {
+      const fromHash = tabFromHash(window.location.hash);
+      const next = fromHash ?? "overview";
+      remembered = next;
+      setTabState(next);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  // "/" focuses search, like the Journal and Lessons.
+  const [queries, setQueries] = useState<Record<LabTab, string>>({
+    overview: "",
+    accounts: "",
+    fees: "",
+    setups: "",
+    "pass-odds": "",
+  });
+  const query = queries[tab];
+  const setQuery = useCallback((v: string) => setQueries((q) => ({ ...q, [tab]: v })), [tab]);
+  const [setupSort, setSetupSort] = useState<SetupSort>("playbook");
+
+  const inputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -185,101 +159,168 @@ function Lab({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  /* --------------------------------- render --------------------------------- */
+  const setupMenuGroups: MenuGroup[] = useMemo(
+    () => [{ label: "Sort by", value: setupSort, options: SETUP_SORTS, onChange: (id) => setSetupSort(id as SetupSort) }],
+    [setupSort],
+  );
 
   const showEmpty = entryCount === 0 && setups.length === 0;
-  const searchable = tab !== "overview";
-  const placeholder = tab === "setups" ? "Search setups" : tab === "challenges" ? "Search challenges" : "Search backtests";
-
-  const newForTab =
-    tab === "setups"
-      ? { label: "New setup", short: "New", run: lab.newSetup }
-      : tab === "challenges"
-        ? { label: "New challenge", short: "New", run: lab.newChallenge }
-        : tab === "backtests"
-          ? { label: "New session", short: "New", run: lab.newSession }
-          : null;
+  const inWorkspace = tab !== "overview";
 
   return (
-    <div className="w-full pb-28 sm:pb-16">
-      <header className="flex items-end justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="font-display text-[26px] font-semibold tracking-[-0.02em] text-ink sm:text-3xl">Trading Lab</h1>
-          <p className="mt-1.5 max-w-md text-[15px] leading-relaxed text-muted">Define your edge, test it, and measure how you execute it.</p>
-        </div>
-
-        {newForTab ? (
-          <button type="button" onClick={newForTab.run} className={cn(btnPrimary, "shrink-0")}>
-            <PlusIcon className="h-4 w-4" />
-            <span className="hidden sm:inline">{newForTab.label}</span>
-            <span className="sm:hidden">{newForTab.short}</span>
-          </button>
-        ) : (
-          <Popover
-            width={216}
-            trigger={({ toggle, open }) => (
-              <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={toggle} className={cn(btnPrimary, "shrink-0")}>
-                <PlusIcon className={cn("h-4 w-4 transition-transform duration-300", open && "rotate-45")} />
-                New
-              </button>
-            )}
-          >
-            {(close) => (
-              <>
-                <MenuItem icon={<FlaskIcon />} onClick={() => { close(); lab.newSetup(); }}>Setup</MenuItem>
-                <MenuItem icon={<FlagIcon />} onClick={() => { close(); lab.newChallenge(); }}>Challenge</MenuItem>
-                <MenuItem icon={<CandlestickIcon />} onClick={() => { close(); lab.newSession(); }}>Backtest session</MenuItem>
-              </>
-            )}
-          </Popover>
-        )}
-      </header>
-
-      {/* Sections + search */}
-      <div ref={sentinelRef} className="h-px" aria-hidden="true" />
-      <div className={cn("lab-bar sticky top-14 z-30 -mx-4 mt-4 px-4 py-2.5 sm:-mx-6 sm:px-6 lg:top-0 lg:mx-0 lg:px-0", stuck && "is-stuck")}>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
-          <Segmented className="w-full md:w-auto" label="Trading Lab sections" layoutId="lab-tab" value={tab} options={TABS} onChange={setTab} />
-
-          <AnimatePresence initial={false}>
-            {searchable && (
-              <motion.div
-                key="search"
-                initial={reduce ? false : { opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, transition: { duration: 0.1 } }}
-                transition={SPRING}
-                className="flex min-w-0 flex-1 items-center gap-2"
-              >
-                <SearchField value={query} onChange={setQuery} placeholder={placeholder} inputRef={inputRef} />
-                <FilterSortMenu label={menu.label} groups={menu.groups} dirty={menu.dirty} onReset={clearTab} />
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      </div>
-
-      {/* Content */}
-      <div className="mt-5" role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
-        <AnimatePresence mode="wait" initial={false}>
+    <div className="relative isolate w-full pb-28 sm:pb-20">
+      <div className="lab-ambient" aria-hidden />
+      {/* Floating Apple-inspired Glass Navigation Capsule inside dedicated workspaces */}
+      <AnimatePresence>
+        {inWorkspace && (
           <motion.div
-            key={tab}
-            initial={reduce ? false : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, transition: { duration: 0.1 } }}
-            transition={SPRING}
+            initial={reduce ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={reduce ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.96 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            className="sticky top-3 z-40 mb-6 flex justify-center"
           >
-            {tab === "overview" && <Overview setups={setups} challenges={challenges} sessions={sessions} showEmpty={showEmpty} onTab={setTab} />}
-            {tab === "setups" && <SetupsView infos={setups} query={query} sort={setupSort} onClear={clearTab} />}
-            {tab === "challenges" && (
-              <ChallengesView infos={challenges} query={query} sort={challengeSort} status={challengeStatus} onClear={clearTab} />
-            )}
-            {tab === "backtests" && (
-              <BacktestsView sessions={sessions} loading={sessionsLoading} query={query} sort={btSort} status={btStatus} onClear={clearTab} />
-            )}
+            <nav
+              aria-label="Trading Lab environments"
+              className="lab-glass-capsule inline-flex max-w-full items-center gap-1 overflow-x-auto p-2 [scrollbar-width:none]"
+            >
+              <button
+                type="button"
+                onClick={() => setTab("overview")}
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-3.5 text-[12.5px] font-medium text-muted transition-[color,background-color,transform] hover:bg-well hover:text-ink active:scale-95"
+              >
+                <ArrowLeftIcon className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Overview</span>
+              </button>
+
+              <span className="h-4 w-px shrink-0 bg-line" aria-hidden />
+
+              {TABS.filter((t) => t.id !== "overview").map((t) => {
+                const active = tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setTab(t.id)}
+                    className={cn(
+                      "relative isolate shrink-0 rounded-full px-4 py-2 text-[13px] font-medium transition-[color,transform] active:scale-95",
+                      active ? "text-gold-deep dark:text-gold" : "text-muted hover:text-ink",
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="lab-capsule-thumb"
+                        transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34 }}
+                        className="absolute inset-0 -z-10 rounded-full border border-gold/35 bg-gold/[0.12] shadow-sm"
+                      />
+                    )}
+                    {t.label}
+                  </button>
+                );
+              })}
+            </nav>
           </motion.div>
-        </AnimatePresence>
-      </div>
+        )}
+      </AnimatePresence>
+
+      {/* Playbook Search / Header bar when inside Playbook */}
+      {tab === "setups" && (
+        <div className="mb-6 space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h2 className="font-display text-[32px] font-semibold tracking-[-0.03em] text-ink sm:text-[40px]">
+                Playbook
+              </h2>
+              <p className="mt-1 text-[14.5px] text-muted">
+                Defined setups, execution checklists, and per-model statistics.
+              </p>
+            </div>
+            <button type="button" onClick={lab.newSetup} className={cn(btnPrimary, "h-11 rounded-full px-5")}>
+              <PlusIcon className="h-4 w-4" />
+              New setup
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <div className="w-full sm:w-64">
+              <SearchField
+                inputRef={inputRef}
+                pill
+                value={query}
+                onChange={setQuery}
+                placeholder="Search setups"
+              />
+            </div>
+            <FilterSortMenu
+              label="Sort"
+              dirty={setupSort !== "playbook"}
+              groups={setupMenuGroups}
+              onReset={() => setSetupSort("playbook")}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Accounts Search bar */}
+      {tab === "accounts" && (
+        <div className="mb-4 max-w-xs">
+          <SearchField
+            inputRef={inputRef}
+            pill
+            value={query}
+            onChange={setQuery}
+            placeholder="Search accounts or firms"
+          />
+        </div>
+      )}
+
+      {/* Environment Content with smooth spatial depth transition */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={tab}
+          initial={reduce ? false : { opacity: 0, y: 8, scale: 0.992 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={reduce ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.994 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        >
+          {tab === "overview" && (
+            <Overview
+              setups={setups}
+              challenges={challenges}
+              sessions={sessions}
+              showEmpty={showEmpty}
+              onTab={setTab}
+            />
+          )}
+          {tab === "accounts" && (
+            <AccountsView
+              infos={challenges}
+              query={query}
+              onClear={() => setQuery("")}
+              onLogFee={(kind, cid) => lab.openFeeModal(kind, cid)}
+            />
+          )}
+          {tab === "fees" && (
+            <FeeTrackerView
+              onAddEntry={(kind, cid) => lab.openFeeModal(kind, cid)}
+              onEditEntry={(entry) => lab.editFeeEntry(entry)}
+            />
+          )}
+          {tab === "setups" && (
+            <SetupsView
+              infos={setups}
+              query={query}
+              sort={setupSort}
+              onClear={() => {
+                setQuery("");
+                setSetupSort("playbook");
+              }}
+            />
+          )}
+          {tab === "pass-odds" && <PassOddsView />}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }

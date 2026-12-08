@@ -33,7 +33,7 @@ export interface TradingSession {
 
 /* ------------------------------ Instruments ------------------------------ */
 
-export type AssetClass = "futures"; // extend later: "forex" | "stock" | "crypto" | "option"
+export type AssetClass = "futures" | "forex" | "crypto" | "stock";
 
 /**
  * Contract economics. The engine (Phase 6/11) reads P&L math from here —

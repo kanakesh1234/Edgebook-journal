@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { useApp } from "@/lib/store";
 import type { JournalEntry } from "@/lib/types";
 import { addDays, todayKey } from "@/lib/format";
+import { nyWeekday } from "@/lib/tz";
 import { Button3D, Card, Pill, ProgressBar } from "@/components/matrix/ui";
 
 type BossQuestion = { id: string; trade: JournalEntry; prompt: string; answer: number; explanation: string };
@@ -24,8 +25,9 @@ function buildBoss(entries: JournalEntry[], nonce: number): BossQuestion[] {
 
 export function WeekendBoss() {
   const entries = useApp((state) => state.entries);
-  const weekend = [0, 6].includes(new Date().getDay());
-  const weekStart = addDays(todayKey(), -new Date().getDay());
+  const dow = nyWeekday();
+  const weekend = [0, 6].includes(dow);
+  const weekStart = addDays(todayKey(), -dow);
   const available = entries.filter((entry) => entry.date >= weekStart && entry.date <= todayKey() && usable(entry));
   const [nonce, setNonce] = useState(() => Date.now());
   const questions = useMemo(() => available.length >= 2 ? buildBoss(available, nonce) : [], [available, nonce]);

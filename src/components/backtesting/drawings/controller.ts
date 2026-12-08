@@ -13,6 +13,7 @@ import { useBacktest } from "@/lib/backtesting/store";
 import type { DrawingObject, DrawingToolType } from "@/lib/backtesting/types";
 import { TOOLS, isDrawingTool } from "@/lib/backtesting/drawings/tools";
 import { constrainAxis, dist, type Pt } from "@/lib/backtesting/drawings/geometry";
+import { snapPriceToTick } from "@/lib/backtesting/live-tick";
 import { uid } from "@/lib/utils";
 import { hitTest, isComplete, type Hit, type RenderEnv, resolve } from "./render";
 import type { DrawingsPrimitive } from "./primitive";
@@ -54,9 +55,12 @@ interface Dragging {
   start: Pt;
   orig: DrawingObject;
   origLogical: number[];
-  origY: number[];
+  origY: Array<number | null>;
   recorded: boolean;
 }
+
+/** Shared cross-pane drawing clipboard (Ctrl/Cmd+C -> Ctrl/Cmd+V). */
+let sharedClip: DrawingObject | null = null;
 
 const LINEISH = new Set<DrawingToolType>(["trend-line", "ray", "info-line", "extended-line", "arrow", "measure", "price-range", "date-range", "date-price-range"]);
 
@@ -65,7 +69,6 @@ export class DrawingController {
   private dragging: Dragging | null = null;
   private zoomStart: Pt | null = null;
   private swallow = false;
-  private clip: DrawingObject | null = null;
   private lastPos: Pt | null = null;
 
   constructor(private d: ControllerDeps) {}
@@ -163,14 +166,14 @@ export class DrawingController {
     const tick = this.d.getTick();
     const upY = proj.yToPrice(Math.max(0, p.y - h * 0.07));
     let risk = upY === null ? tick * 20 : Math.abs(upY - at.price);
-    risk = Math.max(tick * 4, Math.round(risk / tick) * tick);
+    risk = Math.max(tick * 4, snapPriceToTick(risk, tick));
     const long = tool === "long-position";
     const l = proj.timeToLogical(at.time);
     const tRight = proj.logicalToTime(Math.round(l) + 12);
     return [
       at,
-      { time: tRight, price: at.price + (long ? 2 : -2) * risk },
-      { time: tRight, price: at.price + (long ? -1 : 1) * risk },
+      { time: tRight, price: snapPriceToTick(at.price + (long ? 2 : -2) * risk, tick) },
+      { time: tRight, price: snapPriceToTick(at.price + (long ? -1 : 1) * risk, tick) },
     ];
   }
 
@@ -282,7 +285,7 @@ export class DrawingController {
       start: p,
       orig: hit.d,
       origLogical: hit.d.points.map((q) => proj.timeToLogical(q.time)),
-      origY: hit.d.points.map((q) => proj.toY(q.price) ?? 0),
+      origY: hit.d.points.map((q) => proj.toY(q.price)),
       recorded: false,
     };
   };
@@ -413,10 +416,11 @@ export class DrawingController {
       const dBars = Math.round((p.x - dr.start.x) / proj.pxPerBar());
       const dy = p.y - dr.start.y;
       points = points.map((q, i) => {
-        const price = proj.yToPrice(dr.origY[i] + dy);
+        const baseY = dr.origY[i];
+        const price = baseY === null ? null : proj.yToPrice(baseY + dy);
         return {
           time: proj.logicalToTime(dr.origLogical[i] + dBars),
-          price: price === null ? q.price : Math.round(price / tick) * tick,
+          price: price === null ? q.price : snapPriceToTick(price, tick),
         };
       });
     } else {
@@ -526,7 +530,9 @@ export class DrawingController {
     if (hit && !this.locked(hit.d)) {
       e.stopPropagation();
       if (hit.d.type === "text") this.d.editText(hit.d.id);
-      else this.d.editDrawing?.(hit.d.id);
+      else if (hit.d.type !== "brush" && hit.d.type !== "vertical-line" && hit.d.type !== "emoji") {
+        this.d.editDrawing?.(hit.d.id);
+      }
       return;
     }
     if (!hit) {
@@ -541,6 +547,8 @@ export class DrawingController {
       if (e.key === "Escape") {
         if (this.creating) this.cancelCreate();
         if (this.zoomStart) { this.zoomStart = null; this.d.primitive.set({ zoomBox: null }); }
+        if (this.dragging) { this.dragging = null; }
+        if (this.swallow) this.release();
       }
       return;
     }
@@ -549,11 +557,20 @@ export class DrawingController {
     const mod = e.ctrlKey || e.metaKey;
 
     if (e.key === "Escape") {
-      if (this.creating) this.cancelCreate();
-      if (this.zoomStart) { this.zoomStart = null; this.d.primitive.set({ zoomBox: null }); }
-      if (st.selectingBar) st.setSelectingBar(false);
+      let handled = false;
+      if (this.creating) { this.cancelCreate(); handled = true; }
+      if (this.zoomStart) { this.zoomStart = null; this.d.primitive.set({ zoomBox: null }); handled = true; }
+      if (this.dragging) {
+        const dr = this.dragging;
+        this.dragging = null;
+        if (dr.recorded) st.updateDrawing(sym, dr.id, { points: dr.orig.points }, false);
+        handled = true;
+      }
+      if (this.swallow) this.release();
+      if (st.selectingBar) { st.setSelectingBar(false); handled = true; }
       st.removeTempDrawings(sym);
-      if (st.selectedDrawingId) st.selectDrawing(null);
+      if (st.selectedDrawingId) { st.selectDrawing(null); handled = true; }
+      if (handled) e.stopPropagation();
       return;
     }
     if ((e.key === "Delete" || e.key === "Backspace") && st.selectedDrawingId) {
@@ -564,22 +581,36 @@ export class DrawingController {
     if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) st.redoDrawing(sym); else st.undoDrawing(sym); return; }
     if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); st.redoDrawing(sym); return; }
     if (mod && e.key.toLowerCase() === "c" && st.selectedDrawingId) {
-      this.clip = this.list().find((x) => x.id === st.selectedDrawingId) ?? null;
+      sharedClip = this.list().find((x) => x.id === st.selectedDrawingId) ?? null;
       return;
     }
-    if (mod && e.key.toLowerCase() === "v" && this.clip) {
+    if (mod && e.key.toLowerCase() === "v" && sharedClip) {
       e.preventDefault();
       const copy: DrawingObject = {
-        ...this.clip,
+        ...sharedClip,
         id: uid("drw"),
         locked: false,
-        points: this.clip.points.map((q) => ({ time: q.time + this.d.proj.barSec * 3, price: q.price })),
+        points: sharedClip.points.map((q) => ({ time: q.time + this.d.proj.barSec * 3, price: q.price })),
       };
       st.addDrawing(sym, copy);
       st.selectDrawing(copy.id);
-      this.clip = copy;
+      sharedClip = copy;
     }
   };
+
+  /** Cancel any in-progress drawing/zoom/drag (e.g. when switching tools or timeframe). */
+  cancel(activeTool?: string | null) {
+    if (this.creating && (!activeTool || this.creating.tool !== activeTool)) {
+      this.cancelCreate();
+    }
+    if (this.zoomStart && activeTool !== "zoom") {
+      this.zoomStart = null;
+      this.d.primitive.set({ zoomBox: null });
+    }
+    if (this.swallow && !this.creating && !this.dragging && !this.zoomStart) {
+      this.release();
+    }
+  }
 
   /** True while a drawing is mid-creation (UI can show a hint). */
   get isCreating(): boolean { return !!this.creating; }

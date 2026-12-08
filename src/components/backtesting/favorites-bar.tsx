@@ -244,8 +244,13 @@ export default function FavoritesBar({
     if (!pop) return;
     focusFirstItem(popRef.current);
     const down = (e: PointerEvent) => { if (!popRef.current?.contains(e.target as Node)) setPop(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setPop(null); } };
     window.addEventListener("pointerdown", down, true);
-    return () => window.removeEventListener("pointerdown", down, true);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("keydown", key, true);
+    };
   }, [pop]);
   useLayoutEffect(() => {
     const el = popRef.current;

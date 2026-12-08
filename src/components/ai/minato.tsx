@@ -13,6 +13,7 @@ import { computeInsights, topState, type MinatoState } from "@/lib/minato/insigh
 import { buildContext } from "@/lib/minato/context";
 import type { MinatoMessage } from "@/lib/services/ai";
 import { todayKey } from "@/lib/format";
+import { nyHour } from "@/lib/tz";
 import { streamMinato } from "@/lib/minato/agent/client";
 import { isFailedReply } from "@/lib/minato/agent/failed-reply";
 import { computeDataRev, slimEntry } from "@/lib/minato/agent/data-source";
@@ -965,7 +966,7 @@ function MinatoInner({ mode }: { mode: "overlay" | "page" }) {
   }, [focusEntry, entries]);
 
   const { greeting, motivationalLine } = useMemo(() => {
-    const h = new Date().getHours();
+    const h = nyHour();
     const hasName = Boolean(firstName && firstName !== "Trader");
     if (h < 5) {
       return {

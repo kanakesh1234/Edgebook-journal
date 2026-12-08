@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useDragControls, useReducedMotion } from "motion/react";
 import { groupByDay, monthGrid, type MonthCell } from "@/lib/stats";
 import type { Challenge, CurrencyCode, JournalEntry, NoTradeLog } from "@/lib/types";
-import { formatDateFull, formatDateMedium, formatMoney, formatSignedMoney, monthLabel, parseDateKey, todayKey } from "@/lib/format";
+import { formatDateFull, formatDateMedium, formatMoney, formatSignedMoney, monthLabel, todayKey } from "@/lib/format";
+import { calendarUtcDate, nyMonthYear } from "@/lib/tz";
 import { summarizeTradeMistakeForFeed } from "@/lib/ai-brain";
 import { useCountUp } from "@/lib/hooks";
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "@/components/ui/icons";
@@ -39,8 +40,8 @@ function buildMonthData(filtered: JournalEntry[], year: number, month: number): 
   }
 
   const monthEntries = filtered.filter((e) => {
-    const d = parseDateKey(e.date);
-    return d.getFullYear() === year && d.getMonth() === month;
+    const d = calendarUtcDate(e.date);
+    return d.getUTCFullYear() === year && d.getUTCMonth() === month;
   });
 
   const entriesByDate = new Map<string, JournalEntry[]>();
@@ -137,10 +138,7 @@ export function CalendarView({
   const reduce = useReducedMotion();
   const sheetDragControls = useDragControls();
 
-  const [view, setView] = useState(() => {
-    const n = new Date();
-    return { year: n.getFullYear(), month: n.getMonth() };
-  });
+  const [view, setView] = useState(() => nyMonthYear());
   const [dir, setDir] = useState<number>(1);
   const [scrubDay, setScrubDay] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -164,11 +162,11 @@ export function CalendarView({
 
   // Prefetch / memoize current + adjacent (prev & next) months so transitions have zero compute lag
   const prefetchedMonths = useMemo(() => {
-    const prevDate = new Date(view.year, view.month - 1, 1);
-    const nextDate = new Date(view.year, view.month + 1, 1);
+    const prevDate = new Date(Date.UTC(view.year, view.month - 1, 1, 12, 0, 0));
+    const nextDate = new Date(Date.UTC(view.year, view.month + 1, 1, 12, 0, 0));
     const cur = buildMonthData(filtered, view.year, view.month);
-    const prev = buildMonthData(filtered, prevDate.getFullYear(), prevDate.getMonth());
-    const next = buildMonthData(filtered, nextDate.getFullYear(), nextDate.getMonth());
+    const prev = buildMonthData(filtered, prevDate.getUTCFullYear(), prevDate.getUTCMonth());
+    const next = buildMonthData(filtered, nextDate.getUTCFullYear(), nextDate.getUTCMonth());
     return { cur, prev, next };
   }, [filtered, view.year, view.month]);
 
@@ -179,8 +177,8 @@ export function CalendarView({
     setDir(delta > 0 ? 1 : -1);
     setScrubDay(null);
     setView((v) => {
-      const d = new Date(v.year, v.month + delta, 1);
-      return { year: d.getFullYear(), month: d.getMonth() };
+      const d = new Date(Date.UTC(v.year, v.month + delta, 1, 12, 0, 0));
+      return { year: d.getUTCFullYear(), month: d.getUTCMonth() };
     });
   }, []);
 
@@ -211,15 +209,15 @@ export function CalendarView({
   );
 
   const jumpToToday = useCallback(() => {
-    const n = new Date();
-    const diffMonths = (n.getFullYear() - view.year) * 12 + (n.getMonth() - view.month);
+    const n = nyMonthYear();
+    const diffMonths = (n.year - view.year) * 12 + (n.month - view.month);
     if (diffMonths === 0) {
       setSelectedDay(todayKey());
       return;
     }
     setDir(diffMonths > 0 ? 1 : -1);
     setScrubDay(null);
-    setView({ year: n.getFullYear(), month: n.getMonth() });
+    setView({ year: n.year, month: n.month });
   }, [view.year, view.month]);
 
   // Keyboard navigation: Left/Right arrows change month, "T" jumps to today

@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useApp, persistFailedSince } from "@/lib/store";
+import { useUi } from "@/lib/ui-store";
 import type { JournalEntry } from "@/lib/types";
 import { tradesForSetup } from "@/lib/setup-stats";
+import { scopeToPrimary } from "@/lib/challenges";
 import { formatSignedMoney, todayKey } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
 import { EmptyState } from "@/components/ui/misc";
@@ -26,14 +28,16 @@ import { monthOf, mondayOf } from "@/lib/review/period";
 import { JournalToolbar, type Crumb } from "@/components/journal/journal-toolbar";
 import { SidebarContent } from "@/components/journal/journal-sidebar";
 import { FolderList, Timeline, type Money, type RowProps } from "@/components/journal/journal-views";
+import { DaysFeed, WeekPlanReviewStrip } from "@/components/journal/days-strip";
 import {
-  buildTree, childrenOf, filterEntries, isReviewLens, needsReview, parentPath, pathLabel, pct, sortEntries, summarize, tradesForLesson,
-  type Lens, type MistakeFilter, type Outcome, type SortKey, type ViewMode,
+  buildDayRecords, buildTree, childrenOf, computeJournalStreak, filterEntries, isReviewLens, needsReview, parentPath, pathLabel, pct, sortEntries, summarize, tradesForLesson,
+  type DayFilter, type JournalSurfaceMode, type Lens, type MistakeFilter, type Outcome, type SortKey, type ViewMode,
 } from "@/components/journal/journal-model";
 import { cn } from "@/lib/utils";
 import { TerminalBridge } from "@/components/journal/terminal-bridge";
 
 const VIEW_KEY = "edgebook.journal.view";
+const SURFACE_KEY = "edgebook.journal.surface";
 
 /**
  * Journal — a logbook you browse like Files or Photos.
@@ -44,12 +48,27 @@ const VIEW_KEY = "edgebook.journal.view";
  * All data comes from the existing store; this file only owns view state.
  */
 export default function JournalPage() {
-  const entries = useApp((s) => s.entries);
-  const settings = useApp((s) => s.settings);
+  const allEntries = useApp((s) => s.entries);
+  const allPlans = useApp((s) => s.plans);
+  const dayLogs = useApp((s) => s.dayLogs);
+  const rawSettings = useApp((s) => s.settings);
+  const { entries, settings } = useMemo(() => scopeToPrimary(rawSettings, allEntries), [rawSettings, allEntries]);
+  const scopedPlans = useMemo(() => {
+    const pid = rawSettings.primaryChallengeId;
+    return pid ? allPlans.filter((p) => !p.challengeId || p.challengeId === pid) : allPlans;
+  }, [allPlans, rawSettings.primaryChallengeId]);
   const playbook = useMemo(() => settings.playbook ?? [], [settings]);
-  const money: Money = useCallback((n) => formatSignedMoney(n, settings.currency), [settings.currency]);
+  const hideBalances = useUi((s) => s.hideBalances);
+  const money: Money = useCallback(
+    (n) => formatSignedMoney(n, settings.currency, { masked: hideBalances }),
+    [settings.currency, hideBalances],
+  );
 
   // ── view state ────────────────────────────────────────────────
+  const [surface, setSurfaceState] = useState<JournalSurfaceMode>("trades");
+  const [dayWeek, setDayWeek] = useState(() => mondayOf(todayKey()));
+  const [dayFilter, setDayFilter] = useState<DayFilter>("all");
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [view, setViewState] = useState<ViewMode>("list");
   const [lens, setLens] = useState<Lens>({ kind: "all" });
   const [path, setPathState] = useState(""); // "" | YYYY | YYYY-MM | YYYY-MM-DD
@@ -65,7 +84,17 @@ export default function JournalPage() {
   const [returnTo, setReturnTo] = useState<"weekly" | "monthly" | null>(null);
 
   useEffect(() => {
-    try { const v = localStorage.getItem(VIEW_KEY); if (v === "list" || v === "grid" || v === "folders") setViewState(v); } catch { /* ignore */ }
+    try {
+      const v = localStorage.getItem(VIEW_KEY);
+      if (v === "list" || v === "grid" || v === "folders") setViewState(v);
+      const s = localStorage.getItem(SURFACE_KEY);
+      if (s === "trades" || s === "days") setSurfaceState(s);
+    } catch { /* ignore */ }
+  }, []);
+  const setSurface = useCallback((m: JournalSurfaceMode) => {
+    haptic.selection();
+    setSurfaceState(m);
+    try { localStorage.setItem(SURFACE_KEY, m); } catch { /* ignore */ }
   }, []);
   // Deep links from Lessons or Minato Jarvis actions: /journal?trade=ID opens that trade
   useEffect(() => {
@@ -161,6 +190,10 @@ export default function JournalPage() {
   const summary = useMemo(() => summarize(filtered), [filtered]);
   const instruments = useMemo(() => [...new Set(entries.map((e) => e.instrument))].filter((i) => i !== "—").sort(), [entries]);
   const reviewCount = useMemo(() => entries.filter(needsReview).length, [entries]);
+  const dayRecords = useMemo(() => buildDayRecords(entries, scopedPlans, dayLogs), [entries, scopedPlans, dayLogs]);
+  const dayRecordsByDate = useMemo(() => new Map(dayRecords.map((r) => [r.date, r])), [dayRecords]);
+  const journalStreak = useMemo(() => computeJournalStreak(dayRecordsByDate, todayKey()), [dayRecordsByDate]);
+  const currentWeekMonday = useMemo(() => mondayOf(todayKey()), []);
 
   // If the folder you're in empties out (deleted trades), step back up.
   useEffect(() => { if (path && !base.some((e) => e.date.startsWith(path))) setPath(parentPath(path)); }, [base, path, setPath]);
@@ -388,9 +421,33 @@ export default function JournalPage() {
               </button>
             )}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-              <h1 className="font-display text-[32px] font-semibold tracking-[-0.03em] text-ink sm:text-[36px]">{searching ? "Search" : title}</h1>
+              <h1 className="font-display text-[32px] font-semibold tracking-[-0.03em] text-ink sm:text-[36px]">{searching ? "Search" : surface === "days" && !path ? "Days" : title}</h1>
               {!returnTo && !activeSetup && !activeLessonId && !path && (
                 <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:flex-nowrap">
+                  <div role="tablist" aria-label="Journal mode" className="inline-flex items-center rounded-full border border-line bg-raised p-0.5">
+                    {([["trades", "Trades"], ["days", "Days"]] as const).map(([id, label]) => {
+                      const active = surface === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setSurface(id)}
+                          className={cn("relative isolate rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors", active ? "text-ink" : "text-muted hover:text-ink")}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="journal-surface-pill"
+                              transition={{ type: "spring", stiffness: 520, damping: 38 }}
+                              className="absolute inset-0 -z-10 rounded-full border border-line-strong bg-surface shadow-xs"
+                            />
+                          )}
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <Button variant="outline" size="sm" onClick={() => setLens({ kind: "weekly" })}><Sym name="calendar" className="mr-1.5 h-4 w-4" />Weekly review</Button>
                   <Button variant="outline" size="sm" onClick={() => setLens({ kind: "monthly" })}><Sym name="chart" className="mr-1.5 h-4 w-4" />Monthly review</Button>
                 </div>
@@ -419,15 +476,46 @@ export default function JournalPage() {
           </header>
         )}
 
+        {!inReview && surface === "days" && !path && !searching && (
+          <WeekPlanReviewStrip
+            weekMonday={dayWeek}
+            onWeekChange={setDayWeek}
+            recordsByDate={dayRecordsByDate}
+            selectedDate={selectedDay}
+            onSelectDate={setSelectedDay}
+            filter={dayFilter}
+            onFilterChange={(f) => {
+              setDayFilter(f);
+              setSelectedDay(null);
+            }}
+            streak={journalStreak}
+            money={money}
+            currentMonday={currentWeekMonday}
+          />
+        )}
+
         {!inReview && <AnimatePresence mode="wait" initial={false} custom={dirRef.current}>
           <motion.div
-            key={`${view}:${showFolders ? path : "flat"}:${effLens.kind}`}
+            key={`${surface}:${view}:${showFolders ? path : "flat"}:${effLens.kind}`}
             custom={dirRef.current}
             variants={{ in: (d: number) => ({ opacity: 0, x: showFolders ? d * 28 : 0, y: showFolders ? 0 : 6 }), on: { opacity: 1, x: 0, y: 0 }, out: (d: number) => ({ opacity: 0, x: showFolders ? -d * 20 : 0, transition: { duration: 0.12 } }) }}
             initial="in" animate="on" exit="out" transition={SPRING}
             className=""
           >
-            {content}
+            {surface === "days" && !path && !searching ? (
+              <DaysFeed
+                records={dayRecords}
+                filter={dayFilter}
+                selectedDate={selectedDay}
+                onClearSelectedDate={() => setSelectedDay(null)}
+                onOpenTrade={onOpen}
+                onOpenDayInTrades={(date) => {
+                  setSurface("trades");
+                  setPath(date);
+                }}
+                money={money}
+              />
+            ) : content}
           </motion.div>
         </AnimatePresence>}
 

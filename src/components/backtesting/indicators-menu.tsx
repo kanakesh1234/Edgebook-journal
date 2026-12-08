@@ -8,6 +8,47 @@ import { onMenuKeyDown, useOutside } from "./tv-ui";
 import EJMark from "./ej-mark";
 import MobileSheet, { useMobileUI } from "./mobile-sheet";
 
+function ParamInput({
+  label,
+  value,
+  fallback,
+  step,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  fallback: number;
+  step: number;
+  onCommit: (v: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => { setText(String(value)); }, [value]);
+  const commit = () => {
+    const v = parseFloat(text);
+    const next = Number.isFinite(v) && v > 0 ? v : fallback;
+    onCommit(next);
+    setText(String(next));
+  };
+  return (
+    <input
+      type="number"
+      aria-label={label}
+      min={1}
+      step={step}
+      value={text}
+      style={{ fontSize: 16 }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        const v = parseFloat(raw);
+        if (raw.trim() !== "" && Number.isFinite(v) && v > 0) onCommit(v);
+      }}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter") commit(); }}
+    />
+  );
+}
+
 /** TradingView-style "Indicators" button + searchable panel (add, edit length/colour, hide, remove). */
 export default function IndicatorsMenu() {
   const open = useIndicators((s) => s.panelOpen);
@@ -58,8 +99,13 @@ export default function IndicatorsMenu() {
               {CATALOG[i.kind].paramLabels.map((pl, k) => (
                 <label key={pl} data-tip={pl}>
                   <small>{pl}</small>
-                  <input type="number" aria-label={pl} min={1} step={k === 1 && i.kind === "bb" ? 0.5 : 1} value={i.params[k] ?? ""} style={{ fontSize: 16 }}
-                    onChange={(e) => { const v = parseFloat(e.target.value); const next = [...i.params]; next[k] = Number.isFinite(v) && v > 0 ? v : CATALOG[i.kind].defaults[k]; update(i.id, { params: next }); }} />
+                  <ParamInput
+                    label={pl}
+                    value={i.params[k] ?? CATALOG[i.kind].defaults[k]}
+                    fallback={CATALOG[i.kind].defaults[k]}
+                    step={k === 1 && i.kind === "bb" ? 0.5 : 1}
+                    onCommit={(v) => { const next = [...i.params]; next[k] = v; update(i.id, { params: next }); }}
+                  />
                 </label>
               ))}
               {!CATALOG[i.kind].pane && i.kind !== "volume" && <input type="color" value={i.color} onChange={(e) => update(i.id, { color: e.target.value })} aria-label="Colour" data-tip="Colour" />}

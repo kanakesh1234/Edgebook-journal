@@ -1,4 +1,5 @@
-import { addDays, dateKey, parseDateKey } from "@/lib/format";
+import { addDays, todayKey } from "@/lib/format";
+import { calendarUtcDate } from "@/lib/tz";
 
 /**
  * Calendar maths for the Weekly / Monthly review.
@@ -9,12 +10,12 @@ import { addDays, dateKey, parseDateKey } from "@/lib/format";
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (y: number, m0: number, d: number) => `${y}-${pad(m0 + 1)}-${pad(d)}`;
 
-export const isWeekend = (date: string) => { const g = parseDateKey(date).getDay(); return g === 0 || g === 6; };
+export const isWeekend = (date: string) => { const g = calendarUtcDate(date).getUTCDay(); return g === 0 || g === 6; };
 
 /** Monday of the week containing `date`. */
 export function mondayOf(date: string): string {
-  const d = parseDateKey(date);
-  const back = (d.getDay() + 6) % 7; // Mon=0 … Sun=6
+  const d = calendarUtcDate(date);
+  const back = (d.getUTCDay() + 6) % 7; // Mon=0 … Sun=6
   return addDays(date, -back);
 }
 
@@ -23,9 +24,9 @@ export const weekTradingSlots = (monday: string): string[] => weekDays(monday).s
 
 /** ISO-8601 week number (1–53) of the week whose Monday is given. */
 export function isoWeek(monday: string): number {
-  const d = parseDateKey(monday);
-  const thursday = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 3);
-  const jan1 = new Date(thursday.getFullYear(), 0, 1);
+  const d = calendarUtcDate(monday);
+  const thursday = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 3, 12, 0, 0));
+  const jan1 = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1, 12, 0, 0));
   return Math.floor((thursday.getTime() - jan1.getTime()) / 86400000 / 7) + 1;
 }
 
@@ -102,10 +103,10 @@ export const isTradingDay = (date: string) => !isWeekend(date) && !isHoliday(dat
 
 export function weekLabel(monday: string): string {
   const fri = addDays(monday, 4);
-  const f = (k: string) => parseDateKey(k).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const f = (k: string) => calendarUtcDate(k).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   return `${f(monday)} – ${f(fri)}`;
 }
 export function monthOf(date: string) { return date.slice(0, 7); }
-export const addMonths = (month: string, n: number) => { const [y, m] = month.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
-export const monthTitle = (month: string) => { const [y, m] = month.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" }); };
-export const todayMonday = () => mondayOf(dateKey(new Date()));
+export const addMonths = (month: string, n: number) => { const [y, m] = month.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1, 12, 0, 0)); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`; };
+export const monthTitle = (month: string) => { const [y, m] = month.split("-").map(Number); return new Date(Date.UTC(y, m - 1, 1, 12, 0, 0)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }); };
+export const todayMonday = () => mondayOf(todayKey());

@@ -5,13 +5,14 @@ import { useRouter } from "next/navigation";
 import { useApp, persistFailedSince } from "@/lib/store";
 import { useBacktest } from "@/lib/backtesting/store";
 import type { BacktestSessionSummary } from "@/lib/backtesting/types";
-import type { Challenge, PlaybookSetup } from "@/lib/types";
+import type { Challenge, FeeEntryKind, FeeLedgerEntry, PlaybookSetup } from "@/lib/types";
 import { ConfirmDialog } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toast";
 import { SetupSheet } from "./setup-sheet";
 import { SetupEditorSheet, blankSetup } from "./setup-editor";
 import { ChallengeSheet } from "./challenge-sheet";
 import { ChallengeFormSheet, type FormState } from "./challenge-form";
+import { FeeEntryModal } from "./fee-entry-modal";
 import type { ChallengeInfo, SetupInfo } from "./lab-model";
 
 /**
@@ -31,6 +32,9 @@ export interface LabActions {
   openSession(id: string): void;
   newSession(): void;
   deleteSession(session: BacktestSessionSummary): void;
+  deleteSessions(sessions: BacktestSessionSummary[]): void;
+  openFeeModal(kind?: FeeEntryKind, challengeId?: string | null): void;
+  editFeeEntry(entry: FeeLedgerEntry): void;
 }
 
 const Ctx = createContext<LabActions | null>(null);
@@ -68,7 +72,14 @@ export function LabProvider({
 
   // Backtests
   const [deletingSession, setDeletingSession] = useState<BacktestSessionSummary | null>(null);
+  const [deletingSessions, setDeletingSessions] = useState<BacktestSessionSummary[] | null>(null);
   const [sessionBusy, setSessionBusy] = useState(false);
+
+  // Fee Tracker modal
+  const [feeModalOpen, setFeeModalOpen] = useState(false);
+  const [editingFee, setEditingFee] = useState<FeeLedgerEntry | null>(null);
+  const [feePresetKind, setFeePresetKind] = useState<FeeEntryKind | undefined>(undefined);
+  const [feePresetChallengeId, setFeePresetChallengeId] = useState<string | null | undefined>(undefined);
 
   const openSetup = useMemo(() => setups.find((i) => i.setup.id === openSetupId) ?? null, [setups, openSetupId]);
   const openChallenge = useMemo(() => challenges.find((i) => i.challenge.id === openChallengeId) ?? null, [challenges, openChallengeId]);
@@ -115,6 +126,19 @@ export function LabProvider({
       openSession: (id) => router.push(`/backtesting/session?id=${id}`),
       newSession: () => router.push("/backtesting/create"),
       deleteSession: (s) => setDeletingSession(s),
+      deleteSessions: (list) => { if (list.length > 0) setDeletingSessions(list); },
+      openFeeModal: (kind, challengeId) => {
+        setEditingFee(null);
+        setFeePresetKind(kind);
+        setFeePresetChallengeId(challengeId);
+        setFeeModalOpen(true);
+      },
+      editFeeEntry: (entry) => {
+        setEditingFee(entry);
+        setFeePresetKind(undefined);
+        setFeePresetChallengeId(undefined);
+        setFeeModalOpen(true);
+      },
     }),
     [makePrimary, router],
   );
@@ -167,6 +191,21 @@ export function LabProvider({
     }
   };
 
+  const confirmDeleteSessions = async () => {
+    if (!deletingSessions || deletingSessions.length === 0) return;
+    const n = deletingSessions.length;
+    setSessionBusy(true);
+    try {
+      await useBacktest.getState().deleteSessions(deletingSessions.map((s) => s.id));
+      toast.success(`${n} session${n === 1 ? "" : "s"} deleted`);
+      setDeletingSessions(null);
+    } catch {
+      toast.error("Could not delete the selected sessions");
+    } finally {
+      setSessionBusy(false);
+    }
+  };
+
   const saveSetup = async (next: PlaybookSetup) => {
     const wasNew = creatingSetup;
     setEditingSetup(null);
@@ -179,7 +218,7 @@ export function LabProvider({
     }
   };
 
-  const confirming = !!deletingSetup || !!deletingChallenge || !!deletingSession;
+  const confirming = !!deletingSetup || !!deletingChallenge || !!deletingSession || !!deletingSessions;
   const editingSetupNow = !!editingSetup;
   const editingChallengeNow = !!challengeForm;
 
@@ -211,8 +250,16 @@ export function LabProvider({
         onMakePrimary={() => openChallenge && void makePrimary(openChallenge.challenge.id)}
         onEdit={() => openChallenge && actions.editChallenge(openChallenge.challenge)}
         onDelete={() => openChallenge && actions.deleteChallenge(openChallenge.challenge)}
+        onLogFee={(kind, cid) => actions.openFeeModal(kind, cid)}
       />
       <ChallengeFormSheet state={challengeForm} formKey={challengeFormKey} onClose={() => setChallengeForm(null)} />
+      <FeeEntryModal
+        open={feeModalOpen}
+        editing={editingFee}
+        presetKind={feePresetKind}
+        presetChallengeId={feePresetChallengeId}
+        onClose={() => setFeeModalOpen(false)}
+      />
 
       <ConfirmDialog
         open={!!deletingSetup}
@@ -243,6 +290,15 @@ export function LabProvider({
         title={`Delete "${deletingSession?.sessionName ?? ""}"?`}
         body="This permanently deletes the session and its replay results. This cannot be undone."
         confirmLabel="Delete session"
+      />
+      <ConfirmDialog
+        open={!!deletingSessions && deletingSessions.length > 0}
+        onClose={() => !sessionBusy && setDeletingSessions(null)}
+        onConfirm={() => void confirmDeleteSessions()}
+        busy={sessionBusy}
+        title={`Delete ${deletingSessions?.length ?? 0} session${(deletingSessions?.length ?? 0) === 1 ? "" : "s"}?`}
+        body="This permanently deletes all selected backtesting sessions, drawings, and replay results. This cannot be undone."
+        confirmLabel={`Delete ${deletingSessions?.length ?? 0} session${(deletingSessions?.length ?? 0) === 1 ? "" : "s"}`}
       />
     </Ctx.Provider>
   );

@@ -11,8 +11,10 @@ import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle, Color } from "@tiptap/extension-text-style";
 import { Placeholder } from "@tiptap/extensions";
 import { useApp } from "@/lib/store";
+import { formatDateMedium } from "@/lib/format";
 import type { LessonView } from "@/components/lessons/types";
 import { Audio, CtaButton, Video } from "@/components/lessons/extensions";
+import { DAILY_TEMPLATES, TradeContextStrip, type DailyTemplateKey } from "@/components/lessons/trade-context-strip";
 import { Caret, Icon, type IconName } from "@/components/lessons/writer-icons";
 import "@fontsource/spectral/400.css";
 import "@fontsource/spectral/400-italic.css";
@@ -56,6 +58,8 @@ const compose = (html: string, header: string, footer: string) =>
 const cleanUrl = (u: string) => { const v = u.trim(); if (!v) return ""; return /^(https?:\/\/|mailto:)/i.test(v) ? v : `https://${v}`; };
 
 const TEMPLATES: { name: string; hint: string; html: string }[] = [
+  { name: "Pre-market plan", hint: "Bias, levels, A+ criteria, risk", html: DAILY_TEMPLATES["pre-market"].html },
+  { name: "Post-session review", hint: "Summary, discipline, takeaway", html: DAILY_TEMPLATES["post-session"].html },
   { name: "Concept explainer", hint: "What it is, why it works, how to spot it", html: "<h2>What it is</h2><p></p><h2>Why it works</h2><p></p><h2>How I spot it</h2><ul><li><p></p></li></ul><h2>An example</h2><p></p>" },
   { name: "Trade review", hint: "Setup, plan vs execution, takeaways", html: "<h2>The setup</h2><p></p><h2>Plan vs execution</h2><p></p><h2>What I would repeat</h2><ul><li><p></p></li></ul><h2>What I would change</h2><ul><li><p></p></li></ul>" },
   { name: "Rule & checklist", hint: "A rule, when it applies, a checklist", html: "<h2>The rule</h2><p></p><h2>When it applies</h2><p></p><h2>Checklist</h2><ol><li><p></p></li><li><p></p></li><li><p></p></li></ol>" },
@@ -406,6 +410,12 @@ function Writer({ initial, author, editId }: { initial: Draft; author: string; e
   const toggleText = () => (ed.isActive("textStyle", { color: textColor }) ? c().unsetColor().run() : c().setColor(textColor).run());
   const toggleHi = () => (ed.isActive("highlight", { color: hiColor }) ? c().unsetHighlight().run() : c().setHighlight({ color: hiColor }).run());
   const insertTemplate = (html: string) => { c().insertContent(html).run(); setMenu(null); };
+  const applyDailyTemplate = (key: DailyTemplateKey, dateKey: string) => {
+    const tpl = DAILY_TEMPLATES[key];
+    if (!title.trim()) setTitle(`${tpl.titlePrefix} · ${formatDateMedium(dateKey)}`);
+    c().insertContent(tpl.html).run();
+    say(`${tpl.label} inserted.`);
+  };
 
   const addByline = () => {
     const v = byDraft.trim().slice(0, 60);
@@ -456,7 +466,7 @@ function Writer({ initial, author, editId }: { initial: Draft; author: string; e
 
   const ago = (t: number) => {
     const m = Math.round((Date.now() - t) / 60000);
-    return m < 1 ? "Just now" : m < 60 ? `${m} min ago` : new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    return m < 1 ? "Just now" : m < 60 ? `${m} min ago` : new Date(t).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York" });
   };
 
   return (
@@ -580,6 +590,13 @@ function Writer({ initial, author, editId }: { initial: Draft; author: string; e
       {/* ---------- page ---------- */}
       <div className="wr-scroll">
         <div className="wr-col">
+          <TradeContextStrip
+            onInsertHtml={(snippet) => {
+              c().insertContent(snippet).run();
+              say("Trade context inserted.");
+            }}
+            onApplyTemplate={applyDailyTemplate}
+          />
           <div className="wr-tools">
             <button type="button" className={"wr-hf" + (header.trim() || footer.trim() ? " has-content" : "")} onClick={() => setModal("hf")}>
               <Icon name="headerFooter" size={15} />Email header / footer
@@ -746,7 +763,7 @@ function Writer({ initial, author, editId }: { initial: Draft; author: string; e
             )}
             <h1>{title.trim() || "Untitled"}</h1>
             {subtitle.trim() && <p className="sub">{subtitle}</p>}
-            <p className="by">{byline} · {new Date().toLocaleDateString()} · {readMins} min read</p>
+            <p className="by">{byline} · {new Date().toLocaleDateString("en-US", { timeZone: "America/New_York" })} · {readMins} min read</p>
             <div className="lesson-prose" dangerouslySetInnerHTML={{ __html: finalHtml }} />
           </article>
         </div>

@@ -1185,3 +1185,537 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     animation: none !important;
   }
 }
+
+/* ============================================================
+   APPLE LAYER  ·  premium, continuous-corner, spring-driven
+   Scoped to `.apple` (put it on any page root, or on <body>
+   to apply everywhere). Font + gold/warm/obsidian palette are
+   untouched — this layer only changes shape, depth and motion.
+=========================================================== */
+:root {
+  /* Real spring curves (CSS linear()), tuned like UIKit's */
+  --spring: linear(0, 0.0580 3.3%, 0.1891 6.7%, 0.3464 10%, 0.5013 13.3%, 0.6387 16.7%, 0.7519 20%, 0.8401 23.3%, 0.9051 26.7%, 0.9508 30%, 0.9809 33.3%, 0.9994 36.7%, 1.0096 40%, 1.0141 43.3%, 1.0152 46.7%, 1.0141 50%, 1.0120 53.3%, 1.0096 56.7%, 1.0073 60%, 1.0053 63.3%, 1.0036 66.7%, 1.0023 70%, 1.0013 73.3%, 1.0007 76.7%, 1.0003 80%, 1);
+  --spring-bouncy: linear(0, 0.0705 3.3%, 0.2295 6.7%, 0.4176 10%, 0.5977 13.3%, 0.7503 16.7%, 0.8677 20%, 0.9505 23.3%, 1.0032 26.7%, 1.0322 30%, 1.0443 33.3%, 1.0454 36.7%, 1.0402 40%, 1.0321 43.3%, 1.0234 46.7%, 1.0156 50%, 1.0092 53.3%, 1.0044 56.7%, 1.0012 60%, 0.9992 63.3%, 0.9982 66.7%, 0.9979 70%, 0.9987 80%, 0.9997 90%, 1);
+
+  /* Continuous-corner radii aligned with Edgebook's 24px / 20px / 14px system */
+  --ap-r-xl: 24px;
+  --ap-r-lg: 20px;
+  --ap-r-md: 16px;
+  --ap-r-sm: 12px;
+
+  /* Card material (aligned with Edgebook theme tokens) */
+  --ap-card: var(--surface);
+  --ap-hairline: var(--line);
+  --ap-glass: color-mix(in srgb, var(--surface) 84%, transparent);
+  --ap-glass-edge: rgb(255 255 255 / 0.6);
+  --ap-card-shadow:
+    0 0 0 0.5px var(--ap-hairline),
+    0 1px 1px rgb(48 40 24 / 0.03),
+    0 10px 28px -14px rgb(48 40 24 / 0.12),
+    0 30px 60px -36px rgb(48 40 24 / 0.16);
+  --ap-card-shadow-hover:
+    0 0 0 0.5px var(--ap-hairline),
+    0 2px 2px rgb(48 40 24 / 0.04),
+    0 18px 40px -14px rgb(48 40 24 / 0.2),
+    0 40px 80px -40px rgb(48 40 24 / 0.22);
+}
+[data-theme="dark"] {
+  --ap-card: var(--surface);
+  --ap-hairline: var(--line);
+  --ap-glass: color-mix(in srgb, var(--surface) 82%, transparent);
+  --ap-glass-edge: rgb(255 255 255 / 0.08);
+  --ap-card-shadow:
+    0 0 0 0.5px var(--ap-hairline),
+    inset 0 1px 0 rgb(255 255 255 / 0.05),
+    0 24px 48px -28px rgb(0 0 0 / 0.75);
+  --ap-card-shadow-hover:
+    0 0 0 0.5px rgb(255 255 255 / 0.12),
+    inset 0 1px 0 rgb(255 255 255 / 0.09),
+    0 30px 60px -26px rgb(0 0 0 / 0.85);
+}
+
+/* ---------- Continuous (squircle) corners ----------
+   Only for true cards. Capsules (anything rounded-full) must stay
+   round, otherwise a squircle turns a pill into a boxy rectangle. */
+@supports (corner-shape: squircle) {
+  .apple .panel,
+  .apple .ap-tile,
+  .apple .ap-hero,
+  .apple .ap-menu,
+  .apple [class*="rounded-["]:not([class*="rounded-full"]),
+  .apple .rounded-xl,
+  .apple .rounded-2xl,
+  .apple .rounded-lg {
+    corner-shape: squircle;
+  }
+  :root {
+    --ap-r-xl: 28px;
+    --ap-r-lg: 22px;
+    --ap-r-md: 18px;
+    --ap-r-sm: 14px;
+  }
+}
+
+/* ---------- Cards: crisp Edgebook border + Apple depth ---------- */
+.apple .panel {
+  border: 1px solid var(--line);
+  border-radius: var(--ap-r-xl);
+  background: var(--ap-card);
+  box-shadow: var(--shadow-rest);
+}
+[data-theme="dark"] .apple .panel {
+  border-color: color-mix(in srgb, var(--line-strong) 72%, var(--line));
+  background:
+    radial-gradient(120% 60% at 50% 0%, rgb(255 255 255 / 0.03), transparent 60%),
+    var(--ap-card);
+  box-shadow: var(--shadow-rest), inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+/* leftover radii from the old design → continuous Apple radii */
+.apple [class*="rounded-[10px]"],
+.apple [class*="rounded-[12px]"],
+.apple .rounded-xl { border-radius: var(--ap-r-sm); }
+.apple [class*="rounded-[14px]"] { border-radius: 20px; }
+.apple [class*="rounded-[20px]"] { border-radius: var(--ap-r-md); }
+
+/* hairlines melt into the surface instead of boxing it */
+.apple .border-line,
+.apple [class*="border-line"] {
+  border-color: var(--ap-hairline);
+}
+.apple .divide-line-soft > :not(:last-child),
+.apple [class*="divide-line"] > :not(:last-child) {
+  border-color: var(--ap-hairline);
+}
+.apple .border-dashed { border-color: var(--ap-hairline); }
+
+/* labels: calm sentence-case, no shouting */
+.apple .uppercase {
+  text-transform: none;
+  letter-spacing: -0.003em;
+}
+
+/* ---------- Motion: every control answers the pointer with a spring ----------
+   Uses the individual `scale` / `translate` properties, so it never fights
+   the transform that Framer Motion writes inline. */
+.apple :is(button, [role="button"], [role="tab"], [role="option"], a[href], .ap-hover) {
+  transition:
+    scale 0.6s var(--spring),
+    translate 0.6s var(--spring),
+    background-color 0.35s var(--ease-ios),
+    border-color 0.35s var(--ease-ios),
+    color 0.25s var(--ease-ios),
+    box-shadow 0.45s var(--ease-ios),
+    opacity 0.3s var(--ease-ios);
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  .apple :is(button, [role="tab"], a[href], .ap-hover):not(:disabled):hover {
+    scale: 1.04;
+  }
+  .apple :is(button, [role="option"], a[href])[class*="w-full"]:not(:disabled):hover {
+    scale: 1.012;
+  }
+}
+.apple :is(button, [role="tab"], [role="option"], a[href], .ap-hover):not(:disabled):active {
+  scale: 0.95;
+  transition-duration: 0.12s, 0.12s, 0.2s, 0.2s, 0.2s, 0.2s, 0.2s;
+}
+.apple :is(button, [role="tab"]):disabled { opacity: 0.45; }
+
+/* Focus: soft glow ring instead of a hard outline */
+.apple :focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 38%, transparent);
+}
+
+/* ---------- Tiles (metrics, insights) ---------- */
+.apple .ap-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.9rem;
+  min-width: 0;
+  padding: 1.15rem 1.25rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: var(--ap-r-lg);
+  background: var(--ap-card);
+  box-shadow: var(--shadow-rest);
+  text-align: left;
+  transition:
+    translate 0.55s var(--spring),
+    scale 0.55s var(--spring),
+    border-color 0.25s var(--ease-ios),
+    box-shadow 0.4s var(--ease-ios);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ap-tile:hover {
+    translate: 0 -2px;
+    scale: 1.012;
+    border-color: color-mix(in srgb, var(--gold) 38%, var(--line-strong));
+    box-shadow: var(--shadow-lift);
+  }
+}
+.ap-tile:active { scale: 0.975; transition-duration: 0.12s; }
+.ap-tile-label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: -0.003em;
+  color: var(--muted);
+}
+.ap-tile-value {
+  font-family: var(--font-sans);
+  font-size: clamp(1.5rem, 1.15rem + 1vw, 1.95rem);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.ap-tile-sub {
+  font-size: 0.75rem;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.ap-tile[data-tone="profit"] .ap-tile-value { color: var(--profit); }
+.ap-tile[data-tone="loss"] .ap-tile-value { color: var(--loss); }
+
+/* ---------- Page title ---------- */
+.ap-eyebrow {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: -0.003em;
+  color: var(--faint);
+}
+.ap-title {
+  font-size: clamp(2.25rem, 1.7rem + 2.4vw, 3.25rem);
+  font-weight: 700;
+  letter-spacing: -0.038em;
+  line-height: 1.02;
+  color: var(--ink);
+}
+
+/* ---------- Hero ---------- */
+.ap-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--ap-r-xl);
+  background:
+    radial-gradient(90% 70% at 0% 0%, color-mix(in srgb, var(--tone, var(--gold)) 10%, transparent), transparent 62%),
+    var(--ap-card);
+  box-shadow: var(--ap-card-shadow);
+}
+[data-theme="dark"] .ap-hero {
+  background:
+    radial-gradient(90% 70% at 0% 0%, color-mix(in srgb, var(--tone, var(--gold)) 14%, transparent), transparent 62%),
+    var(--ap-card);
+}
+.ap-hero-num {
+  font-family: var(--font-sans);
+  font-size: clamp(2.9rem, 1.9rem + 4.4vw, 5rem);
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  line-height: 0.98;
+  font-variant-numeric: tabular-nums;
+  font-optical-sizing: auto;
+}
+.ap-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 2rem;
+  padding: 0 0.85rem;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--muted);
+}
+.ap-delta[data-tone="profit"] { background: color-mix(in srgb, var(--profit) 14%, transparent); color: var(--profit); }
+.ap-delta[data-tone="loss"] { background: color-mix(in srgb, var(--loss) 14%, transparent); color: var(--loss); }
+
+/* ---------- Glass capsules (dock, filters, search, menus) ---------- */
+.ap-glass {
+  background: var(--ap-glass);
+  -webkit-backdrop-filter: saturate(1.8) blur(24px);
+  backdrop-filter: saturate(1.8) blur(24px);
+  box-shadow:
+    0 0 0 0.5px var(--ap-hairline),
+    inset 0 1px 0 var(--ap-glass-edge),
+    0 8px 30px -12px rgb(0 0 0 / 0.16);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ap-glass { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* Floating tab dock */
+.ap-dock {
+  position: sticky;
+  top: calc(var(--topbar-h) + 0.75rem);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  padding: 4px;
+  overflow-x: auto;
+  border-radius: 999px;
+}
+.ap-dock button {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  height: 2.375rem;
+  padding: 0 1rem;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+/* ---------- Pill search ---------- */
+.ap-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.75rem;
+  width: 100%;
+  padding: 0 0.5rem 0 1rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  box-shadow: inset 0 0 0 0.5px transparent;
+  transition:
+    width 0.7s var(--spring),
+    background-color 0.35s var(--ease-ios),
+    box-shadow 0.45s var(--ease-ios);
+}
+@media (min-width: 640px) {
+  .ap-search { width: 13.5rem; }
+  .ap-search:focus-within { width: 21rem; }
+}
+.ap-search:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.ap-search:focus-within {
+  background: var(--ap-card);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--gold) 38%, transparent),
+    0 12px 32px -14px rgb(0 0 0 / 0.28);
+}
+.apple .ap-search :focus-visible { box-shadow: none; }
+.ap-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  font-size: 0.9375rem;
+  letter-spacing: -0.011em;
+  color: var(--ink);
+}
+.ap-search input::placeholder { color: var(--faint); }
+.ap-search input:focus,
+.ap-search input:focus-visible { outline: none; box-shadow: none; }
+.ap-kbd {
+  display: none;
+  align-items: center;
+  height: 1.5rem;
+  padding: 0 0.55rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--faint);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+@media (hover: hover) and (min-width: 640px) {
+  .ap-kbd { display: inline-flex; }
+  .ap-search:focus-within .ap-kbd { display: none; }
+}
+
+/* Menus / popovers */
+.ap-menu {
+  border-radius: var(--ap-r-lg);
+  background: color-mix(in srgb, var(--overlay) 90%, transparent);
+  -webkit-backdrop-filter: saturate(1.8) blur(28px);
+  backdrop-filter: saturate(1.8) blur(28px);
+  box-shadow:
+    0 0 0 0.5px var(--ap-hairline),
+    inset 0 1px 0 var(--ap-glass-edge),
+    0 28px 70px -20px rgb(0 0 0 / 0.38);
+}
+.ap-menu-group {
+  padding: 0.6rem 0.9rem 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--faint);
+}
+.ap-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  height: 2.5rem;
+  padding: 0 0.9rem;
+  border-radius: 999px;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.011em;
+  text-align: left;
+  color: var(--ink);
+}
+.ap-menu-item[data-active="true"] {
+  background: color-mix(in srgb, var(--gold) 16%, transparent);
+  color: var(--ink);
+}
+.ap-menu-item .ap-menu-hint { margin-left: auto; font-size: 0.75rem; color: var(--faint); }
+
+/* ---------- Pill buttons ---------- */
+.ap-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  height: 2.75rem;
+  padding: 0 1.35rem;
+  border-radius: 999px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.011em;
+  white-space: nowrap;
+}
+.ap-btn[data-variant="gold"] {
+  background: var(--gold-strong);
+  color: var(--on-gold);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    0 10px 24px -10px color-mix(in srgb, var(--gold-strong) 80%, transparent);
+}
+.ap-btn[data-variant="gold"]:hover { background: var(--gold-strong-hover); }
+.ap-btn[data-variant="glass"] {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.ap-btn[data-variant="glass"]:hover {
+  background: var(--raised);
+  border-color: color-mix(in srgb, var(--gold) 45%, var(--line-strong));
+}
+.ap-btn[data-size="sm"] { height: 2.25rem; padding: 0 1rem; font-size: 0.8125rem; }
+
+/* ---------- Segmented capsule ---------- */
+.ap-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.ap-seg button {
+  position: relative;
+  isolation: isolate;
+  height: 2.375rem;
+  min-width: 2.75rem;
+  padding: 0 0.95rem;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--muted);
+}
+.ap-seg button[aria-checked="true"] { color: var(--on-gold); }
+.ap-thumb {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 999px;
+  background: var(--gold-strong);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.32),
+    0 6px 18px -6px color-mix(in srgb, var(--gold-strong) 70%, transparent);
+}
+
+/* Ring (win-rate tile) */
+.ap-ring-track { stroke: color-mix(in srgb, var(--ink) 9%, transparent); }
+
+/* One orchestrated entrance for the whole page */
+@keyframes ap-rise {
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+.ap-rise { animation: ap-rise 0.8s var(--ease-ios) backwards; }
+.ap-rise-2 { animation-delay: 0.06s; }
+.ap-rise-3 { animation-delay: 0.12s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .apple :is(button, [role="tab"], a[href], .ap-hover, .ap-tile):hover,
+  .apple :is(button, [role="tab"], a[href], .ap-hover, .ap-tile):active { scale: none; translate: none; }
+  .ap-rise { animation: none; }
+}
+
+/* Large tiles that happen to be <button>s keep a gentler lift than small pills */
+@media (hover: hover) and (pointer: fine) {
+  .apple .ap-tile.ap-tile:not(:disabled):hover { scale: 1.018; translate: 0 -4px; }
+}
+.apple .ap-tile.ap-tile:not(:disabled):active { scale: 0.975; }
+
+
+/* ============================================================
+   REFINEMENTS v2 — text-to-box ratio, alignment, hover polish
+=========================================================== */
+/* Tiles: consistent compact baseline */
+.ap-tile { min-height: 7.25rem; }
+.ap-tile-sub { min-height: 1rem; }
+
+/* Dock + segmented: highlight, never scale (they sit in clipping containers) */
+.apple .ap-dock button:not(:disabled):hover,
+.apple .ap-seg button:not(:disabled):hover { scale: 1; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.apple .ap-dock button:not(:disabled):active,
+.apple .ap-seg button:not(:disabled):active { scale: 0.96; }
+.apple .panel > div[class*="border-b"][class*="py-3"],
+.apple .panel > div[class*="border-b"][class*="py-4"] { padding-block: 1.15rem; border-bottom-color: transparent; }
+@media (min-width: 640px) {
+  .apple .panel[class*="p-5"], .apple .panel[class*="p-4"] { padding: 1.75rem; }
+  .apple .panel [class*="px-5"] { padding-inline: 1.75rem; }
+}
+
+/* Hero delta row */
+.ap-hero-num { font-size: clamp(2.75rem, 1.8rem + 4vw, 4.5rem); }
+
+/* Layering: header (search menu) > dock > filter bar (menus) > content */
+.apple header { position: relative; z-index: 50; }
+.ap-dock { z-index: 40; }
+
+/* ------------------------------------------------------------------ */
+/*  Apple-style golden slider (What-If rules)                          */
+/* ------------------------------------------------------------------ */
+.gold-slider-track {
+  background: color-mix(in srgb, var(--gold-strong) 20%, var(--line));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gold-strong) 28%, transparent);
+}
+.gold-slider-fill {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--gold-strong) 72%, #fff),
+    var(--gold-strong)
+  );
+}
+.gold-slider-thumb {
+  background: #fff;
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.18),
+    0 4px 10px -2px rgba(0, 0, 0, 0.26);
+  transition: box-shadow 200ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.gold-slider-thumb[data-dragging="true"] {
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.06),
+    0 2px 4px rgba(0, 0, 0, 0.2),
+    0 8px 18px -4px rgba(0, 0, 0, 0.32),
+    0 0 0 7px color-mix(in srgb, var(--gold-strong) 24%, transparent);
+}

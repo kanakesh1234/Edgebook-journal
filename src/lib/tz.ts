@@ -57,9 +57,112 @@ export function zonedToUtc(dateStr: string, timeStr: string, sourceTz: string): 
 }
 
 /** YYYY-MM-DD of an instant as seen in New York. */
-export function nyDateKey(ts: Date): string {
+export function nyDateKey(ts: Date = new Date()): string {
   const p = partsInTz(ts, TRADING_TZ);
   return `${p.year}-${p.month}-${p.day}`;
+}
+
+/** Numeric wall-clock parts in America/New_York (handles EST/EDT transitions cleanly). */
+export function nyTimeParts(ts: Date | number = new Date()): {
+  year: number;
+  month: number; // 1..12
+  day: number;
+  hour: number; // 0..23
+  minute: number;
+  second: number;
+  weekday: number; // 0=Sun..6=Sat
+} {
+  const d = typeof ts === "number" ? new Date(ts) : ts;
+  const p = partsInTz(d, TRADING_TZ);
+  const year = Number(p.year);
+  const month = Number(p.month);
+  const day = Number(p.day);
+  const rawHour = Number(p.hour);
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const weekday = new Date(Date.UTC(year, month - 1, day, 12, 0, 0)).getUTCDay();
+  return {
+    year,
+    month,
+    day,
+    hour,
+    minute: Number(p.minute),
+    second: Number(p.second),
+    weekday,
+  };
+}
+
+/** Current hour (0..23) in America/New_York. */
+export function nyHour(ts: Date | number = new Date()): number {
+  return nyTimeParts(ts).hour;
+}
+
+/** Current day of week (0=Sun..6=Sat) in America/New_York. */
+export function nyWeekday(ts: Date | number = new Date()): number {
+  return nyTimeParts(ts).weekday;
+}
+
+/** Current { year, month } (0-indexed month) in America/New_York. */
+export function nyMonthYear(ts: Date | number = new Date()): { year: number; month: number } {
+  const p = nyTimeParts(ts);
+  return { year: p.year, month: p.month - 1 };
+}
+
+/**
+ * Pure calendar UTC Date at noon for a YYYY-MM-DD date key.
+ * Noon UTC ensures formatting or day math never shifts across local timezones or DST boundaries.
+ */
+export function calendarUtcDate(key: string): Date {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, (m || 1) - 1, d || 1, 12, 0, 0));
+}
+
+/** Format an epoch timestamp or Date in America/New_York. */
+export function formatNyDate(ts: number | Date, options: Intl.DateTimeFormatOptions): string {
+  const d = typeof ts === "number" ? new Date(ts) : ts;
+  return new Intl.DateTimeFormat("en-US", { ...options, timeZone: TRADING_TZ }).format(d);
+}
+
+/** Prop-account trading session clock boundary. */
+export type SessionClock = "calendar" | "futures" | "cfd";
+
+function addCalendarDays(key: string, days: number): string {
+  const dt = calendarUtcDate(key);
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+/**
+ * Map a trade's NY date + NY wall-clock time ("HH:MM") to its prop-rule trading session date.
+ * - "calendar": 00:00–23:59 NY (default for existing/legacy challenges)
+ * - "futures":  6:00 PM ET → 5:00 PM ET next session (Fri >=18:00, Sat, Sun <18:00 map to Monday)
+ * - "cfd":      5:00 PM ET → 5:00 PM ET next session
+ */
+export function sessionDateOf(
+  dateKey: string,
+  hhmm: string | null | undefined,
+  clock: SessionClock = "calendar",
+): string {
+  if (clock === "calendar") return dateKey;
+  const cleanTime = hhmm?.trim();
+  if (!cleanTime || !/^\d{1,2}:\d{2}/.test(cleanTime)) return dateKey;
+  const [hhStr, mmStr] = cleanTime.split(":");
+  const mins = Number(hhStr) * 60 + Number(mmStr);
+  if (!Number.isFinite(mins)) return dateKey;
+
+  const dow = calendarUtcDate(dateKey).getUTCDay(); // 0=Sun..6=Sat
+
+  if (clock === "futures") {
+    const cutoff = 18 * 60; // 6:00 PM ET
+    if (dow === 6) return addCalendarDays(dateKey, 2); // Saturday -> Monday
+    if (dow === 0) return addCalendarDays(dateKey, 1); // Sunday (any time, incl. >=18:00) -> Monday
+    if (dow === 5 && mins >= cutoff) return addCalendarDays(dateKey, 3); // Friday evening -> Monday
+    if (mins >= cutoff) return addCalendarDays(dateKey, 1); // Mon-Thu >=18:00 -> next day
+    return dateKey;
+  }
+
+  // CFD & Forex: 5:00 PM ET rollover
+  const cutoff = 17 * 60;
+  return mins >= cutoff ? addCalendarDays(dateKey, 1) : dateKey;
 }
 
 /** "9:34 AM" — New York wall-clock time (12-hour display). */

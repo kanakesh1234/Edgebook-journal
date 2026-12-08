@@ -1,39 +1,44 @@
-import type { Challenge, JournalEntry, PlaybookRule, PlaybookSetup } from "@/lib/types";
+import type { Challenge, FeeLedgerEntry, JournalEntry, PlaybookRule, PlaybookSetup } from "@/lib/types";
 import { setupRules } from "@/lib/types";
 import { setupStats, tradesForSetup, type SetupStats } from "@/lib/setup-stats";
 import { challengeProgress, type ChallengeProgress } from "@/lib/challenges";
 import type { BacktestSessionSummary, BacktestStatus } from "@/lib/backtesting/types";
+import { calendarUtcDate, formatNyDate } from "@/lib/tz";
 import type { Tone } from "./lab-ui";
 
 /* ------------------------------------------------------------------ */
-/*  Tabs ↔ URL hash                                                    */
-/*  /lab#backtesting is linked from the backtesting create/session     */
-/*  pages, so the hash vocabulary has to stay stable.                  */
+/*  Workspaces ↔ URL hash                                              */
 /* ------------------------------------------------------------------ */
 
-export type LabTab = "overview" | "setups" | "challenges" | "backtests";
+export type LabTab = "overview" | "accounts" | "fees" | "setups" | "pass-odds";
 
 export const TABS: { id: LabTab; label: string }[] = [
   { id: "overview", label: "Overview" },
-  { id: "setups", label: "Setups" },
-  { id: "challenges", label: "Challenges" },
-  { id: "backtests", label: "Backtests" },
+  { id: "accounts", label: "Accounts" },
+  { id: "fees", label: "Fee Tracker" },
+  { id: "setups", label: "Playbook" },
+  { id: "pass-odds", label: "Pass Odds" },
 ];
 
 export const TAB_HASH: Record<LabTab, string> = {
   overview: "",
+  accounts: "accounts",
+  fees: "fee-tracker",
   setups: "setups",
-  challenges: "challenges",
-  backtests: "backtesting",
+  "pass-odds": "pass-odds",
 };
 
 const HASH_TAB: Record<string, LabTab> = {
+  overview: "overview",
+  accounts: "accounts",
+  "accounts-new": "accounts",
+  challenges: "accounts",
+  fees: "fees",
+  "fee-tracker": "fees",
   setups: "setups",
   playbook: "setups",
-  challenges: "challenges",
-  backtesting: "backtests",
-  backtests: "backtests",
-  overview: "overview",
+  "pass-odds": "pass-odds",
+  passodds: "pass-odds",
 };
 
 export const tabFromHash = (hash: string): LabTab | null => HASH_TAB[hash.replace(/^#/, "").toLowerCase()] ?? null;
@@ -53,14 +58,14 @@ export const signedPct = (n: number, digits = 2) => `${n > 0 ? "+" : ""}${n.toFi
 
 export const fmtPct0 = (fraction: number | null | undefined) => (fraction == null ? "—" : `${Math.round(fraction * 100)}%`);
 
-/** "Jan 4, 2026" from a YYYY-MM-DD (or ISO) string, in local time. */
+/** "Jan 4, 2026" from a YYYY-MM-DD (or ISO) string. */
 export function fmtDay(iso: string): string {
-  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-  if (!y || !m || !d) return iso.slice(0, 10);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const key = iso.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return key;
+  return calendarUtcDate(key).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
-/** Compact relative time. Falls back to a date after a week. */
+/** Compact relative time. Falls back to a NY date after a week. */
 export function ago(t: number): string {
   const s = Math.max(0, (Date.now() - t) / 1000);
   if (s < 60) return "just now";
@@ -70,7 +75,7 @@ export function ago(t: number): string {
   if (h < 24) return `${h}h ago`;
   const d = Math.floor(h / 24);
   if (d < 7) return `${d}d ago`;
-  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return formatNyDate(t, { month: "short", day: "numeric" });
 }
 
 /* ------------------------------------------------------------------ */
@@ -134,10 +139,20 @@ export interface ChallengeInfo {
   primary: boolean;
 }
 
-export function buildChallengeInfos(challenges: Challenge[], entries: JournalEntry[], primaryId: string | null): ChallengeInfo[] {
+export function buildChallengeInfos(
+  challenges: Challenge[],
+  entries: JournalEntry[],
+  primaryId: string | null,
+  feeLedger: FeeLedgerEntry[] = [],
+): ChallengeInfo[] {
   return challenges.map((challenge) => {
-    const progress = challengeProgress(challenge, entries);
-    const status: ChallengeStatus = progress.reachedTarget ? "completed" : progress.breached ? "breached" : "active";
+    const progress = challengeProgress(challenge, entries, undefined, feeLedger);
+    const status: ChallengeStatus =
+      challenge.accountStatus === "passed" || progress.reachedTarget
+        ? "completed"
+        : challenge.accountStatus === "failed" || progress.breached
+          ? "breached"
+          : "active";
     return { challenge, progress, status, primary: primaryId === challenge.id };
   });
 }

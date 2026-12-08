@@ -1,4 +1,6 @@
 import type { JournalEntry } from "./types";
+import { addDays, todayKey } from "./format";
+import { calendarUtcDate } from "./tz";
 
 /* ------------------------------------------------------------------ */
 /*  Demo data generator                                                */
@@ -57,16 +59,17 @@ function pickWeighted<T>(items: Array<[T, number]>): T {
 
 const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
 
-/** Deterministic-enough demo journal ending yesterday. */
+/** Deterministic-enough demo journal ending yesterday (America/New_York). */
 export function generateDemoEntries(now = new Date()): JournalEntry[] {
   const entries: JournalEntry[] = [];
   const days = 118;
+  const anchorKey = todayKey();
   let seq = 0;
 
   for (let i = days; i >= 1; i--) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - i);
-    const dow = d.getDay();
+    const key = addDays(anchorKey, -i);
+    const d = calendarUtcDate(key);
+    const dow = d.getUTCDay();
     if (dow === 0 || dow === 6) continue; // weekends off
     if (Math.random() < 0.28) continue; // no-trade days
 
@@ -87,9 +90,10 @@ export function generateDemoEntries(now = new Date()): JournalEntry[] {
     // ~15% of entries simply didn't track R
     if (rr !== null && Math.random() < 0.15) rr = null;
 
+    const stamp = now.getTime() - i * 86_400_000;
     entries.push({
       id: `demo_${(++seq).toString(36)}_${i}`,
-      date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
+      date: key,
       pnl,
       rr,
       instrument: pickWeighted(INSTRUMENTS),
@@ -98,8 +102,8 @@ export function generateDemoEntries(now = new Date()): JournalEntry[] {
       notes:
         pnl > 0 ? pick(WIN_NOTES) : pnl < 0 ? pick(LOSS_NOTES) : pick(FLAT_NOTES),
       images: [],
-      createdAt: d.getTime(),
-      updatedAt: d.getTime(),
+      createdAt: stamp,
+      updatedAt: stamp,
     });
   }
   return entries;

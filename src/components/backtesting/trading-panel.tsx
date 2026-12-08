@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { formatMoney } from "@/lib/format";
 import { pnlClass } from "@/components/ui/misc";
 import { useBacktest } from "@/lib/backtesting/store";
-import { instrumentBySymbol } from "@/lib/backtesting/instruments";
+import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import type { OrderType } from "@/lib/backtesting/types";
 
 /**
@@ -24,12 +24,14 @@ export default function TradingPanel() {
   const cancelPendingOrder = useBacktest((s) => s.cancelPendingOrder);
 
   const [quantity, setQuantity] = useState(1);
+  const [qtyText, setQtyText] = useState("1");
+  useEffect(() => { setQtyText(String(quantity)); }, [quantity]);
   const [orderType, setOrderType] = useState<OrderType>("market");
   const [limitPrice, setLimitPrice] = useState<string>("");
   const [stopLoss, setStopLoss] = useState<string>("");
   const [takeProfit, setTakeProfit] = useState<string>("");
 
-  const spec = instrumentBySymbol(activeInstrument);
+  const spec = resolveInstrumentSpec(activeInstrument);
   const activePosition = openPositions.find((p) => p.symbol === activeInstrument);
   const canTrade = status === "paused" || status === "running";
 
@@ -108,8 +110,19 @@ export default function TradingPanel() {
           <input
             type="number"
             min={1}
-            value={quantity}
-            onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
+            value={qtyText}
+            onChange={(e) => {
+              const v = e.target.value;
+              setQtyText(v);
+              const n = Math.floor(Number(v));
+              if (v.trim() !== "" && Number.isFinite(n) && n >= 1) setQuantity(n);
+            }}
+            onBlur={() => {
+              const n = Math.floor(Number(qtyText));
+              const next = Number.isFinite(n) && n >= 1 ? n : 1;
+              setQuantity(next);
+              setQtyText(String(next));
+            }}
             className="h-7 w-full rounded border border-white/10 bg-white/5 text-center text-[12px] font-mono text-white outline-none focus:border-gold/50"
           />
           <button

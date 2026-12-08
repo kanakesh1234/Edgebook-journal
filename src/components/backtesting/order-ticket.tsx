@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
-import { instrumentBySymbol } from "@/lib/backtesting/instruments";
+import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import type { OrderType } from "@/lib/backtesting/types";
 import { I } from "./tv-icons";
 import { useCompactDock } from "./mobile-sheet";
@@ -19,14 +19,25 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
   const flatten = useBacktest((s) => s.closePositionForSymbol);
 
   const [type, setType] = useState<OrderType>("market");
+  const [qtyText, setQtyText] = useState(String(qty));
+  useEffect(() => { setQtyText(String(qty)); }, [qty]);
   const [price, setPrice] = useState("");
   const [sl, setSl] = useState("");
   const [tp, setTp] = useState("");
-  const spec = instrumentBySymbol(symbol);
+  const spec = resolveInstrumentSpec(symbol);
   const step = spec?.tickSize ?? 0.25;
+  const parsedQty = Math.floor(Number(qtyText));
+  const qtyOk = qtyText.trim() !== "" && Number.isFinite(parsedQty) && parsedQty >= 1;
   const canTrade = status === "paused" || status === "running";
   const needsPrice = type !== "market";
   const priceOk = !needsPrice || parseFloat(price) > 0;
+
+  const commitQty = (raw: string) => {
+    const n = Math.floor(Number(raw));
+    const next = Number.isFinite(n) && n >= 1 ? n : 1;
+    setQty(next);
+    setQtyText(String(next));
+  };
 
   const submit = (side: "buy" | "sell") => {
     const opts: { type?: OrderType; price?: number; stopLoss?: number; takeProfit?: number } = {};
@@ -58,7 +69,21 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
       <label className="tv-field"><span>Units</span>
         <div className="tv-qty">
           <button type="button" aria-label="Decrease units" onClick={() => setQty(qty - 1)}>−</button>
-          <input type="number" inputMode="decimal" min={1} value={qty} onChange={(e) => setQty(Number(e.target.value))} style={{ fontSize: 16 }} />
+          <input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            value={qtyText}
+            onChange={(e) => {
+              const v = e.target.value;
+              setQtyText(v);
+              const n = Math.floor(Number(v));
+              if (v.trim() !== "" && Number.isFinite(n) && n >= 1) setQty(n);
+            }}
+            onBlur={() => commitQty(qtyText)}
+            onKeyDown={(e) => { if (e.key === "Enter") commitQty(qtyText); }}
+            style={{ fontSize: 16 }}
+          />
           <button type="button" aria-label="Increase units" onClick={() => setQty(qty + 1)}>+</button>
         </div>
       </label>
@@ -67,8 +92,8 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
         <label className="tv-field"><span>Take profit</span><input type="number" inputMode="decimal" step={step} value={tp} onChange={(e) => setTp(e.target.value)} placeholder="Price" style={{ fontSize: 16 }} /></label>
       </div>
       <div className="tv-ticket-actions">
-        <button type="button" className="tv-btn-sell" style={{ touchAction: "manipulation" }} disabled={!canTrade || !priceOk} onClick={() => submit("sell")}>Sell</button>
-        <button type="button" className="tv-btn-buy" style={{ touchAction: "manipulation" }} disabled={!canTrade || !priceOk} onClick={() => submit("buy")}>Buy</button>
+        <button type="button" className="tv-btn-sell" style={{ touchAction: "manipulation" }} disabled={!canTrade || !priceOk || !qtyOk} onClick={() => submit("sell")}>Sell</button>
+        <button type="button" className="tv-btn-buy" style={{ touchAction: "manipulation" }} disabled={!canTrade || !priceOk || !qtyOk} onClick={() => submit("buy")}>Buy</button>
       </div>
       {hasPosition && <button type="button" className="tv-btn-flat" style={{ touchAction: "manipulation" }} onClick={() => flatten(symbol)}>Close position</button>}
     </div>

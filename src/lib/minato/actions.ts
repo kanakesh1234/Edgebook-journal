@@ -294,18 +294,21 @@ function matchSectionFromText(text: string): ResolvedRoute | null {
     return { href: "/practice/weekly", section: "Practise → Weekly Review", label: "Open Weekly Review" };
   }
 
-  // Specific Trading Lab tabs & Backtesting
+  // Specific Trading Lab workspaces & Backtesting
   if (/\b(new\s+backtest|create\s+backtest|start\s+a?\s*backtest)\b/.test(t)) {
-    return { href: "/backtesting/create", section: "Trading Lab → New Backtest", label: "Create Backtest Session" };
+    return { href: "/backtesting/create", section: "Backtesting → New Session", label: "Create Backtest Session" };
   }
   if (/\b(backtest|backtesting|backtests)\b/.test(t)) {
-    return { href: "/lab#backtesting", section: "Trading Lab → Backtests", label: "Open Trading Lab · Backtests" };
+    return { href: "/backtesting", section: "Backtesting", label: "Open Backtesting" };
+  }
+  if (/\b(fee\s*tracker|prop\s*net|payouts?\s+ledger|eval\s*fees?)\b/.test(t)) {
+    return { href: "/lab#fee-tracker", section: "Trading Lab → Fee Tracker", label: "Open Trading Lab · Fee Tracker" };
   }
   if (/\b(playbook|setups?\s+tab|my\s+setups|rule\s*set|guardrails?|consecutive[-\s]loss)\b/.test(t)) {
     return { href: "/lab#setups", section: "Trading Lab → Playbook & Rules", label: "Open Trading Lab · Playbook & Rules" };
   }
-  if (/\b(challenges?\s+tab|my\s+challenges|primary\s+challenge|prop\s+challenge)\b/.test(t)) {
-    return { href: "/lab#challenges", section: "Trading Lab → Challenges", label: "Open Trading Lab · Challenges" };
+  if (/\b(accounts?\s+tab|challenges?\s+tab|my\s+accounts|my\s+challenges|primary\s+challenge|prop\s+challenge)\b/.test(t)) {
+    return { href: "/lab#accounts", section: "Trading Lab → Accounts", label: "Open Trading Lab · Accounts" };
   }
   if (/\b(trading\s+lab|\blab\b)\b/.test(t)) {
     return { href: "/lab", section: "Trading Lab", label: "Open Trading Lab" };

@@ -3,22 +3,26 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AnimatePresence, motion, useDragControls } from "motion/react";
+import { AnimatePresence, motion, useDragControls, useReducedMotion } from "motion/react";
 import { useApp } from "@/lib/store";
-import { journeyCardData } from "@/lib/challenges";
-import { formatMoney, todayKey } from "@/lib/format";
+import { todayKey } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
 import { LogoMark, Wordmark } from "@/components/landing/logo";
+import { AccountSwitcher } from "@/components/shell/account-switcher";
 import {
   BookOpenIcon,
+  CandlestickIcon,
   ChartLineIcon,
   ChevronRightIcon,
+  EyeIcon,
+  EyeOffIcon,
   FlaskIcon,
   LogoutIcon,
   PlusIcon,
   RouteIcon,
   SettingsIcon,
   SparklesIcon,
+  TrendingUpIcon,
   UserIcon,
 } from "@/components/ui/icons";
 import { useUi } from "@/lib/ui-store";
@@ -32,8 +36,10 @@ export const NAV_ITEMS = [
   { href: "/feed", label: "Feed", short: "Feed", icon: FeedIcon, blurb: "Swipe through charts, replays and lessons" },
   { href: "/lessons", label: "Lessons", short: "Lessons", icon: LessonsIcon, blurb: "Your written playbook" },
   { href: "/journal", label: "Journal", short: "Journal", icon: BookOpenIcon, blurb: "Every trade, reviewed" },
+  { href: "/progress", label: "Analytics", short: "Stats", icon: TrendingUpIcon, blurb: "Overview, behaviour and prop stats" },
   { href: "/practice", label: "Practise", short: "Practise", icon: RouteIcon, blurb: "Daily reps and the Matrix" },
-  { href: "/lab", label: "Trading Lab", short: "Lab", icon: FlaskIcon, blurb: "Challenges, playbook, backtests" },
+  { href: "/lab", label: "Trading Lab", short: "Lab", icon: FlaskIcon, blurb: "Accounts, fees and playbook" },
+  { href: "/backtesting", label: "Backtesting", short: "Replay", icon: CandlestickIcon, blurb: "Market replay and sessions" },
   { href: "/friends", label: "Friends", short: "Friends", icon: UserIcon, blurb: "Compete and compare" },
 ] as const;
 
@@ -43,9 +49,7 @@ const TAB_HREFS = ["/dashboard", "/feed", "/journal", "/practice"] as const;
 const TAB_ITEMS = TAB_HREFS.map((h) => NAV_ITEMS.find((i) => i.href === h)!);
 const MORE_ITEMS = NAV_ITEMS.filter((i) => !(TAB_HREFS as readonly string[]).includes(i.href));
 
-const NAV_ALIASES: Record<string, string[]> = { "/lab": ["/backtesting"] };
-const isActive = (pathname: string, href: string) =>
-  pathname.startsWith(href) || (NAV_ALIASES[href] ?? []).some((p) => pathname.startsWith(p));
+const isActive = (pathname: string, href: string) => pathname.startsWith(href);
 
 function useDisplayName() {
   const user = useApp((s) => s.user);
@@ -88,45 +92,36 @@ function Avatar({ className }: { className?: string }) {
   );
 }
 
-function JourneyCard({ className }: { className?: string }) {
-  const settings = useApp((s) => s.settings);
-  const entries = useApp((s) => s.entries);
-  const journey = useMemo(() => journeyCardData(settings, entries), [settings, entries]);
+function BalancePrivacyToggle({ className }: { className?: string }) {
+  const hideBalances = useUi((s) => s.hideBalances);
+  const toggleHideBalances = useUi((s) => s.toggleHideBalances);
+  const hydrateHideBalances = useUi((s) => s.hydrateHideBalances);
 
-  if (!journey.challengeName) {
-    return (
-      <div className={cn("rounded-control border border-dashed border-line-strong p-3.5", className)}>
-        <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-faint">Journey</p>
-        <p className="mt-1 text-[11px] leading-relaxed text-muted">
-          No primary challenge selected. Create one in the Trading Lab and mark it primary to track progress here.
-        </p>
-      </div>
-    );
-  }
+  useEffect(() => {
+    hydrateHideBalances();
+  }, [hydrateHideBalances]);
 
   return (
-    <div className={cn("rounded-control border border-line bg-raised/60 p-3.5", className)}>
-      <p className="truncate text-[10px] font-medium uppercase tracking-[0.1em] text-faint">Journey · {journey.challengeName}</p>
-      <p className="num mt-1 text-[15px] text-ink">{formatMoney(journey.currentBalance ?? 0, settings.currency)}</p>
-      <div className="relative mt-2 h-1 overflow-visible rounded-full bg-canvas">
-        <div
-          className="h-full rounded-full bg-gradient-to-r from-profit to-gold transition-all duration-700"
-          style={{ width: `${journey.progressPct}%` }}
-        />
-        {[0.25, 0.5, 0.75].map((f) => (
-          <span
-            key={f}
-            aria-hidden
-            className={cn("absolute top-1/2 h-2 w-px -translate-y-1/2", journey.progress >= f ? "bg-gold/70" : "bg-line-strong")}
-            style={{ left: `${f * 100}%` }}
-          />
-        ))}
-      </div>
-      <p className="mt-1.5 text-[11px] text-faint">
-        {journey.progressPct}% to target
-        {journey.remainingDrawdown != null && <> · DD left {formatMoney(journey.remainingDrawdown, settings.currency)}</>}
-      </p>
-    </div>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={hideBalances}
+      aria-label={hideBalances ? "Show balances" : "Hide balances"}
+      title={hideBalances ? "Show balances" : "Hide balances"}
+      onClick={() => {
+        haptic.selection();
+        toggleHideBalances();
+      }}
+      className={cn(
+        "grid h-8 w-8 shrink-0 place-items-center rounded-full border transition-colors duration-200 active:scale-95",
+        hideBalances
+          ? "border-gold/40 bg-gold/[0.08] text-gold hover:border-gold/60"
+          : "border-line bg-raised text-muted hover:border-line-strong hover:text-ink",
+        className,
+      )}
+    >
+      {hideBalances ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
+    </button>
   );
 }
 
@@ -154,7 +149,7 @@ function SettingsGear({ onNavigate, className }: { onNavigate?: () => void; clas
       aria-current={active ? "page" : undefined}
       title="Settings"
       className={cn(
-        "group grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-colors duration-200",
+        "group grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-colors duration-200 active:scale-95",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60",
         active
           ? "border-gold/40 bg-raised text-gold"
@@ -162,44 +157,61 @@ function SettingsGear({ onNavigate, className }: { onNavigate?: () => void; clas
         className,
       )}
     >
-      <SettingsIcon className="h-5 w-5 transition-transform duration-500 group-hover:rotate-90" />
+      <SettingsIcon className="h-5 w-5 transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:rotate-90" />
     </Link>
   );
 }
 
 /* ================================== DESKTOP =================================== */
 
-function NavLink({ item, active, collapsed = false }: { item: NavItem; active: boolean; collapsed?: boolean }) {
+function NavLink({
+  item,
+  active,
+  collapsed = false,
+  reduce = false,
+}: {
+  item: NavItem;
+  active: boolean;
+  collapsed?: boolean;
+  reduce?: boolean;
+}) {
   const Icon = item.icon;
   return (
     <Link
       href={item.href}
       aria-current={active ? "page" : undefined}
       title={collapsed ? item.label : undefined}
+      onClick={() => haptic.selection()}
       className={cn(
-        "group relative flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors duration-200",
+        "group relative flex min-h-[42px] items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] font-medium transition-colors duration-200 active:scale-[0.98]",
         collapsed && "justify-center px-2",
-        active ? "text-ink" : "text-faint hover:bg-ink/[0.04] hover:text-muted",
+        active ? "text-ink" : "text-muted hover:bg-ink/[0.045] hover:text-ink",
       )}
     >
       {active && (
         <motion.span
           layoutId="nav-active"
-          transition={{ type: "spring", stiffness: 420, damping: 34 }}
-          className="absolute inset-0 rounded-xl border border-line-strong bg-raised"
+          transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 460, damping: 36 }}
+          className="absolute inset-0 rounded-xl border border-line-strong bg-raised shadow-xs"
         />
       )}
       <span className={cn("relative flex items-center gap-3", collapsed && "justify-center")}>
-        <Icon className={cn("h-[18px] w-[18px] shrink-0 transition-colors", active ? "text-gold" : "")} />
-        {!collapsed && <span>{item.label}</span>}
+        <Icon
+          className={cn(
+            "h-[18px] w-[18px] shrink-0 transition-transform duration-200 group-hover:scale-105",
+            active ? "text-gold" : "text-faint group-hover:text-muted",
+          )}
+        />
+        {!collapsed && <span className="truncate">{item.label}</span>}
       </span>
     </Link>
   );
 }
 
-/** ≥ xl — the full sidebar: labels, Journey progress, account, plus collapse toggle. */
+/** ≥ xl — Apple-style frosted sidebar with spring active indicator, AccountSwitcher & collapse toggle. */
 export function Sidebar() {
   const pathname = usePathname();
+  const reduce = useReducedMotion();
   const user = useApp((s) => s.user);
   const displayName = useDisplayName();
   const openNewEntry = useUi((s) => s.openNewEntry);
@@ -218,50 +230,71 @@ export function Sidebar() {
     <aside className="fixed inset-y-0 left-0 z-40 hidden w-[var(--sidebar-w)] flex-col border-r border-line bg-surface/85 backdrop-blur-xl transition-[width] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] dark:border-line-strong/75 dark:bg-surface/92 xl:flex">
       <div className={cn("flex h-16 items-center justify-between border-b border-line px-4", collapsed && "justify-center px-2")}>
         {!collapsed && (
-          <Link href="/dashboard" aria-label="Edgebook dashboard">
+          <Link href="/dashboard" aria-label="Edgebook dashboard" className="transition-opacity hover:opacity-85">
             <Wordmark />
           </Link>
         )}
         <button
           type="button"
-          onClick={toggleSidebar}
+          onClick={() => {
+            haptic.selection();
+            toggleSidebar();
+          }}
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="grid h-11 w-11 place-items-center rounded-xl text-muted transition-colors hover:bg-raised hover:text-ink"
+          className="grid h-10 w-10 place-items-center rounded-xl text-muted transition-colors hover:bg-raised hover:text-ink active:scale-95"
         >
-          <ChevronRightIcon className={cn("h-4 w-4 transition-transform duration-300", !collapsed && "rotate-180")} />
+          <ChevronRightIcon
+            className={cn(
+              "h-4 w-4 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
+              !collapsed && "rotate-180",
+            )}
+          />
         </button>
       </div>
 
       <div className={cn("px-4 pt-4", collapsed && "px-2")}>
-        <button
+        <motion.button
+          type="button"
           disabled={isNoSetupToday}
           title={isNoSetupToday ? "Disabled — today is marked as a no-setup day" : "Add trade"}
-          onClick={openNewEntry}
+          whileTap={reduce ? undefined : { scale: 0.97 }}
+          onClick={() => {
+            haptic.selection();
+            openNewEntry();
+          }}
           className={cn(
-            "group flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gold-strong px-4 py-2.5 text-sm font-semibold text-on-gold shadow-sm transition-all duration-200 hover:bg-gold-strong-hover active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40",
+            "group flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-gold-strong px-4 py-2 text-sm font-semibold text-on-gold shadow-sm transition-colors duration-200 hover:bg-gold-strong-hover disabled:cursor-not-allowed disabled:opacity-40",
             collapsed && "px-0",
           )}
         >
           <PlusIcon className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:rotate-90" />
           {!collapsed && <span>Add trade</span>}
-        </button>
+        </motion.button>
       </div>
 
-      <nav aria-label="Primary" className={cn("mt-5 flex-1 space-y-1 overflow-y-auto px-4", collapsed && "px-2")}>
+      <nav aria-label="Primary" className={cn("no-scrollbar mt-4 flex-1 space-y-1 overflow-y-auto px-4", collapsed && "px-2")}>
         {NAV_ITEMS.map((item) => (
-          <NavLink key={item.href} item={item} active={isActive(pathname, item.href)} collapsed={collapsed} />
+          <NavLink
+            key={item.href}
+            item={item}
+            active={isActive(pathname, item.href)}
+            collapsed={collapsed}
+            reduce={Boolean(reduce)}
+          />
         ))}
       </nav>
 
-      {!collapsed && <JourneyCard className="mx-4 mb-3" />}
+      <div className="pb-3">
+        <AccountSwitcher variant="sidebar" collapsed={collapsed} />
+      </div>
 
       <div className={cn("border-t border-line p-4", collapsed && "flex flex-col items-center gap-2 p-2")}>
         <div className={cn("flex items-center justify-between pb-3", collapsed && "flex-col gap-2 pb-1")}>
           <SettingsGear />
-          <div className="flex items-center gap-2">
-            {!collapsed && <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-faint">Theme</span>}
-            <ThemeToggle />
+          <div className={cn("flex items-center gap-1.5", collapsed && "flex-col")}>
+            <BalancePrivacyToggle className="h-10 w-10 rounded-xl" />
+            <ThemeToggle className="h-10 w-10 rounded-xl" />
           </div>
         </div>
         {!collapsed ? (
@@ -274,7 +307,7 @@ export function Sidebar() {
             <SignOutButton />
           </div>
         ) : (
-          <SignOutButton className="h-11 w-11 rounded-xl" />
+          <SignOutButton className="h-10 w-10 rounded-xl" />
         )}
       </div>
     </aside>
@@ -283,28 +316,39 @@ export function Sidebar() {
 
 /* ================================== TABLET ==================================== */
 
-function RailLink({ item, active, expanded = false }: { item: NavItem; active: boolean; expanded?: boolean }) {
+function RailLink({
+  item,
+  active,
+  expanded = false,
+  reduce = false,
+}: {
+  item: NavItem;
+  active: boolean;
+  expanded?: boolean;
+  reduce?: boolean;
+}) {
   const Icon = item.icon;
   return (
     <Link
       href={item.href}
       aria-current={active ? "page" : undefined}
       title={item.label}
+      onClick={() => haptic.selection()}
       className={cn(
-        "relative flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-xs font-medium tracking-wide transition-colors duration-200",
-        !expanded && "h-14 flex-col justify-center gap-1 px-1 text-[10px]",
+        "relative flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3 text-xs font-medium tracking-wide transition-colors duration-200 active:scale-[0.97]",
+        !expanded && "h-13 flex-col justify-center gap-1 px-1 text-[10px]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60",
-        active ? "text-ink" : "text-faint hover:bg-ink/[0.04] hover:text-muted active:bg-ink/[0.06]",
+        active ? "text-ink" : "text-muted hover:bg-ink/[0.045] hover:text-ink",
       )}
     >
       {active && (
         <motion.span
           layoutId="rail-active"
-          transition={{ type: "spring", stiffness: 420, damping: 34 }}
-          className="absolute inset-0 rounded-xl border border-line-strong bg-raised"
+          transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 460, damping: 36 }}
+          className="absolute inset-0 rounded-xl border border-line-strong bg-raised shadow-xs"
         />
       )}
-      <Icon className={cn("relative h-[22px] w-[22px] shrink-0 transition-colors", active ? "text-gold" : "")} />
+      <Icon className={cn("relative h-[20px] w-[20px] shrink-0 transition-colors", active ? "text-gold" : "")} />
       <span className="relative truncate">{expanded ? item.label : item.short}</span>
     </Link>
   );
@@ -312,6 +356,7 @@ function RailLink({ item, active, expanded = false }: { item: NavItem; active: b
 
 export function TabletRail() {
   const pathname = usePathname();
+  const reduce = useReducedMotion();
   const openNewEntry = useUi((s) => s.openNewEntry);
   const minatoOpen = useUi((s) => s.minatoOpen);
   const setMinatoOpen = useUi((s) => s.setMinatoOpen);
@@ -339,31 +384,50 @@ export function TabletRail() {
         </Link>
         <button
           type="button"
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => {
+            haptic.selection();
+            setExpanded((v) => !v);
+          }}
           aria-label={expanded ? "Collapse tablet sidebar" : "Expand tablet sidebar"}
-          className="grid h-11 w-11 place-items-center rounded-xl text-muted transition-colors hover:bg-raised hover:text-ink"
+          className="grid h-10 w-10 place-items-center rounded-xl text-muted transition-colors hover:bg-raised hover:text-ink active:scale-95"
         >
-          <ChevronRightIcon className={cn("h-4 w-4 transition-transform duration-300", expanded && "rotate-180")} />
+          <ChevronRightIcon
+            className={cn(
+              "h-4 w-4 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
+              expanded && "rotate-180",
+            )}
+          />
         </button>
       </div>
 
-      <button
+      <motion.button
+        type="button"
         disabled={isNoSetupToday}
-        onClick={openNewEntry}
+        whileTap={reduce ? undefined : { scale: 0.96 }}
+        onClick={() => {
+          haptic.selection();
+          openNewEntry();
+        }}
         aria-label="Add trade"
         title={isNoSetupToday ? "Disabled — today is marked as a no-setup day" : "Add trade"}
         className={cn(
-          "mt-3 flex h-12 items-center justify-center gap-2 rounded-2xl bg-gold-strong text-sm font-semibold text-on-gold shadow-sm transition-all duration-200 hover:bg-gold-strong-hover active:scale-95 disabled:cursor-not-allowed disabled:opacity-40",
-          expanded ? "w-full px-3" : "w-12",
+          "mt-3 flex h-11 items-center justify-center gap-2 rounded-2xl bg-gold-strong text-sm font-semibold text-on-gold shadow-sm transition-colors duration-200 hover:bg-gold-strong-hover disabled:cursor-not-allowed disabled:opacity-40",
+          expanded ? "w-full px-3" : "w-11",
         )}
       >
         <PlusIcon className="h-5 w-5 shrink-0" />
         {expanded && <span>Add trade</span>}
-      </button>
+      </motion.button>
 
       <nav aria-label="Primary" className="no-scrollbar mt-4 flex w-full flex-1 flex-col gap-1 overflow-y-auto px-1 [@media(max-height:520px)]:flex-none [@media(max-height:520px)]:overflow-visible">
         {NAV_ITEMS.map((item) => (
-          <RailLink key={item.href} item={item} active={isActive(pathname, item.href)} expanded={expanded} />
+          <RailLink
+            key={item.href}
+            item={item}
+            active={isActive(pathname, item.href)}
+            expanded={expanded}
+            reduce={Boolean(reduce)}
+          />
         ))}
         <button
           type="button"
@@ -374,23 +438,28 @@ export function TabletRail() {
           aria-expanded={minatoOpen}
           title="Minato"
           className={cn(
-            "relative flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-xs font-medium tracking-wide transition-colors duration-200",
-            !expanded && "h-14 flex-col justify-center gap-1 px-1 text-[10px]",
+            "relative flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3 text-xs font-medium tracking-wide transition-colors duration-200 active:scale-[0.97]",
+            !expanded && "h-13 flex-col justify-center gap-1 px-1 text-[10px]",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60",
             minatoOpen
               ? "border border-line-strong bg-raised text-ink"
-              : "text-faint hover:bg-ink/[0.04] hover:text-muted active:bg-ink/[0.06]",
+              : "text-muted hover:bg-ink/[0.045] hover:text-ink",
           )}
         >
-          <SparklesIcon className={cn("relative h-[22px] w-[22px] shrink-0 transition-colors", minatoOpen ? "text-gold" : "")} />
+          <SparklesIcon className={cn("relative h-[20px] w-[20px] shrink-0 transition-colors", minatoOpen ? "text-gold" : "")} />
           <span className="relative truncate">Minato</span>
         </button>
       </nav>
 
-      <div className={cn("flex items-center gap-2 border-t border-line pt-3 [@media(max-height:520px)]:mt-3", expanded ? "justify-between px-1" : "flex-col px-2")}>
-        <ThemeToggle className="h-11 w-11 rounded-xl" />
-        <SettingsGear />
-        <SignOutButton className="h-11 w-11 rounded-xl" />
+      <div className="mb-2.5 w-full">
+        <AccountSwitcher variant="rail" expanded={expanded} />
+      </div>
+
+      <div className={cn("flex items-center gap-1.5 border-t border-line pt-3 [@media(max-height:520px)]:mt-3", expanded ? "justify-between px-1" : "flex-col px-2")}>
+        <BalancePrivacyToggle className="h-10 w-10 rounded-xl" />
+        <ThemeToggle className="h-10 w-10 rounded-xl" />
+        <SettingsGear className="h-10 w-10" />
+        <SignOutButton className="h-10 w-10 rounded-xl" />
       </div>
     </aside>
   );
@@ -416,6 +485,8 @@ export function MobileTopBar({ title }: { title?: string }) {
           <h1 className="truncate font-display text-[17px] font-semibold tracking-[-0.01em] text-ink">{heading}</h1>
         </Link>
         <div className="flex items-center gap-1">
+          <AccountSwitcher variant="mobile-pill" />
+          <BalancePrivacyToggle className="h-9 w-9 rounded-full border-transparent bg-transparent" />
           <button
             type="button"
             onClick={() => {
@@ -518,7 +589,7 @@ function MenuSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
                 </div>
               </div>
 
-              <JourneyCard />
+              <AccountSwitcher variant="menu" onNavigate={onClose} />
 
               <nav aria-label="More" className="overflow-hidden rounded-control border border-line bg-raised/50">
                 {[...MORE_ITEMS, { href: "/settings", label: "Settings", blurb: "Account, rules and data", icon: SettingsIcon }].map(
@@ -556,8 +627,11 @@ function MenuSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
               </nav>
 
               <div className="flex items-center justify-between rounded-control border border-line bg-raised/50 px-4 py-2.5">
-                <span className="text-[15px] font-medium text-ink">Appearance</span>
-                <ThemeToggle className="h-11 w-11 rounded-xl" />
+                <span className="text-[15px] font-medium text-ink">Privacy &amp; theme</span>
+                <div className="flex items-center gap-2">
+                  <BalancePrivacyToggle className="h-11 w-11 rounded-xl" />
+                  <ThemeToggle className="h-11 w-11 rounded-xl" />
+                </div>
               </div>
 
               <button

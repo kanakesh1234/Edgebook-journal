@@ -1,5 +1,15 @@
-import type { Challenge, JournalEntry, JournalSettings, TrailingBasis } from "./types";
+import type {
+  AccountKind,
+  AccountSessionClock,
+  AccountStatus,
+  Challenge,
+  FeeLedgerEntry,
+  JournalEntry,
+  JournalSettings,
+  TrailingBasis,
+} from "./types";
 import { computeDrawdown } from "./drawdown";
+import { payoutsForChallenge } from "./prop-rules";
 
 /* ------------------------------------------------------------------ */
 /*  Challenge progress — pure calculations                             */
@@ -68,30 +78,46 @@ export function challengeProgress(
   challenge: Challenge,
   allEntries: JournalEntry[],
   today?: string,
+  feeLedger: FeeLedgerEntry[] = [],
 ): ChallengeProgress {
   const startingBalance = challenge.startingBalance ?? 0;
+  const priorPnl = challenge.priorPnl ?? 0;
   const targetBalance = challenge.targetBalance ?? startingBalance;
   const tradesList = allEntries
     .filter((e) => e.challengeId === challenge.id)
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
 
+  const payouts = payoutsForChallenge(challenge.id, feeLedger);
   const currentPnl = tradesList.reduce((s, e) => s + e.pnl, 0);
-  const currentEquity = startingBalance + currentPnl;
-
-  const range = targetBalance - startingBalance;
-  const progress = range > 0 ? Math.min(1, Math.max(0, (currentEquity - startingBalance) / range)) : 0;
 
   const drawdownMode = challenge.drawdownMode ?? "static";
   const maxDrawdown = challenge.maxDrawdown ?? 0;
+  const lockLevel =
+    drawdownMode === "dynamic" && challenge.lockLevelDelta != null
+      ? startingBalance + challenge.lockLevelDelta
+      : null;
+
   const dd = computeDrawdown({
     startingBalance,
     maxDrawdown,
     mode: drawdownMode,
     basis: challenge.trailingBasis,
     floor: challenge.drawdownFloor ?? null,
+    lockLevel,
+    priorPnl,
+    initialFloor: challenge.initialFloor ?? null,
+    sessionClock: challenge.sessionClock ?? "calendar",
+    payouts,
+    payoutLocksFloor: challenge.payoutLocksFloor,
+    payoutsLowerDrawdownBalance: challenge.payoutsLowerDrawdownBalance,
     trades: tradesList,
     asOf: today,
   });
+
+  const currentEquity = dd.currentEquity;
+  const range = targetBalance - startingBalance;
+  const progress =
+    range > 0 ? Math.min(1, Math.max(0, (priorPnl + currentPnl) / range)) : 0;
   const floor = challenge.drawdownFloor ?? null;
 
   const wins = tradesList.filter((e) => e.pnl > 0).length;
@@ -146,8 +172,8 @@ export function challengeProgress(
     breached: dd.breached,
     drawdownFloor: floor,
     maxObservedDrawdown: dd.maxObserved,
-    distanceToTarget: Math.max(0, targetBalance - currentEquity),
-    reachedTarget: range > 0 && currentEquity >= targetBalance,
+    distanceToTarget: Math.max(0, targetBalance - (startingBalance + priorPnl + currentPnl)),
+    reachedTarget: range > 0 && startingBalance + priorPnl + currentPnl >= targetBalance,
     trades: tradesList.length,
     wins,
     losses,
@@ -191,7 +217,15 @@ export function scopeToChallenge(
       : null;
   if (!challenge) return { entries, settings, challenge: null };
   const scoped = entries.filter((e) => e.challengeId === challenge.id);
-  const effective: JournalSettings = {
+  const effective: JournalSettings & {
+    effectiveSessionClock?: AccountSessionClock;
+    effectivePriorPnl?: number | null;
+    effectiveInitialFloor?: number | null;
+    effectiveLockLevel?: number | null;
+    effectivePayouts?: { date: string; amount: number }[];
+    effectivePayoutLocksFloor?: boolean;
+    effectivePayoutsLowerDrawdownBalance?: boolean;
+  } = {
     ...settings,
     startingEquity: challenge.startingBalance ?? settings.startingEquity,
     targetEquity: challenge.targetBalance ?? settings.targetEquity,
@@ -202,6 +236,16 @@ export function scopeToChallenge(
     drawdownMode: challenge.drawdownMode ?? "static",
     trailingBasis: challenge.trailingBasis ?? null,
     drawdownFloor: challenge.drawdownFloor ?? null,
+    effectiveSessionClock: challenge.sessionClock ?? "calendar",
+    effectivePriorPnl: challenge.priorPnl ?? null,
+    effectiveInitialFloor: challenge.initialFloor ?? null,
+    effectiveLockLevel:
+      challenge.drawdownMode === "dynamic" && challenge.lockLevelDelta != null && challenge.startingBalance != null
+        ? challenge.startingBalance + challenge.lockLevelDelta
+        : null,
+    effectivePayouts: payoutsForChallenge(challenge.id, settings.feeLedger ?? []),
+    effectivePayoutLocksFloor: challenge.payoutLocksFloor,
+    effectivePayoutsLowerDrawdownBalance: challenge.payoutsLowerDrawdownBalance,
   };
   return { entries: scoped, settings: effective, challenge };
 }
@@ -246,6 +290,8 @@ export function challengeReminder(progress: ChallengeProgress): string | null {
 export interface JourneyCardData {
   /** null → no primary challenge; callers render an empty state. */
   challengeName: string | null;
+  accountKind?: AccountKind;
+  accountStatus?: AccountStatus;
   startingBalance: number | null;
   currentBalance: number | null;
   targetBalance: number | null;
@@ -270,9 +316,11 @@ export function journeyCardData(settings: JournalSettings, entries: JournalEntry
       drawdownMode: "static", remainingDrawdown: null,
     };
   }
-  const p = challengeProgress(challenge, entries);
+  const p = challengeProgress(challenge, entries, undefined, settings.feeLedger ?? []);
   return {
     challengeName: challenge.name,
+    accountKind: challenge.accountKind ?? "evaluation",
+    accountStatus: challenge.accountStatus ?? "active",
     startingBalance: p.startingBalance,
     currentBalance: p.currentEquity,
     targetBalance: p.targetBalance,

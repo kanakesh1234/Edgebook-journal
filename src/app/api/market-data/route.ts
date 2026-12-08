@@ -71,7 +71,8 @@ function resolveProviderSymbol(symbol: string): string {
 }
 
 function tickSizeFor(providerSymbol: string): number | undefined {
-  return INSTRUMENTS.find((i) => i.providerSymbol?.toUpperCase() === providerSymbol.toUpperCase())?.tickSize;
+  const up = providerSymbol.toUpperCase();
+  return INSTRUMENTS.find((i) => (i.providerSymbol ?? i.symbol).toUpperCase() === up)?.tickSize;
 }
 
 const SYMBOL_RE = /^[A-Za-z0-9._/-]{1,20}$/;

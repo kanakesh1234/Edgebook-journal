@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
-import { INSTRUMENTS, instrumentBySymbol } from "@/lib/backtesting/instruments";
+import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import { CHART_LAYOUTS, type ChartLayoutId } from "@/lib/backtesting/layouts";
 import { setThemeChoice, useTheme } from "@/lib/theme";
 import { formatMoney } from "@/lib/format";
@@ -133,7 +133,7 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
 
   const lastClose = (candleData[active] || []).at(-1)?.close ?? null;
   const [alertPrice, setAlertPrice] = useState("");
-  const spec = instrumentBySymbol(active);
+  const spec = resolveInstrumentSpec(active);
   const myAlerts = alerts.filter((a) => a.symbol === active && !a.triggered);
   const curType = CHART_TYPES.find((c) => c.id === chartType) ?? CHART_TYPES[1];
 
@@ -167,33 +167,20 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
 
       {/* Symbol */}
       <Dropdown title="Change symbol (active pane)" sheetTitle="Select symbol" searchable button={<span className="tv-symbol">{active || "—"}</span>}>
-        {(close) => {
-          const extras = INSTRUMENTS.map((i) => i.symbol).filter((sym) => !instruments.includes(sym));
-          return (
-            <>
-              <div className="tv-menu-head">Session</div>
-              {instruments.map((sym) => {
-                const sp = instrumentBySymbol(sym);
-                return (
-                  <button key={sym} type="button" role="menuitemradio" aria-checked={sym === active} className={`tv-menu-item${sym === active ? " is-active" : ""}`} onClick={() => { switchInstrument(sym); close(); }}>
-                    <span><b>{sym}</b> <span className="ej-dim">{sp?.name}</span></span>
-                    <span className="ej-trail"><kbd>{sp?.exchange}</kbd>{sym === active && <I name="check" size={16} />}</span>
-                  </button>
-                );
-              })}
-              {extras.length > 0 && <div className="tv-menu-head">Watchlist</div>}
-              {extras.map((sym) => {
-                const sp = instrumentBySymbol(sym);
-                return (
-                  <button key={sym} type="button" role="menuitemradio" aria-checked={sym === active} className={`tv-menu-item${sym === active ? " is-active" : ""}`} onClick={() => { switchInstrument(sym); close(); }}>
-                    <span><b>{sym}</b> <span className="ej-dim">{sp?.name}</span></span>
-                    <span className="ej-trail"><kbd>{sp?.exchange}</kbd>{sym === active && <I name="check" size={16} />}</span>
-                  </button>
-                );
-              })}
-            </>
-          );
-        }}
+        {(close) => (
+          <>
+            <div className="tv-menu-head">Session</div>
+            {instruments.map((sym) => {
+              const sp = resolveInstrumentSpec(sym);
+              return (
+                <button key={sym} type="button" role="menuitemradio" aria-checked={sym === active} className={`tv-menu-item${sym === active ? " is-active" : ""}`} onClick={() => { switchInstrument(sym); close(); }}>
+                  <span><b>{sym}</b> <span className="ej-dim">{sp.name}</span></span>
+                  <span className="ej-trail"><kbd>{sp.exchange}</kbd>{sym === active && <I name="check" size={16} />}</span>
+                </button>
+              );
+            })}
+          </>
+        )}
       </Dropdown>
       <i className="tv-sep" />
 

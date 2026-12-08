@@ -26,7 +26,7 @@ import { AccountTracker, type AccountState, type AccountConfig } from './engine/
 import type { OrderSide, OrderType } from './types';
 import type { PlaybackSpeed } from './engine/clock';
 import type { PersistedSession } from './persistence';
-import { INSTRUMENTS, instrumentBySymbol } from './instruments';
+import { resolveInstrumentSpec } from './instruments';
 import {
   CHART_LAYOUTS,
   createDefaultPanes,
@@ -124,8 +124,7 @@ function buildAccountConfig(config: BacktestConfig): AccountConfig {
 function createEnginesForInstruments(instruments: string[], config: BacktestConfig): void {
   engineRegistry.orderEngines = {};
   for (const symbol of instruments) {
-    const spec = instrumentBySymbol(symbol);
-    if (spec) engineRegistry.orderEngines[symbol] = new OrderEngine(spec);
+    engineRegistry.orderEngines[symbol] = new OrderEngine(resolveInstrumentSpec(symbol));
   }
   engineRegistry.accountTracker = new AccountTracker(buildAccountConfig(config));
 }
@@ -228,6 +227,8 @@ export interface BacktestStoreState {
   loadSessionList: () => Promise<void>;
   /** Delete a session. */
   deleteSession: (id: string) => Promise<void>;
+  /** Bulk delete multiple sessions. */
+  deleteSessions: (ids: string[]) => Promise<void>;
 
   /** Set candle data for an instrument. */
   setCandleData: (symbol: string, candles: CandleData[]) => void;
@@ -607,6 +608,20 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         engineRegistry.accountTracker.recordTrade(trade, utcToNyDateKey(trade.exitTime ?? trade.entryTime));
       }
     }
+    const savedPositions = session.openPositions ?? [];
+    const savedOrders = session.pendingOrders ?? [];
+    for (const sym of instruments) {
+      const eng = engineRegistry.orderEngines[sym];
+      if (!eng) continue;
+      eng.hydrateState({
+        openPositions: savedPositions.filter((p) => p.symbol === sym),
+        pendingOrders: savedOrders.filter((o) => o.symbol === sym),
+      });
+    }
+    const sanitizedDrawings: Record<string, DrawingObject[]> = {};
+    for (const [sym, list] of Object.entries(session.drawings || {})) {
+      if (Array.isArray(list)) sanitizedDrawings[sym] = list.filter((d) => d && !d.temp);
+    }
     set({
       sessionId: session.id,
       config: session.config,
@@ -614,10 +629,13 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       instruments,
       activeInstrument: activePane.symbol,
       currentTime: session.clockPosition,
+      openPositions: savedPositions,
+      pendingOrders: savedOrders,
       closedTrades: session.trades,
       accountState: engineRegistry.accountTracker?.state ?? session.accountState,
       chartSettings: session.chartSettings || DEFAULT_CHART_SETTINGS,
-      drawings: session.drawings || {},
+      drawings: sanitizedDrawings,
+      toolStyles: (session.toolStyles as BacktestStoreState['toolStyles']) || {},
       selectedDrawingId: null,
       drawHistory: { past: {}, future: {} },
       alerts: session.alerts || [],
@@ -637,12 +655,13 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       speed: (session.playbackSpeed || 1) as PlaybackSpeed,
       playing: false,
     });
+    get().syncEngineState();
   },
 
   saveSession: async () => {
     const state = get();
     if (!state.sessionId || !state.config || state.config.journalReplay || state.config.replayTrade) return;
-    const { saveBacktestSession } = await import('./persistence');
+    const { saveBacktestSession, sanitizeDrawingsForSave } = await import('./persistence');
     const session: PersistedSession = {
       id: state.sessionId,
       config: state.config,
@@ -650,9 +669,12 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       clockPosition: state.currentTime,
       activeInstrument: state.activeInstrument,
       trades: state.closedTrades,
+      openPositions: state.openPositions,
+      pendingOrders: state.pendingOrders,
       accountState: state.accountState || INITIAL_ACCOUNT_STATE,
       chartSettings: state.chartSettings,
-      drawings: state.drawings,
+      drawings: sanitizeDrawingsForSave(state.drawings),
+      toolStyles: state.toolStyles,
       alerts: state.alerts,
       timeframe: state.timeframe,
       playbackSpeed: state.speed,
@@ -683,10 +705,17 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   },
 
   deleteSession: async (id) => {
-    const { deleteBacktestSession } = await import('./persistence');
-    await deleteBacktestSession(id);
-    if (get().sessionId === id) get().reset();
-    set(s => ({ sessions: s.sessions.filter(ss => ss.id !== id) }));
+    await get().deleteSessions([id]);
+  },
+
+  deleteSessions: async (ids) => {
+    if (ids.length === 0) return;
+    const { deleteBacktestSessions } = await import('./persistence');
+    await deleteBacktestSessions(ids);
+    const idSet = new Set(ids);
+    const curId = get().sessionId;
+    if (curId && idSet.has(curId)) get().reset();
+    set(s => ({ sessions: s.sessions.filter(ss => !idSet.has(ss.id)) }));
   },
 
   setCandleData: (symbol, candles) => {
@@ -707,7 +736,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
   switchInstrument: (symbol) => {
     const st = get();
-    if (!instrumentBySymbol(symbol) && !st.instruments.includes(symbol)) return;
+    if (st.instruments.length > 0 && !st.instruments.includes(symbol)) return;
     st.updatePane(st.activePaneId, { symbol });
   },
 
@@ -721,11 +750,14 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
   cyclePaneSymbol: (dir) => {
     const st = get();
-    const watchlist = INSTRUMENTS.map((i) => i.symbol);
-    for (const sym of st.instruments) {
-      if (!watchlist.includes(sym)) watchlist.push(sym);
-    }
+    const watchlist = st.instruments;
     if (watchlist.length === 0) return;
+    if (watchlist.length === 1) {
+      if (st.activeInstrument !== watchlist[0]) {
+        st.updatePane(st.activePaneId, { symbol: watchlist[0] });
+      }
+      return;
+    }
     const idx = watchlist.indexOf(st.activeInstrument);
     const next = idx < 0 ? 0 : (idx + dir + watchlist.length) % watchlist.length;
     st.updatePane(st.activePaneId, { symbol: watchlist[next] });
@@ -734,7 +766,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   setLayout: (layout) => {
     const st = get();
     const def = CHART_LAYOUTS.find((l) => l.id === layout) ?? CHART_LAYOUTS[0];
-    const watchlist = Array.from(new Set([...st.instruments, ...INSTRUMENTS.map((i) => i.symbol)]));
+    const watchlist = st.instruments.length > 0 ? st.instruments : [st.activeInstrument].filter(Boolean);
     const nextPanes = createDefaultPanes(
       def.count,
       st.panes,
@@ -840,9 +872,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     const st = get();
     if (!symbol || !st.config?.periodStartUtc || !st.config?.periodEndUtc) return;
     if (!st.instruments.includes(symbol)) {
-      const spec = instrumentBySymbol(symbol);
-      if (spec && !engineRegistry.orderEngines[symbol]) {
-        engineRegistry.orderEngines[symbol] = new OrderEngine(spec);
+      if (!engineRegistry.orderEngines[symbol]) {
+        engineRegistry.orderEngines[symbol] = new OrderEngine(resolveInstrumentSpec(symbol));
       }
       set((s) => ({
         instruments: s.instruments.includes(symbol) ? s.instruments : [...s.instruments, symbol],
@@ -1019,11 +1050,11 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     if (type === 'market') {
       // Fill immediately at the exact live forming price displayed on screen
       // when active, falling back to the settled bar close when idle/paused at close.
-      const spec = instrumentBySymbol(symbol);
+      const spec = resolveInstrumentSpec(symbol);
       const price =
         opts?.price !== undefined && Number.isFinite(opts.price)
-          ? snapPriceToTick(opts.price, spec?.tickSize)
-          : getLiveExecutionPrice(symbol, currentTime, spec?.tickSize) ??
+          ? snapPriceToTick(opts.price, spec.tickSize)
+          : getLiveExecutionPrice(symbol, currentTime, spec.tickSize) ??
             priceAt(get().allCandles[symbol], currentTime);
       if (price === null) return;
       const trades = engine.executeMarket(side, quantity, price, currentTime, opts?.stopLoss, opts?.takeProfit);
@@ -1050,9 +1081,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       ? engine.openPositions.filter((p) => p.orderId === orderId)
       : engine.openPositions;
     if (targets.length === 0) return;
-    const spec = instrumentBySymbol(sym);
+    const spec = resolveInstrumentSpec(sym);
     const price =
-      getLiveExecutionPrice(sym, currentTime, spec?.tickSize) ??
+      getLiveExecutionPrice(sym, currentTime, spec.tickSize) ??
       priceAt(allCandles[sym], currentTime);
     for (const pos of targets) {
       const trade = engine.closePosition(pos.orderId, price ?? pos.entryPrice, currentTime);
@@ -1095,9 +1126,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       const { allCandles, currentTime } = get();
       let totalOpenPnl = 0;
       for (const [sym, engine] of Object.entries(orderEngines)) {
-        const spec = instrumentBySymbol(sym);
+        const spec = resolveInstrumentSpec(sym);
         const px =
-          getLiveExecutionPrice(sym, currentTime, spec?.tickSize) ??
+          getLiveExecutionPrice(sym, currentTime, spec.tickSize) ??
           priceAt(allCandles[sym], currentTime);
         if (px !== null) engine.markToMarket(px);
         totalOpenPnl += engine.openPnl;
@@ -1118,7 +1149,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   },
 
   addDrawing: (symbol, drawing) => {
-    pushDrawHistory(set, get, symbol);
+    if (!drawing.temp) pushDrawHistory(set, get, symbol);
     set(s => ({
       drawings: { ...s.drawings, [symbol]: [...(s.drawings[symbol] || []), drawing] },
     }));
@@ -1133,8 +1164,20 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   },
 
   setActiveDrawingTool: (tool) => {
-    // Leaving a tool abandons any half-finished measure and clears the selection ring.
-    set({ activeDrawingTool: tool, selectedDrawingId: tool && tool !== 'cursor' ? null : get().selectedDrawingId });
+    // Leaving a tool abandons any temporary measure drawings and clears the selection ring.
+    const st = get();
+    let cleanedDrawings = st.drawings;
+    for (const [sym, list] of Object.entries(st.drawings)) {
+      if (list.some(d => d.temp)) {
+        if (cleanedDrawings === st.drawings) cleanedDrawings = { ...st.drawings };
+        cleanedDrawings[sym] = list.filter(d => !d.temp);
+      }
+    }
+    set({
+      activeDrawingTool: tool,
+      selectedDrawingId: tool && tool !== 'cursor' ? null : st.selectedDrawingId,
+      drawings: cleanedDrawings,
+    });
   },
 
   clearDrawings: (symbol) => {
@@ -1157,13 +1200,17 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   beginDrawingEdit: (symbol) => pushDrawHistory(set, get, symbol),
 
   cloneDrawing: (symbol, id) => {
-    const src = (get().drawings[symbol] || []).find(d => d.id === id);
+    const st = get();
+    const src = (st.drawings[symbol] || []).find(d => d.id === id);
     if (!src) return null;
+    const pane = st.panes.find(p => p.id === st.activePaneId) ?? st.panes.find(p => p.symbol === symbol);
+    const tfSec = timeframeToSeconds(pane?.timeframe || st.timeframe);
+    const dt = (tfSec > 0 ? tfSec : 60) * 3;
     const copy: DrawingObject = {
       ...src,
       id: uid('drw'),
       locked: false,
-      points: src.points.map(p => ({ time: p.time + 300, price: p.price })),
+      points: src.points.map(p => ({ time: p.time + dt, price: p.price })),
     };
     pushDrawHistory(set, get, symbol);
     set(s => ({
@@ -1247,6 +1294,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   setTradePanelOpen: (v) => set({ tradePanelOpen: v }),
 
   advanceTo: (time) => {
+    clearAllLiveTicks();
     set({ playing: false });
     const st0 = get();
     const candles = st0.allCandles[st0.activeInstrument] || [];
@@ -1378,15 +1426,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       : Infinity;
     if (nextSession.startUtc > periodEndSec) return;
 
-    // Fetch base 1m data for the new day
-    set({
-      dataLoading: true,
-      playing: false,
-      historyCandles: {},
-      dailyHistoryCandles: {},
-      subCandles: {},
-      tradeScript: get().tradeScript === 'done' ? 'done' : 'off',
-    });
+    // Fetch base 1m data for the new day before wiping current context/sub-minute data
+    clearAllLiveTicks();
+    set({ dataLoading: true, playing: false });
     const syms = state.instruments;
     const { loadSymbolCandles } = await import('./data/loader');
     const newStartUtc = new Date(nextSession.startUtc * 1000).toISOString();
@@ -1396,24 +1438,31 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       syms.map((symbol) => loadSymbolCandles(symbol, '1m', newStartUtc, newEndUtc)),
     );
     const failed = results.filter((r) => r.candles.length === 0);
-    const firstCandles = results[0]?.candles ?? [];
-    if (firstCandles.length > 0) {
+    const anchor = results.find((r) => r.candles.length > 0);
+    if (anchor) {
       // Replace every symbol (empty ones too) so no symbol shows another day's candles.
       for (const r of results) get().setCandleData(r.symbol, r.candles);
       set({
-        currentTime: firstCandles[0].time,
+        currentTime: anchor.candles[0].time,
         dataLoading: false,
         dataError: null,
         dataWarning: failed.length ? failed.map((r) => r.error).join(' ') : (results.find((r) => r.warning)?.warning ?? null),
         status: 'paused',
+        historyCandles: {},
+        dailyHistoryCandles: {},
+        subCandles: {},
+        tradeScript: get().tradeScript === 'done' ? 'done' : 'off',
       });
+      get().updateVisibleCandles();
+      for (const p of get().panes) {
+        if (timeframeToSeconds(p.timeframe) < 60) void get().ensureSubCandles(p.symbol, p.timeframe);
+      }
+      void get().saveSession();
+      void get().loadHistory();
     } else {
       // Keep the day the user is on; explain why we didn't move (weekend, holiday, no data).
       set({ dataLoading: false, dataWarning: results[0]?.error ?? 'No data for that session.' });
     }
-    get().updateVisibleCandles();
-    get().saveSession();
-    void get().loadHistory();
   },
 
   navigatePrevDay: async () => {
@@ -1433,14 +1482,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       : 0;
     if (prevSession.endUtc < periodStartSec) return;
 
-    set({
-      dataLoading: true,
-      playing: false,
-      historyCandles: {},
-      dailyHistoryCandles: {},
-      subCandles: {},
-      tradeScript: get().tradeScript === 'done' ? 'done' : 'off',
-    });
+    clearAllLiveTicks();
+    set({ dataLoading: true, playing: false });
     const syms = state.instruments;
     const { loadSymbolCandles } = await import('./data/loader');
     const newStartUtc = new Date(prevSession.startUtc * 1000).toISOString();
@@ -1450,22 +1493,29 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       syms.map((symbol) => loadSymbolCandles(symbol, '1m', newStartUtc, newEndUtc)),
     );
     const failed = results.filter((r) => r.candles.length === 0);
-    const firstCandles = results[0]?.candles ?? [];
-    if (firstCandles.length > 0) {
+    const anchor = results.find((r) => r.candles.length > 0);
+    if (anchor) {
       for (const r of results) get().setCandleData(r.symbol, r.candles);
       set({
-        currentTime: firstCandles[0].time,
+        currentTime: anchor.candles[0].time,
         dataLoading: false,
         dataError: null,
         dataWarning: failed.length ? failed.map((r) => r.error).join(' ') : (results.find((r) => r.warning)?.warning ?? null),
         status: 'paused',
+        historyCandles: {},
+        dailyHistoryCandles: {},
+        subCandles: {},
+        tradeScript: get().tradeScript === 'done' ? 'done' : 'off',
       });
+      get().updateVisibleCandles();
+      for (const p of get().panes) {
+        if (timeframeToSeconds(p.timeframe) < 60) void get().ensureSubCandles(p.symbol, p.timeframe);
+      }
+      void get().saveSession();
+      void get().loadHistory();
     } else {
       set({ dataLoading: false, dataWarning: results[0]?.error ?? 'No data for that session.' });
     }
-    get().updateVisibleCandles();
-    get().saveSession();
-    void get().loadHistory();
   },
 
   changeTimeframe: (tf) => {

@@ -61,7 +61,6 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
     );
   }
 
-  // Pages that earn extra width on large screens (the dashboard's context rail).
   const wide = pathname.startsWith("/dashboard");
   const isSettings = pathname.startsWith("/settings");
 

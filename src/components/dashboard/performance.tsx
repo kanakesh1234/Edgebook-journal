@@ -10,10 +10,12 @@
  * finger/cursor, so the chart needs no tooltip sitting on top of the data.
  */
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { motion } from "motion/react";
 import type { CurrencyCode, JournalStats } from "@/lib/types";
-import { addDays, formatMoney, formatPct, formatSignedMoney, todayKey } from "@/lib/format";
+import { MASKED_BALANCE, addDays, formatMoney, formatPct, formatSignedMoney, todayKey } from "@/lib/format";
 import { useCountUp } from "@/lib/hooks";
+import { useUi } from "@/lib/ui-store";
 import { cn } from "@/lib/utils";
 import { EASE } from "@/components/landing/reveal";
 import { EquityCurve, type CurvePoint, type CurveTone } from "@/components/charts/equity-curve";
@@ -36,6 +38,7 @@ export function Performance({
   eyebrow,
   streak,
   emptyHint,
+  allAccounts = false,
 }: {
   stats: JournalStats;
   currency: CurrencyCode;
@@ -46,9 +49,11 @@ export function Performance({
   streak: number;
   /** Shown instead of a curve when there is nothing to plot yet. */
   emptyHint: string;
+  allAccounts?: boolean;
 }) {
   const [range, setRange] = useState<RangeId>("all");
   const [scrub, setScrub] = useState<number | null>(null);
+  const hideBalances = useUi((s) => s.hideBalances);
   const headline = useCountUp(stats.currentEquity, 800);
 
   const curve = stats.equityCurve;
@@ -108,13 +113,21 @@ export function Performance({
       <div className="px-5 pt-5 sm:px-8 sm:pt-7">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <p className="truncate text-[11px] font-medium uppercase tracking-[0.1em] text-faint">{eyebrow}</p>
-            <Money value={picked ? picked.equity : headline} currency={currency} className="mt-2.5 text-[40px] sm:text-[54px]" />
+            <div className="flex items-center gap-3">
+              <p className="truncate text-[11px] font-medium uppercase tracking-[0.1em] text-faint">{eyebrow}</p>
+              <Link
+                href="/progress"
+                className="shrink-0 text-[11px] font-medium text-gold transition-colors hover:text-gold-deep hover:underline"
+              >
+                Analytics →
+              </Link>
+            </div>
+            <Money value={picked ? picked.equity : headline} currency={currency} masked={hideBalances} className="mt-2.5 text-[40px] sm:text-[54px]" />
             <p className="mt-2.5 min-h-[22px] text-[14px] leading-snug" aria-live="off">
               {hasCurve ? (
                 <>
                   <span className={cn("num", tone === "profit" ? "text-profit" : tone === "loss" ? "text-loss" : "text-muted")}>
-                    {formatSignedMoney(change, currency)}
+                    {formatSignedMoney(change, currency, { masked: hideBalances })}
                   </span>
                   <span className={cn("num ml-1.5 text-[13px]", tone === "profit" ? "text-profit/80" : tone === "loss" ? "text-loss/80" : "text-muted")}>
                     {sign}
@@ -166,28 +179,52 @@ export function Performance({
 
         <Cell label="Average day">
           <Value className={stats.avgDayPnl > 0 ? "text-profit" : stats.avgDayPnl < 0 ? "text-loss" : "text-ink"}>
-            {formatSignedMoney(stats.avgDayPnl, currency)}
+            {formatSignedMoney(stats.avgDayPnl, currency, { masked: hideBalances })}
           </Value>
           <Sub className={streak > 0 ? "text-profit" : streak < 0 ? "text-loss" : undefined}>
             {streak !== 0 ? `${Math.abs(streak)}-day ${streak > 0 ? "winning" : "losing"} streak` : "No active streak"}
           </Sub>
         </Cell>
 
-        <Cell label={cushion != null ? "Drawdown room" : "Drawdown"}>
-          <Value className={cushion != null && cushion <= 0 ? "text-loss" : "text-ink"}>
-            {cushion != null ? formatMoney(cushion, currency) : stats.drawdown > 0 ? `−${formatMoney(stats.drawdown, currency)}` : formatMoney(0, currency)}
-          </Value>
-          <Sub>{maxDrawdown > 0 ? `${Math.round(used * 100)}% of limit used` : "from peak"}</Sub>
-          {maxDrawdown > 0 && <Meter pct={used} tone={ddTone} />}
-        </Cell>
+        {allAccounts ? (
+          <>
+            <Cell label="Account limits">
+              <Value className="text-ink">Separate</Value>
+              <Sub>
+                <Link href="/lab#accounts" className="font-medium text-gold hover:underline">
+                  Manage all accounts →
+                </Link>
+              </Sub>
+            </Cell>
 
-        <Cell label="To target">
-          <Value className={reached ? "text-profit" : "text-ink"}>{reached ? "Reached" : formatMoney(stats.remainingToTarget, currency)}</Value>
-          <Sub>
-            {Math.round(stats.targetProgress * 100)}% of the way · {formatMoney(targetEquity, currency, { compact: true })}
-          </Sub>
-          <Meter pct={stats.targetProgress} tone="gold" />
-        </Cell>
+            <Cell label="Aggregate net P&amp;L">
+              <Value className={stats.totalPnl > 0 ? "text-profit" : stats.totalPnl < 0 ? "text-loss" : "text-ink"}>
+                {formatSignedMoney(stats.totalPnl, currency, { masked: hideBalances })}
+              </Value>
+              <Sub>
+                {stats.tradeCount} trades · Settings base {formatMoney(startingEquity, currency, { compact: true, masked: hideBalances })}
+              </Sub>
+            </Cell>
+          </>
+        ) : (
+          <>
+            <Cell label={cushion != null ? "Drawdown room" : "Drawdown"}>
+              <Value className={cushion != null && cushion <= 0 ? "text-loss" : "text-ink"}>
+                {hideBalances ? MASKED_BALANCE : cushion != null ? formatMoney(cushion, currency) : stats.drawdown > 0 ? `−${formatMoney(stats.drawdown, currency)}` : formatMoney(0, currency)}
+              </Value>
+              <Sub>{maxDrawdown > 0 ? `${Math.round(used * 100)}% of limit used` : "from peak"}</Sub>
+              {maxDrawdown > 0 && <Meter pct={used} tone={ddTone} />}
+            </Cell>
+
+            <Cell label="To target">
+              <Value className={reached ? "text-profit" : "text-ink"}>{reached ? "Reached" : formatMoney(stats.remainingToTarget, currency, { masked: hideBalances })}</Value>
+              <Sub>
+                {Math.round(stats.targetProgress * 100)}% of the way · {formatMoney(targetEquity, currency, { compact: true, masked: hideBalances })}
+              </Sub>
+              <Meter pct={stats.targetProgress} tone="gold" />
+            </Cell>
+          </>
+        )}
       </dl>
     </motion.section>
   );
@@ -196,7 +233,14 @@ export function Performance({
 /* --------------------------------- pieces -------------------------------- */
 
 /** Big money figure; cents sit quietly beside it instead of competing. */
-function Money({ value, currency, className }: { value: number; currency: CurrencyCode; className?: string }) {
+function Money({ value, currency, masked = false, className }: { value: number; currency: CurrencyCode; masked?: boolean; className?: string }) {
+  if (masked) {
+    return (
+      <p className={cn("kpi tabular-nums text-muted", className)} aria-label="Hidden balance">
+        {MASKED_BALANCE}
+      </p>
+    );
+  }
   const text = formatMoney(value, currency, { decimals: 2 });
   const dot = text.lastIndexOf(".");
   return (

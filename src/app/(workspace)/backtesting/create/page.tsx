@@ -21,7 +21,7 @@ import {
 import { useApp } from "@/lib/store";
 import { haptic } from "@/lib/haptics";
 import { nyDateKey } from "@/lib/tz";
-import { INSTRUMENTS } from "@/lib/backtesting/instruments";
+import { InstrumentPicker } from "@/components/backtesting/instrument-picker";
 import {
   SESSION_LIST,
   resolvePeriodUtc,
@@ -32,7 +32,6 @@ import {
 import { type AccountType, type BacktestConfig, type DrawdownMode, type SessionId, type Timeframe } from "@/lib/backtesting/types";
 import { useBacktest } from "@/lib/backtesting/store";
 
-const FUTURES_INSTRUMENTS = INSTRUMENTS.filter((i) => i.assetClass === "futures");
 const MARKETS = SESSION_LIST.filter((x) => x.id !== "custom");
 const TIMEFRAME: Timeframe = "1m"; // changeable on the chart itself
 
@@ -101,24 +100,7 @@ function Seg<T extends string>({ value, options, onChange, layoutId, label }: { 
   );
 }
 
-/** Instrument pill: quiet when off, the same gold fill as the calendar when on. */
-function Pill({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={() => { haptic.selection(); onClick(); }}
-      className={cn(
-        "inline-flex h-11 min-w-[4.25rem] items-center justify-center rounded-full px-5 text-[15px] transition-all duration-200 active:scale-[0.95]",
-        on
-          ? "bg-gradient-to-b from-gold-strong to-gold-deep font-semibold text-on-gold shadow-[0_8px_16px_-8px_var(--gold-strong),inset_0_1px_0_rgb(255_255_255/0.28)]"
-          : "border border-line bg-raised font-medium text-muted hover:border-line-strong hover:text-ink",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
+
 
 /** Apple-style range calendar: tap a first day, tap a last day. One tap on the same day = a single day. */
 function RangeCalendar({ from, to, anchored, max, onPick, jump }: { from: string; to: string; anchored: boolean; max: string; onPick: (day: string) => void; /** A new object moves the calendar to that day's month (used by the quick ranges). */ jump?: { day: string; n: number } }) {
@@ -236,9 +218,7 @@ export default function CreateBacktestPage() {
   const errorFor = (field: string) => errors.find((e) => e.field === field)?.message;
   const hasRange = !!fromDate && !!toDate;
 
-  function toggleInstrument(symbol: string) {
-    setInstruments((prev) => (prev.includes(symbol) ? prev.filter((x) => x !== symbol) : [...prev, symbol]));
-  }
+
 
   function pickDay(day: string) {
     setErrors((e) => e.filter((x) => x.field !== "period"));
@@ -333,13 +313,12 @@ export default function CreateBacktestPage() {
   const rangeText = hasRange ? (fromDate === toDate ? DAY_FMT.format(toUtc(fromDate)) : `${DAY_FMT.format(toUtc(fromDate))} – ${DAY_FMT.format(toUtc(toDate))}`) : "";
   // One calm line in the footer: the error, else what to do next, else exactly what will start.
   const footerHint = firstError ?? (anchored ? "Tap the last day, or the same day again for a single day" : !hasRange ? "Pick a start and end day to begin" : `${rangeText} · ${instruments.join(", ") || "no instrument"} · ${session.label}`);
-  const shortName = (n: string) => n.replace("Micro E-mini ", "Micro ").replace("E-mini ", "");
   const rise = (i: number) => (reduce ? {} : { initial: { opacity: 0, y: 12 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.5, ease: FLOW_EASE, delay: 0.05 + i * 0.07 } });
 
   return (
     <div className="mx-auto w-full max-w-[40rem] pb-6 lg:max-w-[62rem]">
       <div className="mb-4 flex items-center">
-        <GlassIconButton label="Back to Trading Lab" onClick={() => router.push("/lab#backtesting")}>
+        <GlassIconButton label="Back to Backtesting" onClick={() => router.push("/backtesting")}>
           <IconBack />
         </GlassIconButton>
       </div>
@@ -400,13 +379,13 @@ export default function CreateBacktestPage() {
           {/* Instruments */}
           <motion.div {...rise(2)} className="space-y-3">
             <Label>Instruments</Label>
-            <div className="flex flex-wrap gap-2">
-              {FUTURES_INSTRUMENTS.map((inst) => (
-                <Pill key={inst.symbol} on={instruments.includes(inst.symbol)} onClick={() => toggleInstrument(inst.symbol)}>
-                  <span className="font-mono" title={shortName(inst.name)}>{inst.symbol}</span>
-                </Pill>
-              ))}
-            </div>
+            <InstrumentPicker
+              selected={instruments}
+              onChange={(next) => {
+                setErrors((e) => e.filter((x) => x.field !== "instruments"));
+                setInstruments(next);
+              }}
+            />
             {errorFor("instruments") && <p role="alert" className="text-[13px] text-loss">{errorFor("instruments")}</p>}
           </motion.div>
 

@@ -97,8 +97,8 @@ for (const root of REQUIRED_ROOTS) {
 }
 // unknown instrument is explained, not silently wrong
 {
-  const p = planJournalReplay(entry({ instrument: "AAPL" }), opts);
-  assert.ok(!p.ok && /AAPL/.test(p.ok ? "" : p.reason));
+  const p = planJournalReplay(entry({ instrument: "FOOBAR99" }), opts);
+  assert.ok(!p.ok && /FOOBAR99/.test(p.ok ? "" : p.reason));
 }
 // bar coverage: the bar containing a moment, or the first one after a gap, never one that already ended
 assert.equal(barCovers(60, 60, 60, 300), true);

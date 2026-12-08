@@ -35,11 +35,17 @@ interface UiState {
   sidebarCollapsed: boolean;
   setSidebarCollapsed(collapsed: boolean): void;
   toggleSidebar(): void;
+  /** Global balance privacy toggle (persisted in localStorage under edgebook.hideBalances). */
+  hideBalances: boolean;
+  setHideBalances(hide: boolean): void;
+  toggleHideBalances(): void;
+  hydrateHideBalances(): void;
   /** Canonical Drive connection status for the authenticated session. */
   driveStatus: DriveStatus;
   setDriveStatus(status: DriveStatus): void;
 }
 
+export const HIDE_BALANCES_KEY = "edgebook.hideBalances";
 export const MINATO_MIN_WIDTH = 400;
 export const MINATO_MAX_WIDTH = 640;
 export const MINATO_DEFAULT_WIDTH = 440;
@@ -60,6 +66,33 @@ export const useUi = create<UiState>((set) => ({
   sidebarCollapsed: false,
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  hideBalances: false,
+  setHideBalances: (hide) => {
+    try {
+      localStorage.setItem(HIDE_BALANCES_KEY, hide ? "1" : "0");
+    } catch {
+      /* ignore storage errors */
+    }
+    set({ hideBalances: hide });
+  },
+  toggleHideBalances: () =>
+    set((s) => {
+      const next = !s.hideBalances;
+      try {
+        localStorage.setItem(HIDE_BALANCES_KEY, next ? "1" : "0");
+      } catch {
+        /* ignore storage errors */
+      }
+      return { hideBalances: next };
+    }),
+  hydrateHideBalances: () => {
+    try {
+      const raw = localStorage.getItem(HIDE_BALANCES_KEY);
+      if (raw === "1" || raw === "true") set({ hideBalances: true });
+    } catch {
+      /* ignore storage errors */
+    }
+  },
   driveStatus: "connecting",
   setDriveStatus: (status) => {
     console.info(`[BOOTSTRAP] drive_status=${status}`);

@@ -33,7 +33,7 @@ import { clearLiveTick, getLiveExecutionPrice, publishLiveTick, setLiveTickPause
 import { haptic } from "@/lib/haptics";
 import { CandleAnimator } from "./candle-animator";
 import RiskHandles, { type LiveHandle } from "./risk-handles";
-import { instrumentBySymbol } from "@/lib/backtesting/instruments";
+import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import { candleColorsFor, paletteFor, useChartAppearance } from "@/lib/backtesting/appearance";
 import { formatMoney } from "@/lib/format";
 import { useTheme } from "@/lib/theme";
@@ -337,7 +337,7 @@ export default function BacktestChart({
   const { resolved: theme } = useTheme();
   const appearance = useChartAppearance();
   const pal = useMemo(() => paletteFor(theme, appearance), [theme, appearance]);
-  const spec = instrumentBySymbol(symbol);
+  const spec = resolveInstrumentSpec(symbol);
   const drawings = useMemo(() => drawingsAll[symbol] || [], [drawingsAll, symbol]);
 
   /* ---------------- refs ---------------- */
@@ -394,6 +394,9 @@ export default function BacktestChart({
   const [priceEdit, setPriceEdit] = useState<{
     id: string; title: string; x: number; y: number; labels: string[]; values: string[];
   } | null>(null);
+  const textEditOpenedAtRef = useRef(0);
+  const [qtyText, setQtyText] = useState(String(orderQty));
+  useEffect(() => { setQtyText(String(orderQty)); }, [orderQty]);
 
   const controllerRef = useRef<DrawingController | null>(null);
 
@@ -514,7 +517,16 @@ export default function BacktestChart({
       editText: (id) => {
         const d = (useBacktest.getState().drawings[symbolRef.current] || []).find((x) => x.id === id);
         const p = d && proj.toPt(d.points[0].time, d.points[0].price);
-        if (d && p) setTextEdit({ id, x: p.x, y: p.y, value: d.text ?? "" });
+        if (d && p) {
+          const { w, h } = proj.paneSize();
+          textEditOpenedAtRef.current = performance.now();
+          setTextEdit({
+            id,
+            x: clampCoord(p.x, 8, Math.max(8, w - 160)),
+            y: clampCoord(p.y, 16, Math.max(16, h - 48)),
+            value: d.text ?? "",
+          });
+        }
       },
       editDrawing: (id) => {
         const d = (useBacktest.getState().drawings[symbolRef.current] || []).find((x) => x.id === id);
@@ -522,14 +534,16 @@ export default function BacktestChart({
         const p = proj.toPt(d.points[0].time, d.points[0].price);
         const { w, h } = proj.paneSize();
         const x = clampCoord(p ? p.x : w * 0.5, 12, Math.max(12, w - 260));
-        const y = clampCoord(p ? p.y : h * 0.4, 12, Math.max(12, h - 180));
+        const y = clampCoord(p ? p.y : h * 0.4, 12, Math.max(12, h - 220));
+        const dot = String(tickRef.current || 0.25).indexOf(".");
+        const dec = dot >= 0 ? Math.min(6, String(tickRef.current).length - dot - 1) : 2;
         setPriceEdit({
           id,
           title: TOOLS[d.type]?.label ?? "Drawing",
           x,
           y,
           labels: coordLabelsFor(d),
-          values: d.points.map((pt) => pt.price.toFixed(2)),
+          values: d.points.map((pt) => pt.price.toFixed(Math.max(2, dec))),
         });
       },
       onBlankDblClick: () => {
@@ -996,7 +1010,9 @@ export default function BacktestChart({
       }
       // Keep SL on the losing side and TP on the winning side of the current price,
       // otherwise the very next bar would close the trade instantly.
-      const lastPx = candlesRef.current.at(-1)?.close;
+      const lastBar = candlesRef.current.at(-1);
+      const lp = livePxRef.current;
+      const lastPx = (lp && lastBar && lp.time === lastBar.time ? lp.px : undefined) ?? lastBar?.close;
       if (lastPx !== undefined && dl.long !== undefined && dl.kind !== "order") {
         const below = (dl.kind === "sl") === dl.long;
         const clamped = below ? Math.min(price, lastPx - tk()) : Math.max(price, lastPx + tk());
@@ -1089,6 +1105,7 @@ export default function BacktestChart({
 
   /* ---------------- cursor flavour ---------------- */
   useEffect(() => {
+    controllerRef.current?.cancel(tool);
     const chart = chartRef.current;
     const el = containerRef.current;
     if (!chart || !el) return;
@@ -1106,6 +1123,10 @@ export default function BacktestChart({
           : tool === "eraser" ? "not-allowed"
             : tool && tool !== "cursor" && tool !== "crosshair" && tool !== "dot" && tool !== "pointer" ? "crosshair" : "";
   }, [tool, selectingBar, epoch]);
+
+  useEffect(() => {
+    controllerRef.current?.cancel();
+  }, [symbol, timeframe]);
 
   /* ---------------- cross-pane crosshair time sync ---------------- */
   useEffect(() => {
@@ -1328,10 +1349,19 @@ export default function BacktestChart({
     if (!d) { setPriceEdit(null); return; }
     const nextPoints = d.points.map((pt, i) => {
       const parsed = parseFloat(priceEdit.values[i] ?? "");
-      return Number.isFinite(parsed) ? { ...pt, price: parsed } : pt;
+      return Number.isFinite(parsed) ? { ...pt, price: snapPriceToTick(parsed, tickSize) } : pt;
     });
     st.updateDrawing(symbol, priceEdit.id, { points: nextPoints }, true);
     setPriceEdit(null);
+  };
+
+  const parsedQty = Math.floor(Number(qtyText));
+  const qtyOk = qtyText.trim() !== "" && Number.isFinite(parsedQty) && parsedQty >= 1;
+  const commitQty = (raw: string) => {
+    const n = Math.floor(Number(raw));
+    const next = Number.isFinite(n) && n >= 1 ? n : 1;
+    setOrderQty(next);
+    setQtyText(String(next));
   };
 
   const showFloatingLegend = appearance.showLegend || (appearance.showTradePill && last !== null) || hasIndicators;
@@ -1380,19 +1410,35 @@ export default function BacktestChart({
             )}
 
             {appearance.showTradePill && last !== null && (
-              <div className="tv-pill">
+              <div className="tv-pill" onContextMenu={(e) => e.stopPropagation()}>
                 <button
-                  type="button" disabled={!canTrade} className="tv-pill-sell"
+                  type="button" disabled={!canTrade || !qtyOk} className="tv-pill-sell"
                   onClick={() => placeOrder("sell", orderQty, { symbol })} data-tip={`Sell ${orderQty} at market (Shift+S)`} aria-label={`Sell ${orderQty} at market`}
                 >
                   <b ref={sellPxRef}>{fmtPrice(last)}</b><span>SELL</span>
                 </button>
                 <input
-                  aria-label="Quantity" className="tv-pill-qty" type="number" min={1} value={orderQty}
-                  onChange={(e) => setOrderQty(Number(e.target.value))}
+                  aria-label="Quantity"
+                  className="tv-pill-qty"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  value={qtyText}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setQtyText(v);
+                    const n = Math.floor(Number(v));
+                    if (v.trim() !== "" && Number.isFinite(n) && n >= 1) setOrderQty(n);
+                  }}
+                  onBlur={() => commitQty(qtyText)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") { commitQty(qtyText); e.currentTarget.blur(); }
+                  }}
                 />
                 <button
-                  type="button" disabled={!canTrade} className="tv-pill-buy"
+                  type="button" disabled={!canTrade || !qtyOk} className="tv-pill-buy"
                   onClick={() => placeOrder("buy", orderQty, { symbol })} data-tip={`Buy ${orderQty} at market (Shift+B)`} aria-label={`Buy ${orderQty} at market`}
                 >
                   <b ref={buyPxRef}>{fmtPrice(last)}</b><span>BUY</span>
@@ -1441,8 +1487,18 @@ export default function BacktestChart({
             style={{ left: textEdit.x, top: textEdit.y - 12 }}
             defaultValue={textEdit.value}
             placeholder="Add text"
-            onBlur={(e) => commitText(e.target.value)}
+            onPointerDown={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.stopPropagation()}
+            onBlur={(e) => {
+              if (performance.now() - textEditOpenedAtRef.current < 140) {
+                const target = e.currentTarget;
+                requestAnimationFrame(() => target.focus());
+                return;
+              }
+              commitText(e.target.value);
+            }}
             onKeyDown={(e) => {
+              e.stopPropagation();
               if (e.key === "Escape") { e.preventDefault(); setTextEdit(null); const st = useBacktest.getState(); if (!textEdit.value) st.removeDrawing(symbol, textEdit.id); }
               else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitText((e.target as HTMLTextAreaElement).value); }
             }}

@@ -10,6 +10,7 @@
 import type { IChartApi, ISeriesApi, Logical, SeriesType } from "lightweight-charts";
 import type { CandleData } from "@/lib/backtesting/data/types";
 import type { Pt } from "@/lib/backtesting/drawings/geometry";
+import { snapPriceToTick } from "@/lib/backtesting/live-tick";
 
 export interface ProjectorDeps {
   chart: IChartApi;
@@ -109,7 +110,7 @@ export class Projector {
     if (logical === null || rawPrice === null) return null;
     const idx = Math.round(logical);
     const time = this.logicalToTime(idx);
-    let price = tick > 0 ? Math.round(rawPrice / tick) * tick : rawPrice;
+    let price = tick > 0 ? snapPriceToTick(rawPrice, tick) : rawPrice;
     if (magnet !== "off") {
       const times = this.d.getTimes();
       const candles = this.d.getCandles();

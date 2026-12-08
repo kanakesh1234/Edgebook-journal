@@ -19,9 +19,13 @@
 /* ------------------------------------------------------------------ */
 
 import type { ChartLayoutId, ChartPaneConfig } from './layouts';
-import type { BacktestSessionSummary, BacktestConfig, BacktestStatus, ChartSettings, DrawingObject, PriceAlert } from './types';
-import type { SimTrade } from './engine/order-engine';
+import type { BacktestSessionSummary, BacktestConfig, BacktestStatus, ChartSettings, DrawingLineStyle, DrawingObject, DrawingToolType, PriceAlert } from './types';
+import type { SimOrder, SimPosition, SimTrade } from './engine/order-engine';
 import type { AccountState } from './engine/account-tracker';
+
+export type DrawingToolStyles = Partial<
+  Record<DrawingToolType, { color?: string; lineWidth?: number; lineStyle?: DrawingLineStyle; fillOpacity?: number; fontSize?: number }>
+>;
 
 /** Full persisted session data. */
 export interface PersistedSession {
@@ -31,9 +35,12 @@ export interface PersistedSession {
   clockPosition: number; // UTC epoch seconds
   activeInstrument: string;
   trades: SimTrade[];
+  openPositions?: SimPosition[];
+  pendingOrders?: SimOrder[];
   accountState: AccountState;
   chartSettings: ChartSettings;
   drawings: Record<string, DrawingObject[]>; // per instrument
+  toolStyles?: DrawingToolStyles;
   /** Price alerts (optional — older sessions don't have them). */
   alerts?: PriceAlert[];
   timeframe: string;
@@ -130,9 +137,23 @@ async function cloudFetch(init?: RequestInit): Promise<Response> {
 
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let pushing = false;
+const saveQueues = new Map<string, Promise<void>>();
+
+/** Strip temporary drawings (e.g., measure tool) before persisting. */
+export function sanitizeDrawingsForSave(
+  drawings: Record<string, DrawingObject[]> | undefined,
+): Record<string, DrawingObject[]> {
+  if (!drawings) return {};
+  const out: Record<string, DrawingObject[]> = {};
+  for (const [sym, list] of Object.entries(drawings)) {
+    if (!Array.isArray(list)) continue;
+    out[sym] = list.filter((d) => d && !d.temp);
+  }
+  return out;
+}
 
 /** Send every pending change to Drive. Safe to call any time; failures stay queued for next time. */
-export async function flushBacktestsToCloud(): Promise<boolean> {
+export async function flushBacktestsToCloud(opts?: { keepalive?: boolean }): Promise<boolean> {
   if (typeof window === 'undefined' || pushing) return false;
   const dirty = readSet(DIRTY_KEY);
   const deletes = readSet(DELETE_KEY);
@@ -140,19 +161,35 @@ export async function flushBacktestsToCloud(): Promise<boolean> {
   pushing = true;
   try {
     const upserts: PersistedSession[] = [];
+    const uploadedVersions = new Map<string, number>();
     for (const id of dirty) {
       const s = await idbGet(id);
-      if (s && !isJournalReplay(s)) upserts.push(s);
+      if (s && !isJournalReplay(s)) {
+        upserts.push(s);
+        uploadedVersions.set(id, s.updatedAt);
+      }
     }
+    const deletedIds = [...deletes];
     const res = await cloudFetch({
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ upserts, deletes: [...deletes] }),
+      body: JSON.stringify({ upserts, deletes: deletedIds }),
+      ...(opts?.keepalive ? { keepalive: true } : {}),
     });
     if (res.status === 401) return false; // guest / Drive not connected — stay local, keep the queue
     if (!res.ok) return false;
-    writeSet(DIRTY_KEY, new Set());
-    writeSet(DELETE_KEY, new Set());
+
+    // Only clear IDs that were uploaded/deleted at their current version — preserve edits made mid-flight.
+    const nextDirty = readSet(DIRTY_KEY);
+    for (const [id, ver] of uploadedVersions) {
+      const latest = await idbGet(id).catch(() => null);
+      if (!latest || latest.updatedAt <= ver) nextDirty.delete(id);
+    }
+    const nextDeletes = readSet(DELETE_KEY);
+    for (const id of deletedIds) nextDeletes.delete(id);
+    writeSet(DIRTY_KEY, nextDirty);
+    writeSet(DELETE_KEY, nextDeletes);
+    if (nextDirty.size > 0 || nextDeletes.size > 0) schedulePush();
     return true;
   } catch {
     return false;
@@ -239,14 +276,29 @@ async function fetchSessionFromCloud(id: string): Promise<PersistedSession | nul
 
 export async function saveBacktestSession(session: PersistedSession): Promise<void> {
   if (isJournalReplay(session)) return; // journal replays are never saved to IndexedDB or Drive
-  // The store stamps createdAt = now on every save; keep the original so "created" never drifts.
-  const prev = await idbGet(session.id).catch(() => null);
-  const stamped: PersistedSession = { ...session, createdAt: prev?.createdAt ?? session.createdAt, updatedAt: Date.now() };
-  await idbPut(stamped);
-  const dirty = readSet(DIRTY_KEY);
-  dirty.add(stamped.id);
-  writeSet(DIRTY_KEY, dirty);
-  schedulePush();
+  const prevQueue = saveQueues.get(session.id) ?? Promise.resolve();
+  const next = prevQueue.catch(() => undefined).then(async () => {
+    // The store stamps createdAt = now on every save; keep the original so "created" never drifts.
+    const prev = await idbGet(session.id).catch(() => null);
+    const updatedAt = Math.max(Date.now(), (prev?.updatedAt ?? 0) + 1);
+    const stamped: PersistedSession = {
+      ...session,
+      drawings: sanitizeDrawingsForSave(session.drawings),
+      createdAt: prev?.createdAt ?? session.createdAt,
+      updatedAt,
+    };
+    await idbPut(stamped);
+    const dirty = readSet(DIRTY_KEY);
+    dirty.add(stamped.id);
+    writeSet(DIRTY_KEY, dirty);
+    schedulePush();
+  });
+  saveQueues.set(session.id, next);
+  try {
+    await next;
+  } finally {
+    if (saveQueues.get(session.id) === next) saveQueues.delete(session.id);
+  }
 }
 
 export async function loadBacktestSession(id: string): Promise<PersistedSession | null> {
@@ -274,13 +326,23 @@ export async function listBacktestSessions(): Promise<PersistedSession[]> {
 }
 
 export async function deleteBacktestSession(id: string): Promise<void> {
-  const existing = await idbGet(id).catch(() => null);
-  const replay = isJournalReplay(existing);
-  if (replay) discarded.add(id);
-  await idbDelete(id);
-  const dirty = readSet(DIRTY_KEY); dirty.delete(id); writeSet(DIRTY_KEY, dirty);
-  const del = readSet(DELETE_KEY); del.add(id); writeSet(DELETE_KEY, del);
-  // Flush deletion to Google Drive immediately so closing/reloading never leaves a trace.
+  await deleteBacktestSessions([id]);
+}
+
+export async function deleteBacktestSessions(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const dirty = readSet(DIRTY_KEY);
+  const del = readSet(DELETE_KEY);
+  for (const id of ids) {
+    const existing = await idbGet(id).catch(() => null);
+    if (isJournalReplay(existing)) discarded.add(id);
+    await idbDelete(id);
+    dirty.delete(id);
+    del.add(id);
+  }
+  writeSet(DIRTY_KEY, dirty);
+  writeSet(DELETE_KEY, del);
+  // Flush deletions to Google Drive immediately so closing/reloading never leaves a trace.
   if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
   await flushBacktestsToCloud();
 }

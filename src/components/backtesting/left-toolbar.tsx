@@ -73,10 +73,10 @@ export default function LeftToolbar({ symbol }: { symbol: string }) {
       if (flyRef.current?.contains(t) || triggerRef.current?.parentElement?.contains(t)) return;
       setOpen(null);
     };
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(null); } };
     window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => { window.removeEventListener("pointerdown", down, true); window.removeEventListener("keydown", key); };
+    window.addEventListener("keydown", key, true);
+    return () => { window.removeEventListener("pointerdown", down, true); window.removeEventListener("keydown", key, true); };
   }, [open]);
 
   // Remember the last-used sub-tool per group — also when it was picked via a shortcut or the favorites bar.

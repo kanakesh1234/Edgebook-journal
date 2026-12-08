@@ -5,7 +5,6 @@ import {
   type JournalSettings,
   type JournalStats,
 } from "./types";
-import { dateKey } from "./format";
 import { computeDrawdown } from "./drawdown";
 
 /* ------------------------------------------------------------------ */
@@ -52,18 +51,30 @@ export function computeStats(entries: JournalEntry[], settings: JournalSettings)
   const avgRR =
     rrEntries.length > 0 ? rrEntries.reduce((s, e) => s + (e.rr as number), 0) / rrEntries.length : null;
 
-  // Equity curve from starting equity
+  const eff = settings as JournalSettings & {
+    effectiveSessionClock?: import("./types").AccountSessionClock;
+    effectivePriorPnl?: number | null;
+    effectiveInitialFloor?: number | null;
+    effectiveLockLevel?: number | null;
+    effectivePayouts?: { date: string; amount: number }[];
+    effectivePayoutLocksFloor?: boolean;
+    effectivePayoutsLowerDrawdownBalance?: boolean;
+  };
+  const priorPnl = eff.effectivePriorPnl ?? 0;
+  const payoutsSum = (eff.effectivePayouts ?? []).reduce((s, p) => s + p.amount, 0);
+
+  // Equity curve from starting equity (+ priorPnl if already trading)
   const equityCurve: EquityPoint[] = [];
-  let running = settings.startingEquity;
+  let running = settings.startingEquity + priorPnl;
   for (const d of daily) {
     running += d.pnl;
     equityCurve.push({ date: d.date, pnl: d.pnl, equity: running });
   }
 
-  let peakEquity = settings.startingEquity;
+  let peakEquity = settings.startingEquity + priorPnl;
   for (const p of equityCurve) peakEquity = Math.max(peakEquity, p.equity);
 
-  const currentEquity = settings.startingEquity + totalPnl;
+  let currentEquity = settings.startingEquity + priorPnl + totalPnl - payoutsSum;
   let drawdown = Math.max(0, peakEquity - currentEquity);
   let drawdownPct = peakEquity > 0 ? drawdown / peakEquity : 0;
   let drawdownBudgetUsed =
@@ -82,8 +93,16 @@ export function computeStats(entries: JournalEntry[], settings: JournalSettings)
       mode: settings.drawdownMode,
       basis: settings.trailingBasis,
       floor: settings.drawdownFloor ?? null,
+      lockLevel: eff.effectiveLockLevel ?? null,
+      priorPnl,
+      initialFloor: eff.effectiveInitialFloor ?? null,
+      sessionClock: eff.effectiveSessionClock ?? "calendar",
+      payouts: eff.effectivePayouts,
+      payoutLocksFloor: eff.effectivePayoutLocksFloor,
+      payoutsLowerDrawdownBalance: eff.effectivePayoutsLowerDrawdownBalance,
       trades: entries,
     });
+    currentEquity = dd.currentEquity;
     drawdown = dd.currentDrawdown;
     drawdownPct = dd.drawdownPeak > 0 ? drawdown / dd.drawdownPeak : 0;
     drawdownBudgetUsed = dd.budgetUsed;
@@ -161,18 +180,22 @@ export interface MonthCell {
  * and 6-week months never causes layout shift.
  */
 export function monthGrid(year: number, month0: number, fixedSixRows = true): MonthCell[] {
-  const first = new Date(year, month0, 1);
-  const startPad = first.getDay(); // 0 = Sunday
-  const daysInMonth = new Date(year, month0 + 1, 0).getDate();
+  const first = new Date(Date.UTC(year, month0, 1, 12, 0, 0));
+  const startPad = first.getUTCDay(); // 0 = Sunday
+  const daysInMonth = new Date(Date.UTC(year, month0 + 1, 0, 12, 0, 0)).getUTCDate();
+  const ym = `${year}-${String(month0 + 1).padStart(2, "0")}`;
 
   const cells: MonthCell[] = [];
   for (let i = 0; i < startPad; i++) cells.push({ key: null, day: 0, inMonth: false });
 
   for (let d = 1; d <= daysInMonth; d++) {
-    cells.push({ key: dateKey(new Date(year, month0, d)), day: d, inMonth: true });
+    cells.push({ key: `${ym}-${String(d).padStart(2, "0")}`, day: d, inMonth: true });
   }
 
   const targetLen = fixedSixRows ? 42 : Math.ceil(cells.length / 7) * 7;
   while (cells.length < targetLen) cells.push({ key: null, day: 0, inMonth: false });
   return cells;
 }
+
+export * from "./stats-behaviour";
+export * from "./stats-deep";

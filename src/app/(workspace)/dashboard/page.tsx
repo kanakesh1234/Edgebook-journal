@@ -9,6 +9,7 @@ import { scopeToPrimary } from "@/lib/challenges";
 import { PlanTradeFlow } from "@/components/journal/plan-trade-flow";
 import { CalendarView } from "@/components/calendar/calendar-view";
 import { formatDateFull, todayKey } from "@/lib/format";
+import { nyHour } from "@/lib/tz";
 import { useUi } from "@/lib/ui-store";
 import { Performance } from "@/components/dashboard/performance";
 import { DailyFocusControl } from "@/components/dashboard/daily-focus-control";
@@ -44,7 +45,7 @@ export default function DashboardPage() {
   const stats = useMemo(() => computeStats(entries, settings), [entries, settings]);
   const streak = useMemo(() => currentStreak(stats.daily), [stats.daily]);
 
-  const hour = new Date().getHours();
+  const hour = nyHour();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const displayName = settings.fullName?.trim() || user?.name || "";
   const firstName = displayName.split(" ")[0] || "trader";
@@ -119,8 +120,15 @@ export default function DashboardPage() {
           startingEquity={settings.startingEquity}
           targetEquity={settings.targetEquity}
           maxDrawdown={settings.maxDrawdown}
-          eyebrow={challenge ? `${challenge.name} · equity` : "Equity"}
+          eyebrow={
+            challenge
+              ? `${challenge.name} · equity`
+              : (rawSettings.challenges?.length ?? 0) > 0
+                ? "All accounts · Settings equity baseline"
+                : "Equity"
+          }
           streak={streak}
+          allAccounts={!challenge && (rawSettings.challenges?.length ?? 0) > 0}
           emptyHint={
             challenge && stats.tradingDays === 0
               ? "Tag trades with this challenge to track its progress."

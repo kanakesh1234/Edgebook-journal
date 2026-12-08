@@ -244,6 +244,10 @@ export interface JournalSettings {
   drawdownMode?: DrawdownMode;
   trailingBasis?: TrailingBasis | null;
   drawdownFloor?: number | null;
+  /** Fee & payout ledger entries across prop firms and accounts. */
+  feeLedger?: FeeLedgerEntry[];
+  /** Dismissed renewal reminder keys (`${challengeId}:${YYYY-MM}`). */
+  dismissedRenewals?: Record<string, string>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -297,6 +301,51 @@ export type DrawdownMode = "static" | "dynamic";
  */
 export type TrailingBasis = "eod" | "live";
 
+export type AccountKind = "evaluation" | "funded" | "personal";
+export type AccountStatus = "active" | "passed" | "failed" | "archived";
+export type AccountSessionClock = "calendar" | "futures" | "cfd";
+export type DailyLossMode = "soft" | "hard";
+export type ConsistencyScope = "pass" | "payout";
+export type ConsistencyBasis = "total_profit" | "profit_target" | "since_last_payout";
+
+export interface DailyLossStep {
+  kind: "balance_delta" | "lucid_scale" | "remove_on_lock";
+  /** Balance gain above startingBalance that triggers the step (e.g. +3000 on Tradeify 50K). */
+  triggerProfit?: number;
+  /** New daily loss limit once triggered. */
+  newLimit?: number;
+  /** LucidScale: percentage of highest EOD profit close (e.g. 60). */
+  pctOfBestClose?: number;
+  /** LucidScale: EOD profit close threshold to activate scaling. */
+  triggerCloseAbove?: number;
+  /** True when a payout resets the step until balance crosses triggerProfit again (Tradeify). */
+  resetsOnPayout?: boolean;
+}
+
+export type FeeEntryKind =
+  | "eval_fee"
+  | "reset"
+  | "activation"
+  | "subscription"
+  | "payout"
+  | "other_refund";
+
+export interface FeeLedgerEntry {
+  id: string;
+  kind: FeeEntryKind;
+  /** Positive dollar/currency amount. */
+  amount: number;
+  /** YYYY-MM-DD in America/New_York. */
+  date: string;
+  /** Linked challenge/account id, or null for firm-level costs. */
+  challengeId?: string | null;
+  firmName?: string;
+  note?: string;
+  autoSource?: "manual" | "renewal";
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface Challenge {
   id: string;
   name: string;
@@ -320,6 +369,58 @@ export interface Challenge {
   tradeLimit?: number | null;
   instruments?: string[];
   createdAt: number;
+  updatedAt?: number;
+
+  /* ---- Step 1 Prop Account Engine fields (all optional for backward compat) ---- */
+  accountKind?: AccountKind;
+  accountStatus?: AccountStatus;
+  accountNumber?: string;
+  firmId?: string;
+  firmName?: string;
+  planName?: string;
+  presetId?: string;
+  presetVerifiedAt?: string;
+  /** Legacy challenges without this field default to "calendar" (NY Calendar Day). */
+  sessionClock?: AccountSessionClock;
+  /** Opening P&L accrued before logging in EdgeBook ("Already trading"). */
+  priorPnl?: number | null;
+  /** Known current max-loss floor from firm dashboard when joining mid-account. */
+  initialFloor?: number | null;
+  /** Lock level expressed as dollars above startingBalance (e.g. 0 or 100). */
+  lockLevelDelta?: number | null;
+  /** First payout locks trailing floor straight to lock level. */
+  payoutLocksFloor?: boolean;
+  /** True for most firms; false ONLY for gross-profit drawdown firms (e.g. TradeDay Quick Pay Funded). */
+  payoutsLowerDrawdownBalance?: boolean;
+  dailyLossMode?: DailyLossMode;
+  dailyLossOptional?: boolean;
+  dailyLossPctOfDayStart?: number | null;
+  dailyLossSteps?: DailyLossStep[];
+  consistencyLimitPct?: number | null;
+  consistencyScope?: ConsistencyScope;
+  consistencyBasis?: ConsistencyBasis;
+  consistencyExactIsOver?: boolean;
+  consistencyWarningOnly?: boolean;
+  /** Eval: min trading days to pass. Funded: payout days required per cycle. */
+  minTradingDays?: number | null;
+  /** Funded payout day minimum profit (e.g. $150+ on Topstep XFA). */
+  minDayProfit?: number | null;
+  /** Monthly subscription/renewal billing day (1..31). */
+  billingDayOfMonth?: number | null;
+  billingAmount?: number | null;
+  renewalDisabled?: boolean;
+  /** Explicit payout profit split % (defaults to 90 when unknown). */
+  profitSplitPct?: number | null;
+  /** Plan classification track for display clarity ("evaluation" | "instant" | "funded"). */
+  planTrack?: "evaluation" | "instant" | "funded";
+  /** Verified contract cap text when provided by the firm (e.g. "5 minis" or "4"). */
+  maxContracts?: string | null;
+  /** Optional plan reset fee (account currency) for ledger / fee guidance. */
+  resetFee?: number | null;
+  /** Optional funded activation fee (account currency). */
+  activationFee?: number | null;
+  /** Rule field keys manually overridden away from the selected preset. */
+  overriddenFields?: string[];
 }
 
 /* ------------------------------------------------------------------ */

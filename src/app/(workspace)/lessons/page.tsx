@@ -198,13 +198,18 @@ export default function LessonsPage() {
       <header className="flex items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="font-display text-[26px] font-semibold tracking-[-0.02em] text-ink sm:text-3xl">Lessons</h1>
-          <p className="mt-1.5 max-w-md text-[15px] leading-relaxed text-muted">Playbooks and notes from you and your circle.</p>
+          <p className="mt-1.5 max-w-md text-[15px] leading-relaxed text-muted">Playbooks and daily notes from you and your circle.</p>
         </div>
-        <Link href="/lessons/new" className={cn(btnPrimary, "shrink-0")}>
-          <PlusIcon className="h-4 w-4" />
-          <span className="hidden sm:inline">Write a lesson</span>
-          <span className="sm:hidden">Write</span>
-        </Link>
+        <div className="flex shrink-0 items-center gap-2">
+          <Link href="/lessons/new" className={cn(btn, "hidden sm:inline-flex")}>
+            Daily note
+          </Link>
+          <Link href="/lessons/new" className={cn(btnPrimary, "shrink-0")}>
+            <PlusIcon className="h-4 w-4" />
+            <span className="hidden sm:inline">Write a lesson</span>
+            <span className="sm:hidden">Write</span>
+          </Link>
+        </div>
       </header>
 
       {/* Progress: a single quiet line, only once you've started reading */}

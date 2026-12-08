@@ -1,7 +1,7 @@
 "use client";
 
 import { create } from "zustand";
-import type { Challenge, JournalEntry, JournalSettings, NoTradeLog, PlaybookSetup, TradePlan, TradeReflection } from "./types";
+import type { Challenge, FeeLedgerEntry, JournalEntry, JournalSettings, NoTradeLog, PlaybookSetup, TradePlan, TradeReflection } from "./types";
 import { defaultSettings, reviewStatusOf } from "./types";
 import {
   dataStore,
@@ -119,6 +119,10 @@ interface AppState {
   saveChallenge(challenge: Challenge): Promise<void>;
   deleteChallenge(id: string): Promise<number>;
   setPrimaryChallenge(id: string | null): Promise<void>;
+  saveFeeEntry(entry: FeeLedgerEntry): Promise<void>;
+  deleteFeeEntry(id: string): Promise<void>;
+  dismissRenewal(challengeId: string, monthKey: string): Promise<void>;
+  confirmRenewal(challenge: Challenge, date: string): Promise<FeeLedgerEntry>;
   saveSetup(setup: PlaybookSetup): Promise<void>;
   deleteSetup(id: string): Promise<void>;
   createEntries(drafts: EntryDraft[]): Promise<JournalEntry[]>;
@@ -770,10 +774,11 @@ export const useApp = create<AppState>((set, get) => ({
     const { user, entries, settings, dayLogs } = get();
     if (!user) throw new Error("Not signed in");
     delete _deletedChallengeIds[challenge.id];
+    const stamped: Challenge = { ...challenge, updatedAt: Date.now() };
     const existing = settings.challenges ?? [];
     const challenges = existing.some((c) => c.id === challenge.id)
-      ? existing.map((c) => (c.id === challenge.id ? challenge : c))
-      : [...existing, challenge];
+      ? existing.map((c) => (c.id === challenge.id ? stamped : c))
+      : [...existing, stamped];
     const next = { ...settings, challenges };
     set({ settings: next });
     await persist(user.id, entries, next, dayLogs, get().plans);
@@ -794,9 +799,11 @@ export const useApp = create<AppState>((set, get) => ({
     const nextEntries = entries.filter((e) => !doomedIds.has(e.id));
     const cleaned = purgeTradeTraces(doomedIds, settings, plans);
     const nextPlans = cleaned.plans.filter((p) => p.challengeId !== id);
+    const nextFeeLedger = (settings.feeLedger ?? []).filter((f) => f.challengeId !== id);
     const next = {
       ...cleaned.settings,
       challenges: (settings.challenges ?? []).filter((c) => c.id !== id),
+      feeLedger: nextFeeLedger,
       primaryChallengeId: settings.primaryChallengeId === id ? null : settings.primaryChallengeId,
     };
     set({ entries: nextEntries, settings: next, plans: nextPlans });
@@ -810,6 +817,58 @@ export const useApp = create<AppState>((set, get) => ({
     const next = { ...settings, primaryChallengeId: id };
     set({ settings: next });
     await persist(user.id, entries, next, dayLogs, get().plans);
+  },
+
+  async saveFeeEntry(entry) {
+    const { user, entries, settings, dayLogs } = get();
+    if (!user) throw new Error("Not signed in");
+    const stamped: FeeLedgerEntry = { ...entry, updatedAt: Date.now() };
+    const existing = settings.feeLedger ?? [];
+    const feeLedger = existing.some((f) => f.id === entry.id)
+      ? existing.map((f) => (f.id === entry.id ? stamped : f))
+      : [...existing, stamped];
+    const next = { ...settings, feeLedger };
+    set({ settings: next });
+    await persist(user.id, entries, next, dayLogs, get().plans);
+  },
+
+  async deleteFeeEntry(id) {
+    const { user, entries, settings, dayLogs } = get();
+    if (!user) throw new Error("Not signed in");
+    const feeLedger = (settings.feeLedger ?? []).filter((f) => f.id !== id);
+    const next = { ...settings, feeLedger };
+    set({ settings: next });
+    await persist(user.id, entries, next, dayLogs, get().plans);
+  },
+
+  async dismissRenewal(challengeId, monthKey) {
+    const { user, entries, settings, dayLogs } = get();
+    if (!user) return;
+    const dismissedRenewals = {
+      ...(settings.dismissedRenewals ?? {}),
+      [`${challengeId}:${monthKey}`]: monthKey,
+    };
+    const next = { ...settings, dismissedRenewals };
+    set({ settings: next });
+    await persist(user.id, entries, next, dayLogs, get().plans);
+  },
+
+  async confirmRenewal(challenge, date) {
+    const now = Date.now();
+    const entry: FeeLedgerEntry = {
+      id: uid(`fee_${now.toString(36)}`),
+      kind: "subscription",
+      amount: challenge.billingAmount && challenge.billingAmount > 0 ? challenge.billingAmount : 0,
+      date,
+      challengeId: challenge.id,
+      firmName: challenge.firmName ?? challenge.name,
+      note: `Monthly renewal · ${challenge.name}`,
+      autoSource: "renewal",
+      createdAt: now,
+      updatedAt: now,
+    };
+    await get().saveFeeEntry(entry);
+    return entry;
   },
 
   async saveSetup(setup) {

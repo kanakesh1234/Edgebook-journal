@@ -1,15 +1,16 @@
 import type { LessonView } from "./types";
+import { formatNyDate, nyTimeParts } from "@/lib/tz";
 
-const sameYear = (t: number) => new Date(t).getFullYear() === new Date().getFullYear();
+const sameYear = (t: number) => nyTimeParts(t).year === nyTimeParts(Date.now()).year;
 
-/** "Oct 4" this year, "Oct 4, 2025" otherwise. */
+/** "Oct 4" this year, "Oct 4, 2025" otherwise (America/New_York). */
 export function fmtShort(t: number): string {
-  return new Date(t).toLocaleDateString(undefined, sameYear(t) ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+  return formatNyDate(t, sameYear(t) ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
 }
 
-/** "Oct 4, 2026" */
+/** "Oct 4, 2026" (America/New_York) */
 export function fmtLong(t: number): string {
-  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return formatNyDate(t, { month: "short", day: "numeric", year: "numeric" });
 }
 
 /** Compact relative time for comments. Falls back to a date after a week. */

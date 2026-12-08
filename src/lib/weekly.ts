@@ -1,5 +1,6 @@
 import type { JournalEntry, TradePlan } from "./types";
-import { addDays, parseDateKey, todayKey, weekdayShort } from "./format";
+import { addDays, todayKey, weekdayShort } from "./format";
+import { calendarUtcDate } from "./tz";
 import { mistakeOf, type MistakeKey } from "./mistakes";
 import { feelingFromReview, feelingOf, type FeelingKey } from "./feelings";
 import { dayLimitFor, dayTrades, riskFor, type DayRisk } from "./risk";
@@ -8,7 +9,7 @@ import { dayLimitFor, dayTrades, riskFor, type DayRisk } from "./risk";
  * Weekly review model. Pure functions over the journal: nothing here is stored, so the review always matches the
  * trades, plans and autopsies as they are right now. Weeks run Monday → Sunday and are keyed by their Monday.
  */
-export const weekStartOf = (date: string) => addDays(date, -((parseDateKey(date).getDay() + 6) % 7));
+export const weekStartOf = (date: string) => addDays(date, -((calendarUtcDate(date).getUTCDay() + 6) % 7));
 export const weekEndOf = (start: string) => addDays(start, 6);
 export const shiftWeek = (start: string, n: number) => addDays(start, n * 7);
 export const thisWeekStart = () => weekStartOf(todayKey());

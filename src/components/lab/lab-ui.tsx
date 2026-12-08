@@ -22,14 +22,14 @@ export const EASE = [0.16, 1, 0.3, 1] as const;
 export const SPRING = { type: "spring", stiffness: 420, damping: 36 } as const;
 
 export const btnPrimary =
-  "inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-control bg-gold-strong px-4 text-sm font-semibold tracking-[-0.01em] text-on-gold transition-[background-color,transform] duration-200 hover:bg-gold-strong-hover active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
+  "lab-btn-gold inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-gold-strong px-4 text-sm font-semibold tracking-[-0.01em] text-on-gold transition-[background-color,transform] duration-200 hover:bg-gold-strong-hover active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
 export const btn =
-  "inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-control border border-line bg-raised px-4 text-sm font-medium tracking-[-0.01em] text-ink transition-[background-color,border-color,transform] duration-200 hover:border-line-strong active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
+  "inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-raised px-4 text-sm font-medium tracking-[-0.01em] text-ink transition-[background-color,border-color,transform] duration-200 hover:border-line-strong active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50";
 export const btnDanger =
-  "inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-control border border-loss/35 bg-loss/[0.07] px-4 text-sm font-semibold tracking-[-0.01em] text-loss transition-[background-color,transform] duration-200 hover:bg-loss/[0.14] active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40";
+  "inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-loss/35 bg-loss/[0.07] px-4 text-sm font-semibold tracking-[-0.01em] text-loss transition-[background-color,transform] duration-200 hover:bg-loss/[0.14] active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40";
 /** Quiet text button used in sheet headers (Edit, Done, Make primary). */
 export const btnText =
-  "inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[14px] font-medium text-gold-deep transition-[background-color,transform,opacity] duration-150 hover:bg-gold/10 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40 dark:text-gold";
+  "inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[14px] font-medium text-gold-deep transition-[background-color,transform,opacity] duration-150 hover:bg-gold/10 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40 dark:text-gold";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -287,11 +287,13 @@ export function SearchField({
   onChange,
   placeholder,
   inputRef,
+  pill = false,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
   inputRef: RefObject<HTMLInputElement | null>;
+  pill?: boolean;
 }) {
   return (
     <label className="relative min-w-0 flex-1">
@@ -313,7 +315,10 @@ export function SearchField({
         autoComplete="off"
         spellCheck={false}
         placeholder={placeholder}
-        className="h-10 w-full rounded-control border border-line bg-raised pl-10 pr-10 text-base text-ink transition-[border-color,box-shadow] duration-200 placeholder:text-faint hover:border-line-strong focus:border-gold/60 focus:outline-none focus:ring-4 focus:ring-gold/10 sm:text-[15px]"
+        className={cn(
+          "h-10 w-full border border-line bg-raised pl-10 pr-10 text-base text-ink transition-[border-color,box-shadow] duration-200 placeholder:text-faint hover:border-line-strong focus:border-gold/60 focus:outline-none focus:ring-4 focus:ring-gold/10 sm:text-[15px]",
+          pill ? "rounded-full" : "rounded-control",
+        )}
       />
       {value ? (
         <button
@@ -348,11 +353,13 @@ export function FilterSortMenu({
   groups,
   dirty,
   onReset,
+  pill = false,
 }: {
   label: string;
   groups: MenuGroup[];
   dirty: boolean;
   onReset: () => void;
+  pill?: boolean;
 }) {
   return (
     <Popover
@@ -365,7 +372,8 @@ export function FilterSortMenu({
           aria-expanded={open}
           onClick={toggle}
           className={cn(
-            "relative inline-flex h-10 w-10 shrink-0 items-center justify-center gap-2 rounded-control border bg-raised text-[14px] font-medium transition-colors duration-200 hover:text-ink sm:w-auto sm:px-3.5",
+            "relative inline-flex h-10 w-10 shrink-0 items-center justify-center gap-2 border bg-raised text-[14px] font-medium transition-colors duration-200 hover:text-ink sm:w-auto",
+            pill ? "rounded-full sm:px-4" : "rounded-control sm:px-3.5",
             dirty || open ? "border-gold/50 text-gold-deep dark:text-gold" : "border-line text-muted hover:border-line-strong",
           )}
         >
@@ -546,6 +554,7 @@ export function Sheet({
   actions,
   footer,
   locked,
+  size = "default",
   children,
 }: {
   open: boolean;
@@ -556,6 +565,7 @@ export function Sheet({
   footer?: ReactNode;
   /** Another overlay (e.g. a confirmation) is on top: ignore Escape. */
   locked?: boolean;
+  size?: "default" | "wide";
   children: ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -638,6 +648,7 @@ export function Sheet({
             aria-modal="true"
             aria-label={label}
             tabIndex={-1}
+            data-size={size === "wide" ? "wide" : undefined}
             className="lb-sheet"
             initial={hidden}
             animate={shown}

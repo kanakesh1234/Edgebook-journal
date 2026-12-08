@@ -86,7 +86,9 @@ function BacktestWorkspaceInner() {
       return;
     }
     await saveSession();
-    router.push("/lab#backtesting");
+    const { flushBacktestsToCloud } = await import("@/lib/backtesting/persistence");
+    await flushBacktestsToCloud();
+    router.push("/backtesting");
   };
   const [replayOpen, setReplayOpen] = useState(true);
   const [ticketOpen, setTicketOpen] = useState(false);
@@ -117,12 +119,12 @@ function BacktestWorkspaceInner() {
   // Context menu → Settings…
   useEffect(() => onChartCommand((c) => { if (c.type === "settings") setSettingsOpen(true); }), []);
 
-  // Load session from IndexedDB if we have an ID
+  // Load session from IndexedDB if we have an ID (or switched session ID)
   useEffect(() => {
-    if (sessionId && !config) {
-      loadSession(sessionId);
+    if (sessionId && useBacktest.getState().sessionId !== sessionId) {
+      void loadSession(sessionId);
     }
-  }, [sessionId, config, loadSession]);
+  }, [sessionId, loadSession]);
 
   // Also check sessionStorage for new session handoff
   useEffect(() => {
@@ -287,13 +289,67 @@ function BacktestWorkspaceInner() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Auto-save periodically (skip throw-away journal replays)
+  // Auto-save periodically + debounced on edits + flush on tab hide/leave (skip throw-away journal replays)
   useEffect(() => {
     if (!config || config.journalReplay || config.replayTrade) return;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let prevDrawings = useBacktest.getState().drawings;
+    let prevClosed = useBacktest.getState().closedTrades;
+    let prevOpen = useBacktest.getState().openPositions;
+    let prevPending = useBacktest.getState().pendingOrders;
+    let prevAlerts = useBacktest.getState().alerts;
+    let prevLayout = useBacktest.getState().layout;
+    let prevPanes = useBacktest.getState().panes;
+    let prevStyles = useBacktest.getState().toolStyles;
+
+    const unsub = useBacktest.subscribe((s) => {
+      if (
+        s.drawings === prevDrawings &&
+        s.closedTrades === prevClosed &&
+        s.openPositions === prevOpen &&
+        s.pendingOrders === prevPending &&
+        s.alerts === prevAlerts &&
+        s.layout === prevLayout &&
+        s.panes === prevPanes &&
+        s.toolStyles === prevStyles
+      ) return;
+      prevDrawings = s.drawings;
+      prevClosed = s.closedTrades;
+      prevOpen = s.openPositions;
+      prevPending = s.pendingOrders;
+      prevAlerts = s.alerts;
+      prevLayout = s.layout;
+      prevPanes = s.panes;
+      prevStyles = s.toolStyles;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        void saveSession();
+      }, 800);
+    });
+
+    const flushNow = () => {
+      if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+      void saveSession().then(async () => {
+        const { flushBacktestsToCloud } = await import("@/lib/backtesting/persistence");
+        void flushBacktestsToCloud({ keepalive: true });
+      });
+    };
+    const onVis = () => { if (document.visibilityState === "hidden") flushNow(); };
+    window.addEventListener("pagehide", flushNow);
+    document.addEventListener("visibilitychange", onVis);
+
     const timer = setInterval(() => {
-      if (config && !config.journalReplay && !config.replayTrade) saveSession();
+      if (config && !config.journalReplay && !config.replayTrade) void saveSession();
     }, 30_000);
-    return () => clearInterval(timer);
+
+    return () => {
+      unsub();
+      if (debounceTimer) clearTimeout(debounceTimer);
+      clearInterval(timer);
+      window.removeEventListener("pagehide", flushNow);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [config, saveSession]);
 
   // Alert notice → toast (the store notice itself still clears on its own timer, as before).
@@ -314,7 +370,7 @@ function BacktestWorkspaceInner() {
           <EJMark size={44} title="" />
           <h2>No session open</h2>
           <p>Pick a backtest from your sessions to start replaying.</p>
-          <button type="button" className="tv-btn primary" onClick={() => router.push("/lab#backtesting")}>Back to sessions</button>
+          <button type="button" className="tv-btn primary" onClick={() => router.push("/backtesting")}>Back to sessions</button>
         </div>
       </div>
     );

@@ -75,38 +75,38 @@ export function MoveToChallengeModal({ open, entry, onClose }: { open: boolean; 
   };
 
   return (
-    <Modal open={open} onClose={onClose} size="md" label="Move to challenge">
+    <Modal open={open} onClose={onClose} size="md" label="Move to account">
       <SheetFrame
         onClose={onClose}
-        hint={error ? <Hint text={error} tone="warn" /> : <Hint text={current ? `Currently in ${current.name}` : "Currently unassigned"} tone="muted" />}
+        hint={error ? <Hint text={error} tone="warn" /> : <Hint text={current ? `Currently in ${current.name}` : "Currently unassigned (All Accounts)"} tone="muted" />}
         actions={<PrimaryButton disabled={!changed} loading={saving} onClick={() => void submit()}>Move</PrimaryButton>}
       >
         <div className="space-y-8">
-          <StepTitle title="Move to challenge" subtitle={summary ? `${summary} · ${formatDateMedium(entry.date)} · ${formatSignedMoney(entry.pnl, currency)}` : `${formatDateMedium(entry.date)} · ${formatSignedMoney(entry.pnl, currency)}`} />
+          <StepTitle title="Move to account" subtitle={summary ? `${summary} · ${formatDateMedium(entry.date)} · ${formatSignedMoney(entry.pnl, currency)}` : `${formatDateMedium(entry.date)} · ${formatSignedMoney(entry.pnl, currency)}`} />
           <p className="text-[14px] leading-relaxed text-muted">
-            Re-file this trade without changing its charts, review or notes. Its executed plan moves with it.
+            Re-file this trade under an account without changing its charts, review or notes. Its executed plan moves with it.
           </p>
 
-          <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Destination challenge">
+          <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Destination account">
             {challenges.map((c) => (
               <ChoiceCard
                 key={c.id}
                 selected={!creating && challengeId === c.id}
                 title={c.name}
-                meta={c.id === settings.primaryChallengeId ? "Primary challenge" : c.id === entry.challengeId ? "Current" : undefined}
+                meta={c.id === settings.primaryChallengeId ? "Active account" : c.id === entry.challengeId ? "Current" : undefined}
                 onClick={() => pick(c.id)}
               />
             ))}
-            <ChoiceCard selected={!creating && challengeId === ""} title="No challenge" meta="Leave it unassigned" onClick={() => pick("")} />
-            <ChoiceCard selected={creating} title="New challenge" meta="Create one now" onClick={startCreate} />
+            <ChoiceCard selected={!creating && challengeId === ""} title="Unassigned" meta="Visible in All Accounts only" onClick={() => pick("")} />
+            <ChoiceCard selected={creating} title="New account" meta="Create one now" onClick={startCreate} />
           </div>
 
           <AnimatePresence initial={false}>
             {creating && (
               <Collapse key="new-challenge">
                 <div className="space-y-2.5 p-1 pt-0">
-                  <Label done={newChallengeName.trim() !== ""} htmlFor="move-new-challenge">Challenge name</Label>
-                  <TextBox id="move-new-challenge" autoFocus value={newChallengeName} onChange={(e) => setNewChallengeName(e.target.value)} placeholder="e.g. March $25K Challenge" maxLength={80} />
+                  <Label done={newChallengeName.trim() !== ""} htmlFor="move-new-challenge">Account name</Label>
+                  <TextBox id="move-new-challenge" autoFocus value={newChallengeName} onChange={(e) => setNewChallengeName(e.target.value)} placeholder="e.g. Topstep 50K Combine" maxLength={80} />
                 </div>
               </Collapse>
             )}
