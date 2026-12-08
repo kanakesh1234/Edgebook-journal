@@ -694,9 +694,19 @@ export const INSTRUMENTS: InstrumentSpec[] = [
   },
 ];
 
+const INSTRUMENT_LOOKUP = new Map<string, InstrumentSpec>();
+for (const inst of INSTRUMENTS) {
+  const sym = inst.symbol.toUpperCase();
+  INSTRUMENT_LOOKUP.set(sym, inst);
+  if (inst.providerSymbol) {
+    const prov = inst.providerSymbol.toUpperCase();
+    if (!INSTRUMENT_LOOKUP.has(prov)) INSTRUMENT_LOOKUP.set(prov, inst);
+  }
+}
+
 export function instrumentBySymbol(symbol: string): InstrumentSpec | undefined {
-  const up = symbol.toUpperCase();
-  return INSTRUMENTS.find((i) => i.symbol.toUpperCase() === up);
+  const up = symbol.trim().toUpperCase();
+  return INSTRUMENT_LOOKUP.get(up) ?? INSTRUMENT_LOOKUP.get(up.replace(/\//g, ""));
 }
 
 /**
@@ -705,15 +715,14 @@ export function instrumentBySymbol(symbol: string): InstrumentSpec | undefined {
  */
 export function resolveInstrumentSpec(symbol: string): InstrumentSpec {
   const up = symbol.trim().toUpperCase();
-  const exact = INSTRUMENTS.find(
-    (i) => i.symbol.toUpperCase() === up || i.providerSymbol?.toUpperCase() === up,
-  );
+  const compact = up.replace(/\//g, "");
+  const exact = INSTRUMENT_LOOKUP.get(up) ?? INSTRUMENT_LOOKUP.get(compact);
   if (exact) return exact;
 
   const isFutures = up.endsWith(".F");
-  const isCrypto = /^(BTC|ETH|SOL|XRP|ADA|DOGE|AVAX|BNB|LTC)(USD|USDT)$/.test(up);
-  const isJpy = /^[A-Z]{3}JPY$/.test(up);
-  const isForex = /^[A-Z]{6}$/.test(up) && !isCrypto;
+  const isCrypto = /^(BTC|ETH|SOL|XRP|ADA|DOGE|AVAX|BNB|LTC)(USD|USDT)$/.test(compact);
+  const isJpy = /^[A-Z]{3}JPY$/.test(compact);
+  const isForex = /^[A-Z]{6}$/.test(compact) && !isCrypto;
 
   const assetClass: AssetClass = isFutures
     ? "futures"

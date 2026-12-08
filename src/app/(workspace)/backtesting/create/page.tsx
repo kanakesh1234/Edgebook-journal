@@ -281,10 +281,16 @@ export default function CreateBacktestPage() {
     if (instruments.length === 0) found.push({ field: "instruments", message: "Select at least one instrument" });
     setErrors(found);
     if (found.length > 0) return;
-    initSession(config as BacktestConfig);
-    await saveSession();
-    const id = useBacktest.getState().sessionId;
-    router.push(`/backtesting/session?id=${id}`);
+    try {
+      initSession(config as BacktestConfig);
+      await saveSession();
+      const id = useBacktest.getState().sessionId;
+      if (!id) throw new Error("Missing session ID");
+      router.push(`/backtesting/session?id=${id}`);
+    } catch (err) {
+      console.error("[Backtesting] Failed to create session:", err);
+      setErrors([{ field: "form", message: "Could not save session. Please try again." }]);
+    }
   }
 
   const onCreate = async () => {

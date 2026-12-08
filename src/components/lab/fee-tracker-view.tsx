@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useApp } from "@/lib/store";
 import type { FeeEntryKind, FeeLedgerEntry } from "@/lib/types";
 import {
@@ -18,13 +18,14 @@ import { EmptyState, pnlClass } from "@/components/ui/misc";
 import { toast } from "@/components/ui/toast";
 import {
   CheckIcon,
+  ChevronDownIcon,
   DownloadIcon,
   PencilIcon,
   PlusIcon,
   TrashIcon,
   XIcon,
 } from "@/components/ui/icons";
-import { SearchField, StatusPill, btn, btnPrimary } from "./lab-ui";
+import { MenuItem, Popover, SearchField, StatusPill, btn, btnPrimary } from "./lab-ui";
 import { fmtDay } from "./lab-model";
 
 type AccountFilter = "all" | "funded" | "evaluation" | "failed";
@@ -57,7 +58,7 @@ export function FeeTrackerView({
   const [accountFilter, setAccountFilter] = useState<AccountFilter>("all");
   const [kindFilter, setKindFilter] = useState<"all" | FeeEntryKind>("all");
   const [query, setQuery] = useState("");
-  const searchRef = { current: null as HTMLInputElement | null };
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const challengeMap = useMemo(() => new Map(challenges.map((c) => [c.id, c])), [challenges]);
 
@@ -323,10 +324,10 @@ export function FeeTrackerView({
                   type="button"
                   onClick={() => setAccountFilter(f.id)}
                   className={cn(
-                    "rounded-full px-3 py-1 text-[12px] font-medium transition-colors",
+                    "rounded-full border px-3.5 py-1 text-[12px] font-medium transition-colors",
                     accountFilter === f.id
-                      ? "bg-ink text-canvas"
-                      : "bg-well text-muted hover:text-ink",
+                      ? "border-gold-strong bg-gold-strong text-on-gold"
+                      : "border-line bg-surface text-muted hover:border-line-strong hover:text-ink",
                   )}
                 >
                   {f.label}
@@ -382,24 +383,59 @@ export function FeeTrackerView({
             <div className="w-48 sm:w-56">
               <SearchField
                 inputRef={searchRef}
+                pill
                 value={query}
                 onChange={setQuery}
                 placeholder="Search ledger"
               />
             </div>
-            <select
-              aria-label="Filter by entry type"
-              value={kindFilter}
-              onChange={(e) => setKindFilter(e.target.value as "all" | FeeEntryKind)}
-              className="h-10 rounded-control border border-line bg-raised px-3 text-[13px] text-ink"
+            <Popover
+              width={212}
+              trigger={({ open, toggle }) => (
+                <button
+                  type="button"
+                  aria-label="Filter by entry type"
+                  aria-haspopup="menu"
+                  aria-expanded={open}
+                  onClick={toggle}
+                  className={cn(
+                    "inline-flex h-10 items-center gap-2 rounded-full border bg-raised px-4 text-[13px] font-medium transition-colors",
+                    open || kindFilter !== "all"
+                      ? "border-gold/55 text-gold-deep dark:text-gold"
+                      : "border-line text-ink hover:border-line-strong",
+                  )}
+                >
+                  <span>{kindFilter === "all" ? "All types" : FEE_KIND_LABELS[kindFilter]}</span>
+                  <ChevronDownIcon className={cn("h-3.5 w-3.5 text-faint transition-transform", open && "rotate-180")} />
+                </button>
+              )}
             >
-              <option value="all">All types</option>
-              {(Object.keys(FEE_KIND_LABELS) as FeeEntryKind[]).map((k) => (
-                <option key={k} value={k}>
-                  {FEE_KIND_LABELS[k]}
-                </option>
-              ))}
-            </select>
+              {(close) => (
+                <>
+                  <MenuItem
+                    checked={kindFilter === "all"}
+                    onClick={() => {
+                      setKindFilter("all");
+                      close();
+                    }}
+                  >
+                    All types
+                  </MenuItem>
+                  {(Object.keys(FEE_KIND_LABELS) as FeeEntryKind[]).map((k) => (
+                    <MenuItem
+                      key={k}
+                      checked={kindFilter === k}
+                      onClick={() => {
+                        setKindFilter(k);
+                        close();
+                      }}
+                    >
+                      {FEE_KIND_LABELS[k]}
+                    </MenuItem>
+                  ))}
+                </>
+              )}
+            </Popover>
           </div>
         </div>
 

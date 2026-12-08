@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import { useApp } from "@/lib/store";
 import { useBacktest } from "@/lib/backtesting/store";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
-import { ArrowLeftIcon, PlusIcon } from "@/components/ui/icons";
+import { PlusIcon } from "@/components/ui/icons";
 import { LabProvider, useLab } from "@/components/lab/lab-overlays";
 import { Overview } from "@/components/lab/overview";
 import { SetupsView } from "@/components/lab/playbook";
@@ -35,14 +35,6 @@ import "@/components/lab/lab.css";
 /** Survives navigating within the session so Lab remembers the active environment. */
 let remembered: LabTab = "overview";
 
-/**
- * Trading Lab — Dedicated Environments:
- *   - Overview    (Full-viewport Command Centre + scroll-blurred transition into Spatial Hub)
- *   - Accounts    (22 Prop Firm Presets, Room-to-Fail, Daily Loss, Consistency, Cards/List)
- *   - Fee Tracker (Prop Net, Cumulative Crossover Chart, Renewals, Ledger & CSV Export)
- *   - Playbook    (Setups, Rules, Per-setup Stats)
- * Note: Backtesting is an independent sidebar destination (`/backtesting`).
- */
 export default function LabPage() {
   const entries = useApp((s) => s.entries);
   const settings = useApp((s) => s.settings);
@@ -164,163 +156,137 @@ function Lab({
     [setupSort],
   );
 
+  const primaryChallenge = useMemo(
+    () => challenges.find((c) => c.primary)?.challenge ?? challenges[0]?.challenge ?? null,
+    [challenges],
+  );
+  const accountLabel = primaryChallenge ? primaryChallenge.name : "All accounts";
   const showEmpty = entryCount === 0 && setups.length === 0;
-  const inWorkspace = tab !== "overview";
 
   return (
-    <div className="relative isolate w-full pb-28 sm:pb-20">
+    <div className="apple relative isolate mx-auto w-full max-w-[1440px] space-y-6 pb-28 sm:pb-20">
       <div className="lab-ambient" aria-hidden />
-      {/* Floating Apple-inspired Glass Navigation Capsule inside dedicated workspaces */}
-      <AnimatePresence>
-        {inWorkspace && (
-          <motion.div
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reduce ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.96 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="sticky top-3 z-40 mb-6 flex justify-center"
-          >
-            <nav
-              aria-label="Trading Lab environments"
-              className="lab-glass-capsule inline-flex max-w-full items-center gap-1 overflow-x-auto p-2 [scrollbar-width:none]"
+
+      {/* Page Header — mirrors Analytics rhythm */}
+      <header className="ap-rise">
+        <p className="ap-eyebrow">{accountLabel}</p>
+        <h1 className="ap-title mt-1.5">Trading Lab</h1>
+      </header>
+
+      {/* Unified Top Navigation Rail — identical glass & solid gold pill language to Analytics */}
+      <nav
+        aria-label="Trading Lab sections"
+        className="ap-dock ap-glass no-scrollbar ap-rise ap-rise-2"
+      >
+        {TABS.map((t) => {
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-current={active ? "page" : undefined}
+              onClick={() => setTab(t.id)}
+              className={cn(
+                active ? "text-on-gold font-semibold" : "text-muted hover:text-ink",
+              )}
             >
-              <button
-                type="button"
-                onClick={() => setTab("overview")}
-                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-3.5 text-[12.5px] font-medium text-muted transition-[color,background-color,transform] hover:bg-well hover:text-ink active:scale-95"
-              >
-                <ArrowLeftIcon className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Overview</span>
-              </button>
+              {active && (
+                <motion.span
+                  layoutId="lab-tab-pill"
+                  className="ap-thumb"
+                  transition={
+                    reduce
+                      ? { duration: 0 }
+                      : { type: "spring", stiffness: 460, damping: 36 }
+                  }
+                />
+              )}
+              {t.label}
+            </button>
+          );
+        })}
+      </nav>
 
-              <span className="h-4 w-px shrink-0 bg-line" aria-hidden />
-
-              {TABS.filter((t) => t.id !== "overview").map((t) => {
-                const active = tab === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    aria-current={active ? "page" : undefined}
-                    onClick={() => setTab(t.id)}
-                    className={cn(
-                      "relative isolate shrink-0 rounded-full px-4 py-2 text-[13px] font-medium transition-[color,transform] active:scale-95",
-                      active ? "text-gold-deep dark:text-gold" : "text-muted hover:text-ink",
-                    )}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="lab-capsule-thumb"
-                        transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34 }}
-                        className="absolute inset-0 -z-10 rounded-full border border-gold/35 bg-gold/[0.12] shadow-sm"
-                      />
-                    )}
-                    {t.label}
-                  </button>
-                );
-              })}
-            </nav>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Playbook Search / Header bar when inside Playbook */}
+      {/* Playbook Header & Pill Toolbar */}
       {tab === "setups" && (
-        <div className="mb-6 space-y-4">
+        <div className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <h2 className="font-display text-[32px] font-semibold tracking-[-0.03em] text-ink sm:text-[40px]">
+              <h2 className="font-display text-[26px] font-semibold tracking-[-0.02em] text-ink sm:text-3xl">
                 Playbook
               </h2>
-              <p className="mt-1 text-[14.5px] text-muted">
+              <p className="mt-1 text-[14px] text-muted">
                 Defined setups, execution checklists, and per-model statistics.
               </p>
             </div>
-            <button type="button" onClick={lab.newSetup} className={cn(btnPrimary, "h-11 rounded-full px-5")}>
-              <PlusIcon className="h-4 w-4" />
-              New setup
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <div className="w-full sm:w-64">
-              <SearchField
-                inputRef={inputRef}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-full sm:w-56">
+                <SearchField
+                  inputRef={inputRef}
+                  pill
+                  value={query}
+                  onChange={setQuery}
+                  placeholder="Search setups"
+                />
+              </div>
+              <FilterSortMenu
+                label="Sort"
                 pill
-                value={query}
-                onChange={setQuery}
-                placeholder="Search setups"
+                dirty={setupSort !== "playbook"}
+                groups={setupMenuGroups}
+                onReset={() => setSetupSort("playbook")}
               />
+              <button type="button" onClick={lab.newSetup} className={cn(btnPrimary, "h-10 rounded-full px-4")}>
+                <PlusIcon className="h-4 w-4" />
+                New setup
+              </button>
             </div>
-            <FilterSortMenu
-              label="Sort"
-              dirty={setupSort !== "playbook"}
-              groups={setupMenuGroups}
-              onReset={() => setSetupSort("playbook")}
-            />
           </div>
         </div>
       )}
 
-      {/* Accounts Search bar */}
-      {tab === "accounts" && (
-        <div className="mb-4 max-w-xs">
-          <SearchField
-            inputRef={inputRef}
-            pill
-            value={query}
-            onChange={setQuery}
-            placeholder="Search accounts or firms"
+      {/* Active Workspace — immediate mount with subtle rise, zero blank flash */}
+      <div key={tab} className="ap-rise">
+        {tab === "overview" && (
+          <Overview
+            setups={setups}
+            challenges={challenges}
+            sessions={sessions}
+            showEmpty={showEmpty}
+            onTab={setTab}
           />
-        </div>
-      )}
-
-      {/* Environment Content with smooth spatial depth transition */}
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={tab}
-          initial={reduce ? false : { opacity: 0, y: 8, scale: 0.992 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={reduce ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.994 }}
-          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-        >
-          {tab === "overview" && (
-            <Overview
-              setups={setups}
-              challenges={challenges}
-              sessions={sessions}
-              showEmpty={showEmpty}
-              onTab={setTab}
-            />
-          )}
-          {tab === "accounts" && (
-            <AccountsView
-              infos={challenges}
-              query={query}
-              onClear={() => setQuery("")}
-              onLogFee={(kind, cid) => lab.openFeeModal(kind, cid)}
-            />
-          )}
-          {tab === "fees" && (
-            <FeeTrackerView
-              onAddEntry={(kind, cid) => lab.openFeeModal(kind, cid)}
-              onEditEntry={(entry) => lab.editFeeEntry(entry)}
-            />
-          )}
-          {tab === "setups" && (
-            <SetupsView
-              infos={setups}
-              query={query}
-              sort={setupSort}
-              onClear={() => {
-                setQuery("");
-                setSetupSort("playbook");
-              }}
-            />
-          )}
-          {tab === "pass-odds" && <PassOddsView />}
-        </motion.div>
-      </AnimatePresence>
+        )}
+        {tab === "accounts" && (
+          <AccountsView
+            infos={challenges}
+            query={query}
+            onQueryChange={setQuery}
+            searchRef={inputRef}
+            onClear={() => setQuery("")}
+            onLogFee={(kind, cid) => lab.openFeeModal(kind, cid)}
+          />
+        )}
+        {tab === "fees" && (
+          <FeeTrackerView
+            onAddEntry={(kind, cid) => lab.openFeeModal(kind, cid)}
+            onEditEntry={(entry) => lab.editFeeEntry(entry)}
+          />
+        )}
+        {tab === "setups" && (
+          <SetupsView
+            infos={setups}
+            query={query}
+            sort={setupSort}
+            onClear={() => {
+              setQuery("");
+              setSetupSort("playbook");
+            }}
+          />
+        )}
+        {tab === "pass-odds" && <PassOddsView />}
+      </div>
     </div>
   );
 }

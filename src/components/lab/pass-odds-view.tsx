@@ -18,7 +18,8 @@ import {
 import { formatMoney, formatSignedMoney } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
-import { SparklesIcon } from "@/components/ui/icons";
+import { ChevronDownIcon, SparklesIcon } from "@/components/ui/icons";
+import { MenuItem, Popover } from "./lab-ui";
 import { PassOddsFan } from "./pass-odds-fan";
 
 const EASE_IOS = [0.32, 0.72, 0, 1] as const;
@@ -194,6 +195,11 @@ export function PassOddsView() {
         ? "text-gold"
         : "text-loss";
 
+  const displayFailPct =
+    result.timeoutRatePct === 0
+      ? Math.max(0, 100 - result.passRatePct)
+      : result.failRatePct;
+
   const simKey = `${activePreset.id}-${winRatePct}-${avgWinR}-${riskPerTradeUsd}-${tradesPerDay}-${seed}`;
 
   return (
@@ -274,7 +280,7 @@ export function PassOddsView() {
                   Fail rate
                 </p>
                 <p className="num mt-1 text-[24px] font-semibold leading-none tracking-[-0.02em] text-loss sm:text-[28px]">
-                  {result.failRatePct}%
+                  {displayFailPct}%
                 </p>
                 {result.timeoutRatePct > 0 && (
                   <p className="num mt-1 text-[11px] text-faint">
@@ -382,39 +388,89 @@ export function PassOddsView() {
           <div className="space-y-5">
             {/* Preset selectors */}
             <div className="space-y-3">
-              <label className="block space-y-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.11em] text-faint">
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.11em] text-faint">
                   Prop firm
-                </span>
-                <select
-                  value={firmId}
-                  onChange={(e) => handleFirmChange(e.target.value)}
-                  className="h-10 w-full rounded-[12px] border border-line bg-raised px-3 text-[13.5px] font-medium text-ink outline-none transition-colors focus:border-gold"
+                </p>
+                <Popover
+                  align="left"
+                  width={264}
+                  trigger={({ open, toggle }) => (
+                    <button
+                      type="button"
+                      onClick={toggle}
+                      aria-haspopup="menu"
+                      aria-expanded={open}
+                      className={cn(
+                        "flex h-10 w-full items-center justify-between gap-2 rounded-full border bg-raised px-4 text-left text-[13.5px] font-medium text-ink transition-colors",
+                        open ? "border-gold/55" : "border-line hover:border-line-strong",
+                      )}
+                    >
+                      <span className="truncate">{activeFirm?.name ?? activePreset.firmName}</span>
+                      <ChevronDownIcon className={cn("h-3.5 w-3.5 shrink-0 text-faint transition-transform", open && "rotate-180")} />
+                    </button>
+                  )}
                 >
-                  {EVAL_FIRMS.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  {(close) => (
+                    <div className="max-h-60 overflow-y-auto">
+                      {EVAL_FIRMS.map((f) => (
+                        <MenuItem
+                          key={f.id}
+                          checked={f.id === firmId}
+                          onClick={() => {
+                            handleFirmChange(f.id);
+                            close();
+                          }}
+                        >
+                          {f.name}
+                        </MenuItem>
+                      ))}
+                    </div>
+                  )}
+                </Popover>
+              </div>
 
-              <label className="block space-y-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.11em] text-faint">
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.11em] text-faint">
                   Evaluation plan
-                </span>
-                <select
-                  value={activePreset.id}
-                  onChange={(e) => handlePresetChange(e.target.value)}
-                  className="h-10 w-full rounded-[12px] border border-line bg-raised px-3 text-[13.5px] font-medium text-ink outline-none transition-colors focus:border-gold"
+                </p>
+                <Popover
+                  align="left"
+                  width={264}
+                  trigger={({ open, toggle }) => (
+                    <button
+                      type="button"
+                      onClick={toggle}
+                      aria-haspopup="menu"
+                      aria-expanded={open}
+                      className={cn(
+                        "flex h-10 w-full items-center justify-between gap-2 rounded-full border bg-raised px-4 text-left text-[13.5px] font-medium text-ink transition-colors",
+                        open ? "border-gold/55" : "border-line hover:border-line-strong",
+                      )}
+                    >
+                      <span className="truncate">{activePreset.planName} · {activePreset.sizeLabel}</span>
+                      <ChevronDownIcon className={cn("h-3.5 w-3.5 shrink-0 text-faint transition-transform", open && "rotate-180")} />
+                    </button>
+                  )}
                 >
-                  {firmPresets.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.planName} · {p.sizeLabel}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  {(close) => (
+                    <div className="max-h-60 overflow-y-auto">
+                      {firmPresets.map((p) => (
+                        <MenuItem
+                          key={p.id}
+                          checked={p.id === activePreset.id}
+                          onClick={() => {
+                            handlePresetChange(p.id);
+                            close();
+                          }}
+                        >
+                          {p.planName} · {p.sizeLabel}
+                        </MenuItem>
+                      ))}
+                    </div>
+                  )}
+                </Popover>
+              </div>
             </div>
 
             <div className="border-t border-line-soft pt-5 space-y-4">
@@ -512,21 +568,38 @@ function SliderControl({
   value: number;
   onChange: (v: number) => void;
 }) {
+  const [dragging, setDragging] = useState(false);
+  const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
+
   return (
-    <label className="block space-y-2">
+    <label className="block space-y-2.5">
       <div className="flex items-center justify-between text-[13px]">
         <span className="font-medium text-muted">{label}</span>
         <span className="num font-semibold text-ink">{display}</span>
       </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-line accent-gold"
-      />
+      <div className="relative flex h-6 items-center">
+        <div className="gold-slider-track relative h-1.5 w-full overflow-hidden rounded-full">
+          <div className="gold-slider-fill h-full rounded-full" style={{ width: `${pct}%` }} />
+        </div>
+        <span
+          aria-hidden
+          data-dragging={dragging ? "true" : undefined}
+          className="gold-slider-thumb pointer-events-none absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full"
+          style={{ left: `${pct}%` }}
+        />
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onPointerDown={() => setDragging(true)}
+          onPointerUp={() => setDragging(false)}
+          onBlur={() => setDragging(false)}
+          onChange={(e) => onChange(Number(e.target.value))}
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+        />
+      </div>
     </label>
   );
 }

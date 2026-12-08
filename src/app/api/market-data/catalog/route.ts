@@ -47,13 +47,31 @@ export async function GET(request: Request) {
 
     const raw = await res.json();
 
+const TRADABLE_DATASETS = new Set([
+  "fx",
+  "crypto",
+  "commodity",
+  "futures",
+  "index",
+  "volatility",
+  "stocks",
+  "etf",
+]);
+
     let symbols: string[] = [];
     if (Array.isArray(raw)) {
-      symbols = raw
-        .map((item: string | { symbol?: string; ticker?: string; name?: string }) =>
-          typeof item === "string" ? item : item.symbol || item.ticker || "",
-        )
-        .filter(Boolean);
+      const seen = new Set<string>();
+      for (const item of raw as Array<string | { symbol?: string; ticker?: string; name?: string; dataset?: string }>) {
+        if (typeof item !== "string" && item.dataset && !TRADABLE_DATASETS.has(item.dataset.toLowerCase())) {
+          continue;
+        }
+        const sym = (typeof item === "string" ? item : item.symbol || item.ticker || "").trim();
+        if (!sym) continue;
+        const key = sym.toUpperCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        symbols.push(sym);
+      }
     } else if (raw.symbols && Array.isArray(raw.symbols)) {
       symbols = raw.symbols;
     } else if (raw.data && Array.isArray(raw.data)) {

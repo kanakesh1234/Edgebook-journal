@@ -31,27 +31,35 @@ interface InstrumentPickerProps {
   onChange: (next: string[]) => void;
 }
 
+const PAGE_SIZE = 48;
+
 export function InstrumentPicker({ selected, onChange }: InstrumentPickerProps) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [catalogSymbols, setCatalogSymbols] = useState<string[]>([]);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Merge any additional symbols from the live LSE catalog endpoint.
   useEffect(() => {
-    let active = true;
-    fetch("/api/market-data/catalog")
+    const ctrl = new AbortController();
+    fetch("/api/market-data/catalog", { signal: ctrl.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { symbols?: string[] } | null) => {
-        if (active && Array.isArray(data?.symbols)) {
+        if (!ctrl.signal.aborted && Array.isArray(data?.symbols)) {
           setCatalogSymbols(data.symbols);
         }
       })
       .catch(() => {});
     return () => {
-      active = false;
+      ctrl.abort();
     };
   }, []);
+
+  // Reset pagination whenever the user changes the search query or asset class filter.
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [query, category]);
 
   const allInstruments = useMemo<InstrumentSpec[]>(() => {
     const known = new Set<string>();
@@ -62,8 +70,10 @@ export function InstrumentPicker({ selected, onChange }: InstrumentPickerProps) 
     const extras: InstrumentSpec[] = [];
     for (const raw of catalogSymbols) {
       const up = raw.trim().toUpperCase();
-      if (!up || known.has(up)) continue;
+      const compact = up.replace(/\//g, "");
+      if (!up || known.has(up) || known.has(compact)) continue;
       known.add(up);
+      known.add(compact);
       extras.push(resolveInstrumentSpec(up));
     }
     return [...INSTRUMENTS, ...extras];
@@ -82,6 +92,9 @@ export function InstrumentPicker({ selected, onChange }: InstrumentPickerProps) 
       );
     });
   }, [allInstruments, query, category]);
+
+  const visible = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  const remaining = filtered.length - visible.length;
 
   function toggle(symbol: string) {
     haptic.selection();
@@ -193,49 +206,63 @@ export function InstrumentPicker({ selected, onChange }: InstrumentPickerProps) 
             No pairs match &ldquo;{query.trim()}&rdquo;
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {filtered.map((inst) => {
-              const on = selected.includes(inst.symbol);
-              return (
-                <button
-                  key={inst.symbol}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => toggle(inst.symbol)}
-                  className={cn(
-                    "lab-portal group relative w-full overflow-hidden !rounded-[20px] px-4 py-3 text-left",
-                    on && "!border-gold/60 !bg-gold/[0.08]",
-                  )}
-                >
-                  <div className="flex w-full items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-[14.5px] font-semibold tracking-[-0.01em] text-ink">
-                          {inst.symbol}
-                        </span>
-                        <span className="rounded-full bg-ink/[0.06] px-2 py-0.5 text-[10.5px] font-medium text-muted">
-                          {inst.exchange}
-                        </span>
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {visible.map((inst) => {
+                const on = selected.includes(inst.symbol);
+                return (
+                  <button
+                    key={inst.symbol}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggle(inst.symbol)}
+                    className={cn(
+                      "lab-portal !animate-none group relative w-full overflow-hidden !rounded-[20px] px-4 py-3 text-left",
+                      on && "!border-gold/60 !bg-gold/[0.08]",
+                    )}
+                  >
+                    <div className="flex w-full items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[14.5px] font-semibold tracking-[-0.01em] text-ink">
+                            {inst.symbol}
+                          </span>
+                          <span className="rounded-full bg-ink/[0.06] px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                            {inst.exchange}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-[12.5px] text-muted">
+                          {inst.name}
+                        </p>
                       </div>
-                      <p className="mt-0.5 truncate text-[12.5px] text-muted">
-                        {inst.name}
-                      </p>
+                      <span
+                        className={cn(
+                          "grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-colors",
+                          on
+                            ? "border-gold-deep bg-gradient-to-b from-gold-strong to-gold-deep text-on-gold"
+                            : "border-line bg-raised text-transparent group-hover:border-line-strong",
+                        )}
+                        aria-hidden
+                      >
+                        <CheckIcon className="h-3.5 w-3.5" />
+                      </span>
                     </div>
-                    <span
-                      className={cn(
-                        "grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-colors",
-                        on
-                          ? "border-gold-deep bg-gradient-to-b from-gold-strong to-gold-deep text-on-gold"
-                          : "border-line bg-raised text-transparent group-hover:border-line-strong",
-                      )}
-                      aria-hidden
-                    >
-                      <CheckIcon className="h-3.5 w-3.5" />
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })}
+            </div>
+            {remaining > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptic.selection();
+                  setVisibleCount((count) => count + PAGE_SIZE);
+                }}
+                className="w-full rounded-[14px] border border-line bg-raised px-4 py-2 text-[12.5px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
+              >
+                Show {Math.min(PAGE_SIZE, remaining)} more ({remaining.toLocaleString()} remaining)
+              </button>
+            )}
           </div>
         )}
       </div>

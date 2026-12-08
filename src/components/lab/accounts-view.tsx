@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useApp } from "@/lib/store";
 import type { FeeEntryKind } from "@/lib/types";
@@ -23,6 +23,7 @@ import {
   KebabMenu,
   Progress,
   ResultsLine,
+  SearchField,
   StatusPill,
   btn,
   btnPrimary,
@@ -63,14 +64,20 @@ const EASE_IOS = [0.32, 0.72, 0, 1] as const;
 export function AccountsView({
   infos,
   query,
+  onQueryChange,
+  searchRef,
   onClear,
   onLogFee,
 }: {
   infos: ChallengeInfo[];
   query: string;
+  onQueryChange?: (v: string) => void;
+  searchRef?: RefObject<HTMLInputElement | null>;
   onClear: () => void;
   onLogFee: (kind: FeeEntryKind, challengeId: string) => void;
 }) {
+  const fallbackSearchRef = useRef<HTMLInputElement>(null);
+  const resolvedSearchRef = searchRef ?? fallbackSearchRef;
   const lab = useLab();
   const entries = useApp((s) => s.entries);
   const settings = useApp((s) => s.settings);
@@ -183,6 +190,17 @@ export function AccountsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onQueryChange && (
+            <div className="w-full sm:w-56">
+              <SearchField
+                inputRef={resolvedSearchRef}
+                pill
+                value={query}
+                onChange={onQueryChange}
+                placeholder="Search accounts or firms"
+              />
+            </div>
+          )}
           {/* Apple-style Pill Sort Dropdown */}
           <div ref={sortRef} className="relative">
             <motion.button
