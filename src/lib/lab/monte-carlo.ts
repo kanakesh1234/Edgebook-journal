@@ -1,10 +1,28 @@
-import type { PropPreset } from "../prop-presets";
+import { PROP_PRESETS, type PropPreset } from "../prop-presets";
+import type { Challenge } from "../types";
 
 /* ------------------------------------------------------------------ */
 /*  Prop-Firm Monte Carlo Pass-Odds Simulator                          */
 /* ------------------------------------------------------------------ */
 
 export type MonteCarloDrawdownMode = "eod" | "intraday" | "static";
+
+export type MonteCarloRules = Pick<
+  MonteCarloInput,
+  "targetUsd" | "maxDrawdownUsd" | "drawdownMode" | "lockProfitUsd" | "dailyLossLimitUsd"
+>;
+
+export type ChallengeMonteCarloRulesResult =
+  | {
+      ok: true;
+      rules: MonteCarloRules;
+      startingBalance: number | null;
+    }
+  | {
+      ok: false;
+      reason: string;
+      missingFields: string[];
+    };
 
 export interface MonteCarloInput {
   targetUsd: number;
@@ -59,9 +77,7 @@ function createRng(seed: number): () => number {
 }
 
 /** Convert an edgebook PropPreset into rule parameters for Monte Carlo simulation. */
-export function monteCarloRulesFromPreset(
-  preset: PropPreset,
-): Pick<MonteCarloInput, "targetUsd" | "maxDrawdownUsd" | "drawdownMode" | "lockProfitUsd" | "dailyLossLimitUsd"> {
+export function monteCarloRulesFromPreset(preset: PropPreset): MonteCarloRules {
   const mode: MonteCarloDrawdownMode =
     preset.drawdownMode === "static"
       ? "static"
@@ -75,6 +91,109 @@ export function monteCarloRulesFromPreset(
     drawdownMode: mode,
     lockProfitUsd: preset.lockLevelDelta != null ? preset.maxLoss + preset.lockLevelDelta : null,
     dailyLossLimitUsd: preset.dailyLossLimit,
+  };
+}
+
+/**
+ * Derive Monte Carlo simulation rules directly from a user's created Challenge
+ * (both preset-backed and custom-rule challenges). Never invents missing
+ * target/drawdown figures or falls back to an unrelated prop firm.
+ */
+export function monteCarloRulesFromChallenge(challenge: Challenge): ChallengeMonteCarloRulesResult {
+  const preset = challenge.presetId
+    ? (PROP_PRESETS.find((p) => p.id === challenge.presetId) ?? null)
+    : null;
+
+  const startingBalance =
+    typeof challenge.startingBalance === "number" && Number.isFinite(challenge.startingBalance)
+      ? challenge.startingBalance
+      : (preset?.startingBalance ?? null);
+
+  let targetUsd: number | null = null;
+  if (
+    typeof challenge.targetBalance === "number" &&
+    Number.isFinite(challenge.targetBalance) &&
+    startingBalance != null
+  ) {
+    const delta = challenge.targetBalance - startingBalance;
+    if (delta > 0) targetUsd = delta;
+  } else if (challenge.accountKind !== "funded" && preset?.profitTarget != null && preset.profitTarget > 0) {
+    targetUsd = preset.profitTarget;
+  }
+
+  let maxDrawdownUsd: number | null = null;
+  if (
+    typeof challenge.maxDrawdown === "number" &&
+    Number.isFinite(challenge.maxDrawdown) &&
+    challenge.maxDrawdown > 0
+  ) {
+    maxDrawdownUsd = challenge.maxDrawdown;
+  } else if (preset && preset.maxLoss > 0) {
+    maxDrawdownUsd = preset.maxLoss;
+  }
+
+  if (challenge.accountKind === "funded" && (targetUsd == null || targetUsd <= 0)) {
+    return {
+      ok: false,
+      reason: `${challenge.name} is a funded account with no evaluation profit target. Switch to an evaluation account or add a target balance in Accounts to simulate Pass Odds.`,
+      missingFields: ["Profit target"],
+    };
+  }
+
+  const missingFields: string[] = [];
+  if (targetUsd == null || targetUsd <= 0) missingFields.push("Profit target");
+  if (maxDrawdownUsd == null || maxDrawdownUsd <= 0) missingFields.push("Maximum drawdown");
+
+  if (missingFields.length > 0 || targetUsd == null || maxDrawdownUsd == null) {
+    return {
+      ok: false,
+      reason: `${challenge.name} is missing ${missingFields.join(" and ").toLowerCase()}. Add the missing evaluation rules in Accounts to run a Pass Odds simulation.`,
+      missingFields,
+    };
+  }
+
+  const rawMode = challenge.drawdownMode ?? preset?.drawdownMode ?? "static";
+  const rawBasis = challenge.trailingBasis ?? preset?.trailingBasis ?? null;
+  const drawdownMode: MonteCarloDrawdownMode =
+    rawMode === "static"
+      ? "static"
+      : rawBasis === "eod"
+        ? "eod"
+        : "intraday";
+
+  let lockProfitUsd: number | null = null;
+  if (drawdownMode !== "static") {
+    if (typeof challenge.lockLevelDelta === "number" && Number.isFinite(challenge.lockLevelDelta)) {
+      lockProfitUsd = maxDrawdownUsd + challenge.lockLevelDelta;
+    } else if (
+      typeof challenge.drawdownFloor === "number" &&
+      Number.isFinite(challenge.drawdownFloor) &&
+      startingBalance != null &&
+      challenge.drawdownFloor >= startingBalance
+    ) {
+      lockProfitUsd = maxDrawdownUsd + (challenge.drawdownFloor - startingBalance);
+    } else if (preset?.lockLevelDelta != null) {
+      lockProfitUsd = maxDrawdownUsd + preset.lockLevelDelta;
+    }
+  }
+
+  let dailyLossLimitUsd: number | null = null;
+  if (typeof challenge.dailyLossLimit === "number" && Number.isFinite(challenge.dailyLossLimit) && challenge.dailyLossLimit > 0) {
+    dailyLossLimitUsd = challenge.dailyLossLimit;
+  } else if (challenge.dailyLossLimit === undefined && preset?.dailyLossLimit != null && preset.dailyLossLimit > 0) {
+    dailyLossLimitUsd = preset.dailyLossLimit;
+  }
+
+  return {
+    ok: true,
+    startingBalance,
+    rules: {
+      targetUsd,
+      maxDrawdownUsd,
+      drawdownMode,
+      lockProfitUsd,
+      dailyLossLimitUsd,
+    },
   };
 }
 

@@ -248,6 +248,8 @@ export interface JournalSettings {
   feeLedger?: FeeLedgerEntry[];
   /** Dismissed renewal reminder keys (`${challengeId}:${YYYY-MM}`). */
   dismissedRenewals?: Record<string, string>;
+  /** Pass Odds: reveal full supported prop firm catalogue instead of filtering to created accounts. */
+  showAllPropFirms?: boolean;
 }
 
 /* ------------------------------------------------------------------ */

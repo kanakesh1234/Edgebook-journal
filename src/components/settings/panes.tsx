@@ -604,12 +604,51 @@ function MinatoPane() {
 function TradingPane() {
   const settings = useApp((s) => s.settings);
   const active = primaryChallenge(settings);
+  const showAllPropFirms = Boolean(settings.showAllPropFirms);
+
+  const toggleShowAllPropFirms = () => {
+    haptic.selection();
+    void useApp.getState().updateSettings({ showAllPropFirms: !showAllPropFirms });
+  };
 
   return (
     <>
       <Group footer="Starting balance, targets and drawdown rules are set per challenge in the Trading Lab.">
         <Row title="Currency" value={`${currencySymbol(settings.currency)} ${settings.currency}`} />
         <Row title="Active challenge" value={active?.name ?? "None"} href="/lab" chevron />
+      </Group>
+      <Group
+        title="Pass Odds"
+        footer="Off by default. When enabled, Pass Odds reveals the full supported prop firm and evaluation plan catalogue without creating or modifying your accounts."
+      >
+        <Row
+          title="Show all prop firms and evaluation plans"
+          subtitle={
+            showAllPropFirms
+              ? "Showing full supported catalogue alongside your accounts"
+              : "Showing only firms and plans from your created accounts"
+          }
+          onClick={toggleShowAllPropFirms}
+          trailing={
+            <span
+              role="switch"
+              aria-checked={showAllPropFirms}
+              aria-label="Show all prop firms and evaluation plans"
+              className={cn(
+                "relative inline-flex h-[26px] w-[44px] shrink-0 items-center rounded-full p-0.5 transition-colors duration-200",
+                showAllPropFirms ? "bg-gold" : "bg-line-strong",
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  "h-[22px] w-[22px] rounded-full bg-white shadow-sm transition-transform duration-200",
+                  showAllPropFirms ? "translate-x-[18px]" : "translate-x-0",
+                )}
+              />
+            </span>
+          }
+        />
       </Group>
       <Group title="Manage">
         <Row icon={<CandlestickIcon />} tone="profit" title="Trading Lab" subtitle="Setups, rules, challenges and backtesting" href="/lab" chevron />

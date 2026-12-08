@@ -285,7 +285,7 @@ function Lab({
             }}
           />
         )}
-        {tab === "pass-odds" && <PassOddsView />}
+        {tab === "pass-odds" && <PassOddsView onOpenAccounts={() => setTab("accounts")} />}
       </div>
     </div>
   );
