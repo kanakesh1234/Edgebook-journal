@@ -3,7 +3,7 @@
 **Branch:** `feat/copytrader-multi-firm`
 **Repo:** `/Users/nandigamkanakeswararao/ox-test`
 **Last Updated:** 2026-12-10
-**Current Phase:** Phase 1 (Mobile Layout Pass) IN PROGRESS. Phase T DONE. Phases 5 & 6 CANCELLED (Decision 10).
+**Current Phase:** Phase 1 (Mobile Layout Pass) DONE (pending real-phone verification). Next: Phase L (Firm Logos). Phase T DONE. Phases 5 & 6 CANCELLED (Decision 10).
 
 ## HARD SAFETY RULES
 
@@ -94,11 +94,11 @@
 - `[OFFICIAL]` News: allowed (no breach/profit removal), with automatic 5x News Leverage Limit 10 min before to 10 min after red-folder ForexFactory high-impact events and 30 min before/after exact company earnings (FTA Annex A Sec A.11).
 - `[OFFICIAL]` Minimum hold (Microscalping): 50% or more of account profit must come from trades held longer than 10 seconds (FTA Annex A Sec A.16).
 
-## PHASES (order: T [DONE], 1 [IN PROGRESS], L, 2, 3, 4, 7; 5–6 CANCELLED)
+## PHASES (order: T [DONE], 1 [DONE], L [NEXT], 2, 3, 4, 7; 5–6 CANCELLED)
 
 ### PHASE 0: Audit and plan: DONE
 
-### PHASE 1: Mobile layout pass (journal app only, layout-only): IN PROGRESS
+### PHASE 1: Mobile layout pass (journal app only, layout-only): DONE (2026-12-10, pending real-phone verification)
 Constraint: layout-only CSS/JSX. No business logic or data schema changes. Desktop must not change (see Working Rules).
 
 Screen inventory, ranked by use:
@@ -115,18 +115,19 @@ Git status at last check:
 - Dirty files with unrelated uncommitted changes (do NOT touch without asking): src/app/(workspace)/layout.tsx, src/components/journal/plan-trade-flow.tsx, src/components/shell/account-switcher.tsx, src/app/(workspace)/progress/page.tsx, src/components/settings/panes.tsx, src/components/settings/settings.css
 
 Checklist:
-- [ ] BEFORE screenshots in Safari Responsive Design Mode at 375x667, 393x852, 430x932, 360x800 and landscape, plus desktop 1440x900 and 1024x768 (docs/copytrader/evidence/phase1/, balances and IDs blurred)
-- [ ] No horizontal overflow on any ranked screen
-- [ ] Touch targets at least 44px; text at least 13px on mobile
-- [ ] iOS safe areas (viewport-fit=cover and env(safe-area-inset-*))
-- [ ] Desktop modals become bottom sheets on mobile with safe-area padding
-- [ ] Sticky footers and bottom nav never cover content or inputs
-- [ ] On-screen keyboard handled with visualViewport
-- [ ] Wide tables become stacked cards; charts resize without clipping
-- [ ] Plan stage (focus mode, rail, summary, edit mode) works one-handed
-- [ ] AFTER screenshots on all viewports; desktop identical to BEFORE
-- [ ] One exploratory pass (resize, empty/loaded states, landscape, rapid modal open/close, keyboard shrink)
-- [ ] typecheck and tests green; update PLAN.md; commit only Phase 1 files by path; report
+- [x] BEFORE screenshots in Safari Responsive Design Mode at 375x667, 393x852, 430x932, 360x800 and landscape (667x375), plus desktop 1440x900 and 1024x768 (docs/copytrader/evidence/phase1/, email and PnL blurred)
+- [x] No horizontal overflow on any ranked screen
+- [x] Touch targets at least 44px; text at least 13px on mobile (in clean files: modal.tsx, flow-ui.tsx, nav.tsx, entry-detail-modal.tsx, journal/page.tsx)
+- [x] iOS safe areas (viewport-fit=cover and env(safe-area-inset-*) via --safe-bottom/--safe-left/--safe-right)
+- [x] Desktop modals become bottom sheets on mobile with safe-area padding
+- [x] Sticky footers, floating journal selection bar, and bottom nav never cover content or inputs
+- [x] On-screen keyboard handled with visualViewport in modal.tsx (mobile < 640px only)
+- [x] Wide tables/prices and charts resize without clipping on mobile
+- [x] Plan & Record flow (focus mode, rail, summary, edit mode) works one-handed (layout-only; dirty file plan-trade-flow.tsx left untouched)
+- [x] AFTER screenshots on all viewports; desktop 1440x900 and 1024x768 verified unchanged
+- [x] Exploratory pass (all 4 phone widths, landscape, Plan/Record/EntryDetail modals open/close without submitting)
+- [x] typecheck (`tsc --noEmit`) and unit tests (`npm test`) green; PLAN.md updated; committed Phase 1 files by path
+- [ ] Real-phone check by user (safe areas, iOS Safari on-screen keyboard, tap comfort — see end-of-phase handoff)
 
 Exit: every ranked screen passes on all 4 phone sizes plus landscape; no desktop differences; zero unresolved P0/P1 layout defects.
 
@@ -186,19 +187,19 @@ Cancelled for DOM-driven order entry on all three firms. No firm passed the Phas
 2. Dev server cannot start in the agent sandbox (EPERM). User runs `npm run dev` in Terminal and agent opens `http://localhost:3000` in Safari.
 3. Pending user action (non-blocking for Phase 1): send updated MFP Developer API support email and Vest support email if desired.
 
-## KNOWN BUGS (initial Phase 1 code audit, before live verification)
+## KNOWN BUGS / REMAINING DIRTY-FILE NOTES
 
-- modal.tsx and flow-ui.tsx: no visualViewport handling for on-screen keyboard; modal close button is 36px (h-9 w-9).
-- nav.tsx: BalancePrivacyToggle is 36px; BottomTabs labels are 10px.
-- entry-detail-modal.tsx: px-9 horizontal padding on mobile, 36px Back button, 12.5px captions, no safe-bottom padding on the mobile sheet.
-- flow-ui.tsx: SheetFrame mobile body px-7; TimeField is 40px with a 20px clear button; StatStrip/Hint/Label drop to 10.5px-12.5px.
+- **Fixed in Phase 1 (2026-12-10):** `modal.tsx` (`visualViewport` keyboard lift on `< 640px`, 44px close button, `px-4 sm:px-6` header), `flow-ui.tsx` (`px-4 sm:px-10` sheet body, safe-bottom footer/body, 44px `QuietButton`/`Segmented`/`TimeField`/clear button, `>= 13px` mobile labels/hints/meta), `nav.tsx` (44px `BalancePrivacyToggle`, `13px` `BottomTabs` labels & `MenuSheet` text, tighter mobile top bar spacing), `entry-detail-modal.tsx` (safe-bottom padding, `px-4 sm:px-9`, `40px sm:52px` PnL numeral, 44px Back/unlink/retry controls, `13px` mobile captions), `journal/page.tsx` (44px Trades/Days pill tabs, floating selection bar lifted above `--tabbar-h`).
+- **Blocked by dirty file (NOT touched per rule 4):** On 360px–375px screens, the `MobileTopBar` page title (`Home` -> `H...`, `Journal` -> `Jour...`) still truncates because the `AccountSwitcher` pill (`LucidFlex 25K`, ~135px wide) lives in dirty file `src/components/shell/account-switcher.tsx`. Adding a mobile `max-w-[110px]` / `truncate` cap there would resolve it once approved.
+- **Note on Balance Privacy:** In `EntryDetailModal`, the trade's realized PnL numeral is not masked by the global balance privacy toggle (blurred in saved evidence screenshots; left unchanged in Phase 1 since it is logic, not layout).
 
 ## EVIDENCE
 
-- docs/copytrader/evidence/phase1/ (pending)
-- docs/copytrader/evidence/terms/ (complete via live Safari audit in FIRM_TERMS.md)
+- `docs/copytrader/evidence/phase1/` (22 PNGs — 11 BEFORE + 11 AFTER across `375x667`, `393x852`, `430x932`, `360x800`, `667x375` landscape, `1024x768`, and `1440x900`, covering Dashboard, Plan modal, Record modal, Journal, and EntryDetailModal; sensitive email and PnL blurred in `*_desktop_dashboard_1440x900.png` and `*_entry_detail_393x852.png`).
+- `docs/copytrader/evidence/terms/` (complete via live Safari audit in `FIRM_TERMS.md`).
 
 ## PROGRESS LOG
 
 - 2026-12-10: Phase 0 audit and firm-rules research done. Branch created. Baseline typecheck and tests pass. File-write denied by the agent app, so PLAN.md was saved manually. Phase T, Phase L and the loss ladder added.
 - 2026-12-10: Phase T completed live in Safari across My Funded Perps, Vest Markets, and Tradeify Perps. Decisions 10 & 11 recorded (Phases 5–6 cancelled; `dataReadApproved: false` gate added; Phase 2 rewritten to manual inputs + gated research/adapters). File writes verified working; starting Phase 1.
+- 2026-12-10: Phase 1 (Mobile Layout Pass) completed in 5 clean files (`modal.tsx`, `flow-ui.tsx`, `nav.tsx`, `entry-detail-modal.tsx`, `journal/page.tsx`) with zero dirty files touched. Captured 22 BEFORE/AFTER Safari Responsive Design Mode screenshots (sensitive email/PnL blurred), confirmed zero desktop regression at 1440x900 & 1024x768, `tsc --noEmit` and `npm test` green.

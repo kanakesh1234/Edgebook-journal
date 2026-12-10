@@ -434,7 +434,7 @@ export default function JournalPage() {
                           role="tab"
                           aria-selected={active}
                           onClick={() => setSurface(id)}
-                          className={cn("relative isolate rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors", active ? "text-ink" : "text-muted hover:text-ink")}
+                          className={cn("relative isolate min-h-11 rounded-full px-3.5 py-1 text-[13px] font-medium transition-colors sm:min-h-0 sm:px-3 sm:text-[12.5px]", active ? "text-ink" : "text-muted hover:text-ink")}
                         >
                           {active && (
                             <motion.span
@@ -529,7 +529,7 @@ export default function JournalPage() {
         {selectMode && (
           <motion.div
             initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={SPRING}
-            className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-[16px] bg-surface/90 p-1.5 pl-4 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.3),0_0_0_0.5px_rgb(0_0_0/0.12)] backdrop-blur-2xl"
+            className="fixed bottom-[calc(var(--tabbar-h)+0.75rem)] left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-[16px] bg-surface/90 p-1.5 pl-4 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.3),0_0_0_0.5px_rgb(0_0_0/0.12)] backdrop-blur-2xl md:bottom-6"
           >
             <p className="mr-2 text-[14px] text-muted"><b className="font-semibold text-ink">{selectedCount}</b> selected</p>
             <button type="button" onClick={toggleAll} className="h-8 rounded-[10px] px-3 text-[14px] font-medium text-gold transition-colors hover:bg-gold/10 active:scale-[0.97]">{allInView ? "Deselect all" : "Select all"}</button>

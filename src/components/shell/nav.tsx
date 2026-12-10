@@ -479,14 +479,14 @@ export function MobileTopBar({ title }: { title?: string }) {
 
   return (
     <>
-      <header className="sticky top-0 z-40 flex h-[var(--topbar-h)] items-center justify-between border-b border-line bg-canvas/85 pl-[calc(1rem+var(--safe-left))] pr-[calc(0.75rem+var(--safe-right))] pt-[var(--safe-top)] backdrop-blur-xl md:hidden">
-        <Link href="/dashboard" aria-label="Edgebook dashboard" className="flex h-11 min-w-0 items-center gap-2.5">
+      <header className="sticky top-0 z-40 flex h-[var(--topbar-h)] items-center justify-between gap-1 border-b border-line bg-canvas/85 pl-[calc(0.75rem+var(--safe-left))] pr-[calc(0.5rem+var(--safe-right))] pt-[var(--safe-top)] backdrop-blur-xl md:hidden">
+        <Link href="/dashboard" aria-label="Edgebook dashboard" className="flex h-11 min-w-0 items-center gap-2">
           <LogoMark className="h-7 w-7 shrink-0" />
-          <h1 className="truncate font-display text-[17px] font-semibold tracking-[-0.01em] text-ink">{heading}</h1>
+          <h1 className="truncate font-display text-[16px] font-semibold tracking-[-0.01em] text-ink">{heading}</h1>
         </Link>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           <AccountSwitcher variant="mobile-pill" />
-          <BalancePrivacyToggle className="h-9 w-9 rounded-full border-transparent bg-transparent" />
+          <BalancePrivacyToggle className="h-11 w-11 rounded-full border-transparent bg-transparent" />
           <button
             type="button"
             onClick={() => {
@@ -585,7 +585,7 @@ function MenuSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
                 <Avatar className="h-11 w-11 text-sm" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[15px] font-semibold text-ink">{displayName}</p>
-                  <p className="truncate text-xs text-faint">{user?.email}</p>
+                  <p className="truncate text-[13px] text-faint">{user?.email}</p>
                 </div>
               </div>
 
@@ -617,7 +617,7 @@ function MenuSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block text-[15px] font-medium text-ink">{item.label}</span>
-                          <span className="block truncate text-xs text-faint">{item.blurb}</span>
+                          <span className="block truncate text-[13px] text-faint">{item.blurb}</span>
                         </span>
                         <ChevronRightIcon className="h-4 w-4 shrink-0 text-faint" />
                       </Link>
@@ -657,7 +657,7 @@ function TabLink({ item, active }: { item: NavItem; active: boolean }) {
       aria-current={active ? "page" : undefined}
       onClick={() => haptic.selection()}
       className={cn(
-        "relative flex h-full min-h-[44px] flex-col items-center justify-center gap-[3px] text-[10px] font-medium tracking-wide transition-colors active:scale-95",
+        "relative flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 text-[13px] font-medium leading-none tracking-tight transition-colors active:scale-95",
         active ? "text-gold" : "text-faint",
       )}
     >
@@ -665,11 +665,11 @@ function TabLink({ item, active }: { item: NavItem; active: boolean }) {
         <motion.span
           layoutId="tab-active"
           transition={{ type: "spring", stiffness: 500, damping: 36 }}
-          className="absolute inset-x-5 top-0 h-[2px] rounded-b-full bg-gold"
+          className="absolute inset-x-4 top-0 h-[2px] rounded-b-full bg-gold"
         />
       )}
-      <Icon className="h-[22px] w-[22px]" />
-      <span>{item.short}</span>
+      <Icon className="h-5 w-5" />
+      <span className="truncate">{item.short}</span>
     </Link>
   );
 }

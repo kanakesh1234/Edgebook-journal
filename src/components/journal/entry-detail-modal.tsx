@@ -109,7 +109,7 @@ export function EntryDetailModal({
             initial={{ opacity: 0, scale: 0.97, y: 14 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98, y: 6, transition: { duration: 0.14 } }}
             transition={SPRING}
             className={cn(
-              "relative flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-surface shadow-[0_60px_150px_-30px_rgb(0_0_0/0.5),0_16px_40px_-18px_rgb(0_0_0/0.2),0_0_0_0.5px_rgb(0_0_0/0.14)] dark:border dark:border-line-strong dark:shadow-[0_60px_150px_-30px_rgb(0_0_0/0.85),inset_0_1px_0_rgb(255_255_255/0.08)] sm:max-h-full sm:rounded-[32px]",
+              "relative flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-surface pb-[var(--safe-bottom)] shadow-[0_60px_150px_-30px_rgb(0_0_0/0.5),0_16px_40px_-18px_rgb(0_0_0/0.2),0_0_0_0.5px_rgb(0_0_0/0.14)] dark:border dark:border-line-strong dark:shadow-[0_60px_150px_-30px_rgb(0_0_0/0.85),inset_0_1px_0_rgb(255_255_255/0.08)] sm:max-h-full sm:rounded-[32px] sm:pb-0",
               hasImg ? "h-[min(92dvh,820px)] max-w-[1160px] sm:h-[min(88dvh,820px)]" : "max-w-[520px]",
             )}
           >
@@ -281,12 +281,12 @@ function Stage({
               />
             </AnimatePresence>
           ) : (
-            <div className="flex flex-col items-center gap-2 text-center text-[12.5px] text-faint">
+            <div className="flex flex-col items-center gap-2 text-center text-[13px] text-faint sm:text-[12.5px]">
               <span>Recording unavailable in Drive</span>
               <button
                 type="button"
                 onClick={() => void loadVideoOnDemand(item.id)}
-                className="rounded-full border border-line-strong bg-surface/80 px-3 py-1 text-[11.5px] font-medium text-ink hover:bg-ink/[0.06]"
+                className="inline-flex min-h-11 items-center rounded-full border border-line-strong bg-surface/80 px-4 py-1 text-[13px] font-medium text-ink hover:bg-ink/[0.06] sm:min-h-0 sm:px-3 sm:text-[11.5px]"
               >
                 Retry
               </button>
@@ -316,14 +316,14 @@ function Stage({
               />
             </AnimatePresence>
           ) : url === null ? (
-            <div className="flex flex-col items-center gap-2 text-center text-[12.5px] text-faint">
+            <div className="flex flex-col items-center gap-2 text-center text-[13px] text-faint sm:text-[12.5px]">
               <span>Chart unavailable in Drive</span>
               <span
                 role="button"
                 tabIndex={0}
                 onClick={(e) => { e.stopPropagation(); onRetryMedia(); }}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); onRetryMedia(); } }}
-                className="cursor-pointer rounded-full border border-line-strong bg-surface/80 px-3 py-1 text-[11.5px] font-medium text-ink hover:bg-ink/[0.06]"
+                className="inline-flex min-h-11 cursor-pointer items-center rounded-full border border-line-strong bg-surface/80 px-4 py-1 text-[13px] font-medium text-ink hover:bg-ink/[0.06] sm:min-h-0 sm:px-3 sm:text-[11.5px]"
               >
                 Retry
               </span>
@@ -468,7 +468,7 @@ function ReviewGroupView({ g, i = 0 }: { g: ReviewGroup; i?: number }) {
         {g.rows.map((r, k) =>
           r.long && typeof r.value === "string" ? (
             <div key={k} className="px-4 py-3.5">
-              <p className="text-[12.5px] text-faint">{r.label}</p>
+              <p className="text-[13px] text-faint sm:text-[12.5px]">{r.label}</p>
               <p className="mt-1 whitespace-pre-line text-[15px] leading-[1.55] tracking-[-0.005em] text-ink">{r.value}</p>
             </div>
           ) : (
@@ -576,7 +576,7 @@ function AnswerList({ items }: { items: Answer[] }) {
 function ProseCard({ label, text }: { label: string; text: string }) {
   return (
     <section aria-label={label} className="rounded-[18px] bg-ink/[0.035] px-4 py-3.5">
-      <h3 className="text-[12.5px] text-faint">{label}</h3>
+      <h3 className="text-[13px] text-faint sm:text-[12.5px]">{label}</h3>
       <p className="mt-1 whitespace-pre-line text-[15px] leading-[1.55] text-ink [overflow-wrap:anywhere]">{text}</p>
     </section>
   );
@@ -585,7 +585,7 @@ function ProseCard({ label, text }: { label: string; text: string }) {
 function Callout({ label, text }: { label: string; text: string }) {
   return (
     <blockquote className="rounded-[18px] bg-gold/[0.09] px-4 py-3.5">
-      <p className="text-[12.5px] font-medium text-gold">{label}</p>
+      <p className="text-[13px] font-medium text-gold sm:text-[12.5px]">{label}</p>
       <p className="mt-1 whitespace-pre-line text-[16px] font-medium leading-[1.5] tracking-[-0.01em] text-ink">{text}</p>
     </blockquote>
   );
@@ -655,7 +655,7 @@ function LinkedLessons({ entry, canEdit, onPick, onPeek }: { entry: JournalEntry
                   {loading ? <span className="h-10 w-10 shrink-0 animate-pulse rounded-[10px] bg-ink/[0.07]" /> : <LessonThumb l={l} className={cn("h-10 w-10", gone && "opacity-40 grayscale")} />}
                   <span className="min-w-0 flex-1">
                     <span className={cn("block truncate text-[14.5px] font-medium tracking-[-0.01em]", gone ? "text-muted" : "text-ink")}>{l?.title ?? (loading ? "Loading…" : "Lesson unavailable")}</span>
-                    <span className="flex items-center gap-1.5 truncate text-[12.5px] text-muted">
+                    <span className="flex items-center gap-1.5 truncate text-[13px] text-muted sm:text-[12.5px]">
                       {l ? `${l.readMins} min · ${fmtShort(l.createdAt)}` : gone ? "No longer available" : " "}
                       {st === "read" && <span className="flex items-center gap-0.5 font-medium text-profit"><Sym name="check" className="h-3 w-3" strokeWidth={2.6} />Read</span>}
                       {st === "reading" && <span className="num font-medium text-gold">{Math.round((progress[id]?.p ?? 0) * 100)}%</span>}
@@ -666,7 +666,7 @@ function LinkedLessons({ entry, canEdit, onPick, onPeek }: { entry: JournalEntry
                 {canEdit && (
                   <button
                     type="button" aria-label={`Unlink ${l?.title ?? "lesson"}`} title="Unlink" onClick={() => void unlinkLesson(entry, id)}
-                    className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-faint opacity-0 outline-none transition-[opacity,background-color,color,transform] hover:bg-loss/10 hover:text-loss focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-loss/40 group-hover/row:opacity-100 active:scale-90 [@media(hover:none)]:opacity-100"
+                    className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-faint opacity-0 outline-none transition-[opacity,background-color,color,transform] hover:bg-loss/10 hover:text-loss focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-loss/40 group-hover/row:opacity-100 active:scale-90 sm:h-8 sm:w-8 [@media(hover:none)]:opacity-100"
                   >
                     <Sym name="unlink" className="h-4 w-4" />
                   </button>
@@ -811,14 +811,14 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
         >
           {!sub ? (
             <>
-              <header className="shrink-0 px-9 pt-[68px]">
+              <header className="shrink-0 px-4 pt-[68px] sm:px-9">
                 <p className="text-[13px] text-muted">{rel ? `${rel}, ${formatDateFull(entry.date)}` : formatDateFull(entry.date)}</p>
                 <h2 className="mt-1 text-[26px] font-semibold capitalize leading-tight tracking-[-0.03em] text-ink">
                   {[entry.instrument !== "—" ? entry.instrument : null, entry.direction].filter(Boolean).join(" ") || "Trade"}
                 </h2>
                 {entry.setup && <p className="mt-0.5 truncate text-[14px] text-muted">{entry.setup}</p>}
                 <div className="mt-5 flex items-baseline gap-3">
-                  <motion.p initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 320, damping: 26 }} className={cn("kpi text-[52px] leading-none tracking-[-0.045em] tabular-nums", tone(entry.pnl))}>
+                  <motion.p initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 320, damping: 26 }} className={cn("kpi text-[40px] leading-none tracking-[-0.045em] tabular-nums sm:text-[52px]", tone(entry.pnl))}>
                     {formatSignedMoney(entry.pnl)}
                   </motion.p>
                   {entry.rr != null && <p className="num text-[16px] text-muted">{entry.rr > 0 ? "+" : ""}{entry.rr}R</p>}
@@ -830,13 +830,13 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                 )}
               </header>
 
-              <div className={cn("flex-1 px-9 pb-6 pt-7", scroll && "lg:min-h-0 lg:overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgb(128_128_128/0.3)_transparent]")}>
+              <div className={cn("flex-1 px-4 pb-6 pt-7 sm:px-9", scroll && "lg:min-h-0 lg:overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgb(128_128_128/0.3)_transparent]")}>
                 {prices.length > 0 && (
                   <section aria-label="Prices" className="mb-6">
                     <dl className="grid grid-cols-[repeat(auto-fit,minmax(78px,1fr))] gap-x-4 gap-y-3">
                       {prices.map(([k, v]) => (
                         <div key={k} className="min-w-0">
-                          <dt className="text-[12.5px] text-faint">{k}</dt>
+                          <dt className="text-[13px] text-faint sm:text-[12.5px]">{k}</dt>
                           <dd className="num mt-0.5 text-[17px] font-semibold tracking-[-0.02em] text-ink">{v}</dd>
                         </div>
                       ))}
@@ -892,7 +892,7 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
               </div>
 
               {!reviewed && (
-                <div className="shrink-0 px-9 pb-8 pt-2">
+                <div className="shrink-0 px-4 pb-[calc(2rem+var(--safe-bottom))] pt-2 sm:px-9 sm:pb-8">
                   <button
                     type="button" onClick={onReflect}
                     className="flex h-12 w-full items-center justify-center rounded-full bg-gold-strong text-[15.5px] font-semibold text-on-gold outline-none transition-[transform,opacity] hover:opacity-95 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-gold-strong/50 focus-visible:ring-offset-2"
@@ -904,10 +904,10 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
             </>
           ) : (
             <>
-              <header className="flex shrink-0 items-center gap-2 px-9 pb-1 pt-[68px]">
+              <header className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-[68px] sm:px-9">
                 <button
                   type="button" onClick={() => onPage("main")} aria-label="Back"
-                  className="-ml-2.5 grid h-9 w-9 place-items-center rounded-full text-ink outline-none transition-[background-color,transform] hover:bg-ink/[0.06] active:scale-90 focus-visible:ring-2 focus-visible:ring-gold-strong/50"
+                  className="-ml-2.5 grid h-11 w-11 place-items-center rounded-full text-ink outline-none transition-[background-color,transform] hover:bg-ink/[0.06] active:scale-90 focus-visible:ring-2 focus-visible:ring-gold-strong/50 sm:h-9 sm:w-9"
                 >
                   <Sym name="chevronLeft" className="h-5 w-5" strokeWidth={2.2} />
                 </button>
@@ -915,7 +915,7 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                 {cur === "review" && canEdit && <button type="button" onClick={onReflect} className={textBtn}>Edit</button>}
               </header>
 
-              <div className={cn("flex-1 space-y-5 px-9 pb-10 pt-5", scroll && "lg:min-h-0 lg:overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgb(128_128_128/0.3)_transparent]")}>
+              <div className={cn("flex-1 space-y-5 px-4 pb-[calc(2.5rem+var(--safe-bottom))] pt-5 sm:px-9 sm:pb-10", scroll && "lg:min-h-0 lg:overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgb(128_128_128/0.3)_transparent]")}>
                 {cur === "review" && (
                   <>
                     {edited && <p className="-mt-2 text-[13px] text-muted">Reviewed {edited}</p>}
@@ -1013,7 +1013,7 @@ function TradeNewsPage({
                     <span className="truncate">{ev.name}</span>
                   </p>
                   {(ev.forecast || ev.previous) && (
-                    <p className="mt-0.5 pl-4 text-[12.5px] text-muted">
+                    <p className="mt-0.5 pl-4 text-[13px] text-muted sm:text-[12.5px]">
                       {[ev.forecast ? `Forecast ${ev.forecast}` : null, ev.previous ? `Prev ${ev.previous}` : null]
                         .filter(Boolean)
                         .join(" · ")}

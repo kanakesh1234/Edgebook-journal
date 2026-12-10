@@ -201,7 +201,7 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
             )}
           </div>
           {rail && idx >= 0 && (
-            <p className={cn("truncate text-[11.5px] font-medium tabular-nums text-faint", !embedded && "text-[12.5px] lg:hidden")}>
+            <p className={cn("truncate text-[11.5px] font-medium tabular-nums text-faint", !embedded && "text-[13px] sm:text-[12.5px] lg:hidden")}>
               Step {idx + 1} of {rail.steps.length}
             </p>
           )}
@@ -215,15 +215,15 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
         </header>
         <div
           ref={scrollRef}
-          className={cn("min-w-0 flex-1 overflow-x-clip", embedded ? "eb-embed-scroll overflow-y-auto px-4 pb-5 pt-3" : "px-7 pb-8 pt-2 sm:px-10", rail && !embedded && "lg:px-14 lg:pb-12 lg:pt-4")}
+          className={cn("min-w-0 flex-1 overflow-x-clip", embedded ? "eb-embed-scroll overflow-y-auto px-4 pb-5 pt-3" : "px-4 pb-[calc(2rem+var(--safe-bottom))] pt-2 sm:px-10 sm:pb-8", rail && !embedded && "lg:px-14 lg:pb-12 lg:pt-4")}
         >
           <SheetScrollContext.Provider value={scrollRef}>
             <div className={cn("min-w-0", rail && !embedded && "lg:mx-auto lg:max-w-[34rem]")}>{children}</div>
           </SheetScrollContext.Provider>
         </div>
-        <footer className={cn("sticky bottom-0 z-20 shrink-0 border-t border-line/60", embedded ? "px-3.5 py-2.5" : "px-5 py-3.5", rail && !embedded && "lg:px-14 lg:py-4", glass.bar)}>
+        <footer className={cn("sticky bottom-0 z-20 shrink-0 border-t border-line/60", embedded ? "px-3.5 py-2.5" : "px-4 pb-[calc(0.875rem+var(--safe-bottom))] pt-3.5 sm:px-5 sm:py-3.5", rail && !embedded && "lg:px-14 lg:py-4", glass.bar)}>
           <div className={cn("flex items-center justify-between gap-3", rail && !embedded && "lg:mx-auto lg:max-w-[34rem]")}>
-            <div className="min-w-0 flex-1 text-[12px] text-faint">{hint}</div>
+            <div className="min-w-0 flex-1 text-[13px] text-faint sm:text-[12px]">{hint}</div>
             <div className="flex shrink-0 items-center gap-2">{actions}</div>
           </div>
         </footer>
@@ -563,7 +563,7 @@ export function PrimaryButton({ children, onClick, disabled, loading, shortcut =
 
 export function QuietButton({ children, onClick, disabled }: { children: React.ReactNode; onClick: () => void; disabled?: boolean }) {
   return (
-    <button type="button" disabled={disabled} onClick={onClick} className="rounded-full px-3 py-2 text-[14px] font-medium text-muted transition-colors hover:text-ink disabled:opacity-40">
+    <button type="button" disabled={disabled} onClick={onClick} className="min-h-11 rounded-full px-3 py-2 text-[14px] font-medium text-muted transition-colors hover:text-ink disabled:opacity-40 sm:min-h-0">
       {children}
     </button>
   );
@@ -583,7 +583,7 @@ export function Label({ children, done, hint, htmlFor }: { children: React.React
   return (
     <label htmlFor={htmlFor} className="flex items-center gap-2 text-[13px] font-medium text-muted">
       <span>{children}</span>
-      {hint && <span className="text-[12px] font-normal text-faint">{hint}</span>}
+      {hint && <span className="text-[13px] font-normal text-faint sm:text-[12px]">{hint}</span>}
       <AnimatePresence initial={false}>
         {done && (
           <motion.span initial={{ opacity: 0, scale: 0.5 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.5 }} className="grid h-4 w-4 place-items-center rounded-full bg-profit/15 text-profit">
@@ -723,7 +723,7 @@ export function ChoiceCard({ selected, onClick, title, meta }: { selected: boole
       )}
     >
       <span className="block break-words whitespace-normal pr-7 text-[15.5px] font-semibold leading-snug tracking-[-0.01em] text-ink">{title}</span>
-      {meta && <span className="mt-0.5 block break-words whitespace-normal text-[12.5px] leading-snug text-muted">{meta}</span>}
+      {meta && <span className="mt-0.5 block break-words whitespace-normal text-[13px] leading-snug text-muted sm:text-[12.5px]">{meta}</span>}
       <span className={cn("absolute right-4 top-4 grid h-5 w-5 place-items-center rounded-full border transition-all duration-200", selected ? "border-gold bg-gold-strong text-on-gold" : "border-line-strong text-transparent")}>
         <IconCheck className="h-3 w-3" />
       </span>
@@ -757,7 +757,7 @@ export function Segmented<T extends string>({ value, options, onChange, layoutId
   return (
     <div role="tablist" aria-label={label} className={cn("relative rounded-full p-1", fullWidth ? "grid w-full" : "inline-grid", glass.control, className)} style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
       {options.map((o) => (
-        <button key={o.id} type="button" role="tab" aria-selected={value === o.id} onClick={() => { if (value !== o.id) haptic.selection(); onChange(o.id); }} className={cn("relative z-10 rounded-full font-medium transition-colors pointer-coarse:min-h-10", compact ? "px-3.5 py-1 text-[13px]" : "px-5 py-1.5 text-[14px]", value === o.id ? "text-ink" : "text-muted hover:text-ink")}>
+        <button key={o.id} type="button" role="tab" aria-selected={value === o.id} onClick={() => { if (value !== o.id) haptic.selection(); onChange(o.id); }} className={cn("relative z-10 min-h-11 rounded-full font-medium transition-colors sm:min-h-0 pointer-coarse:min-h-10", compact ? "px-3.5 py-1 text-[13px]" : "px-5 py-1.5 text-[14px]", value === o.id ? "text-ink" : "text-muted hover:text-ink")}>
           {value === o.id && <motion.span layoutId={layoutId} transition={{ type: "spring", stiffness: 500, damping: 36 }} className="absolute inset-0 -z-10 rounded-full bg-surface shadow-[0_1px_3px_rgb(0_0_0/0.12)]" />}
           {o.label}
         </button>
@@ -843,7 +843,7 @@ export function TimeField({ id, label, value, onChange }: { id: string; label: s
     }
   };
   return (
-    <div onClick={open} className="relative flex h-10 cursor-pointer items-center gap-1.5 px-2.5 transition-colors hover:bg-ink/[0.03]">
+    <div onClick={open} className="relative flex h-11 cursor-pointer items-center gap-1.5 px-2.5 transition-colors hover:bg-ink/[0.03] sm:h-10">
       <span className={cn("shrink-0 transition-colors", value ? "text-gold" : "text-faint")}>
         <GlyphTimer />
       </span>
@@ -873,11 +873,13 @@ export function TimeField({ id, label, value, onChange }: { id: string; label: s
             e.stopPropagation();
             onChange("");
           }}
-          className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-ink/[0.1] text-muted transition-colors hover:bg-ink/[0.18] hover:text-ink"
+          className="-mr-2 grid h-11 w-11 shrink-0 place-items-center text-muted transition-colors hover:text-ink sm:mr-0 sm:h-5 sm:w-5"
         >
-          <svg viewBox="0 0 12 12" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
-            <path d="M3 3l6 6M9 3l-6 6" />
-          </svg>
+          <span className="grid h-5 w-5 place-items-center rounded-full bg-ink/[0.1] transition-colors hover:bg-ink/[0.18]">
+            <svg viewBox="0 0 12 12" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+              <path d="M3 3l6 6M9 3l-6 6" />
+            </svg>
+          </span>
         </button>
       )}
     </div>
@@ -945,7 +947,7 @@ export function TicketCard({
             invalid ? "text-loss" : "text-ink",
           )}
         />
-        {foot !== undefined && <p className="mt-1.5 min-h-4 text-[12px] leading-4 text-faint">{foot}</p>}
+        {foot !== undefined && <p className="mt-1.5 min-h-4 text-[13px] leading-4 text-faint sm:text-[12px]">{foot}</p>}
       </div>
       {onTime && timeId && (
         <div className="mt-auto border-t border-line-soft">
@@ -965,7 +967,7 @@ export function StatStrip({ stats }: { stats: { k: string; v: string; tone?: "pr
     >
       {stats.map((x) => (
         <div key={x.k} className="px-2 py-2.5 text-center">
-          <p className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-faint">{x.k}</p>
+          <p className="truncate text-[13px] font-medium uppercase tracking-[0.06em] text-faint sm:text-[10.5px] sm:tracking-[0.08em]">{x.k}</p>
           <p className={cn("mt-0.5 text-[14px] font-semibold tabular-nums sm:text-[15px]", x.tone === "profit" ? "text-profit" : x.tone === "loss" ? "text-loss" : "text-ink")}>
             {x.v}
           </p>

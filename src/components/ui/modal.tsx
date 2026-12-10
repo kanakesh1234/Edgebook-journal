@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
@@ -29,6 +29,7 @@ export interface ModalProps {
 export function Modal({ open, onClose, title, description, size = "md", children, bodyClassName, label }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const lastActive = useRef<HTMLElement | null>(null);
+  const [keyboardInset, setKeyboardInset] = useState(0);
   // Keep the latest onClose without re-running the focus/scroll-lock effect
   // when callers pass a fresh closure each render (they usually do).
   const onCloseRef = useRef(onClose);
@@ -57,6 +58,32 @@ export function Modal({ open, onClose, title, description, size = "md", children
     };
   }, [open]);
 
+  // Lift bottom-sheet modal above the virtual keyboard on narrow mobile viewports.
+  useEffect(() => {
+    if (!open) {
+      setKeyboardInset(0);
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const sync = () => {
+      if (window.innerWidth >= 640) {
+        setKeyboardInset(0);
+        return;
+      }
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardInset(inset > 80 ? inset : 0);
+    };
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    return () => {
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+      setKeyboardInset(0);
+    };
+  }, [open]);
+
   if (typeof document === "undefined") return null;
 
   return createPortal(
@@ -65,6 +92,7 @@ export function Modal({ open, onClose, title, description, size = "md", children
         <motion.div
           key="modal-root"
           className="fixed inset-0 z-[80] flex items-end justify-center p-0 sm:items-center sm:p-6"
+          style={keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined}
           initial="hidden"
           animate="visible"
           exit="hidden"
@@ -91,6 +119,7 @@ export function Modal({ open, onClose, title, description, size = "md", children
               visible: { opacity: 1, y: 0, scale: 1 },
             }}
             transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
+            style={keyboardInset > 0 ? { maxHeight: `calc(100dvh - ${keyboardInset}px - 1rem)` } : undefined}
             className={cn(
               "relative flex max-h-[92dvh] w-full flex-col overflow-hidden border border-line-strong/80 bg-surface shadow-overlay outline-none dark:border-line-strong",
               "ring-1 ring-inset ring-white/55 dark:ring-white/[0.08]",
@@ -99,7 +128,7 @@ export function Modal({ open, onClose, title, description, size = "md", children
             )}
           >
             {(title || description) && (
-              <header className="flex items-start justify-between gap-4 border-b border-line px-6 pb-4 pt-5">
+              <header className="flex items-start justify-between gap-4 border-b border-line px-4 pb-4 pt-5 sm:px-6">
                 <div className="min-w-0">
                   {title && <h2 className="font-display text-lg font-semibold tracking-tight text-ink">{title}</h2>}
                   {description && <p className="mt-0.5 text-[13px] leading-relaxed text-muted">{description}</p>}
@@ -107,7 +136,7 @@ export function Modal({ open, onClose, title, description, size = "md", children
                 <button
                   onClick={onClose}
                   aria-label="Close"
-                  className="-mr-2 -mt-1 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-faint transition-colors hover:bg-ink/[0.05] hover:text-ink"
+                  className="-mr-2 -mt-1.5 grid h-11 w-11 shrink-0 place-items-center rounded-lg text-faint transition-colors hover:bg-ink/[0.05] hover:text-ink sm:-mt-1 sm:h-9 sm:w-9"
                 >
                   <XIcon className="h-4.5 w-4.5" />
                 </button>
