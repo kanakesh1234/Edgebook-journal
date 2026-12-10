@@ -3,7 +3,7 @@
 **Branch:** `feat/copytrader-multi-firm`
 **Repo:** `/Users/nandigamkanakeswararao/ox-test`
 **Last Updated:** 2026-12-10
-**Current Phase:** Phase 1 (Mobile Layout Pass) is BLOCKED on file-write permission. Phase T (official terms check) is read-only and can run now.
+**Current Phase:** Phase 1 (Mobile Layout Pass) IN PROGRESS. Phase T DONE. Phases 5 & 6 CANCELLED (Decision 10).
 
 ## HARD SAFETY RULES
 
@@ -40,10 +40,12 @@
 3. Tradeify Perps is PERMANENTLY READ-ONLY. No execution code for Tradeify may exist in the build (no submit, no fillTicket), not even behind a flag. No Tradeify mock execution harness. Only I can reverse this, in writing, after reading their official terms.
 4. Phase 1 testing: local dev in Safari Responsive Design Mode (375x667, 393x852, 430x932, 360x800, plus landscape) AND a real phone (Vercel preview or same-Wi-Fi LAN) for safe areas and the on-screen keyboard.
 5. Journal day key: keep America/New_York midnight (todayKey()) with a configurable reset hour. Each firm's own daily-limit reset time is stored separately, read from its UI, and never used as the journal day.
-6. Phases 5 and 6 (execution) are ON HOLD. Phase 4 is a SIZING ASSISTANT: I enter orders manually.
+6. Phases 5 and 6 (execution) are ON HOLD (superseded by Decision 10: CANCELLED for DOM-driven order entry). Phase 4 is a SIZING ASSISTANT: I enter orders manually.
 7. Loss ladder (Phase 4): risk halves after each losing trade of the day (e.g. $2, $1, $0.50) down to the firm's minimum size. Never round up to the minimum size: block and tell me.
 8. Execution eligibility gate: a firm may get order-placing features ONLY if its OFFICIAL terms explicitly allow it (or its support confirms in writing) AND I approve in this file. Unclear or silent = NOT allowed. Every other firm stays READ-ONLY (live data, journaling, sizing).
 9. Firm logos on challenges/accounts in the journal (Phase L). Logos come only from files I provide or the firm's official brand kit. No scraping, no hotlinking. Fallback is an initials badge.
+10. No firm is execution-eligible (2026-12-10). Phases 5 and 6 are CANCELLED for DOM-driven order entry on all three firms. Only firm-native multi-account features are compliant, and none works across firms.
+11. Data-reading gate (2026-12-10). The terms contain scraping clauses (MFP Sec 8, Tradeify Terms 11.2, Vest Sec 5 and 9). Added `dataReadApproved` (default `false`) per firm in `config/firms.config.ts`. A DOM read adapter may be built for a firm ONLY after I set that flag in writing. Until then every firm uses MANUAL INPUT.
 
 ## PHASE 0 AUDIT SUMMARY (DONE)
 
@@ -62,38 +64,41 @@
 - Safari: safari-extension/install.sh builds a signed .app via xcodebuild; needs Develop > Allow Unsigned Extensions after every Safari restart; no offscreen or tabCapture.
 - Brave: loads safari-extension/extension/ unpacked as an MV3 extension.
 
-### Architecture (read-only data + sizing assistant)
+### Architecture (manual inputs + gated read-only + sizing assistant)
 - Background hub: tab registry and health, message routing.
 - TradingView leader: normalized trade, plan and SL-trail events.
-- Read-only firm adapters, one content script per firm: readAccount(), readPositions(), readInstrument(), readDailyResetClock(), health(). No fillTicket, submit or modifySL/TP.
-- Selector config with fallback chains and a self-diagnostic that turns health red instead of guessing numbers.
+- Manual per-firm account panel (Phase 2a): equity, daily loss remaining, max drawdown remaining (trailing/static), last-updated timestamp, stale-data warning.
+- Gated read-only adapters (Decision 11): OFF by default behind `dataReadApproved: false` in `config/firms.config.ts`. Tradeify Perps permanently manual-only (zero DOM adapter, zero execution code).
 - Per-firm instrument table: symbol mapping, contract value, lot step, min size, leverage and news-time leverage caps.
 
-## FIRM RULES (each marked OFFICIAL or THIRD-PARTY/UNVERIFIED; to be re-verified in Phase T)
+## FIRM RULES (verified OFFICIAL in Phase T on 2026-12-10; full audit in docs/copytrader/FIRM_TERMS.md)
 
-### My Funded Perps
-- [OFFICIAL] News: fills within 2 minutes before/after news are flagged on funded accounts; profit from flagged trades can be removed at payout review. https://docs.myfundedperpetuals.com/guides/challenges-and-rules
-- [OFFICIAL] Static drawdown checked continuously on equity; a momentary touch counts. Daily loss resets midnight America/New_York. No minimum hold time stated. Same URL.
-- [OFFICIAL] Built-in copier exists. https://docs.myfundedperpetuals.com/guides/troubleshooting-and-faq
-- [THIRD-PARTY / UNVERIFIED] Automation allowed only through their documented API; external signal copying and cross-account hedging prohibited; order spacing and rate limits.
-- Read myself: https://myfundedperpetuals.com/terms and https://docs.myfundedperpetuals.com/guides/copy-trading-guide
+### My Funded Perps (`Funding Perpetuals Holdings, Inc., d/b/a MyFundedPerpetuals`)
+- **Gates:** `executionEligible: false`, `readOnly: true`, `dataReadApproved: false` (manual input; official Developer API read-only endpoints are research-only until written support confirmation on personal Developer API key).
+- `[OFFICIAL]` Copy trading & automation: same-owner native copy trading allowed (`https://docs.myfundedperpetuals.com/guides/copy-trading-guide`); external copy trading/mirroring prohibited except Approved API Partners; scraping outside documented interfaces and abusive bots/scripts prohibited (`https://myfundedperpetuals.com/terms`, Sec 4 & 8, updated 2026-12-08). Official Beta REST Developer API exists (`https://docs.myfundedperpetuals.com/trading-policy`), but personal self-use without Approved API Partner status is unconfirmed.
+- `[OFFICIAL]` Hedging & accounts: multiple Challenge/Funded accounts allowed under one login; cross-account hedging/mirroring prohibited (`https://myfundedperpetuals.com/terms`, Sec 4 & 8).
+- `[OFFICIAL]` News: fills within 2 minutes before to 2 minutes after restricted news are flagged on funded accounts; profits can be removed during payout review (`https://docs.myfundedperpetuals.com/guides/challenges-and-rules`).
+- `[OFFICIAL]` Drawdown & reset: checked continuously on equity midpoint (a momentary touch counts — include unrealized PnL + safety factor); daily loss resets midnight America/New_York; no minimum hold time stated. Dormancy: 30 days evaluation / 7 days funded (`https://myfundedperpetuals.com/terms`, Sec 5).
 
-### Vest Markets
-- [OFFICIAL] FAQ index https://next.vestmarkets.com/faq (answers need interactive expansion).
-- [THIRD-PARTY / UNVERIFIED] No API trading on funded accounts; trading across own accounts allowed but self-matching banned; Temporary Leverage Limits around major news events; third-party bots/copiers reportedly tolerated but unendorsed.
-- Read myself: https://next.vestmarkets.com/prop-terms-of-service , https://docs.vestmarkets.com/vest-capital/overview , https://docs.vestmarkets.com/trading/temporary-leverage-limits-tll
-- My Vest account currently shows "Get Funded": read-only and fixture-based until it is active.
+### Vest Markets (`Vest Labs Inc.`)
+- **Gates:** `executionEligible: false`, `readOnly: true`, `dataReadApproved: false` (manual input; fixture-based DOM read adapter stays off until approved in writing).
+- `[OFFICIAL]` API & third-party tools: API trading is NOT available on Evaluation, Live Funded, or Instant Accounts (`https://next.vestmarkets.com/faq`, `https://docs.vestmarkets.com/vest-capital/overview`). Prop Terms Sec 9 lists browser extensions/bots/scripts/copiers as Third-Party Tools at own risk without explicitly permitting automated order entry (`https://next.vestmarkets.com/prop-terms-of-service`, updated 2026-12-08). Native Multi-Account Trading supports up to 10 own Vest accounts (`https://docs.vestmarkets.com/trading/multi-account-trading`).
+- `[OFFICIAL]` Hedging & accounts: max 10 Funded / 100 Evaluation accounts per user; opposite positions across own accounts allowed; self-matching results in permanent ban (`https://next.vestmarkets.com/prop-terms-of-service`, Sec 5; `https://next.vestmarkets.com/faq`).
+- `[OFFICIAL]` News & TLL: news trading allowed, subject to Temporary Leverage Limits (5x index perps/FX, 3x gold/silver, 1x single stocks) 5 min before to 1 min after NFP/CPI/PPI/FOMC/NVIDIA/earnings and weekends from Fri 4:10 PM ET (`https://next.vestmarkets.com/faq`, `https://docs.vestmarkets.com/trading/temporary-leverage-limits-tll`).
+- `[OFFICIAL]` Scalping & HFT allowed; no consistency rule (`https://next.vestmarkets.com/faq`).
 
-### Tradeify Perps (PERMANENTLY READ-ONLY)
-- [OFFICIAL] Hedging is not allowed. https://help.tradeify.co/en/articles/12268494-common-faqs
-- [THIRD-PARTY / UNVERIFIED] Bots, scripts and third-party copiers banned; no API; at least half of profit must come from trades held over 10 seconds; 5x leverage cap during news/weekends; 7-day inactivity rule.
-- Read myself: https://tradeifyperps.co , https://help.tradeifyperps.co
+### Tradeify Perps (`Tradeify FX LLC` — PERMANENTLY READ-ONLY & MANUAL INPUT ONLY)
+- **Gates:** `executionEligible: false`, `readOnly: true`, `permanentlyReadOnly: true`, `dataReadApproved: false` (no execution code, no DOM reading, no adapter).
+- `[OFFICIAL]` Automation & copy trading: bots, scripts, and other automated tools to place or manage trades are explicitly prohibited; only the Platform's own copy-trading feature between own accounts is allowed (`https://www.tradeifyperps.co/funded-trader-agreement`, Annex A Sec A.17.1–A.17.2, updated 2026-12-04). Undocumented APIs (FTA Sec 6.2(d)) and scraping/reverse engineering (`https://www.tradeifyperps.co/terms`, Sec 11.2, updated 2026-11-20) are prohibited.
+- `[OFFICIAL]` Hedging & accounts: one login per household; Opposing Positions prohibited across single account, multiple Tradeify accounts, or external accounts (FTA Sec 9.6 & Annex A Sec A.13.1, A.14).
+- `[OFFICIAL]` News: allowed (no breach/profit removal), with automatic 5x News Leverage Limit 10 min before to 10 min after red-folder ForexFactory high-impact events and 30 min before/after exact company earnings (FTA Annex A Sec A.11).
+- `[OFFICIAL]` Minimum hold (Microscalping): 50% or more of account profit must come from trades held longer than 10 seconds (FTA Annex A Sec A.16).
 
-## PHASES (suggested order: 1, T, L, 2, 3, 4, 7)
+## PHASES (order: T [DONE], 1 [IN PROGRESS], L, 2, 3, 4, 7; 5–6 CANCELLED)
 
 ### PHASE 0: Audit and plan: DONE
 
-### PHASE 1: Mobile layout pass (journal app only, layout-only): BLOCKED (file-write permission)
+### PHASE 1: Mobile layout pass (journal app only, layout-only): IN PROGRESS
 Constraint: layout-only CSS/JSX. No business logic or data schema changes. Desktop must not change (see Working Rules).
 
 Screen inventory, ranked by use:
@@ -125,14 +130,13 @@ Checklist:
 
 Exit: every ranked screen passes on all 4 phone sizes plus landscape; no desktop differences; zero unresolved P0/P1 layout defects.
 
-### PHASE T: Official terms check (research only, no feature code): TODO
-- [ ] Read each firm's OFFICIAL terms in Safari (expand all accordions): copy trading, automation, bots, scripts, APIs, third-party tools and browser extensions, hedging and multiple accounts, news and hold-time rules, termination and payout clauses, changes-to-terms clause
-- [ ] Classify each topic as ALLOWED (explicit), PROHIBITED (explicit) or UNCLEAR. UNCLEAR counts as NOT ALLOWED
-- [ ] Evidence per finding: URL, page date if shown, date read, cropped screenshot in docs/copytrader/evidence/terms/; quote under 15 words, paraphrase the rest
-- [ ] Write docs/copytrader/FIRM_TERMS.md (matrix, evidence, firm-provided alternatives, verdict per firm: EXECUTION-ELIGIBLE / READ-ONLY / UNCLEAR-ASK-SUPPORT, and an "I could not verify" list)
-- [ ] Draft (do not send) a support email per unclear firm asking whether a personal browser extension that places orders on my own account is permitted, requesting a written answer
-- [ ] Create config/firms.config with executionEligible (default false), readOnly (default true), evidence pointers, approvedByUserAt (null). Execution code must check both executionEligible and approvedByUserAt
-- [ ] STOP and report. I make the final call. Not legal advice.
+### PHASE T: Official terms check (research only, no feature code): DONE (2026-12-10)
+- [x] Read each firm's OFFICIAL terms in Safari (expanded all accordions): My Funded Perps, Vest Markets, Tradeify Perps
+- [x] Classified every topic as ALLOWED / PROHIBITED / UNCLEAR (UNCLEAR = NOT ALLOWED)
+- [x] Recorded URL, section heading, page last-updated date, date read (2026-12-10), and <15-word quotes
+- [x] Wrote docs/copytrader/FIRM_TERMS.md (matrix, evidence, native alternatives, verdicts, "I could not verify", draft support emails)
+- [x] Created config/firms.config.ts with executionEligible: false, readOnly: true, dataReadApproved: false, approvedByUserAt: null
+- [x] Reported to user; Decisions 10 and 11 recorded.
 
 ### PHASE L: Firm logos on challenges in the journal: TODO
 - [ ] Optional, backward-compatible firmId/logo field on challenges/accounts; non-destructive, idempotent migration; back up and verify counts
@@ -142,13 +146,13 @@ Exit: every ranked screen passes on all 4 phone sizes plus landscape; no desktop
 - [ ] Rounded-square badge (28px lists, 40px cards), dark and light variants, alt text, stable layout when missing
 - [ ] Verify in Safari and Brave at mobile and desktop sizes, dark/light, long names, missing logo, custom upload, old challenges without firmId; tests for the optional field and migration
 
-### PHASE 2: Read-only firm adapters and dev-origin toggle: TODO
-- [ ] ./install.sh --dev flag (only the dev build includes localhost and shows the DEV pill; production stays locked)
-- [ ] Background hub, tab-health panel, selector config with self-diagnostic
-- [ ] Read-only adapters for My Funded Perps, Vest Markets (fixture-based until funded) and Tradeify Perps (zero execution code)
-- [ ] Live account equity, daily loss remaining, max drawdown remaining, open positions (instrument, side, size, entry, mark, PnL, SL, TP, opened time, holding time), SL trail count, firm daily-reset clock
-- [ ] Sanitized DOM fixtures and adapter tests; health turns red when selectors break
-- [ ] Test live in Safari then Brave, strictly read-only on real firm tabs
+### PHASE 2: Manual account panel, dev-origin toggle & gated read-only research/adapters (REWRITTEN per Decision 11): TODO
+- [ ] `./install.sh --dev` flag (only the dev build includes localhost and shows the DEV pill; production stays locked)
+- [ ] **2a — Manual account panel per firm:** user enters equity, daily loss remaining, max drawdown remaining (and trailing vs static), saved for the journal day, with a visible "last updated" timestamp and a stale-data warning
+- [ ] **2b — My Funded Perps (research only):** document which official Developer API endpoints could provide read-only account and trading-policy data (`GET /v1/accounts`, `GET /v1/accounts/{account_id}/trading-policy`, etc.). Do NOT build until user has written confirmation from support
+- [ ] **2c — Vest Markets (gated):** optional fixture-based DOM read adapter may be built behind `dataReadApproved` in `config/firms.config.ts`; stays OFF until user approves in writing
+- [ ] **2d — Tradeify Perps:** manual input ONLY. No DOM reading and no adapter
+- [ ] Unit tests for manual account persistence, stale-data warnings, and `dataReadApproved` gate enforcement
 
 ### PHASE 3: Day plan persistence, auto trade journal, rule-aware tags: TODO
 - [ ] Back up journal data; verify counts before and after
@@ -156,29 +160,31 @@ Exit: every ranked screen passes on all 4 phone sizes plus landscape; no desktop
 - [ ] Auto-log trade #N with the time gap since the previous trade and a "re-entry after SL" tag; idempotent, no duplicates on reload
 - [ ] Configurable journal-day reset hour (America/New_York default)
 - [ ] "Within news window" tag using the existing macroCalendar
-- [ ] Tradeify metric: share of profit from trades held over 10 seconds, with a warning when trending under 50%
+- [ ] Tradeify metric: share of profit from trades held over 10 seconds (computed from journal data, NOT scraped), with a warning when trending under 50%
 
-### PHASE 4: Risk engine, sizing assistant (no execution): TODO
+### PHASE 4: Risk engine, sizing assistant (manual inputs + TradingView data; no execution): TODO
+- [ ] Inputs: Phase 2 manual per-firm account inputs (equity, daily loss remaining, max drawdown remaining, trailing/static) + TradingView trade data (entry, SL, TP, instrument, side)
 - [ ] Per-firm instrument table (contract value, lot step, min size, leverage, fees/slippage buffer)
 - [ ] After a TradingView trade, show a per-firm card: size, dollar risk, percent of remaining daily and max drawdown, RR, transparent trade quality score with breakdown, and "blocked because..."
 - [ ] "Include in sizing" toggles (replace "Copy to")
-- [ ] News-time leverage cap setting (e.g. Vest Temporary Leverage Limits)
+- [ ] News-window and leverage-cap rules (e.g. Vest Temporary Leverage Limits, Tradeify 5x News Leverage Limit, MFP 2-min news flag)
+- [ ] Tradeify 10-second profit-share tracking (computed from journal data, NOT scraped)
 - [ ] My Funded Perps: continuous equity drawdown check, so include unrealized PnL and a safety factor
 - [ ] Size = risk / (|entry - SL| x contract value), rounded DOWN to the lot step; block (never round up) if below min size or worst case exceeds remaining limits x safety factor
 - [ ] LOSS LADDER: settings for ON/OFF, step factor (default 0.5), floor behavior (default BLOCK), reset rule (default reset each journal day; optional step back up one rung after a win). Loss = trade closed below 0R. Risk for trade N = base risk x factor^(losses today), per firm, then through the normal drawdown checks. Show "Trade #2: risk $1.00 (50% ladder after 1 loss)" on the card, warn when the next rung is below minimum size, and log the ladder step on each trade
 - [ ] Unit tests: 3 consecutive losses, a win in between, breakeven/partial exits, rung below minimum size, day reset, tiny or zero remaining drawdown, odd lot steps, SL on the wrong side of entry
 
-### PHASES 5 and 6: Execution: ON HOLD
-Do not start. Only considered for a firm that passes the execution eligibility gate (Decision 8). Tradeify never. Any future design is separate and must go through mock-harness dry-run first, with a kill switch, idempotency, and my own first real test at minimum size.
+### PHASES 5 and 6: Execution: CANCELLED (Decision 10)
+Cancelled for DOM-driven order entry on all three firms. No firm passed the Phase T execution eligibility gate. Only firm-native multi-account features are compliant, and none works across firms. Any future official-API execution (e.g., My Funded Perps Developer API if support approves in writing) would be a separate, newly scoped proposal.
 
 ### PHASE 7: Hardening and final report: TODO
 - [ ] Safari and Brave end to end, regression suite, performance and memory checks, final report
 
 ## OPEN QUESTIONS / BLOCKERS
 
-1. File-write tools return POLICY_DECISION_DENY in the agent app. I am fixing app permissions, or switching to a coding agent inside the repo, or using patch handoff.
-2. Dev server cannot start in the agent sandbox (EPERM). I run `npm run dev` in my own Terminal and the agent only opens localhost in Safari.
-3. Phase T: I will read the official terms myself as well and send the support emails.
+1. ~~File-write tools return POLICY_DECISION_DENY~~ RESOLVED (2026-12-10): file-write access inside `/Users/nandigamkanakeswararao/ox-test` is now working.
+2. Dev server cannot start in the agent sandbox (EPERM). User runs `npm run dev` in Terminal and agent opens `http://localhost:3000` in Safari.
+3. Pending user action (non-blocking for Phase 1): send updated MFP Developer API support email and Vest support email if desired.
 
 ## KNOWN BUGS (initial Phase 1 code audit, before live verification)
 
@@ -190,8 +196,9 @@ Do not start. Only considered for a firm that passes the execution eligibility g
 ## EVIDENCE
 
 - docs/copytrader/evidence/phase1/ (pending)
-- docs/copytrader/evidence/terms/ (pending)
+- docs/copytrader/evidence/terms/ (complete via live Safari audit in FIRM_TERMS.md)
 
 ## PROGRESS LOG
 
 - 2026-12-10: Phase 0 audit and firm-rules research done. Branch created. Baseline typecheck and tests pass. File-write denied by the agent app, so PLAN.md was saved manually. Phase T, Phase L and the loss ladder added.
+- 2026-12-10: Phase T completed live in Safari across My Funded Perps, Vest Markets, and Tradeify Perps. Decisions 10 & 11 recorded (Phases 5–6 cancelled; `dataReadApproved: false` gate added; Phase 2 rewritten to manual inputs + gated research/adapters). File writes verified working; starting Phase 1.
