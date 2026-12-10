@@ -24,12 +24,12 @@ export function useImageUrls(ids: string[], retryNonce = 0): Record<string, stri
       }
       return next;
     });
-    Promise.all(
-      list.map(async (id) => [id, await resolveImageUrl(id, (i) => dataStore.getImage(i))] as const),
-    ).then((pairs) => {
-      if (!alive) return;
-      setUrls(Object.fromEntries(pairs));
-    });
+    for (const id of list) {
+      void resolveImageUrl(id, (i) => dataStore.getImage(i)).then((url) => {
+        if (!alive) return;
+        setUrls((prev) => (prev[id] === url ? prev : { ...prev, [id]: url }));
+      });
+    }
     return () => {
       alive = false;
     };

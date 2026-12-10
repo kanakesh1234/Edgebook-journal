@@ -37,9 +37,15 @@ function SelectDot({ on }: { on: boolean }) {
   );
 }
 
-function useThumb(entry: JournalEntry) {
-  const urls = useImageUrls(entry.images.slice(0, 1).map((i) => i.id));
-  return entry.images[0] ? urls[entry.images[0].id] : null;
+function useThumb(entry: JournalEntry): { url: string | null; loading: boolean } {
+  const ids = entry.images.map((i) => i.id);
+  const urls = useImageUrls(ids);
+  for (const id of ids) {
+    const u = urls[id];
+    if (typeof u === "string") return { url: u, loading: false };
+  }
+  const loading = ids.length > 0 && ids.some((id) => !(id in urls));
+  return { url: null, loading };
 }
 
 /** The mistake a trade was filed under — a quiet tag, shown only when the review recorded one. */
@@ -73,9 +79,9 @@ export const TradeRow = memo(function TradeRow({ entry, showDate, p }: { entry: 
     >
       {p.selectMode ? <SelectDot on={selected} /> : <ReviewMark entry={entry} />}
       <div className="relative h-[42px] w-[62px] shrink-0 overflow-hidden rounded-[9px] bg-ink/[0.05]">
-        {thumb ? (
-          <img src={thumb} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
-        ) : entry.images.length > 0 ? (
+        {thumb.url ? (
+          <img src={thumb.url} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
+        ) : thumb.loading ? (
           <div className="h-full w-full animate-pulse bg-ink/[0.06]" />
         ) : (
           <div className={cn("grid h-full w-full place-items-center", tone(entry.pnl))}>
@@ -132,9 +138,9 @@ export const TradeTile = memo(function TradeTile({ entry, showDate, p, anchor }:
         "group-hover:shadow-[0_8px_24px_-12px_rgb(0_0_0/0.35)] group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-gold-strong/60",
         selected && "ring-[3px] ring-gold-strong",
       )}>
-        {thumb ? (
-          <img src={thumb} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
-        ) : entry.images.length > 0 ? (
+        {thumb.url ? (
+          <img src={thumb.url} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
+        ) : thumb.loading ? (
           <div className="h-full w-full animate-pulse" />
         ) : (
           <div className={cn("grid h-full w-full place-items-center", tone(entry.pnl))}>

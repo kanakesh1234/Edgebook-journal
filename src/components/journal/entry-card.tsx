@@ -55,8 +55,10 @@ export function EntryCard({
   const hideBalances = useUi((s) => s.hideBalances);
   const challenge = entry.challengeId ? challenges?.find((c) => c.id === entry.challengeId) ?? null : null;
   const activate = () => (selectMode && onToggle ? onToggle(entry) : onOpen(entry));
-  const urls = useImageUrls(entry.images.slice(0, 1).map((i) => i.id));
-  const thumb = entry.images[0] ? urls[entry.images[0].id] : null;
+  const imageIds = entry.images.map((i) => i.id);
+  const urls = useImageUrls(imageIds);
+  const thumb = imageIds.map((id) => urls[id]).find((u): u is string => typeof u === "string") ?? null;
+  const thumbLoading = !thumb && imageIds.length > 0 && imageIds.some((id) => !(id in urls));
   const tone = entry.pnl > 0 ? "text-profit" : entry.pnl < 0 ? "text-loss" : "text-muted";
   const Dir = entry.direction === "short" ? TrendingDownIcon : TrendingUpIcon;
   const title = [entry.instrument !== "—" ? entry.instrument : null, entry.direction, entry.tradeNumber ? `Trade ${entry.tradeNumber}` : null]
@@ -103,7 +105,7 @@ export function EntryCard({
       <div className="relative h-[54px] w-[76px] shrink-0 overflow-hidden rounded-[12px] border border-line-soft bg-canvas">
         {thumb ? (
           <img src={thumb} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.05]" />
-        ) : entry.images.length > 0 ? (
+        ) : thumbLoading ? (
           <div className="h-full w-full animate-pulse bg-raised" />
         ) : (
           <div className={cn("grid h-full w-full place-items-center", entry.pnl >= 0 ? "bg-profit/[0.07] text-profit/70" : "bg-loss/[0.07] text-loss/70")}>

@@ -209,12 +209,25 @@ function Stage({
   const [loadedVideos, setLoadedVideos] = useState<Record<string, string | null>>({});
   const [loadingVideos, setLoadingVideos] = useState<Record<string, boolean>>({});
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const userNavigatedRef = useRef(false);
 
   useEffect(() => {
     setActive(0);
     setLoadedVideos({});
     setLoadingVideos({});
+    userNavigatedRef.current = false;
   }, [entry.id]);
+
+  // If the first chart is missing in Drive but another chart loaded, show the available one automatically.
+  useEffect(() => {
+    if (userNavigatedRef.current) return;
+    const cur = media[active];
+    if (!cur || cur.kind !== "image" || urls[cur.id] !== null) return;
+    const fallbackIdx = media.findIndex((m) => m.kind === "image" && typeof urls[m.id] === "string");
+    if (fallbackIdx >= 0 && fallbackIdx !== active) {
+      setActive(fallbackIdx);
+    }
+  }, [active, media, urls]);
 
   const loadVideoOnDemand = async (id: string) => {
     setLoadingVideos((prev) => ({ ...prev, [id]: true }));
@@ -231,7 +244,7 @@ function Stage({
   const item = media[i];
   const videoRequested = item?.kind === "video" && (item.id in loadedVideos || Boolean(loadingVideos[item.id]));
   const url = item ? (item.kind === "video" ? loadedVideos[item.id] : urls[item.id]) : null;
-  const go = (d: 1 | -1) => setActive((a) => (Math.min(a, n - 1) + d + n) % n);
+  const go = (d: 1 | -1) => { userNavigatedRef.current = true; setActive((a) => (Math.min(a, n - 1) + d + n) % n); };
   const reveal = "opacity-0 transition-[opacity,transform] duration-200 focus-visible:opacity-100 group-hover/stage:opacity-100 [@media(hover:none)]:opacity-100";
 
   useEffect(() => {
@@ -378,7 +391,7 @@ function Stage({
                 role="tab"
                 aria-selected={k === i}
                 aria-label={m.kind === "video" ? `Recording ${k + 1}` : `Chart ${k + 1}`}
-                onClick={() => setActive(k)}
+                onClick={() => { userNavigatedRef.current = true; setActive(k); }}
                 className={cn(
                   "flex items-center justify-center rounded-full transition-all duration-300",
                   m.kind === "video"
