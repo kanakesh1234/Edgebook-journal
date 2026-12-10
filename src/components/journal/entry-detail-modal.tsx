@@ -20,6 +20,7 @@ import { Sym } from "./symbols";
 import { IconButton, MenuDivider, MenuItem, Popover, SPRING } from "./journal-ui";
 import { buildReviewGroups, type ReviewGroup } from "./review-model";
 import { useApp } from "@/lib/store";
+import { useUi } from "@/lib/ui-store";
 import { toast } from "@/components/ui/toast";
 import { fmtShort } from "@/components/lessons/format";
 import { statusOf, useReadProgress } from "@/components/lessons/progress";
@@ -703,6 +704,7 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
   const plans = useApp((s) => s.plans);
   const dayLimits = useApp((s) => s.settings.dayLimits);
   const currency = useApp((s) => s.settings.currency);
+  const hideBalances = useUi((s) => s.hideBalances);
   const settingsHandle = useApp((s) => s.settings.handle);
   const [ownerHandle, setOwnerHandle] = useState<string | null>(settingsHandle ?? null);
   const [entryComments, setEntryComments] = useState<TradeCommentItem[]>([]);
@@ -819,7 +821,7 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                 {entry.setup && <p className="mt-0.5 truncate text-[14px] text-muted">{entry.setup}</p>}
                 <div className="mt-5 flex items-baseline gap-3">
                   <motion.p initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 320, damping: 26 }} className={cn("kpi text-[40px] leading-none tracking-[-0.045em] tabular-nums sm:text-[52px]", tone(entry.pnl))}>
-                    {formatSignedMoney(entry.pnl)}
+                    {formatSignedMoney(entry.pnl, currency, { masked: hideBalances })}
                   </motion.p>
                   {entry.rr != null && <p className="num text-[16px] text-muted">{entry.rr > 0 ? "+" : ""}{entry.rr}R</p>}
                 </div>

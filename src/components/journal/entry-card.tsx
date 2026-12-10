@@ -4,6 +4,8 @@ import { motion, useReducedMotion } from "motion/react";
 import type { JournalEntry } from "@/lib/types";
 import { reviewStatusOf } from "@/lib/types";
 import { formatDateMedium, formatSignedMoney } from "@/lib/format";
+import { useApp } from "@/lib/store";
+import { useUi } from "@/lib/ui-store";
 import { formatVideoDuration } from "@/lib/videos";
 import { useImageUrls } from "@/lib/hooks";
 import { CheckIcon, ImageIcon, TrendingDownIcon, TrendingUpIcon } from "@/components/ui/icons";
@@ -47,6 +49,8 @@ export function EntryCard({
   showDate?: boolean;
 }) {
   const reduce = useReducedMotion();
+  const currency = useApp((s) => s.settings.currency);
+  const hideBalances = useUi((s) => s.hideBalances);
   const activate = () => (selectMode && onToggle ? onToggle(entry) : onOpen(entry));
   const urls = useImageUrls(entry.images.slice(0, 1).map((i) => i.id));
   const thumb = entry.images[0] ? urls[entry.images[0].id] : null;
@@ -74,7 +78,7 @@ export function EntryCard({
         }
       }}
       aria-pressed={selectMode ? selected : undefined}
-      aria-label={`Trade ${entry.date}, ${formatSignedMoney(entry.pnl)}`}
+      aria-label={`Trade ${entry.date}, ${formatSignedMoney(entry.pnl, currency, { masked: hideBalances })}`}
       className={cn(
         "group flex cursor-pointer items-center gap-3.5 rounded-[18px] border border-line bg-surface p-2.5 pr-4 transition-[border-color,box-shadow,background-color] duration-200",
         "hover:border-line-strong hover:shadow-[0_10px_26px_-16px_rgb(48_40_24/0.3)] dark:hover:shadow-[0_12px_28px_-16px_rgb(0_0_0/0.6)]",
@@ -133,7 +137,7 @@ export function EntryCard({
       </div>
 
       <div className="shrink-0 text-right">
-        <p className={cn("kpi text-[16px] tabular-nums", tone)}>{formatSignedMoney(entry.pnl)}</p>
+        <p className={cn("kpi text-[16px] tabular-nums", tone)}>{formatSignedMoney(entry.pnl, currency, { masked: hideBalances })}</p>
         {entry.rr != null && <p className="num mt-0.5 text-[12px] text-faint">{entry.rr > 0 ? "+" : ""}{entry.rr}R</p>}
       </div>
     </motion.article>

@@ -44,3 +44,4 @@ import "./journal/stats-behaviour.test.ts";
 import "./journal/what-if.test.ts";
 import "./journal/monte-carlo.test.ts";
 import "./journal/stats-deep.test.ts";
+import "./journal/balance-privacy.test.ts";

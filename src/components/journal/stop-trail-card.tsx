@@ -15,6 +15,8 @@ import {
   summarizeStopTrail,
 } from "@/lib/stop-trail";
 import { formatSignedMoney, nyHhmm } from "@/lib/format";
+import { useApp } from "@/lib/store";
+import { useUi } from "@/lib/ui-store";
 import { haptic } from "@/lib/haptics";
 
 const fmtAtTime = (ts?: number) => {
@@ -706,6 +708,8 @@ export function PeakProfitLinkCard({
 
 /** Read-only Apple inset card in Journal showing Peak Profit Achieved, Max Loss, Left on Table -> Closed At link. */
 export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
+  const currency = useApp((s) => s.settings.currency);
+  const hideBalances = useUi((s) => s.hideBalances);
   const capture = computePeakCapture(entry.maxProfit, entry.pnl);
   const hasMaxLoss = entry.maxLoss != null && entry.maxLoss > 0;
   const leftOpt = profitLeftReasonOption(entry.profitLeftReasonKey);
@@ -745,7 +749,7 @@ export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
               <div>
                 <p className="text-[12px] text-faint">Maximum favorable profit</p>
                 <p className="num mt-0.5 text-[15.5px] font-semibold text-profit">
-                  {formatSignedMoney(capture.maxProfit)}
+                  {formatSignedMoney(capture.maxProfit, currency, { masked: hideBalances })}
                   {entry.maxProfitPrice != null && (
                     <span className="ml-1.5 text-[12px] font-medium text-muted">@ {entry.maxProfitPrice}</span>
                   )}
@@ -756,7 +760,7 @@ export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
               <div>
                 <p className="text-[12px] text-faint">Maximum adverse loss</p>
                 <p className="num mt-0.5 text-[15.5px] font-semibold text-loss">
-                  {formatSignedMoney(-Math.abs(entry.maxLoss!))}
+                  {formatSignedMoney(-Math.abs(entry.maxLoss!), currency, { masked: hideBalances })}
                   {entry.maxLossPrice != null && (
                     <span className="ml-1.5 text-[12px] font-medium text-muted">@ {entry.maxLossPrice}</span>
                   )}
@@ -767,14 +771,14 @@ export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
               <div>
                 <p className="text-[12px] text-faint">Left on table</p>
                 <p className="num mt-0.5 text-[15.5px] font-semibold text-gold">
-                  {formatSignedMoney(capture.gaveBack)}
+                  {formatSignedMoney(capture.gaveBack, currency, { masked: hideBalances })}
                 </p>
               </div>
             )}
             <div>
               <p className="text-[12px] text-faint">Closed at</p>
               <p className={cn("num mt-0.5 text-[15.5px] font-semibold", entry.pnl >= 0 ? "text-ink" : "text-loss")}>
-                {formatSignedMoney(entry.pnl)}
+                {formatSignedMoney(entry.pnl, currency, { masked: hideBalances })}
                 {entry.exitPrice != null && (
                   <span className="ml-1.5 text-[12px] font-medium text-muted">@ {entry.exitPrice}</span>
                 )}

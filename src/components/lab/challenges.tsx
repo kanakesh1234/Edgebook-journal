@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { AnimatePresence } from "motion/react";
 import { formatMoney, formatSignedMoney } from "@/lib/format";
+import { useUi } from "@/lib/ui-store";
 import { cn } from "@/lib/utils";
 import { EmptyState, pnlClass } from "@/components/ui/misc";
 import { FlagIcon, PencilIcon, PlusIcon, StarIcon, TrashIcon } from "@/components/ui/icons";
@@ -78,6 +79,7 @@ export function ChallengesView({
 
 function ChallengeCard({ info }: { info: ChallengeInfo }) {
   const lab = useLab();
+  const hideBalances = useUi((s) => s.hideBalances);
   const { challenge: c, progress: p, status, primary } = info;
   const st = CHALLENGE_STATUS[status];
   const items: KebabItem[] = [
@@ -112,7 +114,7 @@ function ChallengeCard({ info }: { info: ChallengeInfo }) {
               </button>
             </h3>
             <p className="lb-meta tabular-nums">
-              {formatMoney(p.startingBalance)} → {formatMoney(p.targetBalance)}
+              {formatMoney(p.startingBalance, undefined, { masked: hideBalances })} → {formatMoney(p.targetBalance, undefined, { masked: hideBalances })}
             </p>
           </div>
           <KebabMenu className="lb-kebab-wrap" label={`Actions for ${c.name}`} items={items} />
@@ -120,7 +122,7 @@ function ChallengeCard({ info }: { info: ChallengeInfo }) {
 
         <div className="mt-5 flex items-baseline justify-between gap-3">
           <p className={cn("kpi text-[26px] tabular-nums", p.trades > 0 ? pnlClass(p.currentPnl) : "text-faint")}>
-            {p.trades > 0 ? formatSignedMoney(p.currentPnl) : "—"}
+            {p.trades > 0 ? formatSignedMoney(p.currentPnl, undefined, { masked: hideBalances }) : "—"}
           </p>
           <p className="text-[13px] tabular-nums text-muted">{p.progressPct}%</p>
         </div>
@@ -132,12 +134,12 @@ function ChallengeCard({ info }: { info: ChallengeInfo }) {
       <dl className="lb-foot">
         <div>
           <dt>Balance</dt>
-          <dd>{formatMoney(p.currentEquity, undefined, { compact: true })}</dd>
+          <dd>{formatMoney(p.currentEquity, undefined, { compact: true, masked: hideBalances })}</dd>
         </div>
         <div>
           <dt>Cushion</dt>
           <dd className={cn(p.maxDrawdown > 0 && (p.breached || p.remainingDrawdown <= p.maxDrawdown * 0.25 ? "text-loss" : "text-profit"))}>
-            {p.maxDrawdown > 0 ? formatSignedMoney(p.drawdownCushion, undefined, { compact: true }) : "—"}
+            {p.maxDrawdown > 0 ? formatSignedMoney(p.drawdownCushion, undefined, { compact: true, masked: hideBalances }) : "—"}
           </dd>
         </div>
         <div>

@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/store";
+import { useUi } from "@/lib/ui-store";
 import { useImageUrls } from "@/lib/hooks";
 import { checklistItems, checklistScore } from "@/lib/types";
 import { formatDateFull, formatSignedMoney, weekdayShort } from "@/lib/format";
@@ -34,6 +35,7 @@ export default function TradeReviewPage() {
   const id = typeof window !== "undefined" ? window.location.pathname.split("/").pop() : "";
   const entries = useApp((s) => s.entries);
   const settings = useApp((s) => s.settings);
+  const hideBalances = useUi((s) => s.hideBalances);
   const challenges = settings.challenges ?? [];
   const entry = useMemo(() => entries.find((e) => e.id === id), [entries, id]);
   const urls = useImageUrls(entry ? [...entry.images.map((i) => i.id), ...(entry.compareImage ? [entry.compareImage.id] : [])] : []);
@@ -85,9 +87,9 @@ export default function TradeReviewPage() {
               "kpi text-4xl leading-none",
               entry.pnl > 0 ? "text-profit" : entry.pnl < 0 ? "text-loss" : "text-ink",
             )}
-            aria-label={`P&L ${formatSignedMoney(entry.pnl, settings.currency)}`}
+            aria-label={`P&L ${formatSignedMoney(entry.pnl, settings.currency, { masked: hideBalances })}`}
           >
-            {formatSignedMoney(entry.pnl, settings.currency)}
+            {formatSignedMoney(entry.pnl, settings.currency, { masked: hideBalances })}
           </p>
           <span className={cn("rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-wide", status.cls)}>
             {status.label}

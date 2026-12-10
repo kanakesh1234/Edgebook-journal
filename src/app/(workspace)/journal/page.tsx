@@ -582,7 +582,7 @@ export default function JournalPage() {
       <ConfirmDialog
         open={!!deleting} onClose={() => setDeleting(null)} onConfirm={() => void confirmDelete()} busy={deleteBusy}
         title="Delete this entry?"
-        body={deleting ? `${deleting.date} · ${formatSignedMoney(deleting.pnl, settings.currency)} will be permanently removed along with its screenshots.` : ""}
+        body={deleting ? `${deleting.date} · ${formatSignedMoney(deleting.pnl, settings.currency, { masked: hideBalances })} will be permanently removed along with its screenshots.` : ""}
       />
       <ConfirmDialog
         open={bulkOpen} onClose={() => setBulkOpen(false)} onConfirm={() => void confirmBulkDelete()} busy={bulkBusy}
