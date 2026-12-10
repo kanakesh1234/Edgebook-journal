@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
   APPROVED_FIRM_LOGO_FILES,
   FIRM_LOGO_PRESETS,
@@ -8,6 +10,7 @@ import {
   matchFirmPreset,
   migrateChallengeFirmFields,
   resolveFirmBadge,
+  resolvePropFirmMeta,
   validateCustomLogoFile,
 } from "../../src/lib/firm-logos";
 import type { Challenge } from "../../src/lib/types";
@@ -24,20 +27,21 @@ function test(name: string, fn: () => void) {
 
 console.log("firm-logos");
 
-test("no approved local files yet (0 files in public/firm-logos/)", () => {
+test("no approved additive files yet in public/firm-logos/", () => {
   assert.equal(Object.keys(APPROVED_FIRM_LOGO_FILES).length, 0);
 });
 
-test("presets cover My Funded Perps, Vest Markets, Tradeify Perps, and Other", () => {
+test("presets cover MyFundedPerps, Vest Markets, Tradeify Perps, and Other", () => {
   const ids = FIRM_LOGO_PRESETS.map((p) => p.id);
-  assert.deepEqual(ids, ["my-funded-perps", "vest-markets", "tradeify-perps", "other"]);
+  assert.deepEqual(ids, ["myfundedperps", "vest-markets", "tradeify-perps", "other"]);
 });
 
-test("rejects remote URLs (no hotlinking) and allows only local /firm-logos/ or base64 data URLs", () => {
+test("rejects remote URLs (no hotlinking) and allows only local /firms/, /firm-logos/, or base64 data URLs", () => {
   assert.equal(isSafeLocalLogoSrc("https:" + "//example.invalid/logo.png"), false);
   assert.equal(isSafeLocalLogoSrc("http:" + "//example.invalid/logo.svg"), false);
   assert.equal(isSafeLocalLogoSrc("/firm-logos/../secret.png"), false);
-  assert.equal(isSafeLocalLogoSrc("/firms/tradeify-perps.png"), false);
+  assert.equal(isSafeLocalLogoSrc("/firms/../secret.png"), false);
+  assert.equal(isSafeLocalLogoSrc("/firms/tradeify-perps.png"), true);
   assert.equal(isSafeLocalLogoSrc("/firm-logos/tradeify-perps.svg"), true);
   assert.equal(isSafeLocalLogoSrc("data:image/png;base64,iVBORw0KGgo="), true);
 });
@@ -52,42 +56,64 @@ test("computes deterministic initials for short, multi-word, long, and empty nam
   assert.equal(computeFirmInitials(undefined), "AC");
 });
 
-test("resolves badges for all 3 presets, legacy aliases, and old challenges without firmId", () => {
-  const mfp = resolveFirmBadge({ firmId: "myfundedperps", name: "MFP 10K" });
-  assert.equal(mfp.firmId, "my-funded-perps");
-  assert.equal(mfp.initials, "MF");
-  assert.equal(mfp.logoSrc, null);
-  assert.equal(mfp.alt, "My Funded Perps logo");
+test("resolves existing PROP_FIRMS and /firms/* logos for known firms and legacy aliases", () => {
+  const firmsDir = path.join(process.cwd(), "public", "firms");
+
+  const lucid = resolveFirmBadge({ firmId: "lucid-trading", firmName: "Lucid Trading", name: "LucidFlex 25K" });
+  assert.equal(lucid.propFirm?.id, "lucid-trading");
+  assert.equal(fs.existsSync(path.join(firmsDir, "lucid-trading.png")), true);
+
+  const tradeifyPerps = resolveFirmBadge({ firmId: "tradeify-perps", firmName: "Tradeify Perps", name: "Tradeify Perps $5K" });
+  assert.equal(tradeifyPerps.propFirm?.id, "tradeify-perps");
+  assert.equal(fs.existsSync(path.join(firmsDir, "tradeify-perps.png")), true);
+
+  const mfp = resolveFirmBadge({ firmId: "my-funded-perps", name: "MFP 10K" });
+  assert.equal(mfp.firmId, "myfundedperps");
+  assert.equal(mfp.propFirm?.id, "myfundedperps");
+  assert.equal(fs.existsSync(path.join(firmsDir, "myfundedperps.png")), true);
 
   const legacyVest = resolveFirmBadge({ name: "vest 5k" });
   assert.equal(legacyVest.firmId, "vest-markets");
-  assert.equal(legacyVest.initials, "VM");
-  assert.equal(legacyVest.logoSrc, null);
+  assert.equal(legacyVest.propFirm?.id, "vest-markets");
+  assert.equal(fs.existsSync(path.join(firmsDir, "vest-markets.svg")), true);
+
+  const legacyLucid = resolveFirmBadge({ name: "Lucid" });
+  assert.equal(legacyLucid.propFirm?.id, "lucid-trading");
 
   const legacyPaper = resolveFirmBadge({ name: "paper" });
   assert.equal(legacyPaper.firmId, null);
+  assert.equal(legacyPaper.propFirm, null);
   assert.equal(legacyPaper.initials, "PA");
   assert.equal(legacyPaper.logoSrc, null);
-
-  const longName = resolveFirmBadge({
-    name: "Ultra Long Proprietary Futures & Perpetuals Evaluation Challenge Account 500K",
-    firmName: "Ultra Long Proprietary Futures & Perpetuals Capital Group International",
-  });
-  assert.equal(longName.initials, "UL");
-  assert.equal(longName.logoSrc, null);
 });
 
-test("blocks hotlinked customLogoUrl and falls back to initials", () => {
+test("resolvePropFirmMeta distinguishes Tradeify Perps from Tradeify", () => {
+  assert.equal(resolvePropFirmMeta({ firmName: "Tradeify Perps" })?.id, "tradeify-perps");
+  assert.equal(resolvePropFirmMeta({ firmName: "Tradeify" })?.id, "tradeify");
+});
+
+test("blocks hotlinked customLogoUrl and falls back safely", () => {
   const badge = resolveFirmBadge({
-    firmId: "tradeify-perps",
-    firmName: "Tradeify Perps",
+    name: "Custom Firm",
     customLogoUrl: "https:" + "//cdn.invalid/logo.png",
   });
   assert.equal(badge.logoSrc, null);
-  assert.equal(badge.initials, "TP");
+  assert.equal(badge.customLogoSrc, null);
+  assert.equal(badge.initials, "CF");
 });
 
-test("migration is non-destructive, keeps firmId optional, and is idempotent", () => {
+test("accepts validated local customLogoUrl for custom firms", () => {
+  const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
+  const badge = resolveFirmBadge({
+    name: "My Custom Prop",
+    customLogoUrl: dataUrl,
+  });
+  assert.equal(badge.propFirm, null);
+  assert.equal(badge.customLogoSrc, dataUrl);
+  assert.equal(badge.logoSrc, dataUrl);
+});
+
+test("migration is non-destructive, keeps firmId optional, and aligns aliases to PROP_FIRMS IDs", () => {
   const oldChallenge: Challenge = {
     id: "ch-old-1",
     name: "paper",
@@ -104,13 +130,13 @@ test("migration is non-destructive, keeps firmId optional, and is idempotent", (
   const legacyAlias: Challenge = {
     id: "ch-mfp-1",
     name: "MFP 10K",
-    firmId: "myfundedperps",
+    firmId: "my-funded-perps",
     createdAt: 1700000000000,
   };
   const migratedOnce = migrateChallengeFirmFields(legacyAlias);
   const migratedTwice = migrateChallengeFirmFields(migratedOnce);
-  assert.equal(migratedOnce.firmId, "my-funded-perps");
-  assert.equal(migratedOnce.firmName, "My Funded Perps");
+  assert.equal(migratedOnce.firmId, "myfundedperps");
+  assert.equal(migratedOnce.firmName, "MyFundedPerps");
   assert.deepEqual(migratedTwice, migratedOnce);
 
   const otherFirm: Challenge = {
@@ -124,7 +150,8 @@ test("migration is non-destructive, keeps firmId optional, and is idempotent", (
 });
 
 test("matchFirmPreset matches canonical IDs and aliases", () => {
-  assert.equal(matchFirmPreset("myfundedperps")?.id, "my-funded-perps");
+  assert.equal(matchFirmPreset("myfundedperps")?.id, "myfundedperps");
+  assert.equal(matchFirmPreset("my-funded-perps")?.id, "myfundedperps");
   assert.equal(matchFirmPreset("vest-markets")?.id, "vest-markets");
   assert.equal(matchFirmPreset("tradeify-perps")?.id, "tradeify-perps");
   assert.equal(matchFirmPreset("lucid-trading"), null);

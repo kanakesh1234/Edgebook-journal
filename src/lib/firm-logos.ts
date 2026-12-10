@@ -1,31 +1,34 @@
+import { firmMetaById, PROP_FIRMS, type PropFirmMeta } from "./prop-presets";
 import type { Challenge } from "./types";
 
 /**
- * Phase L — Firm logo registry, initials fallback, and non-destructive
- * backward-compatible challenge firm resolver.
+ * Phase L — Firm logo registry, existing `/firms/*` integration, initials
+ * fallback, and non-destructive backward-compatible challenge firm resolver.
  *
  * HARD RULES:
  * - Zero scraping, zero hotlinking.
- * - Only local files explicitly placed in `public/firm-logos/` and listed in
- *   `APPROVED_FIRM_LOGO_FILES` (or validated local custom uploads) may render
- *   as `<img>`. Every other firm renders a crisp initials badge.
+ * - Priority:
+ *   1. Existing local `/firms/*` asset via `FirmLogo` + `firmMetaById` (PROP_FIRMS).
+ *   2. Validated local custom uploaded logo (`data:image/...` or `/firm-logos/...`).
+ *   3. Approved local file in `public/firm-logos/` listed in `APPROVED_FIRM_LOGO_FILES`.
+ *   4. Initials / monogram fallback as last resort (never replaces an existing logo).
  */
 
 export interface FirmLogoPreset {
-  id: "my-funded-perps" | "vest-markets" | "tradeify-perps" | "other";
+  id: "myfundedperps" | "vest-markets" | "tradeify-perps" | "other";
   name: string;
   initials: string;
   aliases: readonly string[];
-  /** Tailwind tone tokens for light and dark initials badges. */
+  /** Tailwind tone tokens for light and dark initials fallback badges. */
   toneClass: string;
 }
 
 export const FIRM_LOGO_PRESETS: readonly FirmLogoPreset[] = [
   {
-    id: "my-funded-perps",
-    name: "My Funded Perps",
+    id: "myfundedperps",
+    name: "MyFundedPerps",
     initials: "MF",
-    aliases: ["my-funded-perps", "myfundedperps", "my funded perps", "myfundedperpetuals", "mfp"],
+    aliases: ["myfundedperps", "my-funded-perps", "my funded perps", "myfundedperpetuals", "mfp"],
     toneClass:
       "border-sky-500/25 bg-sky-500/12 text-sky-700 dark:border-sky-400/30 dark:bg-sky-400/15 dark:text-sky-300",
   },
@@ -56,11 +59,31 @@ export const FIRM_LOGO_PRESETS: readonly FirmLogoPreset[] = [
 ] as const;
 
 /**
- * Approved local files placed in `public/firm-logos/`.
- * Currently empty (0 files in `public/firm-logos/`) — all firms fall back to
- * initials badges until the user adds official brand-kit assets there.
+ * Approved local files placed in `public/firm-logos/` (additive on top of
+ * existing `public/firms/` assets in `FIRM_LOGO_SRC`).
  */
 export const APPROVED_FIRM_LOGO_FILES: Readonly<Record<string, string>> = Object.freeze({});
+
+/** Extra aliases mapping legacy/shorthand names to canonical `PROP_FIRMS` IDs. */
+const EXTRA_PROP_FIRM_ALIASES: ReadonlyArray<{ alias: string; firmId: string }> = [
+  { alias: "my-funded-perps", firmId: "myfundedperps" },
+  { alias: "my funded perps", firmId: "myfundedperps" },
+  { alias: "myfundedperpetuals", firmId: "myfundedperps" },
+  { alias: "mfp", firmId: "myfundedperps" },
+  { alias: "vest markets", firmId: "vest-markets" },
+  { alias: "vestmarkets", firmId: "vest-markets" },
+  { alias: "vest", firmId: "vest-markets" },
+  { alias: "tradeify perps", firmId: "tradeify-perps" },
+  { alias: "tradeifyperps", firmId: "tradeify-perps" },
+  { alias: "lucid trading", firmId: "lucid-trading" },
+  { alias: "lucidflex", firmId: "lucid-trading" },
+  { alias: "lucidpro", firmId: "lucid-trading" },
+  { alias: "luciddirect", firmId: "lucid-trading" },
+  { alias: "luciddaily", firmId: "lucid-trading" },
+  { alias: "lucid", firmId: "lucid-trading" },
+  { alias: "mffu", firmId: "myfundedfutures" },
+  { alias: "tpt", firmId: "take-profit-trader" },
+];
 
 /** Fallback palette for non-preset firms (deterministic by name hash). */
 const FALLBACK_TONES = [
@@ -96,8 +119,8 @@ export function validateCustomLogoFile(file: { type: string; size: number }): { 
 export function isSafeLocalLogoSrc(src?: string | null): src is string {
   if (!src || typeof src !== "string") return false;
   const trimmed = src.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith("/firm-logos/") && !trimmed.includes("..")) return true;
+  if (!trimmed || trimmed.includes("..")) return false;
+  if (trimmed.startsWith("/firms/") || trimmed.startsWith("/firm-logos/")) return true;
   if (/^data:image\/(png|jpeg|webp|svg\+xml);base64,/i.test(trimmed)) return true;
   return false;
 }
@@ -121,13 +144,71 @@ function normalizeKey(value?: string | null): string {
   return (value ?? "").trim().toLowerCase().replace(/[_\s]+/g, " ");
 }
 
+function matchesAlias(candidate: string, alias: string): boolean {
+  return (
+    candidate === alias ||
+    candidate.startsWith(`${alias} `) ||
+    candidate.startsWith(`${alias}-`)
+  );
+}
+
+/**
+ * Resolve a challenge/account to its existing `PropFirmMeta` in `PROP_FIRMS`
+ * (which powers `FirmLogo` and `/firms/*` assets).
+ * Checks exact `firmId` first, then `firmName`, then (for legacy rows without
+ * `firmId`/`firmName`) a prefix/alias match on `name`.
+ */
+export function resolvePropFirmMeta(source?: ChallengeBadgeSource | null): PropFirmMeta | null {
+  if (!source) return null;
+
+  const direct = firmMetaById(source.firmId?.trim());
+  if (direct) return direct;
+
+  const lookup = (raw?: string | null): PropFirmMeta | null => {
+    const cand = normalizeKey(raw);
+    if (!cand) return null;
+
+    // 1. Exact ID or exact name match across PROP_FIRMS (longest ID/name first)
+    const sortedFirms = [...PROP_FIRMS].sort((a, b) => b.name.length - a.name.length);
+    for (const firm of sortedFirms) {
+      const idNorm = normalizeKey(firm.id);
+      const nameNorm = normalizeKey(firm.name);
+      if (cand === idNorm || cand === nameNorm) return firm;
+    }
+
+    // 2. Explicit aliases (longest first so "tradeify perps" wins over "tradeify")
+    const sortedAliases = [...EXTRA_PROP_FIRM_ALIASES].sort((a, b) => b.alias.length - a.alias.length);
+    for (const { alias, firmId } of sortedAliases) {
+      if (matchesAlias(cand, alias)) {
+        const hit = firmMetaById(firmId);
+        if (hit) return hit;
+      }
+    }
+
+    // 3. Prefix match against PROP_FIRMS names/IDs
+    for (const firm of sortedFirms) {
+      const idNorm = normalizeKey(firm.id);
+      const nameNorm = normalizeKey(firm.name);
+      if (matchesAlias(cand, nameNorm) || matchesAlias(cand, idNorm)) return firm;
+    }
+
+    return null;
+  };
+
+  return (
+    lookup(source.firmId) ??
+    lookup(source.firmName) ??
+    (!source.firmId?.trim() && !source.firmName?.trim() ? lookup(source.name) : null)
+  );
+}
+
 /** Match a firmId or firmName to one of the canonical Phase L presets, if applicable. */
 export function matchFirmPreset(firmId?: string | null, firmName?: string | null): FirmLogoPreset | null {
   const candidates = [normalizeKey(firmId), normalizeKey(firmName)].filter(Boolean);
   for (const cand of candidates) {
     for (const preset of FIRM_LOGO_PRESETS) {
       if (preset.id === "other") continue;
-      if (preset.aliases.some((alias) => cand === alias || cand.startsWith(`${alias} `))) {
+      if (preset.aliases.some((alias) => matchesAlias(cand, alias))) {
         return preset;
       }
     }
@@ -145,9 +226,13 @@ function deterministicTone(key: string): string {
 
 export interface ResolvedFirmBadge {
   firmId: string | null;
+  propFirm: PropFirmMeta | null;
   displayName: string;
   initials: string;
+  /** Local `/firm-logos/...` or validated `data:image/...` URL (tiers 2 & 3). */
   logoSrc: string | null;
+  /** Validated local custom upload URL (tier 2). */
+  customLogoSrc: string | null;
   toneClass: string;
   alt: string;
 }
@@ -166,33 +251,41 @@ export function resolveFirmBadge(source?: ChallengeBadgeSource | null): Resolved
   const rawFirmName = source?.firmName?.trim() || null;
   const rawName = source?.name?.trim() || null;
 
+  const propFirm = resolvePropFirmMeta(source);
   const preset =
-    matchFirmPreset(rawFirmId, rawFirmName) ??
+    matchFirmPreset(propFirm?.id ?? rawFirmId, rawFirmName) ??
     (!rawFirmId && !rawFirmName ? matchFirmPreset(null, rawName) : null);
 
-  const displayName = rawFirmName || preset?.name || rawName || "Account";
-  const canonicalId = preset?.id ?? rawFirmId;
-  const initials = preset ? preset.initials : computeFirmInitials(displayName);
+  const displayName = rawFirmName || propFirm?.name || preset?.name || rawName || "Account";
+  const canonicalId = propFirm?.id ?? preset?.id ?? rawFirmId;
+  const initials = propFirm?.monogram ?? (preset ? preset.initials : computeFirmInitials(displayName));
   const toneClass = preset ? preset.toneClass : deterministicTone(canonicalId || displayName);
 
-  // Strict local-only resolution: approved file in /firm-logos/ OR validated local custom upload.
+  // Strict local-only resolution for tier 2 (custom upload) and tier 3 (public/firm-logos/).
+  const customLogoSrc =
+    source?.customLogoUrl && isSafeLocalLogoSrc(source.customLogoUrl)
+      ? source.customLogoUrl.trim()
+      : null;
+
   const approvedFile =
     (canonicalId && APPROVED_FIRM_LOGO_FILES[canonicalId]) ||
     (rawFirmId && APPROVED_FIRM_LOGO_FILES[rawFirmId]) ||
     null;
 
   let logoSrc: string | null = null;
-  if (source?.customLogoUrl && isSafeLocalLogoSrc(source.customLogoUrl)) {
-    logoSrc = source.customLogoUrl;
+  if (customLogoSrc) {
+    logoSrc = customLogoSrc;
   } else if (approvedFile && isSafeLocalLogoSrc(`/firm-logos/${approvedFile}`)) {
     logoSrc = `/firm-logos/${approvedFile}`;
   }
 
   return {
     firmId: canonicalId,
+    propFirm,
     displayName,
     initials,
     logoSrc,
+    customLogoSrc,
     toneClass,
     alt: `${displayName} logo`,
   };
@@ -202,7 +295,8 @@ export function resolveFirmBadge(source?: ChallengeBadgeSource | null): Resolved
  * Non-destructive, idempotent backward-compatible normalizer for saved challenges.
  * - Preserves every existing field on old challenges.
  * - Keeps `firmId` optional (never invents one for generic/personal challenges like "paper").
- * - Canonicalizes known legacy aliases when `firmId` is already present (e.g. "myfundedperps" -> "my-funded-perps").
+ * - Canonicalizes known aliases to match `PROP_FIRMS` IDs (e.g. "my-funded-perps" -> "myfundedperps")
+ *   so `firmMetaById` and `FirmLogo` always match.
  */
 export function migrateChallengeFirmFields<T extends Pick<Challenge, "id" | "name" | "firmId" | "firmName">>(
   challenge: T,
@@ -211,13 +305,13 @@ export function migrateChallengeFirmFields<T extends Pick<Challenge, "id" | "nam
   if (!existingId) {
     return challenge;
   }
-  const preset = matchFirmPreset(existingId, challenge.firmName);
-  if (!preset || preset.id === existingId) {
+  const propFirm = resolvePropFirmMeta({ firmId: existingId, firmName: challenge.firmName });
+  if (!propFirm || propFirm.id === existingId) {
     return challenge;
   }
   return {
     ...challenge,
-    firmId: preset.id,
-    firmName: challenge.firmName?.trim() || preset.name,
+    firmId: propFirm.id,
+    firmName: challenge.firmName?.trim() || propFirm.name,
   };
 }
