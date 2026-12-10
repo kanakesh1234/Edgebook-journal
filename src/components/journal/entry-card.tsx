@@ -9,6 +9,7 @@ import { useUi } from "@/lib/ui-store";
 import { formatVideoDuration } from "@/lib/videos";
 import { useImageUrls } from "@/lib/hooks";
 import { CheckIcon, ImageIcon, TrendingDownIcon, TrendingUpIcon } from "@/components/ui/icons";
+import { FirmBadge } from "@/components/ui/firm-badge";
 import { cn } from "@/lib/utils";
 
 const SPRING = { type: "spring", stiffness: 420, damping: 34 } as const;
@@ -50,7 +51,9 @@ export function EntryCard({
 }) {
   const reduce = useReducedMotion();
   const currency = useApp((s) => s.settings.currency);
+  const challenges = useApp((s) => s.settings.challenges);
   const hideBalances = useUi((s) => s.hideBalances);
+  const challenge = entry.challengeId ? challenges?.find((c) => c.id === entry.challengeId) ?? null : null;
   const activate = () => (selectMode && onToggle ? onToggle(entry) : onOpen(entry));
   const urls = useImageUrls(entry.images.slice(0, 1).map((i) => i.id));
   const thumb = entry.images[0] ? urls[entry.images[0].id] : null;
@@ -124,6 +127,7 @@ export function EntryCard({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <ReviewDot entry={entry} />
+          {challenge && <FirmBadge source={challenge} size="xs" />}
           <p className="truncate text-[14.5px] font-semibold capitalize tracking-[-0.01em] text-ink">
             {title || "Trade"}
           </p>

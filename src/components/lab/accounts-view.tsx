@@ -3,10 +3,10 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useApp } from "@/lib/store";
+import { useUi } from "@/lib/ui-store";
 import type { FeeEntryKind } from "@/lib/types";
 import { formatMoney, formatSignedMoney } from "@/lib/format";
 import { buildAccountEvaluation, sortAccountsByProximity, type AccountEvaluation } from "@/lib/prop-rules";
-import { firmMetaById } from "@/lib/prop-presets";
 import { cn } from "@/lib/utils";
 import { EmptyState, pnlClass } from "@/components/ui/misc";
 import {
@@ -32,7 +32,7 @@ import {
 } from "./lab-ui";
 import { matchesQuery, type ChallengeInfo } from "./lab-model";
 import { useLab } from "./lab-overlays";
-import { FirmLogo } from "./firm-logo";
+import { FirmBadge } from "@/components/ui/firm-badge";
 
 export type AccountListFilter = "all" | "funded" | "eval" | "at_risk" | "breached" | "archived";
 export type AccountListSort = "proximity" | "newest" | "balance" | "pnl";
@@ -377,20 +377,11 @@ function AccountCard({
   onLogFee: (kind: FeeEntryKind, challengeId: string) => void;
 }) {
   const lab = useLab();
+  const hideBalances = useUi((s) => s.hideBalances);
   const c = ev.challenge;
   const hp = HEALTH_PILL[ev.health];
   const pctReturn =
     ev.startingBalance > 0 ? ((ev.tradingPnl + ev.priorPnl) / ev.startingBalance) * 100 : 0;
-
-  const monogram =
-    firmMetaById(c.firmId)?.monogram ??
-    (c.firmName || c.name)
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase() ?? "")
-      .join("");
-  const firmMeta = firmMetaById(c.firmId);
 
   const items: KebabItem[] = [
     ...(isPrimary ? [] : [{ label: "Set as active", icon: <StarIcon />, onClick: () => void lab.makePrimary(c.id) } as KebabItem]),
@@ -414,7 +405,7 @@ function AccountCard({
     ev.challenge.maxDrawdown && ev.challenge.maxDrawdown > 0
       ? ev.health === "breached"
         ? "Breached"
-        : `${ev.drawdown.isEstimate ? "≤ " : ""}${formatMoney(Math.floor(ev.roomToFail), currency)} · ${
+        : `${ev.drawdown.isEstimate ? "≤ " : ""}${formatMoney(Math.floor(ev.roomToFail), currency, { masked: hideBalances })} · ${
             c.drawdownMode === "dynamic" ? (c.trailingBasis === "eod" ? "EOD" : "Intraday") : "Static"
           }`
       : "No max loss";
@@ -424,19 +415,19 @@ function AccountCard({
       <div className="lb-card-body">
         {/* Top row */}
         <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <FirmLogo firm={firmMeta} fallbackMonogram={monogram || "AC"} size="md" />
-            <div className="min-w-0">
-              <h3 className="lb-title">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <FirmBadge source={c} size="md" />
+            <div className="min-w-0 flex-1">
+              <h3 className="lb-title truncate">
                 <button
                   type="button"
-                  className="lb-hit"
+                  className="lb-hit block max-w-full truncate text-left"
                   onClick={() => lab.openChallenge(c.id)}
                 >
                   {c.name}
                 </button>
               </h3>
-              <p className="lb-meta">
+              <p className="lb-meta truncate">
                 {c.firmName ?? (ev.accountKind === "funded" ? "Funded" : ev.accountKind === "personal" ? "Personal" : "Evaluation")}
                 {c.accountNumber ? ` · #${c.accountNumber}` : ""}
               </p>
@@ -452,7 +443,7 @@ function AccountCard({
         {/* Balance + Return */}
         <div className="mt-4 flex items-baseline justify-between gap-2">
           <p className="kpi text-[28px] font-semibold tracking-[-0.02em] text-ink tabular-nums">
-            {formatMoney(ev.currentBalance, currency)}
+            {formatMoney(ev.currentBalance, currency, { masked: hideBalances })}
           </p>
           <span
             className={cn(
@@ -460,14 +451,14 @@ function AccountCard({
               pnlClass(ev.tradingPnl + ev.priorPnl),
             )}
           >
-            {formatSignedMoney(ev.tradingPnl + ev.priorPnl, currency)} · {pctReturn >= 0 ? "+" : ""}
+            {formatSignedMoney(ev.tradingPnl + ev.priorPnl, currency, { masked: hideBalances })} · {pctReturn >= 0 ? "+" : ""}
             {pctReturn.toFixed(1)}%
           </span>
         </div>
 
         {/* Rule template badge */}
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center rounded-lg border border-line-soft bg-canvas/70 px-2.5 py-1 text-[11.5px] text-muted">
+          <span className="inline-flex max-w-full items-center truncate rounded-lg border border-line-soft bg-canvas/70 px-2.5 py-1 text-[11.5px] text-muted">
             {c.planName ? `${c.firmName ?? ""} · ${c.planName}` : "Custom rules"}
           </span>
           {c.maxContracts && (
@@ -517,7 +508,7 @@ function AccountCard({
                   ? "Paused today"
                   : ev.dailyLoss.status === "breached"
                     ? "Limit breached"
-                    : `${formatMoney(ev.dailyLoss.remaining ?? 0, currency)} left`}
+                    : `${formatMoney(ev.dailyLoss.remaining ?? 0, currency, { masked: hideBalances })} left`}
               </span>
             </div>
           )}
@@ -544,8 +535,8 @@ function AccountCard({
           <div className="mt-4 space-y-1.5 rounded-[12px] border border-line-soft bg-canvas/55 p-3">
             <div className="flex items-center justify-between text-[12px]">
               <span className="text-muted">
-                Target {formatMoney(Math.max(0, ev.tradingPnl + ev.priorPnl), currency, { decimals: 0 })} of{" "}
-                {formatMoney(ev.profitTargetAmount, currency, { decimals: 0 })}
+                Target {formatMoney(Math.max(0, ev.tradingPnl + ev.priorPnl), currency, { decimals: 0, masked: hideBalances })} of{" "}
+                {formatMoney(ev.profitTargetAmount, currency, { decimals: 0, masked: hideBalances })}
               </span>
               <span className="num font-semibold text-ink">{ev.targetProgressPct}%</span>
             </div>
@@ -567,19 +558,19 @@ function AccountCard({
         <div>
           <dt>Fees</dt>
           <dd className={ev.feesTotal > 0 ? "text-muted" : "text-faint"}>
-            {ev.feesTotal > 0 ? `−${formatMoney(ev.feesTotal, currency)}` : formatMoney(0, currency)}
+            {ev.feesTotal > 0 ? `−${formatMoney(ev.feesTotal, currency, { masked: hideBalances })}` : formatMoney(0, currency, { masked: hideBalances })}
           </dd>
         </div>
         <div>
           <dt>Payouts</dt>
           <dd className={ev.payoutsTotal > 0 ? "text-profit" : "text-faint"}>
-            {formatMoney(ev.payoutsTotal, currency)}
+            {formatMoney(ev.payoutsTotal, currency, { masked: hideBalances })}
           </dd>
         </div>
         <div>
           <dt>Account net</dt>
           <dd className={pnlClass(ev.accountNet)}>
-            {formatSignedMoney(ev.accountNet, currency)}
+            {formatSignedMoney(ev.accountNet, currency, { masked: hideBalances })}
           </dd>
         </div>
       </dl>

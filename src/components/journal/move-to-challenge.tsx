@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence } from "motion/react";
 import { Modal } from "@/components/ui/modal";
+import { FirmBadge } from "@/components/ui/firm-badge";
 import { toast } from "@/components/ui/toast";
 import { useApp } from "@/lib/store";
+import { useUi } from "@/lib/ui-store";
 import { formatDateMedium, formatSignedMoney } from "@/lib/format";
 import type { JournalEntry } from "@/lib/types";
 import { Collapse, ChoiceCard, Hint, Label, PrimaryButton, SheetFrame, StepTitle, TextBox } from "./flow-ui";
@@ -18,6 +20,7 @@ import { Collapse, ChoiceCard, Hint, Label, PrimaryButton, SheetFrame, StepTitle
  */
 export function MoveToChallengeModal({ open, entry, onClose }: { open: boolean; entry: JournalEntry | null; onClose: () => void }) {
   const settings = useApp((s) => s.settings);
+  const hideBalances = useUi((s) => s.hideBalances);
   const challenges = useMemo(() => settings.challenges ?? [], [settings]);
   const currency = settings.currency;
 
@@ -82,7 +85,7 @@ export function MoveToChallengeModal({ open, entry, onClose }: { open: boolean; 
         actions={<PrimaryButton disabled={!changed} loading={saving} onClick={() => void submit()}>Move</PrimaryButton>}
       >
         <div className="space-y-8">
-          <StepTitle title="Move to account" subtitle={summary ? `${summary} · ${formatDateMedium(entry.date)} · ${formatSignedMoney(entry.pnl, currency)}` : `${formatDateMedium(entry.date)} · ${formatSignedMoney(entry.pnl, currency)}`} />
+          <StepTitle title="Move to account" subtitle={summary ? `${summary} · ${formatDateMedium(entry.date)} · ${formatSignedMoney(entry.pnl, currency, { masked: hideBalances })}` : `${formatDateMedium(entry.date)} · ${formatSignedMoney(entry.pnl, currency, { masked: hideBalances })}`} />
           <p className="text-[14px] leading-relaxed text-muted">
             Re-file this trade under an account without changing its charts, review or notes. Its executed plan moves with it.
           </p>
@@ -92,8 +95,9 @@ export function MoveToChallengeModal({ open, entry, onClose }: { open: boolean; 
               <ChoiceCard
                 key={c.id}
                 selected={!creating && challengeId === c.id}
+                leading={<FirmBadge source={c} size="sm" />}
                 title={c.name}
-                meta={c.id === settings.primaryChallengeId ? "Active account" : c.id === entry.challengeId ? "Current" : undefined}
+                meta={c.id === settings.primaryChallengeId ? "Active account" : c.id === entry.challengeId ? "Current" : c.firmName}
                 onClick={() => pick(c.id)}
               />
             ))}

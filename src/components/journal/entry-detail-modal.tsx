@@ -32,6 +32,7 @@ import { PlanVsTrade } from "./plan-vs-trade";
 import { useForexFactoryNews } from "./use-forexfactory-news";
 import { findNearbyMajorNews } from "@/lib/minato/forexfactory";
 import { TradeCommentsPanel, type TradeCommentItem } from "@/components/friends/trade-comments";
+import { FirmBadge } from "@/components/ui/firm-badge";
 import { cn } from "@/lib/utils";
 
 const tone = (n: number) => (n > 0 ? "text-profit" : n < 0 ? "text-loss" : "text-muted");
@@ -703,8 +704,10 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
   const allEntries = useApp((s) => s.entries);
   const plans = useApp((s) => s.plans);
   const dayLimits = useApp((s) => s.settings.dayLimits);
+  const challenges = useApp((s) => s.settings.challenges);
   const currency = useApp((s) => s.settings.currency);
   const hideBalances = useUi((s) => s.hideBalances);
+  const challenge = entry.challengeId ? challenges?.find((c) => c.id === entry.challengeId) ?? null : null;
   const settingsHandle = useApp((s) => s.settings.handle);
   const [ownerHandle, setOwnerHandle] = useState<string | null>(settingsHandle ?? null);
   const [entryComments, setEntryComments] = useState<TradeCommentItem[]>([]);
@@ -819,6 +822,15 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                   {[entry.instrument !== "—" ? entry.instrument : null, entry.direction].filter(Boolean).join(" ") || "Trade"}
                 </h2>
                 {entry.setup && <p className="mt-0.5 truncate text-[14px] text-muted">{entry.setup}</p>}
+                {challenge && (
+                  <div className="mt-2 inline-flex max-w-full items-center gap-2 rounded-full border border-line-soft bg-ink/[0.03] py-1 pl-1.5 pr-3">
+                    <FirmBadge source={challenge} size="xs" />
+                    <span className="truncate text-[12.5px] font-medium text-ink/85">
+                      {challenge.name}
+                      {challenge.firmName && challenge.firmName !== challenge.name ? ` · ${challenge.firmName}` : ""}
+                    </span>
+                  </div>
+                )}
                 <div className="mt-5 flex items-baseline gap-3">
                   <motion.p initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 320, damping: 26 }} className={cn("kpi text-[40px] leading-none tracking-[-0.045em] tabular-nums sm:text-[52px]", tone(entry.pnl))}>
                     {formatSignedMoney(entry.pnl, currency, { masked: hideBalances })}

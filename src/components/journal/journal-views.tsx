@@ -5,6 +5,8 @@ import type { JournalEntry } from "@/lib/types";
 import { reviewStatusOf } from "@/lib/types";
 import { relativeDayLabel } from "@/lib/format";
 import { useImageUrls } from "@/lib/hooks";
+import { useApp } from "@/lib/store";
+import { FirmBadge } from "@/components/ui/firm-badge";
 import { Sym } from "./symbols";
 import { dayShort, groupMonthDay, monthLabel, pathLabel, pct, tradeTitle, type Node } from "./journal-model";
 import { mistakeOf } from "@/lib/mistakes";
@@ -55,6 +57,7 @@ function MistakeTag({ entry, className }: { entry: JournalEntry; className?: str
 export const TradeRow = memo(function TradeRow({ entry, showDate, p }: { entry: JournalEntry; showDate?: boolean; p: RowProps }) {
   const thumb = useThumb(entry);
   const selected = p.selectedIds.has(entry.id);
+  const challenge = useApp((s) => (entry.challengeId ? s.settings.challenges?.find((c) => c.id === entry.challengeId) : undefined));
   return (
     <button
       type="button" role="listitem"
@@ -81,17 +84,20 @@ export const TradeRow = memo(function TradeRow({ entry, showDate, p }: { entry: 
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[15px] font-medium capitalize tracking-[-0.01em] text-ink">
-          {tradeTitle(entry)}
-          {entry.tradeNumber ? <span className="ml-2 font-normal text-faint">Trade {entry.tradeNumber}</span> : null}
-          <MistakeTag entry={entry} className="ml-2 translate-y-[-1px]" />
-          {entry.lessonIds?.length ? (
-            <span title={`${entry.lessonIds.length} linked ${entry.lessonIds.length === 1 ? "lesson" : "lessons"}`} className="ml-2 inline-flex translate-y-[2px] items-center gap-0.5 font-normal text-gold">
-              <Sym name="bulb" className="h-3.5 w-3.5" /><span className="sr-only">{entry.lessonIds.length} linked lessons</span>
-              {entry.lessonIds.length > 1 && <span aria-hidden className="num text-[11.5px]">{entry.lessonIds.length}</span>}
-            </span>
-          ) : null}
-        </p>
+        <div className="flex min-w-0 items-center gap-1.5">
+          {challenge && <FirmBadge source={challenge} size="xs" />}
+          <p className="truncate text-[15px] font-medium capitalize tracking-[-0.01em] text-ink">
+            {tradeTitle(entry)}
+            {entry.tradeNumber ? <span className="ml-2 font-normal text-faint">Trade {entry.tradeNumber}</span> : null}
+            <MistakeTag entry={entry} className="ml-2 translate-y-[-1px]" />
+            {entry.lessonIds?.length ? (
+              <span title={`${entry.lessonIds.length} linked ${entry.lessonIds.length === 1 ? "lesson" : "lessons"}`} className="ml-2 inline-flex translate-y-[2px] items-center gap-0.5 font-normal text-gold">
+                <Sym name="bulb" className="h-3.5 w-3.5" /><span className="sr-only">{entry.lessonIds.length} linked lessons</span>
+                {entry.lessonIds.length > 1 && <span aria-hidden className="num text-[11.5px]">{entry.lessonIds.length}</span>}
+              </span>
+            ) : null}
+          </p>
+        </div>
         <p className="mt-px truncate text-[13px] text-muted">
           {showDate && <span>{dayShort(entry.date)}{entry.setup || entry.notes ? " · " : ""}</span>}
           {entry.setup}
@@ -112,6 +118,7 @@ export const TradeTile = memo(function TradeTile({ entry, showDate, p, anchor }:
   const thumb = useThumb(entry);
   const selected = p.selectedIds.has(entry.id);
   const unreviewed = (entry.reviewStatus ?? reviewStatusOf(entry)) !== "reviewed";
+  const challenge = useApp((s) => (entry.challengeId ? s.settings.challenges?.find((c) => c.id === entry.challengeId) : undefined));
   return (
     <button
       type="button" role="listitem"
@@ -147,8 +154,11 @@ export const TradeTile = memo(function TradeTile({ entry, showDate, p, anchor }:
           </span>
         )}
       </div>
-      <div className="mt-2 flex items-baseline justify-between gap-2 px-0.5">
-        <p className="truncate text-[14px] font-medium capitalize text-ink">{tradeTitle(entry)}</p>
+      <div className="mt-2 flex items-center justify-between gap-2 px-0.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {challenge && <FirmBadge source={challenge} size="xs" />}
+          <p className="truncate text-[14px] font-medium capitalize text-ink">{tradeTitle(entry)}</p>
+        </div>
         <p className={cn("kpi shrink-0 text-[14px] tabular-nums", tone(entry.pnl))}>{p.money(entry.pnl)}</p>
       </div>
       <MistakeTag entry={entry} className="mb-0.5 ml-0.5" />

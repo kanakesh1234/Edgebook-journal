@@ -2,12 +2,14 @@
 
 import { useMemo, type ReactNode } from "react";
 import { useApp } from "@/lib/store";
+import { useUi } from "@/lib/ui-store";
 import { challengeReminder } from "@/lib/challenges";
 import { buildAccountEvaluation } from "@/lib/prop-rules";
 import { firmMetaById } from "@/lib/prop-presets";
 import { formatMoney, formatSignedMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CheckCircleIcon, PencilIcon, PlusIcon, StarIcon, TrashIcon } from "@/components/ui/icons";
+import { FirmBadge } from "@/components/ui/firm-badge";
 import { pnlClass } from "@/components/ui/misc";
 import { CHALLENGE_STATUS, ddLabel, fmtDay, fmtPct0, signedPct, type ChallengeInfo } from "./lab-model";
 import { Chip, KebabMenu, Progress, SectionLabel, Sheet, StatusPill, btn, btnText, plural, useRetained } from "./lab-ui";
@@ -95,6 +97,7 @@ function ChallengeBody({
   const { challenge: c, progress: p, status, primary } = info;
   const entries = useApp((s) => s.entries);
   const settings = useApp((s) => s.settings);
+  const hideBalances = useUi((s) => s.hideBalances);
   const evalData = useMemo(
     () => buildAccountEvaluation(c, entries, settings.feeLedger ?? []),
     [c, entries, settings.feeLedger],
@@ -103,7 +106,8 @@ function ChallengeBody({
   const st = CHALLENGE_STATUS[status];
   const tradingDays = new Set(p.tradesList.map((t) => t.date)).size;
   const reminder = challengeReminder(p);
-  const money = (n: number) => formatMoney(n, settings.currency);
+  const money = (n: number) => formatMoney(n, settings.currency, { masked: hideBalances });
+  const signedMoney = (n: number) => formatSignedMoney(n, settings.currency, { masked: hideBalances });
   const ticks = p.milestones.filter((m) => m.fraction > 0 && m.fraction < 1).map((m) => m.fraction);
   const nextMilestone = p.reachedTarget ? null : p.milestones.find((m) => !m.passed && m.fraction > 0) ?? null;
   const barTone = status === "completed" ? "profit" : status === "breached" ? "loss" : undefined;
@@ -166,20 +170,25 @@ function ChallengeBody({
             </StatusPill>
           )}
         </div>
-        <h2 className="mt-3 font-display text-[26px] font-semibold leading-tight tracking-[-0.025em] text-ink">
-          {c.name}
-        </h2>
-        <p className="mt-1 text-[14px] text-muted">
-          {c.firmName ? `${c.firmName}${c.planName ? ` · ${c.planName}` : ""} · ` : ""}
-          {plural(tradingDays, "trading day")} · {plural(p.trades, "trade")}
-        </p>
+        <div className="mt-3 flex items-center gap-3">
+          <FirmBadge source={c} size="md" />
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate font-display text-[26px] font-semibold leading-tight tracking-[-0.025em] text-ink">
+              {c.name}
+            </h2>
+            <p className="mt-0.5 truncate text-[14px] text-muted">
+              {c.firmName ? `${c.firmName}${c.planName ? ` · ${c.planName}` : ""} · ` : ""}
+              {plural(tradingDays, "trading day")} · {plural(p.trades, "trade")}
+            </p>
+          </div>
+        </div>
       </header>
 
       {/* Progress / Balance */}
       <section aria-label="Progress">
         <div className="flex items-end justify-between gap-3">
           <p className={cn("kpi text-[38px] tabular-nums", pnlClass(p.currentPnl))}>
-            {formatSignedMoney(p.currentPnl, settings.currency)}
+            {signedMoney(p.currentPnl)}
           </p>
           {evalData.accountKind === "evaluation" && (
             <p className="pb-1.5 text-[14px] tabular-nums text-muted">{p.progressPct}% to target</p>
@@ -240,7 +249,7 @@ function ChallengeBody({
         <Line label="Payouts" value={money(evalData.payoutsTotal)} tone={evalData.payoutsTotal > 0 ? "text-profit" : undefined} />
         <Line
           label="Account net (payouts − fees)"
-          value={formatSignedMoney(evalData.accountNet, settings.currency)}
+          value={signedMoney(evalData.accountNet)}
           tone={evalData.accountNet > 0 ? "text-profit" : evalData.accountNet < 0 ? "text-loss" : undefined}
         />
       </Group>
@@ -248,14 +257,14 @@ function ChallengeBody({
       <Group title={`Risk · ${ddLabel(p.drawdownMode, p.trailingBasis)}`}>
         <Line
           label="Drawdown"
-          value={formatSignedMoney(p.currentDrawdown, settings.currency)}
+          value={signedMoney(p.currentDrawdown)}
           tone={p.currentDrawdown > 0 ? "text-loss" : undefined}
         />
         <Line
           label={evalData.drawdown.isEstimate ? "Room to fail (est.)" : "Room to fail"}
           value={
             p.maxDrawdown > 0
-              ? `${evalData.drawdown.isEstimate ? "≤ " : ""}${formatSignedMoney(p.drawdownCushion, settings.currency)}`
+              ? `${evalData.drawdown.isEstimate ? "≤ " : ""}${signedMoney(p.drawdownCushion)}`
               : "—"
           }
           tone={

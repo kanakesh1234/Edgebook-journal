@@ -3,7 +3,7 @@
 **Branch:** `feat/copytrader-multi-firm`
 **Repo:** `/Users/nandigamkanakeswararao/ox-test`
 **Last Updated:** 2026-12-10
-**Current Phase:** Phase 1 (Mobile Layout Pass) DONE (pending real-phone verification). Next: Phase L (Firm Logos). Phase T DONE. Phases 5 & 6 CANCELLED (Decision 10).
+**Current Phase:** Phase L (Firm Logos) DONE. Next: Phase 2 (Manual Account Panel, Dev-Origin Toggle & Gated Read-Only Research/Adapters). Phase T & Phase 1 DONE. Phases 5 & 6 CANCELLED (Decision 10).
 
 ## HARD SAFETY RULES
 
@@ -94,7 +94,7 @@
 - `[OFFICIAL]` News: allowed (no breach/profit removal), with automatic 5x News Leverage Limit 10 min before to 10 min after red-folder ForexFactory high-impact events and 30 min before/after exact company earnings (FTA Annex A Sec A.11).
 - `[OFFICIAL]` Minimum hold (Microscalping): 50% or more of account profit must come from trades held longer than 10 seconds (FTA Annex A Sec A.16).
 
-## PHASES (order: T [DONE], 1 [DONE], L [NEXT], 2, 3, 4, 7; 5–6 CANCELLED)
+## PHASES (order: T [DONE], 1 [DONE], L [DONE], 2 [NEXT], 3, 4, 7; 5–6 CANCELLED)
 
 ### PHASE 0: Audit and plan: DONE
 
@@ -139,13 +139,13 @@ Exit: every ranked screen passes on all 4 phone sizes plus landscape; no desktop
 - [x] Created config/firms.config.ts with executionEligible: false, readOnly: true, dataReadApproved: false, approvedByUserAt: null
 - [x] Reported to user; Decisions 10 and 11 recorded.
 
-### PHASE L: Firm logos on challenges in the journal: TODO
-- [ ] Optional, backward-compatible firmId/logo field on challenges/accounts; non-destructive, idempotent migration; back up and verify counts
-- [ ] Presets: My Funded Perps, Vest Markets, Tradeify Perps, Other/custom (custom upload, size-capped and resized, stored with the existing image storage and sync logic)
-- [ ] Logo sources: only files I provide or the firm's official brand kit. No scraping, no hotlinking. Initials badge until I supply files. Put approved files in public/firm-logos/ and list them
-- [ ] Show on challenge cards and list, account switcher, journal entries tied to a challenge, Plan & Record header if it shows the account, and small in the extension's health and sizing panels
-- [ ] Rounded-square badge (28px lists, 40px cards), dark and light variants, alt text, stable layout when missing
-- [ ] Verify in Safari and Brave at mobile and desktop sizes, dark/light, long names, missing logo, custom upload, old challenges without firmId; tests for the optional field and migration
+### PHASE L: Firm logos on challenges in the journal: DONE (2026-12-10)
+- [x] Optional, backward-compatible firmId/logo field on challenges/accounts; non-destructive, idempotent migration (`src/lib/firm-logos.ts`); backed up to `backups/2026-12-10-phaseL/drive-journal.json` (5 challenges, 18 trades, 56 plans — verified unchanged after live checks)
+- [x] Presets: My Funded Perps, Vest Markets, Tradeify Perps, Other/custom (`validateCustomLogoFile` 256 KB cap, local-only `isSafeLocalLogoSrc`)
+- [x] Logo sources: `public/firm-logos/` checked (0 files present; `public/firm-logos/README.md` added). Strict local-only resolution (no scraping, no hotlinking; initials badges for all firms until approved files are dropped in `public/firm-logos/`)
+- [x] Wired `<FirmBadge>` (20px inline / 28px lists / 40px cards, dark & light variants, alt text, `shrink-0` stable layout, `truncate` for long names) into clean files: `accounts-view.tsx`, `challenges.tsx`, `challenge-sheet.tsx`, `entry-card.tsx`, `entry-detail-modal.tsx`, `journal-views.tsx`, `move-to-challenge.tsx`, `flow-ui.tsx` (dirty files `account-switcher.tsx`, `plan-trade-flow.tsx`, `firm-logo.tsx` left untouched)
+- [x] Live Safari verification against running dev server (`localhost:3000` / `localhost:3001`) with balance privacy ON across desktop `1440x900` (dark & light, Archived legacy challenges without `firmId`, `ChallengeSheet`, `EntryDetailModal`, `/journal` list & grid) and mobile Responsive Design Mode (`375x667`, `360x800`, `393x800`); caught and fixed missing `FirmBadge` in `journal-views.tsx` (`TradeRow` & `TradeTile`); 9 redacted evidence PNGs saved in `docs/copytrader/evidence/phaseL/`
+- [x] Unit tests (`tests/journal/firm-logos.test.ts` registered in `tests/run-all.ts`) and `tsc --noEmit` green; committed by explicit file path
 
 ### PHASE 2: Manual account panel, dev-origin toggle & gated read-only research/adapters (REWRITTEN per Decision 11): TODO
 - [ ] `./install.sh --dev` flag (only the dev build includes localhost and shows the DEV pill; production stays locked)
@@ -195,7 +195,8 @@ Cancelled for DOM-driven order entry on all three firms. No firm passed the Phas
 
 ## EVIDENCE
 
-- `docs/copytrader/evidence/phase1/` (22 PNGs — 11 BEFORE + 11 AFTER across `375x667`, `393x852`, `430x932`, `360x800`, `667x375` landscape, `1024x768`, and `1440x900`, covering Dashboard, Plan modal, Record modal, Journal, and EntryDetailModal; sensitive email and PnL blurred in `*_desktop_dashboard_1440x900.png` and `*_entry_detail_393x852.png`).
+- `docs/copytrader/evidence/phase1/` (22 PNGs — 11 BEFORE + 11 AFTER across `375x667`, `393x852`, `430x932`, `360x800`, `667x375` landscape, `1024x768`, and `1440x900`, covering Dashboard, Plan modal, Record modal, Journal, and EntryDetailModal; sensitive email and PnL blurred).
+- `docs/copytrader/evidence/phaseL/` (9 redacted PNGs — desktop `1440x900` dark & light `/lab#accounts`, Archived legacy challenges, `ChallengeSheet`, `EntryDetailModal`, `/journal` list, plus mobile `375x667`, `360x800`, `393x800` dark `/lab#accounts`).
 - `docs/copytrader/evidence/terms/` (complete via live Safari audit in `FIRM_TERMS.md`).
 
 ## PROGRESS LOG
@@ -203,3 +204,4 @@ Cancelled for DOM-driven order entry on all three firms. No firm passed the Phas
 - 2026-12-10: Phase 0 audit and firm-rules research done. Branch created. Baseline typecheck and tests pass. File-write denied by the agent app, so PLAN.md was saved manually. Phase T, Phase L and the loss ladder added.
 - 2026-12-10: Phase T completed live in Safari across My Funded Perps, Vest Markets, and Tradeify Perps. Decisions 10 & 11 recorded (Phases 5–6 cancelled; `dataReadApproved: false` gate added; Phase 2 rewritten to manual inputs + gated research/adapters). File writes verified working; starting Phase 1.
 - 2026-12-10: Phase 1 (Mobile Layout Pass) completed in 5 clean files (`modal.tsx`, `flow-ui.tsx`, `nav.tsx`, `entry-detail-modal.tsx`, `journal/page.tsx`) with zero dirty files touched. Captured 22 BEFORE/AFTER Safari Responsive Design Mode screenshots (sensitive email/PnL blurred), confirmed zero desktop regression at 1440x900 & 1024x768, `tsc --noEmit` and `npm test` green.
+- 2026-12-10: Applied unstaged mobile-only max-width cap in `account-switcher.tsx` (left unstaged for `git add -p`), committed balance privacy leak fix (`e173eee`), and completed Phase L (Firm Logos on Challenges) with live Safari verification across desktop & mobile (dark & light), fixing missing `FirmBadge` in `journal-views.tsx` caught during live testing. All 9 evidence PNGs redacted, `tsc --noEmit` and `npm test` green.

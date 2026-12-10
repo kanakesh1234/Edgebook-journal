@@ -6,6 +6,7 @@ import { formatMoney, formatSignedMoney } from "@/lib/format";
 import { useUi } from "@/lib/ui-store";
 import { cn } from "@/lib/utils";
 import { EmptyState, pnlClass } from "@/components/ui/misc";
+import { FirmBadge } from "@/components/ui/firm-badge";
 import { FlagIcon, PencilIcon, PlusIcon, StarIcon, TrashIcon } from "@/components/ui/icons";
 import { CardMotion, KebabMenu, Progress, ResultsLine, StatusPill, btn, btnPrimary, plural, type KebabItem } from "./lab-ui";
 import { CHALLENGE_STATUS, filterChallenges, type ChallengeFilter, type ChallengeInfo, type ChallengeSort } from "./lab-model";
@@ -103,19 +104,25 @@ function ChallengeCard({ info }: { info: ChallengeInfo }) {
                 </StatusPill>
               )}
             </div>
-            <h3 className="lb-title mt-2.5">
-              <button
-                type="button"
-                className="lb-hit"
-                onClick={() => lab.openChallenge(c.id)}
-                aria-label={`Open challenge ${c.name}${primary ? " (primary)" : ""}`}
-              >
-                {c.name}
-              </button>
-            </h3>
-            <p className="lb-meta tabular-nums">
-              {formatMoney(p.startingBalance, undefined, { masked: hideBalances })} → {formatMoney(p.targetBalance, undefined, { masked: hideBalances })}
-            </p>
+            <div className="mt-2.5 flex items-center gap-2.5">
+              <FirmBadge source={c} size="md" />
+              <div className="min-w-0 flex-1">
+                <h3 className="lb-title truncate">
+                  <button
+                    type="button"
+                    className="lb-hit block max-w-full truncate text-left"
+                    onClick={() => lab.openChallenge(c.id)}
+                    aria-label={`Open challenge ${c.name}${primary ? " (primary)" : ""}`}
+                  >
+                    {c.name}
+                  </button>
+                </h3>
+                <p className="lb-meta truncate tabular-nums">
+                  {c.firmName ? `${c.firmName} · ` : ""}
+                  {formatMoney(p.startingBalance, undefined, { masked: hideBalances })} → {formatMoney(p.targetBalance, undefined, { masked: hideBalances })}
+                </p>
+              </div>
+            </div>
           </div>
           <KebabMenu className="lb-kebab-wrap" label={`Actions for ${c.name}`} items={items} />
         </div>

@@ -710,7 +710,7 @@ export function Chip({ selected, onClick, children, tone = "gold" }: { selected:
 }
 
 /** Elegant selectable card (radio semantics). */
-export function ChoiceCard({ selected, onClick, title, meta }: { selected: boolean; onClick: () => void; title: string; meta?: string }) {
+export function ChoiceCard({ selected, onClick, title, meta, leading }: { selected: boolean; onClick: () => void; title: string; meta?: string; leading?: React.ReactNode }) {
   return (
     <button
       type="button"
@@ -722,8 +722,13 @@ export function ChoiceCard({ selected, onClick, title, meta }: { selected: boole
         selected ? "border-gold/60 bg-gold/[0.07] shadow-[0_10px_24px_-14px_var(--gold-strong)]" : "border-line bg-raised hover:border-line-strong hover:shadow-panel",
       )}
     >
-      <span className="block break-words whitespace-normal pr-7 text-[15.5px] font-semibold leading-snug tracking-[-0.01em] text-ink">{title}</span>
-      {meta && <span className="mt-0.5 block break-words whitespace-normal text-[13px] leading-snug text-muted sm:text-[12.5px]">{meta}</span>}
+      <div className={cn("flex items-center gap-3 pr-7", !leading && "block")}>
+        {leading}
+        <div className="min-w-0 flex-1">
+          <span className="block break-words whitespace-normal text-[15.5px] font-semibold leading-snug tracking-[-0.01em] text-ink">{title}</span>
+          {meta && <span className="mt-0.5 block break-words whitespace-normal text-[13px] leading-snug text-muted sm:text-[12.5px]">{meta}</span>}
+        </div>
+      </div>
       <span className={cn("absolute right-4 top-4 grid h-5 w-5 place-items-center rounded-full border transition-all duration-200", selected ? "border-gold bg-gold-strong text-on-gold" : "border-line-strong text-transparent")}>
         <IconCheck className="h-3 w-3" />
       </span>
