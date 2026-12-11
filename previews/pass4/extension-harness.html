@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>EdgeBook Extension Size Harness (Simulation)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0d1117;
+    color: #e6edf3;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+    gap: 14px;
+  }
+  .bar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.1);
+    padding: 8px 12px;
+    border-radius: 12px;
+  }
+  .bar span {
+    font-size: 12px;
+    color: #8b949e;
+    margin-right: 4px;
+  }
+  button {
+    background: rgba(255,255,255,0.06);
+    color: #e6edf3;
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  button.active {
+    background: rgba(212,175,55,0.18);
+    border-color: rgba(212,175,55,0.55);
+    color: #f3d27a;
+    font-weight: 600;
+  }
+  .panel {
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.14);
+    box-shadow: 0 24px 64px rgba(0,0,0,0.65);
+    background: #0e0e11;
+    transition: width 160ms ease, height 160ms ease;
+  }
+  iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+  }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <span>Extension Panel Simulation (Safari WebKit):</span>
+    <button id="b320" onclick="setSize(320,420,this)">320×420 (Min)</button>
+    <button id="b340" onclick="setSize(340,500,this)">340×500 (Compact)</button>
+    <button id="b440" onclick="setSize(440,680,this)">440×680 (Compact-hi)</button>
+    <button id="b520" class="active" onclick="setSize(520,700,this)">520×700 (Medium 2-col)</button>
+    <button id="b640" onclick="setSize(640,900,this)">640×900 (Full Max)</button>
+  </div>
+  <div id="panel" class="panel" style="width:520px;height:700px;">
+    <iframe src="http://localhost:3011/embed/plan-trade"></iframe>
+  </div>
+  <script>
+    function setSize(w, h, btn) {
+      const p = document.getElementById('panel');
+      p.style.width = w + 'px';
+      p.style.height = h + 'px';
+      document.querySelectorAll('.bar button').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+    }
+  </script>
+</body>
+</html>

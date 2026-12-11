@@ -70,10 +70,12 @@ import {
   summarizeStopTrail,
   type TradingViewSnapshot,
 } from "@/lib/stop-trail";
-import { PeakProfitLinkCard, StopTrailInteractive } from "./stop-trail-card";
 import { toast } from "@/components/ui/toast";
 import { ImageUploader, type UploadItem } from "./image-uploader";
-import { AutopsyBody, useAutopsy, type ReviewFieldKey } from "./autopsy";
+import { useAutopsy, type ReviewFieldKey } from "./autopsy";
+import { LogTradeStep } from "./log-review/LogTradeStep";
+import { ReviewStep } from "./log-review/ReviewStep";
+import { LrActionButton } from "./log-review/LrActionButton";
 import { RiskMeter } from "./risk-meter";
 import { WinOddsCard } from "./win-odds-card";
 import { WinOddsRing } from "./win-odds-ring";
@@ -94,38 +96,19 @@ import { MISTAKE_CATEGORIES } from "@/lib/mistakes";
 import {
   CheckRow,
   Collapse,
-  Stepper,
   ChoiceCard,
   GlassCard,
   Hint,
   IconCheck,
-  InsetDisclosureRow,
-  InsetGroup,
-  Label,
   PrimaryButton,
   QuietButton,
   Segmented,
-  SegmentedControl,
-  SettingsTile,
   SheetFrame,
   StepTitle,
   StepTransition,
-  TextBox,
-  TimeField,
   useIsDesktop,
   type Rail,
-  GlyphArrowIn,
-  GlyphArrowOut,
-  GlyphArrowUp,
-  GlyphArrowDown,
-  GlyphMore,
-  GlyphShield,
-  GlyphTarget,
-  GlyphTimer,
   IconTile,
-  StatStrip,
-  formatThousandsLive,
-  mapCaretAfterCommas,
 } from "./flow-ui";
 
 /**
@@ -151,214 +134,6 @@ const GlyphCamera = () => (
     <circle cx="12" cy="12.5" r="3.2" />
   </svg>
 );
-
-/** Card-free Apple HIG Hero P&L input: single centered text run, real minus, natural caret, rAF tween on programmatic/sign changes. */
-function HeroPnlInput({
-  pnl,
-  sym,
-  isNegative,
-  pnlValue,
-  pnlInvalid,
-  pulseSeq,
-  onChangeRaw,
-  onToggleSign,
-  onSetSign,
-  onEnterNext,
-}: {
-  pnl: string;
-  sym: string;
-  isNegative: boolean;
-  pnlValue: number;
-  pnlInvalid: boolean;
-  pulseSeq: number;
-  onChangeRaw: (nextPnl: string) => void;
-  onToggleSign: () => void;
-  onSetSign: (neg: boolean) => void;
-  onEnterNext: () => void;
-}) {
-  const reduceMotion = useReducedMotion();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [focused, setFocused] = useState(false);
-  const [tweenDisplay, setTweenDisplay] = useState<string | null>(null);
-  const prevNumRef = useRef<number | null>(Number.isFinite(pnlValue) ? pnlValue : null);
-
-  useEffect(() => {
-    const nextNum = Number.isFinite(pnlValue) ? pnlValue : null;
-    const prevNum = prevNumRef.current;
-    prevNumRef.current = nextNum;
-
-    if (focused || reduceMotion || nextNum === null || prevNum === null || nextNum === prevNum) {
-      setTweenDisplay(null);
-      return;
-    }
-    let raf = 0;
-    const start = performance.now();
-    const dur = 240;
-    const hasDecimals = Math.abs(nextNum % 1) > 1e-6;
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / dur);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const cur = prevNum + (nextNum - prevNum) * eased;
-      const abs = Math.abs(cur);
-      const rounded = hasDecimals ? abs.toFixed(2) : String(Math.round(abs));
-      const sign = cur < -1e-6 ? "\u2212" : "";
-      setTweenDisplay(`${sign}${sym}${formatThousandsLive(rounded)}`);
-      if (t < 1) raf = requestAnimationFrame(tick);
-      else setTweenDisplay(null);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [pnlValue, focused, reduceMotion, sym]);
-
-  const unsignedRaw = pnl.replace(/^-/, "");
-  const formattedUnsigned = formatThousandsLive(unsignedRaw);
-  const prefix = `${isNegative ? "\u2212" : ""}${sym}`;
-  const fullDisplay = unsignedRaw || isNegative ? `${prefix}${formattedUnsigned}` : "";
-  const shownValue = !focused && tweenDisplay !== null ? tweenDisplay : fullDisplay;
-
-  const clampCaretToDigits = (el: HTMLInputElement) => {
-    const minPos = prefix.length;
-    if ((el.selectionStart ?? 0) < minPos && el.selectionStart === el.selectionEnd) {
-      try {
-        el.setSelectionRange(minPos, minPos);
-      } catch {
-        // ignore
-      }
-    }
-  };
-
-  const toneClass = pnlInvalid
-    ? "text-[#FF453A]"
-    : pnlValue > 0
-      ? "text-[#30D158]"
-      : pnlValue < 0 || isNegative
-        ? "text-[#FF453A]"
-        : "text-ink";
-
-  return (
-    <div className="flex flex-col items-center py-3 text-center">
-      <motion.div
-        key={`pnl-pulse-${pulseSeq}`}
-        animate={pulseSeq > 0 ? { scale: [1, 1.02, 1] } : undefined}
-        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-        onClick={() => inputRef.current?.focus()}
-        className={cn(
-          "w-full cursor-text rounded-[14px] px-2 py-1 transition-shadow duration-200",
-          pulseSeq > 0 && (!pnl.trim() || pnlInvalid) && "ring-2 ring-[#FF453A]/60",
-        )}
-      >
-        <input
-          ref={inputRef}
-          id="flow-pnl"
-          aria-label="Profit or loss amount"
-          inputMode="decimal"
-          enterKeyHint="next"
-          autoComplete="off"
-          spellCheck={false}
-          value={shownValue}
-          placeholder={`${sym}0`}
-          aria-invalid={pnlInvalid || undefined}
-          onFocus={(e) => {
-            setFocused(true);
-            setTweenDisplay(null);
-            const el = e.currentTarget;
-            if (el.value) {
-              requestAnimationFrame(() => {
-                try {
-                  el.setSelectionRange(el.value.length, el.value.length);
-                } catch {
-                  // ignore
-                }
-              });
-            }
-          }}
-          onBlur={() => setFocused(false)}
-          onClick={(e) => {
-            if (e.currentTarget.value) clampCaretToDigits(e.currentTarget);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "-" || e.key === "\u2212") {
-              e.preventDefault();
-              onToggleSign();
-              return;
-            }
-            if (e.key === "+") {
-              e.preventDefault();
-              if (isNegative) onSetSign(false);
-              return;
-            }
-            if (e.key === "Backspace") {
-              const el = e.currentTarget;
-              if (el.selectionStart === el.selectionEnd && (el.selectionStart ?? 0) <= prefix.length) {
-                if (!unsignedRaw && isNegative) {
-                  e.preventDefault();
-                  onChangeRaw("");
-                  return;
-                }
-                if (unsignedRaw) {
-                  e.preventDefault();
-                  return;
-                }
-              }
-            }
-            if (e.key === "Enter") {
-              e.preventDefault();
-              onEnterNext();
-            }
-          }}
-          onChange={(e) => {
-            const input = e.currentTarget;
-            const rawVal = input.value;
-            const caret = input.selectionStart ?? rawVal.length;
-            const beforeCaret = rawVal.slice(0, caret);
-            const digitsBefore = beforeCaret.replace(/[^\d.]/g, "").length;
-            const cleanedDigits = cleanNumber(rawVal).replace(/^-/, "");
-            const nextPnl = cleanedDigits ? (isNegative ? `-${cleanedDigits}` : cleanedDigits) : isNegative ? "-" : "";
-            onChangeRaw(nextPnl);
-            const formatted = formatThousandsLive(cleanedDigits);
-            const nextPrefix = cleanedDigits || isNegative ? prefix : "";
-            const nextCaret = nextPrefix.length + mapCaretAfterCommas(formatted, digitsBefore);
-            requestAnimationFrame(() => {
-              if (document.activeElement === input) {
-                try {
-                  input.setSelectionRange(nextCaret, nextCaret);
-                } catch {
-                  // ignore
-                }
-              }
-            });
-          }}
-          className={cn(
-            "w-full border-0 bg-transparent p-0 text-center text-[56px] sm:text-[64px] font-semibold leading-[1.06] tracking-[-0.03em] tabular-nums caret-[#D8B36A] transition-colors duration-200 !shadow-none !outline-none !ring-0 placeholder:text-ink/25 dark:placeholder:text-white/20",
-            toneClass,
-          )}
-        />
-      </motion.div>
-      {pnlInvalid && (
-        <p role="alert" className="mt-1 text-[13px] text-[#FF453A]">
-          Numbers only
-        </p>
-      )}
-      <div className="mt-3 w-[184px]">
-        <SegmentedControl
-          id="flow-pnl-sign"
-          fullWidth
-          layoutId="pnl-sign-seg"
-          label="Outcome sign"
-          value={isNegative ? "loss" : "profit"}
-          onChange={(v) => {
-            if (!v) return;
-            onSetSign(v === "loss");
-          }}
-          options={[
-            { id: "loss", label: "Loss" },
-            { id: "profit", label: "Profit" },
-          ]}
-        />
-      </div>
-    </div>
-  );
-}
 
 const MONO_TILE = "bg-ink/[0.07] !text-ink dark:bg-white/[0.08] dark:!text-white/85";
 const stripAutoThesis = (raw?: string | null) => (!raw || /^Daily Bias:\s/i.test(raw.trim()) ? "" : raw);
@@ -552,8 +327,10 @@ export function PlanTradeFlow({
   const [copiedYesterday, setCopiedYesterday] = useState(false);
   const [pnlPulseSeq, setPnlPulseSeq] = useState(0);
   const [dirPulseSeq, setDirPulseSeq] = useState(0);
-  const [showHoldOverride, setShowHoldOverride] = useState(false);
   const [reviewHighlight, setReviewHighlight] = useState<{ field: ReviewFieldKey | null; seq: number }>({ field: null, seq: 0 });
+  const [tvSnapshot, setTvSnapshot] = useState<TradingViewSnapshot | null>(null);
+  const [brokerSource, setBrokerSource] = useState<"tradingview" | "vest" | undefined>(undefined);
+  const [brokerFees, setBrokerFees] = useState<number | null>(null);
   const [railMenuOpen, setRailMenuOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const carriedPlanRef = useRef(false);
@@ -674,6 +451,18 @@ export function PlanTradeFlow({
   const history = useMemo(() => ruleStats(plans, entries), [plans, entries]);
 
   const finalInstrument = instrument.trim().toUpperCase() || DEFAULT_INSTRUMENT;
+  const suggestedInstruments = useMemo(() => {
+    const seen = new Set<string>([DEFAULT_INSTRUMENT]);
+    const list = [DEFAULT_INSTRUMENT];
+    for (const e of entries) {
+      const raw = e.instrument?.trim().toUpperCase();
+      if (!raw || raw === "—" || seen.has(raw)) continue;
+      seen.add(raw);
+      list.push(raw);
+      if (list.length >= 4) break;
+    }
+    return list;
+  }, [entries]);
 
   const hasBiasInput = useMemo(() => hasDailyBiasContent(dailyBias.current), [dailyBias.current]);
   const effectiveThesis = useMemo(
@@ -853,7 +642,6 @@ export function PlanTradeFlow({
     setEntryTime("");
     setExitTime("");
     setManualHoldMin("");
-    setShowHoldOverride(false);
     setReviewHighlight({ field: null, seq: 0 });
     setEntryAt(null);
     setClosedAt(null);
@@ -870,6 +658,9 @@ export function PlanTradeFlow({
     brokerTradeIdRef.current = null;
     brokerSourceRef.current = undefined;
     brokerFeesRef.current = null;
+    setTvSnapshot(null);
+    setBrokerSource(undefined);
+    setBrokerFees(null);
     setEntryPrice("");
     setExitPrice("");
     setStopLoss("");
@@ -1164,6 +955,9 @@ export function PlanTradeFlow({
       brokerTradeIdRef.current = null;
       brokerSourceRef.current = undefined;
       brokerFeesRef.current = null;
+      setTvSnapshot(null);
+      setBrokerSource(undefined);
+      setBrokerFees(null);
       if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-pnl", editedManually: pnlEditedManuallyRef.current })) {
         setPnl("");
       }
@@ -1244,9 +1038,16 @@ export function PlanTradeFlow({
     }
     if (nextTradeKey) activeTvTradeKeyRef.current = nextTradeKey;
     if (isCurrentSessionClose) closedSessionTradeRef.current = true;
+    setTvSnapshot(snap);
     if (resolved.brokerTradeId) brokerTradeIdRef.current = resolved.brokerTradeId;
-    if (resolved.brokerSource) brokerSourceRef.current = resolved.brokerSource;
-    if (resolved.fees != null) brokerFeesRef.current = resolved.fees;
+    if (resolved.brokerSource) {
+      brokerSourceRef.current = resolved.brokerSource;
+      setBrokerSource(resolved.brokerSource);
+    }
+    if (resolved.fees != null) {
+      brokerFeesRef.current = resolved.fees;
+      setBrokerFees(resolved.fees);
+    }
 
     const cur = tvSyncStateRef.current;
     if (force) {
@@ -1379,8 +1180,9 @@ export function PlanTradeFlow({
       if (forced) pendingForceSyncRef.current = false;
       applyTvSnapshotToFields(snap, { force: forced });
       if (forced) {
-        if (isSessionTrade) toast.success("Synced from TradingView");
-        else if (action !== "preserve-closed") toast.info("No active trade on TradingView");
+        const brokerLabel = (snap.brokerSource ?? brokerSourceRef.current) === "vest" ? "Vest Markets" : "TradingView";
+        if (isSessionTrade) toast.success(`Synced from ${brokerLabel}`);
+        else if (action !== "preserve-closed") toast.info(`No active trade on ${brokerLabel}`);
       }
     });
   }, [embedded, open, step]);
@@ -1512,13 +1314,19 @@ export function PlanTradeFlow({
     stopN = parsePrice(stopLoss),
     targetN = parsePrice(takeProfit);
   const isLong = direction === "long";
+  const initialStopN = useMemo(() => {
+    const firstSl = stopAdjustments.find((a) => a.kind === "sl");
+    return firstSl ? firstSl.toPrice : stopN;
+  }, [stopAdjustments, stopN]);
+  const hasTrailedStop = stopAdjustments.filter((a) => a.kind === "sl").length >= 2;
+  const riskStopN = hasTrailedStop ? initialStopN : stopN;
   const levelNote = (() => {
     if (!direction || entryN === null) return null;
-    if (stopN !== null && (isLong ? stopN >= entryN : stopN <= entryN)) return `Stop sits ${isLong ? "below" : "above"} entry.`;
+    if (riskStopN !== null && (isLong ? riskStopN >= entryN : riskStopN <= entryN)) return `Stop sits ${isLong ? "below" : "above"} entry.`;
     if (targetN !== null && (isLong ? targetN <= entryN : targetN >= entryN)) return `Target sits ${isLong ? "above" : "below"} entry.`;
     return null;
   })();
-  const riskPts = entryN !== null && stopN !== null ? Math.abs(entryN - stopN) : null;
+  const riskPts = entryN !== null && riskStopN !== null ? Math.abs(entryN - riskStopN) : null;
   const rewardPts = entryN !== null && targetN !== null ? Math.abs(targetN - entryN) : null;
   const movePts = direction && entryN !== null && exitN !== null ? (isLong ? exitN - entryN : entryN - exitN) : null;
   const directionPnlMismatch = (() => {
@@ -2196,16 +2004,28 @@ export function PlanTradeFlow({
                 Complete later
               </QuietButton>
             )}
-            <PrimaryButton
-              shortcut={!embedded}
-              disabled={!gate.ok}
-              loading={saving || (step === "autopsy" && autopsy.saving)}
-              success={step === "trade" && justSaved}
-              onClick={onContinue}
-              onDisabledClick={triggerMissingFieldPulse}
-            >
-              {continueLabel}
-            </PrimaryButton>
+            {step === "trade" || step === "autopsy" ? (
+              <LrActionButton
+                shortcut={!embedded}
+                disabled={!gate.ok}
+                loading={saving || (step === "autopsy" && autopsy.saving)}
+                success={step === "trade" && justSaved}
+                onClick={onContinue}
+                onDisabledClick={triggerMissingFieldPulse}
+              >
+                {continueLabel}
+              </LrActionButton>
+            ) : (
+              <PrimaryButton
+                shortcut={!embedded}
+                disabled={!gate.ok}
+                loading={saving}
+                onClick={onContinue}
+                onDisabledClick={triggerMissingFieldPulse}
+              >
+                {continueLabel}
+              </PrimaryButton>
+            )}
           </>
         )
       }
@@ -2449,628 +2269,175 @@ export function PlanTradeFlow({
           )}
 
           {step === "trade" && (
-            <div className="space-y-6 pb-8">
-              {/* 1. Large Title + Subtitle */}
-              <div className="flex items-start justify-between gap-3">
-                <StepTitle title="Log trade" subtitle={`${formatDateMedium(tradeDate)} · ${finalInstrument}`} />
-                {!createdId && embedded && mode === "manual" && (
-                  <button
-                    type="button"
-                    aria-label="Sync with TradingView"
-                    title="Sync with TradingView"
-                    onClick={() => {
-                      haptic.selection();
-                      pendingForceSyncRef.current = true;
-                      postToEmbedHost("edgebook:request-tv-state", { force: true, sessionId: journalSessionRef.current });
-                    }}
-                    className="mt-1 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-ink/[0.06] px-3 text-[13px] font-medium text-ink transition-colors hover:bg-ink/[0.1] active:scale-[0.97] dark:bg-[#2C2C2E] dark:text-white/85"
-                  >
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                      <path d="M13.5 8a5.5 5.5 0 1 1-1.38-3.65" />
-                      <path d="M13.5 2.5v2.75H10.75" />
-                    </svg>
-                    <span>Sync</span>
-                  </button>
-                )}
-              </div>
-
-              {groupedTradeNews.length > 0 && <CompactNewsStrip groups={groupedTradeNews} />}
-              {playbook.length === 0 && !createdId && <WinOddsCard draft={draftPlan} entries={entries} plans={plans} />}
-
-              {mode === "manual" && (
-                <div className="space-y-6">
-                  {/* 2. Card-free Hero P&L + Loss|Profit SegmentedControl */}
-                  <HeroPnlInput
-                    pnl={pnl}
-                    sym={sym}
-                    isNegative={isPnlNegative}
-                    pnlValue={pnlValue}
-                    pnlInvalid={pnlInvalid}
-                    pulseSeq={pnlPulseSeq}
-                    onChangeRaw={(nextPnl) => {
-                      pnlEditedManuallyRef.current = true;
-                      setPnl(nextPnl);
-                    }}
-                    onToggleSign={togglePnlSign}
-                    onSetSign={setPnlSign}
-                    onEnterNext={() => {
-                      if (!direction) {
-                        document.querySelector<HTMLButtonElement>("#flow-direction-control button")?.focus();
-                      } else {
-                        document.getElementById("flow-entry-price")?.focus();
-                      }
-                    }}
-                  />
-
-                  {/* 3. Full-width Long|Short SegmentedControl (no conflicting arrows; semantic label tint only when selected) */}
-                  <div className="space-y-2">
-                    <motion.div
-                      key={`dir-pulse-${dirPulseSeq}`}
-                      animate={dirPulseSeq > 0 && !direction ? { scale: [1, 1.015, 1] } : undefined}
-                      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                      className={cn(
-                        "rounded-[10px] transition-shadow duration-200",
-                        dirPulseSeq > 0 && !direction && "ring-2 ring-[#D8B36A]/65",
-                      )}
-                    >
-                      <SegmentedControl
-                        id="flow-direction-control"
-                        fullWidth
-                        layoutId="trade-direction-seg"
-                        label="Direction"
-                        value={direction}
-                        onChange={(v) => {
-                          if (!v) return;
-                          manualFieldEditsRef.current.direction = true;
-                          setDirection(v);
-                        }}
-                        options={[
-                          { id: "long", label: "Long", tone: "profit" },
-                          { id: "short", label: "Short", tone: "loss" },
-                        ]}
-                      />
-                    </motion.div>
-
-                    {/* Non-blocking footnote when direction + points disagree with P&L sign */}
-                    <AnimatePresence initial={false}>
-                      {directionPnlMismatch && (
-                        <Collapse key="dir-pnl-mismatch">
-                          <p role="note" className="px-1 text-[13px] leading-[1.38] text-ink/60 dark:text-white/60">
-                            {directionPnlMismatch}
-                          </p>
-                        </Collapse>
-                      )}
-                    </AnimatePresence>
-                  </div>
-
-                  {/* 4. Inset group: Execution (Entry / Exit / Hold time) */}
-                  <InsetGroup title="Execution">
-                    {/* Entry row */}
-                    <div
-                      onClick={() => document.getElementById("flow-entry-price")?.focus()}
-                      className="flex min-h-[56px] cursor-text items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <SettingsTile hue="blue">
-                          <GlyphArrowIn />
-                        </SettingsTile>
-                        <div className="min-w-0">
-                          <label htmlFor="flow-entry-price" className="block text-[15px] font-medium leading-[1.25] text-ink">
-                            Entry
-                          </label>
-                          <div onClick={(e) => e.stopPropagation()} className="mt-0.5">
-                            <TimeField
-                              id="flow-in"
-                              label="Entry time"
-                              variant="inline"
-                              value={entryTime}
-                              onChange={(t) => {
-                                manualFieldEditsRef.current.entryTime = true;
-                                setEntryTime(t);
-                              }}
-                              onEnterNext={() => document.getElementById("flow-exit-price")?.focus()}
-                              tradingDateLabel={formatDateMedium(tradeDate)}
-                            />
-                          </div>
-                        </div>
-                      </div>
-                      <input
-                        id="flow-entry-price"
-                        aria-label="Entry price"
-                        inputMode="decimal"
-                        enterKeyHint="next"
-                        autoComplete="off"
-                        value={entryPrice}
-                        onChange={(e) => {
-                          manualFieldEditsRef.current.entryPrice = Boolean(e.target.value.trim());
-                          setEntryPrice(cleanPrice(e.target.value));
-                        }}
-                        onBlur={() => {
-                          if (entryPrice.trim()) setEntryPrice(formatPriceOnBlur(entryPrice));
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            document.getElementById("flow-exit-price")?.focus();
-                          }
-                        }}
-                        placeholder="0.00"
-                        className="w-[128px] shrink-0 border-0 bg-transparent p-0 text-right text-[17px] font-medium tabular-nums text-ink !shadow-none !outline-none !ring-0 placeholder:text-ink/30 dark:placeholder:text-white/30"
-                      />
-                    </div>
-
-                    {/* Exit row */}
-                    <div
-                      onClick={() => document.getElementById("flow-exit-price")?.focus()}
-                      className="flex min-h-[56px] cursor-text items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <SettingsTile hue="orange">
-                          <GlyphArrowOut />
-                        </SettingsTile>
-                        <div className="min-w-0">
-                          <label htmlFor="flow-exit-price" className="block text-[15px] font-medium leading-[1.25] text-ink">
-                            Exit
-                          </label>
-                          <div onClick={(e) => e.stopPropagation()} className="mt-0.5">
-                            <TimeField
-                              id="flow-out"
-                              label="Exit time"
-                              variant="inline"
-                              value={exitTime}
-                              onChange={(t) => {
-                                manualFieldEditsRef.current.exitTime = true;
-                                setExitTime(t);
-                              }}
-                              validateTime={isValidExitTime}
-                              tradingDateLabel={formatDateMedium(tradeDate)}
-                            />
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 flex-col items-end">
-                        <input
-                          id="flow-exit-price"
-                          aria-label="Exit price"
-                          inputMode="decimal"
-                          enterKeyHint="done"
-                          autoComplete="off"
-                          value={exitPrice}
-                          onChange={(e) => {
-                            manualFieldEditsRef.current.exitPrice = Boolean(e.target.value.trim());
-                            setExitPrice(cleanPrice(e.target.value));
-                          }}
-                          onBlur={() => {
-                            const formatted = exitPrice.trim() ? formatPriceOnBlur(exitPrice) : "";
-                            if (formatted) setExitPrice(formatted);
-                            const parsedExit = parsePrice(formatted || exitPrice);
-                            if (parsedExit !== null && !exitReason) {
-                              const inf = inferExitReason({
-                                exitPrice: parsedExit,
-                                entryPrice: entryN,
-                                stopLoss: stopN,
-                                takeProfit: targetN,
-                                stopAdjustments,
-                              });
-                              if (inf) {
-                                setExitReason(inf.exitReason);
-                                setExitLinkedStopId(inf.exitLinkedStopId);
-                              }
-                            }
-                          }}
-                          placeholder="—"
-                          className="w-[128px] border-0 bg-transparent p-0 text-right text-[17px] font-medium tabular-nums text-ink !shadow-none !outline-none !ring-0 placeholder:text-ink/30 dark:placeholder:text-white/30"
-                        />
-                        {(movePts !== null || exitReason) && (
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[13px] leading-[1.2] tabular-nums">
-                            {movePts !== null && (
-                              <span
-                                className={cn(
-                                  "font-medium",
-                                  movePts > 0
-                                    ? "text-[#30D158]"
-                                    : movePts < 0
-                                      ? "text-[#FF453A]"
-                                      : "text-ink/60 dark:text-white/60",
-                                )}
-                              >
-                                {movePts > 0 ? "+" : movePts < 0 ? "\u2212" : ""}
-                                {fmtPts(Math.abs(movePts))} pts
-                              </span>
-                            )}
-                            {exitReason && (
-                              <span className="text-ink/45 dark:text-white/45">
-                                {movePts !== null ? "· " : ""}
-                                {exitReason === "sl"
-                                  ? "SL"
-                                  : exitReason === "trailed-sl"
-                                    ? "Trailed SL"
-                                    : exitReason === "tp"
-                                      ? "TP"
-                                      : exitReason === "breakeven"
-                                        ? "BE"
-                                        : "Manual"}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Hold time row (auto-derived, tap-to-override as separate field) */}
-                    <div>
-                      <button
-                        type="button"
-                        aria-expanded={showHoldOverride}
-                        onClick={() => {
-                          haptic.selection();
-                          setShowHoldOverride((v) => {
-                            const nextOpen = !v;
-                            if (nextOpen) {
-                              requestAnimationFrame(() => document.getElementById("flow-hold-min")?.focus());
-                            }
-                            return nextOpen;
-                          });
-                        }}
-                        className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-black/[0.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#D8B36A]/55 dark:hover:bg-white/[0.02]"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <SettingsTile hue="indigo">
-                            <GlyphTimer />
-                          </SettingsTile>
-                          <div className="min-w-0">
-                            <span className="block text-[15px] font-medium leading-[1.25] text-ink">Hold time</span>
-                            <span className="mt-0.5 block text-[13px] leading-[1.2] text-ink/50 dark:text-white/50">
-                              {manualHoldMin.trim() ? "Overridden" : autoHoldMin !== null ? "Auto · tap to override" : "Tap to set"}
-                            </span>
-                          </div>
-                        </div>
-                        <span className="shrink-0 text-[17px] font-medium tabular-nums text-ink">
-                          {holdDurationLabel ?? "—"}
-                        </span>
-                      </button>
-                      <AnimatePresence initial={false}>
-                        {showHoldOverride && (
-                          <Collapse key="hold-override">
-                            <div className="flex items-center justify-between gap-3 border-t border-black/[0.06] px-4 py-2.5 dark:border-white/[0.08]">
-                              <label htmlFor="flow-hold-min" className="pl-[40px] text-[13px] text-ink/60 dark:text-white/60">
-                                Override (minutes)
-                              </label>
-                              <div className="flex items-center gap-2">
-                                <input
-                                  id="flow-hold-min"
-                                  aria-label="Override hold time in minutes"
-                                  inputMode="numeric"
-                                  autoComplete="off"
-                                  value={manualHoldMin}
-                                  onChange={(e) => setManualHoldMin(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
-                                  placeholder={autoHoldMin !== null ? String(autoHoldMin) : "0"}
-                                  className="w-20 rounded-[8px] bg-black/[0.06] px-2.5 py-1 text-right text-[15px] font-medium tabular-nums text-ink focus:outline-none focus:ring-2 focus:ring-[#D8B36A]/55 dark:bg-[#1C1C1E] placeholder:text-ink/30 dark:placeholder:text-white/30"
-                                />
-                                {manualHoldMin.trim() && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      haptic.selection();
-                                      setManualHoldMin("");
-                                    }}
-                                    className="text-[13px] font-medium text-ink/60 transition-colors hover:text-ink dark:text-white/60 dark:hover:text-white"
-                                  >
-                                    Reset
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </Collapse>
-                        )}
-                      </AnimatePresence>
-                    </div>
-                  </InsetGroup>
-
-                  {/* 5. Inset group of disclosure rows: SL / TP, MFE / MAE, More */}
-                  <InsetGroup>
-                    <InsetDisclosureRow
-                      key={`sl-tp-${resetSeq}`}
-                      title="SL / TP"
-                      icons={
-                        <>
-                          <SettingsTile hue="red"><GlyphShield /></SettingsTile>
-                          <SettingsTile hue="green"><GlyphTarget /></SettingsTile>
-                        </>
-                      }
-                      hasValue={stopN !== null || targetN !== null}
-                      summary={
-                        [stopN !== null ? `SL ${stopLoss}` : null, targetN !== null ? `TP ${takeProfit}` : null]
-                          .filter(Boolean)
-                          .join(" · ") || undefined
-                      }
-                      defaultOpen={false}
-                    >
-                      <div className="space-y-4">
-                        <div className="grid grid-cols-2 divide-x divide-black/[0.08] dark:divide-white/[0.1]">
-                          <div className="pr-3">
-                            <label htmlFor="flow-sl" className="block text-[13px] text-ink/60 dark:text-white/60">
-                              Stop loss
-                            </label>
-                            <input
-                              id="flow-sl"
-                              inputMode="decimal"
-                              autoComplete="off"
-                              value={stopLoss}
-                              onChange={(e) => {
-                                manualFieldEditsRef.current.stopLoss = Boolean(e.target.value.trim());
-                                setStopLoss(cleanPrice(e.target.value));
-                              }}
-                              onBlur={() => {
-                                const formatted = stopLoss.trim() ? formatPriceOnBlur(stopLoss) : "";
-                                if (formatted) setStopLoss(formatted);
-                                const parsedStop = parsePrice(formatted || stopLoss);
-                                if (parsedStop !== null && parsedStop > 0) {
-                                  setStopAdjustments((prev) =>
-                                    recordPriceAdjustment(prev, {
-                                      kind: "sl",
-                                      toPrice: parsedStop,
-                                      direction,
-                                      entryPrice: entryN,
-                                      source: "manual",
-                                    }),
-                                  );
-                                }
-                              }}
-                              placeholder="0.00"
-                              aria-invalid={Boolean(levelNote && stopN !== null && entryN !== null && (isLong ? stopN >= entryN : stopN <= entryN)) || undefined}
-                              className="mt-1 w-full border-0 bg-transparent p-0 text-[17px] font-medium tabular-nums text-ink !shadow-none !outline-none !ring-0 placeholder:text-ink/30 dark:placeholder:text-white/30"
-                            />
-                            {riskPts !== null && (
-                              <span className="mt-0.5 block text-[13px] tabular-nums text-ink/50 dark:text-white/50">
-                                {fmtPts(riskPts)} pts
-                              </span>
-                            )}
-                          </div>
-                          <div className="pl-3">
-                            <label htmlFor="flow-tp" className="block text-[13px] text-ink/60 dark:text-white/60">
-                              Take profit
-                            </label>
-                            <input
-                              id="flow-tp"
-                              inputMode="decimal"
-                              autoComplete="off"
-                              value={takeProfit}
-                              onChange={(e) => {
-                                manualFieldEditsRef.current.takeProfit = Boolean(e.target.value.trim());
-                                setTakeProfit(cleanPrice(e.target.value));
-                              }}
-                              onBlur={() => {
-                                if (takeProfit.trim()) setTakeProfit(formatPriceOnBlur(takeProfit));
-                              }}
-                              placeholder="0.00"
-                              aria-invalid={Boolean(levelNote && targetN !== null && entryN !== null && (isLong ? targetN <= entryN : targetN >= entryN)) || undefined}
-                              className="mt-1 w-full border-0 bg-transparent p-0 text-[17px] font-medium tabular-nums text-ink !shadow-none !outline-none !ring-0 placeholder:text-ink/30 dark:placeholder:text-white/30"
-                            />
-                            {rewardPts !== null && (
-                              <span className="mt-0.5 block text-[13px] tabular-nums text-ink/50 dark:text-white/50">
-                                {fmtPts(rewardPts)} pts
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <AnimatePresence initial={false}>
-                          {levelNote && (
-                            <Collapse key="level-note">
-                              <p role="status" className="text-[13px] text-[#FF453A]">
-                                {levelNote}
-                              </p>
-                            </Collapse>
-                          )}
-                        </AnimatePresence>
-                        <AnimatePresence initial={false}>
-                          {levelStats.length > 0 && (
-                            <Collapse key="level-stats">
-                              <StatStrip stats={levelStats} />
-                            </Collapse>
-                          )}
-                        </AnimatePresence>
-                        <StopTrailInteractive
-                          adjustments={stopAdjustments}
-                          onChange={setStopAdjustments}
-                          direction={direction}
-                          entryPrice={entryN}
-                          currentStopPrice={stopN}
-                          onCurrentStopChange={(s) => {
-                            manualFieldEditsRef.current.stopLoss = Boolean(s.trim());
-                            setStopLoss(cleanPrice(s));
-                          }}
-                        />
-                      </div>
-                    </InsetDisclosureRow>
-
-                    <InsetDisclosureRow
-                      key={`mfe-mae-${resetSeq}`}
-                      title="MFE / MAE"
-                      icons={
-                        <>
-                          <SettingsTile hue="green"><GlyphArrowUp /></SettingsTile>
-                          <SettingsTile hue="red"><GlyphArrowDown /></SettingsTile>
-                        </>
-                      }
-                      hasValue={Boolean(maxProfit.trim() || maxLoss.trim())}
-                      summary={
-                        [
-                          maxProfit.trim() ? `+${sym}${maxProfit}` : null,
-                          maxLoss.trim() ? `\u2212${sym}${maxLoss.replace(/^-/, "")}` : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || undefined
-                      }
-                      defaultOpen={false}
-                    >
-                      <PeakProfitLinkCard
-                        maxProfit={maxProfit}
-                        onMaxProfitChange={setMaxProfit}
-                        maxProfitPrice={maxProfitPrice}
-                        onMaxProfitPriceChange={setMaxProfitPrice}
-                        maxLoss={maxLoss}
-                        onMaxLossChange={setMaxLoss}
-                        maxLossPrice={maxLossPrice}
-                        onMaxLossPriceChange={setMaxLossPrice}
-                        closedPnl={Number.isFinite(pnlValue) ? pnlValue : null}
-                        exitPrice={exitN}
-                        exitReason={exitReason}
-                        onExitReasonChange={(r) => {
-                          manualFieldEditsRef.current.exitReason = true;
-                          setExitReason(r);
-                        }}
-                        exitLinkedStopId={exitLinkedStopId}
-                        onExitLinkedStopIdChange={setExitLinkedStopId}
-                        profitLeftReasonKey={profitLeftReasonKey}
-                        onProfitLeftReasonKeyChange={setProfitLeftReasonKey}
-                        profitLeftReason={profitLeftReason}
-                        onProfitLeftReasonChange={setProfitLeftReason}
-                        stopAdjustments={stopAdjustments}
-                        sym={sym}
-                      />
-                    </InsetDisclosureRow>
-
-                    <InsetDisclosureRow
-                      key={`more-detail-${resetSeq}`}
-                      title="More"
-                      icons={<SettingsTile hue="gray"><GlyphMore /></SettingsTile>}
-                      hasValue={quantity !== "1" || Boolean(rr.trim()) || tradeDate !== todayKey() || finalInstrument !== DEFAULT_INSTRUMENT}
-                      summary={
-                        [
-                          finalInstrument !== DEFAULT_INSTRUMENT ? finalInstrument : null,
-                          quantity !== "1" ? `Qty ${quantity}` : null,
-                          rr.trim() ? `${rr}R` : null,
-                          tradeDate !== todayKey() ? formatDateMedium(tradeDate) : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || undefined
-                      }
-                      defaultOpen={false}
-                    >
-                      <div className="space-y-4">
-                        <div className="grid grid-cols-2 gap-3">
-                          <div className="space-y-1.5">
-                            <Label htmlFor="flow-instrument">Instrument</Label>
-                            <TextBox
-                              id="flow-instrument"
-                              value={instrument}
-                              onChange={(e) => {
-                                manualFieldEditsRef.current.instrument = true;
-                                setInstrument(e.target.value.toUpperCase());
-                              }}
-                              placeholder={DEFAULT_INSTRUMENT}
-                              className="font-medium uppercase"
-                            />
-                          </div>
-                          <div className="space-y-1.5">
-                            <Label htmlFor="flow-qty">Quantity</Label>
-                            <div className="flex items-center gap-2">
-                              <TextBox
-                                id="flow-qty"
-                                inputMode="decimal"
-                                enterKeyHint="done"
-                                autoComplete="off"
-                                value={quantity}
-                                onChange={(e) => {
-                                  manualFieldEditsRef.current.quantity = true;
-                                  setQuantity(e.target.value.replace(/[^\d.]/g, ""));
-                                }}
-                                placeholder="1"
-                                className="font-medium tabular-nums"
-                              />
-                              <Stepper label="Quantity" onStep={stepQuantity} canDecrement={!(quantityValue <= 1)} />
-                            </div>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-3">
-                          <div className="space-y-1.5">
-                            <Label htmlFor="flow-date">Day</Label>
-                            <TextBox id="flow-date" type="date" max={todayKey()} value={tradeDate} onChange={(e) => setTradeDate(e.target.value)} />
-                          </div>
-                          <div className="space-y-1.5">
-                            <Label htmlFor="flow-rr" hint={manualR === null && realizedR !== null ? "Auto" : undefined}>
-                              R multiple
-                            </Label>
-                            <TextBox
-                              id="flow-rr"
-                              inputMode="decimal"
-                              placeholder={realizedR !== null ? realizedR.toFixed(2) : "2.5"}
-                              value={rr}
-                              onChange={(e) => setRr(cleanNumber(e.target.value))}
-                              className="font-medium tabular-nums"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </InsetDisclosureRow>
-                  </InsetGroup>
-                </div>
-              )}
-
-              {mode === "import" && (
-                <div className="space-y-4">
-                  <input
-                    ref={importRef}
-                    type="file"
-                    accept=".csv,.txt,.tsv,text/csv,text/plain"
-                    hidden
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void loadImportFile(f);
-                      e.target.value = "";
-                    }}
-                  />
-                  {!importRows ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => importRef.current?.click()}
-                        className="flex w-full flex-col items-center gap-1.5 rounded-[26px] border border-dashed border-white/[0.14] bg-white/[0.03] px-6 py-12 backdrop-blur-xl transition-colors hover:border-gold/55"
-                      >
-                        <span className="text-[16px] font-semibold text-ink">Choose CSV</span>
-                        <span className="text-[12.5px] text-muted">Broker export</span>
-                      </button>
-                      {importError && <p className="px-1 text-[13px] text-loss">{importError}</p>}
-                    </>
-                  ) : (
-                    <div className="space-y-3">
-                      <p className="flex items-center gap-2 text-[14px] text-ink">
-                        <span className="grid h-5 w-5 place-items-center rounded-full bg-profit/15 text-profit">
-                          <IconCheck className="h-3 w-3" />
-                        </span>
-                        {importRows.length} {importRows.length === 1 ? "trade" : "trades"}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setImportRows(null);
-                            setImportError(null);
-                          }}
-                          className="ml-auto text-[13px] font-medium text-gold hover:underline"
-                        >
-                          Change
-                        </button>
-                      </p>
-                      <GlassCard>
-                        <ul className="divide-y divide-white/[0.06]">
-                          {importRows.slice(0, 4).map((r, i) => (
-                            <li key={i} className="flex items-center justify-between px-4 py-2.5 text-[14px]">
-                              <span className="text-muted">
-                                {r.date} · <span className="text-ink">{r.instrument}</span>
-                              </span>
-                              <span className={cn("font-semibold tabular-nums", r.pnl > 0 ? "text-profit" : r.pnl < 0 ? "text-loss" : "text-muted")}>
-                                {r.pnl}
-                              </span>
-                            </li>
-                          ))}
-                          {importRows.length > 4 && <li className="px-4 py-2.5 text-[13px] text-faint">+{importRows.length - 4} more</li>}
-                        </ul>
-                      </GlassCard>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            <LogTradeStep
+              embedded={embedded}
+              createdId={createdId}
+              mode={mode}
+              sym={sym}
+              currency={settings.currency}
+              tradeDate={tradeDate}
+              onTradeDateChange={setTradeDate}
+              instrument={instrument}
+              finalInstrument={finalInstrument}
+              suggestedInstruments={suggestedInstruments}
+              onInstrumentChange={(v) => {
+                manualFieldEditsRef.current.instrument = true;
+                setInstrument(v);
+              }}
+              pnl={pnl}
+              pnlValue={pnlValue}
+              pnlInvalid={pnlInvalid}
+              isPnlNegative={isPnlNegative}
+              pnlPulseSeq={pnlPulseSeq}
+              onPnlChange={(nextPnl) => {
+                pnlEditedManuallyRef.current = true;
+                setPnl(nextPnl);
+              }}
+              onTogglePnlSign={togglePnlSign}
+              onSetPnlSign={setPnlSign}
+              direction={direction}
+              dirPulseSeq={dirPulseSeq}
+              onDirectionChange={(v) => {
+                manualFieldEditsRef.current.direction = true;
+                setDirection(v);
+              }}
+              directionPnlMismatch={directionPnlMismatch}
+              entryPrice={entryPrice}
+              onEntryPriceChange={(v) => {
+                manualFieldEditsRef.current.entryPrice = Boolean(v.trim());
+                setEntryPrice(cleanPrice(v));
+              }}
+              onEntryPriceBlur={() => {
+                if (entryPrice.trim()) setEntryPrice(formatPriceOnBlur(entryPrice));
+              }}
+              entryTime={entryTime}
+              onEntryTimeChange={(t) => {
+                manualFieldEditsRef.current.entryTime = true;
+                setEntryTime(t);
+              }}
+              exitPrice={exitPrice}
+              onExitPriceChange={(v) => {
+                manualFieldEditsRef.current.exitPrice = Boolean(v.trim());
+                setExitPrice(cleanPrice(v));
+              }}
+              onExitPriceBlur={() => {
+                const formatted = exitPrice.trim() ? formatPriceOnBlur(exitPrice) : "";
+                if (formatted) setExitPrice(formatted);
+                const parsedExit = parsePrice(formatted || exitPrice);
+                if (parsedExit !== null && !exitReason) {
+                  const inf = inferExitReason({
+                    exitPrice: parsedExit,
+                    entryPrice: entryN,
+                    stopLoss: stopN,
+                    takeProfit: targetN,
+                    stopAdjustments,
+                  });
+                  if (inf) {
+                    setExitReason(inf.exitReason);
+                    setExitLinkedStopId(inf.exitLinkedStopId);
+                  }
+                }
+              }}
+              exitTime={exitTime}
+              onExitTimeChange={(t) => {
+                manualFieldEditsRef.current.exitTime = true;
+                setExitTime(t);
+              }}
+              isValidExitTime={isValidExitTime}
+              movePts={movePts}
+              holdDurationLabel={holdDurationLabel}
+              autoHoldMin={autoHoldMin}
+              manualHoldMin={manualHoldMin}
+              onManualHoldMinChange={setManualHoldMin}
+              stopLoss={stopLoss}
+              onStopLossChange={(v) => {
+                manualFieldEditsRef.current.stopLoss = Boolean(v.trim());
+                setStopLoss(cleanPrice(v));
+              }}
+              onStopLossBlur={() => {
+                const formatted = stopLoss.trim() ? formatPriceOnBlur(stopLoss) : "";
+                if (formatted) setStopLoss(formatted);
+                const parsedStop = parsePrice(formatted || stopLoss);
+                if (parsedStop !== null && parsedStop > 0) {
+                  setStopAdjustments((prev) =>
+                    recordPriceAdjustment(prev, {
+                      kind: "sl",
+                      toPrice: parsedStop,
+                      direction,
+                      entryPrice: entryN,
+                      source: "manual",
+                    }),
+                  );
+                }
+              }}
+              takeProfit={takeProfit}
+              onTakeProfitChange={(v) => {
+                manualFieldEditsRef.current.takeProfit = Boolean(v.trim());
+                setTakeProfit(cleanPrice(v));
+              }}
+              onTakeProfitBlur={() => {
+                if (takeProfit.trim()) setTakeProfit(formatPriceOnBlur(takeProfit));
+              }}
+              riskPts={riskPts}
+              rewardPts={rewardPts}
+              realizedR={realizedR}
+              levelNote={levelNote}
+              stopAdjustments={stopAdjustments}
+              onStopAdjustmentsChange={setStopAdjustments}
+              onCurrentStopChange={(s) => {
+                manualFieldEditsRef.current.stopLoss = Boolean(s.trim());
+                setStopLoss(cleanPrice(s));
+              }}
+              maxProfit={maxProfit}
+              onMaxProfitChange={setMaxProfit}
+              maxProfitPrice={maxProfitPrice}
+              onMaxProfitPriceChange={setMaxProfitPrice}
+              maxLoss={maxLoss}
+              onMaxLossChange={setMaxLoss}
+              maxLossPrice={maxLossPrice}
+              onMaxLossPriceChange={setMaxLossPrice}
+              exitReason={exitReason}
+              onExitReasonChange={(r) => {
+                manualFieldEditsRef.current.exitReason = true;
+                setExitReason(r);
+              }}
+              exitLinkedStopId={exitLinkedStopId}
+              onExitLinkedStopIdChange={setExitLinkedStopId}
+              profitLeftReasonKey={profitLeftReasonKey}
+              onProfitLeftReasonKeyChange={setProfitLeftReasonKey}
+              profitLeftReason={profitLeftReason}
+              onProfitLeftReasonChange={setProfitLeftReason}
+              quantity={quantity}
+              quantityValue={quantityValue}
+              onQuantityChange={(v) => {
+                manualFieldEditsRef.current.quantity = true;
+                setQuantity(v);
+              }}
+              onStepQuantity={stepQuantity}
+              rr={rr}
+              onRrChange={setRr}
+              brokerSource={brokerSource}
+              brokerFees={brokerFees}
+              tvSnapshot={tvSnapshot}
+              partialExits={partialExits}
+              linkedHedges={linkedHedges}
+              onSyncBroker={() => {
+                haptic.selection();
+                pendingForceSyncRef.current = true;
+                postToEmbedHost("edgebook:request-tv-state", { force: true, sessionId: journalSessionRef.current });
+              }}
+              newsSlot={groupedTradeNews.length > 0 ? <CompactNewsStrip groups={groupedTradeNews} /> : undefined}
+              winOddsSlot={playbook.length === 0 && !createdId ? <WinOddsCard draft={draftPlan} entries={entries} plans={plans} /> : undefined}
+              importRows={importRows}
+              importError={importError}
+              onLoadImportFile={(f) => {
+                void loadImportFile(f);
+              }}
+              onClearImport={() => {
+                setImportRows(null);
+                setImportError(null);
+              }}
+            />
           )}
 
           {step === "chart" && (
@@ -3102,9 +2469,9 @@ export function PlanTradeFlow({
           )}
 
           {step === "autopsy" && (
-            <AutopsyBody
+            <ReviewStep
               a={autopsy}
-              onAddChart={() => go("chart")}
+              embedded={embedded}
               highlightField={reviewHighlight.field}
               highlightSeq={reviewHighlight.seq}
             />
