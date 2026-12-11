@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Edgebook Quick Plan",
   "short_name": "Quick Plan",
-  "version": "2.0.0",
-  "description": "Floating Plan Trade companion directly over TradingView for Edgebook. Works in Safari, Brave, Chrome and Edge.",
+  "version": "2.1.0",
+  "description": "Floating Plan Trade companion directly over TradingView and Vest Markets for Edgebook. Works in Safari, Brave, Chrome and Edge.",
   "icons": {
     "48": "icons/icon-48.png",
     "96": "icons/icon-96.png",
@@ -26,6 +26,8 @@
   ],
   "host_permissions": [
     "https://*.tradingview.com/*",
+    "https://*.vestmarkets.com/*",
+    "https://vestmarkets.com/*",
     "https://edgebook-journal.vercel.app/*"
   ],
   "commands": {
@@ -41,7 +43,7 @@
         "default": "Alt+Shift+E",
         "mac": "Alt+Shift+E"
       },
-      "description": "Hide Quick Plan, capture a clean TradingView chart and attach it"
+      "description": "Hide Quick Plan, capture a clean broker chart and attach it"
     }
   },
   "content_scripts": [
@@ -52,7 +54,17 @@
       "run_at": "document_start"
     },
     {
-      "matches": ["https://*.tradingview.com/*"],
+      "matches": ["https://*.vestmarkets.com/*", "https://vestmarkets.com/*"],
+      "js": ["vest-page-bridge.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://*.tradingview.com/*",
+        "https://*.vestmarkets.com/*",
+        "https://vestmarkets.com/*"
+      ],
       "js": ["tradingview-overlay.js"],
       "css": ["tradingview-overlay.css"],
       "run_at": "document_idle"
@@ -67,6 +79,10 @@
     {
       "resources": ["tv-page-bridge.js"],
       "matches": ["https://*.tradingview.com/*"]
+    },
+    {
+      "resources": ["vest-page-bridge.js"],
+      "matches": ["https://*.vestmarkets.com/*", "https://vestmarkets.com/*"]
     }
   ]
 }

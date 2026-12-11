@@ -30,7 +30,7 @@ const CSP_DIRECTIVES = [
 const CSP = CSP_DIRECTIVES.join("; ");
 const EMBED_PLAN_CSP = CSP_DIRECTIVES.map((d) =>
   d.startsWith("frame-ancestors ")
-    ? "frame-ancestors https://*.tradingview.com https://tradingview.com"
+    ? "frame-ancestors https://*.tradingview.com https://tradingview.com https://*.vestmarkets.com https://vestmarkets.com"
     : d,
 ).join("; ");
 

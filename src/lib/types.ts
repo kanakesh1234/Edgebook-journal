@@ -4,6 +4,9 @@
 
 export type TradeDirection = "long" | "short";
 
+/** Setup quality grade shared across Plan, Log trade, and Trade Autopsy. */
+export type SetupQuality = "A+" | "A" | "B" | "C";
+
 /** Post-trade reflection attached to an entry. All fields optional except stamps. */
 export interface TradeReflection {
   wentWell?: string;
@@ -32,6 +35,8 @@ export interface EntryImage {
   width: number;
   height: number;
   size: number; // bytes
+  /** Optional trader-written chart caption. */
+  caption?: string;
 }
 
 /** Metadata for an attached trade screen recording. Binary lives in IndexedDB + Drive recordings/. */
@@ -136,8 +141,24 @@ export interface JournalEntry {
   challengeId?: string;
   /** Canonical PlaybookSetup this trade was executed under (id reference, never a copy). */
   setupId?: string;
+  /** Optional setup quality grade (A+ / A / B / C), shared across Plan, Log trade & Autopsy. */
+  setupQuality?: SetupQuality | null;
   /** Pre-trade plan this trade executed (plan ↔ trade link, no duplication). */
   planId?: string;
+  /** NY trading date key referencing `dailyPlans[planDate]` (reactive plan carry-forward). */
+  planDate?: string;
+  /** Time in ms between previous trade's exit (or entry if exit missing) and this trade's entry. */
+  gapFromPreviousMs?: number | null;
+  /** 1-based index of this trade within the NY trading day. */
+  tradeIndexOfDay?: number | null;
+  /** True when the trade was saved without chart or autopsy details ("complete later"). */
+  incomplete?: boolean;
+  /** Stable broker order/position ID for idempotent capture deduplication (TradingView / Vest). */
+  brokerTradeId?: string;
+  /** Origin of this trade record. */
+  brokerSource?: "tradingview" | "vest" | "manual" | "csv";
+  /** Commissions / fees paid on this trade in account currency, when available. */
+  fees?: number | null;
   /**
    * Lessons this trade is linked to (id references only — the lesson itself lives in the Lessons store
    * and is never copied here, so nothing from a lesson reaches Minato through the journal).
@@ -185,8 +206,10 @@ export interface JournalEntry {
   realizedPnl?: number | null;
   /** Unrealized P&L on remaining open exposure. */
   unrealizedPnl?: number | null;
-  /** Human-readable hold duration imported from CSV (e.g. "16 seconds"). */
+  /** Human-readable hold duration (auto-computed or manually entered, e.g. "12m", "1h 15m"). */
   holdDuration?: string | null;
+  /** Numeric hold time in minutes (auto-computed from entry/exit including midnight crossing, or manually edited). */
+  holdMinutes?: number | null;
   /** Execution playbook checklist (6/6 first trade, 7/7 second trade). */
   checklist?: TradeChecklist;
   /**
@@ -199,6 +222,8 @@ export interface JournalEntry {
   review?: TradeReviewData;
   /** Review lifecycle status (derived + persisted for calendar/list display). */
   reviewStatus?: ReviewStatus;
+  /** Automatic macro economic calendar association (America/New_York, non-causal). */
+  macroContext?: import("./macro-news").TradeMacroContext;
   createdAt: number;
   updatedAt: number;
 }
@@ -250,6 +275,8 @@ export interface JournalSettings {
   dismissedRenewals?: Record<string, string>;
   /** Pass Odds: reveal full supported prop firm catalogue instead of filtering to created accounts. */
   showAllPropFirms?: boolean;
+  /** User customisation schema for the Daily Bias & ICT Market Analysis system. */
+  dailyBiasConfig?: import("./daily-bias").DailyBiasConfig;
 }
 
 /* ------------------------------------------------------------------ */
@@ -462,12 +489,18 @@ export interface TradePlan {
   playbookId?: string;
   playbookName?: string;
   playbookVersion?: number;
+  /** Optional setup quality grade (A+ / A / B / C). */
+  setupQuality?: SetupQuality | null;
+  /** NY kill zone label captured when the plan was saved (e.g. "NY Kill Zone" | "Outside Kill Zone"). */
+  killZone?: string | null;
   instrument?: string;
   bias?: "long" | "short" | "either";
   /** Free-form pre-session / pre-trade process written by the trader. */
   preSessionProcess?: string;
   /** "What is price likely to do today?" — stored exactly as written. */
   thesis: string;
+  /** Structured 3-level Daily Bias & Living Market Narrative (additive, optional). */
+  dailyBias?: import("./daily-bias").DailyBiasAnalysis;
   drawOnLiquidity?: string;
   drawLevel?: string;
   liquidityObservations?: string;
@@ -1012,7 +1045,7 @@ export const CURRENCY_SYMBOLS: Record<CurrencyCode, string> = {
   JPY: "\u00A5",
 };
 
-export const MAX_IMAGES_PER_ENTRY = 2;
+export const MAX_IMAGES_PER_ENTRY = 10;
 export const MAX_VIDEOS_PER_ENTRY = 2;
 
 export function defaultSettings(): JournalSettings {

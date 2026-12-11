@@ -8,7 +8,8 @@ export type ChartCommand =
   | { type: "goto"; time: number; paneId?: string }
   | { type: "screenshot"; mode: "download" | "copy"; paneId?: string }
   | { type: "scroll-latest"; paneId?: string }
-  | { type: "settings"; paneId?: string };
+  | { type: "settings"; paneId?: string }
+  | { type: "show-qr"; paneId: string; x: number; y: number };
 
 type Listener = (cmd: ChartCommand) => void;
 const listeners = new Set<Listener>();

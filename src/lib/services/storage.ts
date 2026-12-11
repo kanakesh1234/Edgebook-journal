@@ -6,11 +6,14 @@ import type {
   JournalSettings,
   NoTradeLog,
   PlanRuleState,
+  SetupQuality,
   StopAdjustment,
   TradeDirection,
   TradePlan,
 } from "../types";
 import { VIDEO_CHUNK_BYTES } from "../videos";
+import { hasDailyBiasContent, type DailyBiasAnalysis } from "../daily-bias";
+import { mergeMacroCalendarEvents, type MacroCalendarStore } from "../macro-news";
 
 /* ------------------------------------------------------------------ */
 /*  Persistence layer (Offline-First + Google Drive Auto-Sync)         */
@@ -28,6 +31,10 @@ export interface JournalPayload {
   dayLogs?: NoTradeLog[];
   /** Pre-trade plans. Optional for backward compatibility. */
   plans?: TradePlan[];
+  /** Daily plans keyed by NY trading date (YYYY-MM-DD) for same-day carry-forward. */
+  dailyPlans?: Record<string, TradePlan>;
+  /** Persisted automatic macro economic calendar cache (historical + upcoming). */
+  macroCalendar?: MacroCalendarStore;
   /** Payload schema version. v1 payloads simply omit it. */
   version?: number;
   exportedAt?: number;
@@ -315,6 +322,19 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
   const plans = byUpdated(cloud.plans ?? [], local.plans ?? []).filter((p) =>
     notDeleted(p.id, p.updatedAt ?? p.createdAt ?? 0, deletedPlans),
   );
+  const dailyPlans: Record<string, TradePlan> = {};
+  for (const [date, plan] of Object.entries(cloud.dailyPlans ?? {})) {
+    if (plan && notDeleted(plan.id, plan.updatedAt ?? plan.createdAt ?? 0, deletedPlans)) {
+      dailyPlans[date] = plan;
+    }
+  }
+  for (const [date, plan] of Object.entries(local.dailyPlans ?? {})) {
+    if (!plan || !notDeleted(plan.id, plan.updatedAt ?? plan.createdAt ?? 0, deletedPlans)) continue;
+    const prev = dailyPlans[date];
+    if (!prev || (plan.updatedAt ?? plan.createdAt ?? 0) >= (prev.updatedAt ?? prev.createdAt ?? 0)) {
+      dailyPlans[date] = plan;
+    }
+  }
   const dayLogMap = new Map<string, NoTradeLog>();
   for (const d of cloud.dayLogs ?? []) if (d?.date) dayLogMap.set(d.date, d);
   for (const d of local.dayLogs ?? []) {
@@ -340,6 +360,29 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
     ...(local.settings?.dismissedRenewals ?? {}),
   };
 
+  const cloudBiasCfg = cloud.settings?.dailyBiasConfig;
+  const localBiasCfg = local.settings?.dailyBiasConfig;
+  const dailyBiasConfig =
+    cloudBiasCfg && localBiasCfg
+      ? (localBiasCfg.updatedAt ?? 0) >= (cloudBiasCfg.updatedAt ?? 0)
+        ? localBiasCfg
+        : cloudBiasCfg
+      : (localBiasCfg ?? cloudBiasCfg);
+
+  const mergedMacroEvents = mergeMacroCalendarEvents(
+    cloud.macroCalendar?.events ?? [],
+    local.macroCalendar?.events ?? [],
+  );
+  const macroCalendar: MacroCalendarStore | undefined =
+    mergedMacroEvents.length > 0 || cloud.macroCalendar || local.macroCalendar
+      ? {
+          events: mergedMacroEvents,
+          lastSyncedAt: Math.max(cloud.macroCalendar?.lastSyncedAt ?? 0, local.macroCalendar?.lastSyncedAt ?? 0) || undefined,
+          lastStatus: local.macroCalendar?.lastStatus ?? cloud.macroCalendar?.lastStatus,
+          lastError: local.macroCalendar?.lastError ?? cloud.macroCalendar?.lastError ?? null,
+        }
+      : undefined;
+
   const nextStoredAt = Math.max(cloud.storedAt ?? 0, local.storedAt ?? 0);
 
   return {
@@ -347,7 +390,9 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
     ...local,
     entries,
     plans,
+    ...(Object.keys(dailyPlans).length > 0 ? { dailyPlans } : {}),
     dayLogs,
+    ...(macroCalendar ? { macroCalendar } : {}),
     settings: {
       ...(cloud.settings ?? {}),
       ...(local.settings ?? {}),
@@ -355,6 +400,7 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
       challenges,
       ...(feeLedger.length > 0 ? { feeLedger } : {}),
       ...(Object.keys(dismissedRenewals).length > 0 ? { dismissedRenewals } : {}),
+      ...(dailyBiasConfig ? { dailyBiasConfig } : {}),
     },
     ...(Object.keys(deletedMap).length > 0 ? { deletedEntryIds: deletedMap } : {}),
     ...(Object.keys(deletedPlans).length > 0 ? { deletedPlanIds: deletedPlans } : {}),
@@ -371,13 +417,15 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
 export interface CachedPlanDraft {
   date: string;
   updatedAt: number;
-  step: "plan" | "thought" | "setup" | "trade" | "chart";
+  step: "plan" | "setup" | "trade" | "chart";
   thesis: string;
+  dailyBias?: DailyBiasAnalysis;
+  setupQuality?: SetupQuality | null;
   emotion: string;
   emotionReason: string;
   newsAnswer: boolean | null;
   newsEvents: { id: string; name: string; time: string }[];
-  thoughts: { id: string; text: string }[];
+  thoughts?: { id: string; text: string }[];
   watch: string[];
   instrument: string;
   draw: string;
@@ -427,6 +475,7 @@ export function loadPlanDraftCache(today: string): CachedPlanDraft | null {
     if (!parsed || parsed.date !== today) return null;
     const hasContent =
       Boolean(parsed.thesis?.trim()) ||
+      Boolean(parsed.dailyBias && (hasDailyBiasContent(parsed.dailyBias.current) || parsed.dailyBias.initialSnapshot)) ||
       Boolean(parsed.emotion) ||
       Boolean(parsed.thoughts?.some((t) => t.text?.trim())) ||
       Boolean(parsed.pnl?.trim()) ||
@@ -869,6 +918,7 @@ export class GoogleDriveDataStore implements DataStore {
     if (res.ok) {
       if (typeof navigator === "undefined" || navigator.onLine !== false) {
         void flushPendingDeletes();
+        void flushOfflineImages();
       }
       const json = (await res.json()) as { payload: JournalPayload | null };
       const payload = json.payload ?? null;
@@ -907,6 +957,9 @@ export class GoogleDriveDataStore implements DataStore {
     let docError: unknown = null;
     let imageError: { status: number; message: string } | null = null;
     try {
+      if (_inflightImageUploads.size > 0) {
+        await Promise.allSettled([..._inflightImageUploads.values()]);
+      }
       const delResult = await flushPendingDeletes();
       const imgResult = await flushOfflineImages();
       imageError = imgResult.lastError;
@@ -1005,6 +1058,11 @@ export class GoogleDriveDataStore implements DataStore {
     try {
       const cached = await get<Blob>(imageKey(imageId));
       if (cached) return cached;
+      const draftCached = await get<Blob>(localDraftImageKey(imageId));
+      if (draftCached) {
+        void this.putImage(imageId, draftCached).catch(() => undefined);
+        return draftCached;
+      }
     } catch {
       /* fall through */
     }

@@ -20,6 +20,8 @@ import { toast } from "@/components/ui/toast";
 import type { JournalSettings } from "@/lib/types";
 import { LogoMark } from "@/components/landing/logo";
 import { MinatoMemory } from "./minato-memory";
+import { DailyBiasCustomizer } from "@/components/journal/daily-bias-customizer";
+import { resolveDailyBiasConfig } from "@/lib/daily-bias";
 import {
   CandlestickIcon,
   CheckIcon,
@@ -605,6 +607,8 @@ function TradingPane() {
   const settings = useApp((s) => s.settings);
   const active = primaryChallenge(settings);
   const showAllPropFirms = Boolean(settings.showAllPropFirms);
+  const [biasCustomizerOpen, setBiasCustomizerOpen] = useState(false);
+  const dailyBiasConfig = resolveDailyBiasConfig(settings.dailyBiasConfig);
 
   const toggleShowAllPropFirms = () => {
     haptic.selection();
@@ -617,6 +621,30 @@ function TradingPane() {
         <Row title="Currency" value={`${currencySymbol(settings.currency)} ${settings.currency}`} />
         <Row title="Active challenge" value={active?.name ?? "None"} href="/lab" chevron />
       </Group>
+      <Group
+        title="Daily Bias & Market Analysis"
+        footer="Customise categories, tags, Quick Capture visibility, SMT timeframes, comparison pairs, and preferred defaults. Historical plans are never altered."
+      >
+        <Row
+          icon={<SparklesIcon />}
+          tone="gold"
+          title="Customise Daily Bias"
+          subtitle={`${dailyBiasConfig.categories.filter((c) => c.tier === "quick").length} Quick Capture · ${dailyBiasConfig.smtPairs.filter((p) => p.enabled).length} SMT pairs`}
+          onClick={() => {
+            haptic.selection();
+            setBiasCustomizerOpen(true);
+          }}
+          chevron
+        />
+      </Group>
+      <DailyBiasCustomizer
+        open={biasCustomizerOpen}
+        onClose={() => setBiasCustomizerOpen(false)}
+        config={dailyBiasConfig}
+        onSave={(next) => {
+          void useApp.getState().updateSettings({ dailyBiasConfig: next });
+        }}
+      />
       <Group
         title="Pass Odds"
         footer="Off by default. When enabled, Pass Odds reveals the full supported prop firm and evaluation plan catalogue without creating or modifying your accounts."

@@ -299,6 +299,9 @@ export interface TradingViewSnapshot {
   stopHistory?: Array<{ kind?: "sl" | "tp"; price: number; at: number }>;
   isOpen?: boolean;
   closedAt?: number | null;
+  brokerTradeId?: string | null;
+  brokerSource?: "tradingview" | "vest";
+  fees?: number | null;
   sourceKind?: "position" | "order" | "ticket" | "header" | "bridge";
   capturedAt?: number;
 }
@@ -514,6 +517,9 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
   maxLossAt: number | null;
   stopHistory: Array<{ kind: "sl" | "tp"; price: number; at: number }>;
   pendingStopLabel: string | null;
+  brokerTradeId: string | null;
+  brokerSource: "tradingview" | "vest" | null;
+  fees: number | null;
 } {
   const instrument = normalizeTvSymbol(snap.instrument);
   const direction = snap.direction ?? null;
@@ -584,5 +590,8 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
     maxLossAt: snap.maxLossAt ?? null,
     stopHistory: (snap.stopHistory ?? []).map((h) => ({ kind: h.kind ?? "sl", price: h.price, at: h.at })),
     pendingStopLabel,
+    brokerTradeId: snap.brokerTradeId ?? null,
+    brokerSource: snap.brokerSource ?? null,
+    fees: snap.fees ?? null,
   };
 }

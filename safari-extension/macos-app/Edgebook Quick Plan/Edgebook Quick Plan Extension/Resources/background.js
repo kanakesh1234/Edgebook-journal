@@ -51,6 +51,16 @@ function isTradingViewUrl(url) {
   const u = hostOf(url);
   return Boolean(u && u.protocol === "https:" && (u.hostname === "tradingview.com" || u.hostname.endsWith(".tradingview.com")));
 }
+function isVestMarketsUrl(url) {
+  const u = hostOf(url);
+  return Boolean(u && u.protocol === "https:" && (u.hostname === "vestmarkets.com" || u.hostname.endsWith(".vestmarkets.com")));
+}
+function isSupportedBrokerUrl(url) {
+  return isTradingViewUrl(url) || isVestMarketsUrl(url);
+}
+function bridgeFileForUrl(url) {
+  return isVestMarketsUrl(url) ? "vest-page-bridge.js" : "tv-page-bridge.js";
+}
 function isEdgebookUrl(url) {
   const u = hostOf(url);
   return Boolean(u && u.origin === EDGEBOOK_ORIGIN);
@@ -172,7 +182,7 @@ async function ensureOverlay(tab) {
   if (!api.scripting) return false;
   try {
     try {
-      await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: ["tv-page-bridge.js"] });
+      await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: [bridgeFileForUrl(tab.url)] });
     } catch { /* fallback handled by content script */ }
     await api.scripting.insertCSS({ target: { tabId: tab.id }, files: ["tradingview-overlay.css"] });
     await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["tradingview-overlay.js"] });
@@ -186,14 +196,16 @@ async function ensureOverlay(tab) {
 async function injectIntoExistingTabs() {
   if (!api.scripting || !api.tabs?.query) return;
   try {
-    const tabs = await api.tabs.query({ url: ["https://*.tradingview.com/*", `${EDGEBOOK_ORIGIN}/*`] });
+    const tabs = await api.tabs.query({
+      url: ["https://*.tradingview.com/*", "https://*.vestmarkets.com/*", "https://vestmarkets.com/*", `${EDGEBOOK_ORIGIN}/*`],
+    });
     for (const tab of tabs) {
       if (!tab.id) continue;
       try {
-        if (isTradingViewUrl(tab.url)) {
+        if (isSupportedBrokerUrl(tab.url)) {
           if (await isOverlayAlive(tab.id)) continue;
           try {
-            await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: ["tv-page-bridge.js"] });
+            await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: [bridgeFileForUrl(tab.url)] });
           } catch { /* ignore */ }
           await api.scripting.insertCSS({ target: { tabId: tab.id }, files: ["tradingview-overlay.css"] });
           await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["tradingview-overlay.js"] });
@@ -220,7 +232,7 @@ async function openEdgebook(path = "/dashboard") {
 }
 
 async function toggleOnTab(tab) {
-  if (!tab?.id || !isTradingViewUrl(tab.url)) {
+  if (!tab?.id || !isSupportedBrokerUrl(tab.url)) {
     await openEdgebook("/dashboard");
     return;
   }
@@ -235,12 +247,12 @@ const capturing = new Set();
 function friendlyCaptureError(err) {
   const m = String(err?.message || err || "");
   if (/MAX_CAPTURE|quota/i.test(m)) return "Capturing too fast — try again in a second";
-  if (/permission|activeTab|cannot access/i.test(m)) return "Allow Quick Plan on TradingView in your browser";
+  if (/permission|activeTab|cannot access/i.test(m)) return "Allow Quick Plan on TradingView or Vest Markets in your browser";
   return "Couldn’t capture the chart";
 }
 
 async function runCleanCaptureOnTab(tab) {
-  if (!tab?.id || !isTradingViewUrl(tab.url)) return { ok: false, error: "not_tradingview" };
+  if (!tab?.id || !isSupportedBrokerUrl(tab.url)) return { ok: false, error: "not_supported_broker" };
   if (capturing.has(tab.id)) return { ok: true, busy: true };
   capturing.add(tab.id);
   let wasVisible = false;
@@ -270,7 +282,7 @@ async function broadcast(urlPatterns, message) {
     await Promise.allSettled(tabs.filter((t) => t.id).map((t) => api.tabs.sendMessage(t.id, message)));
   } catch { /* ignore */ }
 }
-const toTradingView = (m) => broadcast(["https://*.tradingview.com/*"], m);
+const toTradingView = (m) => broadcast(["https://*.tradingview.com/*", "https://*.vestmarkets.com/*", "https://vestmarkets.com/*"], m);
 const toEdgebook = (m) => broadcast([`${EDGEBOOK_ORIGIN}/*`], m);
 
 api.storage.onChanged.addListener((changes, area) => {
@@ -306,8 +318,8 @@ api.runtime.onStartup?.addListener(() => {
 
 api.tabs?.onUpdated?.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status !== "loading" && changeInfo.status !== "complete") return;
-  if (!isTradingViewUrl(tab?.url) || !api.scripting) return;
-  api.scripting.executeScript({ target: { tabId }, world: "MAIN", files: ["tv-page-bridge.js"] }).catch(() => {});
+  if (!isSupportedBrokerUrl(tab?.url) || !api.scripting) return;
+  api.scripting.executeScript({ target: { tabId }, world: "MAIN", files: [bridgeFileForUrl(tab?.url)] }).catch(() => {});
 });
 
 /* ---------- toolbar + keyboard commands ---------- */
@@ -361,9 +373,9 @@ async function handle(msg, sender) {
 
     case "EDGEBOOK_ENSURE_PAGE_BRIDGE": {
       const tab = sender?.tab;
-      if (!tab?.id || !isTradingViewUrl(tab.url) || !api.scripting) return { ok: false };
+      if (!tab?.id || !isSupportedBrokerUrl(tab.url) || !api.scripting) return { ok: false };
       try {
-        await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: ["tv-page-bridge.js"] });
+        await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: [bridgeFileForUrl(tab.url)] });
         return { ok: true };
       } catch {
         return { ok: false };

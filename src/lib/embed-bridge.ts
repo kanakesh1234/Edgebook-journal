@@ -61,6 +61,8 @@ function isTrustedParentOrigin(origin: string): boolean {
       return (
         u.hostname === "tradingview.com" ||
         u.hostname.endsWith(".tradingview.com") ||
+        u.hostname === "vestmarkets.com" ||
+        u.hostname.endsWith(".vestmarkets.com") ||
         u.hostname === "edgebook-journal.vercel.app"
       );
     }

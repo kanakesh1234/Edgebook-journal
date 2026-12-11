@@ -117,7 +117,22 @@ export default function ChartContextMenu({ target, x, y, symbol, paneId, canExpa
         : { label: "Expand Chart", onClick: run(() => st.expandPane(paneId)) },
     );
   }
-  items.push("sep", { label: "Settings…", onClick: run(() => emitChartCommand({ type: "settings", paneId })) });
+  items.push(
+    "sep",
+    {
+      label: "Show QR",
+      onClick: run(() => {
+        const rect = ref.current?.getBoundingClientRect();
+        emitChartCommand({
+          type: "show-qr",
+          paneId: paneId ?? "pane-1",
+          x: rect ? rect.left : x,
+          y: rect ? rect.top : y,
+        });
+      }),
+    },
+    { label: "Settings…", onClick: run(() => emitChartCommand({ type: "settings", paneId })) },
+  );
 
   useLayoutEffect(() => {
     if (mobile) return;

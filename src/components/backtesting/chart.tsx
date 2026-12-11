@@ -44,6 +44,7 @@ import { Projector, timeframeSeconds } from "./drawings/projector";
 import { fmtPrice, fmtSigned } from "./drawings/render";
 import { emitCrosshairSync, onChartCommand, onCrosshairSync } from "./chart-bus";
 import { TOOLS } from "@/lib/backtesting/drawings/tools";
+import { setPaneVisibleRange } from "@/lib/backtesting/sync-transport";
 import { I } from "./tv-icons";
 import ChartContextMenu, { type ContextTarget } from "./context-menu";
 import DrawingToolbar from "./drawing-toolbar";
@@ -128,6 +129,7 @@ interface ChartProps {
   /** First bar of the replay window — the chart re-frames when it changes. */
   anchorTime: number;
   tickSize?: number;
+  onLoadMoreHistory?: () => void;
   onUpdatePositionRisk?: (positionOrderId: string, updates: { stopLoss?: number | null; takeProfit?: number | null }) => void;
   onUpdatePendingOrderPrice?: (orderId: string, price: number) => void;
 }
@@ -166,6 +168,15 @@ const rgba = (hex: string, a: number) => {
   const n = parseInt(m[1], 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 };
+
+/** Derive exact lightweight-charts priceFormat from the instrument's tickSize. */
+function priceFormatForTick(tick: number) {
+  const safeTick = Number.isFinite(tick) && tick > 0 ? tick : 0.25;
+  const str = safeTick.toFixed(8).replace(/0+$/, "");
+  const dot = str.indexOf(".");
+  const precision = dot >= 0 ? Math.max(2, str.length - dot - 1) : 2;
+  return { type: "price" as const, precision, minMove: safeTick };
+}
 
 /* ------------------------------------------------------------------ */
 /*  Position tags — live P&L pinned to each open position's entry line  */
@@ -307,6 +318,7 @@ export default function BacktestChart({
   symbol,
   anchorTime,
   tickSize = 0.25,
+  onLoadMoreHistory,
   onUpdatePositionRisk,
   onUpdatePendingOrderPrice,
 }: ChartProps) {
@@ -356,7 +368,7 @@ export default function BacktestChart({
   const dragRef = useRef<{ id: string; kind: DraggableKind; dy: number } | null>(null);
   const savedRangeRef = useRef<{ from: number; to: number } | null>(null);
   const dataKeyRef = useRef("");
-  const lastSetRef = useRef<{ len: number; first: number; last: number; type: ChartType } | null>(null);
+  const lastSetRef = useRef<{ len: number; first: number; last: number; type: ChartType; symbol: string; timeframe: Timeframe } | null>(null);
   const selectLineRef = useRef<HTMLDivElement>(null);
   const animRef = useRef<CandleAnimator | null>(null);
   const sellPxRef = useRef<HTMLElement>(null);
@@ -384,6 +396,7 @@ export default function BacktestChart({
   const toggleExpandCbRef = useRef(onToggleExpand); toggleExpandCbRef.current = onToggleExpand;
   const canExpandRef = useRef(isMulti || isExpanded); canExpandRef.current = isMulti || isExpanded;
   const syncingCrosshairRef = useRef(false);
+  const loadMoreCbRef = useRef(onLoadMoreHistory); loadMoreCbRef.current = onLoadMoreHistory;
   const riskCbRef = useRef(onUpdatePositionRisk); riskCbRef.current = onUpdatePositionRisk;
   const orderCbRef = useRef(onUpdatePendingOrderPrice); orderCbRef.current = onUpdatePendingOrderPrice;
 
@@ -422,7 +435,7 @@ export default function BacktestChart({
         vertLine: { color: pal.crosshair, width: 1, style: LineStyle.Dashed, labelBackgroundColor: pal.crosshairLabel },
         horzLine: { color: pal.crosshair, width: 1, style: LineStyle.Dashed, labelBackgroundColor: pal.crosshairLabel },
       },
-      rightPriceScale: { borderColor: pal.border, scaleMargins: { top: 0.14, bottom: 0.1 }, minimumWidth: 72 },
+      rightPriceScale: { borderColor: pal.border, scaleMargins: { top: 0.12, bottom: 0.1 }, minimumWidth: 76 },
       localization: { timeFormatter: (t: Time) => fmtTick.full.format(toDate(t)) },
       timeScale: {
         tickMarkFormatter: nyTickMark,
@@ -444,18 +457,19 @@ export default function BacktestChart({
     });
 
     const first = candlesRef.current[0]?.close ?? 0;
+    const priceFormat = priceFormatForTick(tickRef.current);
     const cc = candleColorsFor(theme, appearance);
     const up = cc.up, down = cc.down;
     let series: ISeriesApi<SeriesType>;
     switch (chartType) {
       case "bar":
-        series = chart.addSeries(BarSeries, { upColor: up, downColor: down, thinBars: false });
+        series = chart.addSeries(BarSeries, { upColor: up, downColor: down, thinBars: false, priceFormat });
         break;
       case "line":
-        series = chart.addSeries(LineSeries, { color: TV_BLUE, lineWidth: 2 });
+        series = chart.addSeries(LineSeries, { color: TV_BLUE, lineWidth: 2, priceFormat });
         break;
       case "area":
-        series = chart.addSeries(AreaSeries, { lineColor: TV_BLUE, topColor: "rgba(41,98,255,0.28)", bottomColor: "rgba(41,98,255,0.02)", lineWidth: 2 });
+        series = chart.addSeries(AreaSeries, { lineColor: TV_BLUE, topColor: "rgba(41,98,255,0.28)", bottomColor: "rgba(41,98,255,0.02)", lineWidth: 2, priceFormat });
         break;
       case "baseline":
         series = chart.addSeries(BaselineSeries, {
@@ -464,6 +478,7 @@ export default function BacktestChart({
           topFillColor1: rgba(up, 0.28), topFillColor2: rgba(up, 0.05),
           bottomFillColor1: rgba(down, 0.05), bottomFillColor2: rgba(down, 0.28),
           lineWidth: 2,
+          priceFormat,
         });
         break;
       case "hollow-candles":
@@ -471,6 +486,7 @@ export default function BacktestChart({
           upColor: "rgba(0,0,0,0)", downColor: down,
           borderUpColor: cc.borderUp, borderDownColor: cc.borderDown,
           wickUpColor: cc.wickUp, wickDownColor: cc.wickDown,
+          priceFormat,
         });
         break;
       default:
@@ -478,6 +494,7 @@ export default function BacktestChart({
           upColor: up, downColor: down,
           borderUpColor: cc.borderUp, borderDownColor: cc.borderDown,
           wickUpColor: cc.wickUp, wickDownColor: cc.wickDown,
+          priceFormat,
         });
     }
 
@@ -502,6 +519,15 @@ export default function BacktestChart({
       // Only broadcast real pointer moves so programmatic sync never echoes back.
       if (param.sourceEvent !== undefined || t === null) {
         emitCrosshairSync({ sourcePaneId: paneIdRef.current, time: t });
+      }
+    });
+
+    // Progressive infinite backward scroll + track visible range for QR remote sync.
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      setPaneVisibleRange(paneIdRef.current, range ? { from: range.from, to: range.to } : null);
+      if (!range || candlesRef.current.length === 0) return;
+      if (range.from < 20) {
+        loadMoreCbRef.current?.();
       }
     });
 
@@ -648,6 +674,25 @@ export default function BacktestChart({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme, chartType, appearance]);
 
+  /* ---------------- instrument priceFormat & timeframe axis formatting ---------------- */
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!series) return;
+    series.applyOptions({ priceFormat: priceFormatForTick(tickSize) });
+  }, [tickSize, epoch]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const secs = timeframeSeconds(timeframe);
+    chart.applyOptions({
+      timeScale: {
+        timeVisible: secs < 86400,
+        secondsVisible: secs < 60,
+      },
+    });
+  }, [timeframe, epoch]);
+
   /* ---------------- timeline + candle data ---------------- */
   useEffect(() => {
     const series = seriesRef.current;
@@ -659,19 +704,23 @@ export default function BacktestChart({
     const key = `${symbol}|${timeframe}|${anchorTime}`;
     const prev = lastSetRef.current;
     const n = candles.length;
+    const sameSeries = Boolean(prev && prev.type === chartType && prev.symbol === symbol && prev.timeframe === timeframe);
+    const symbolChanged = !prev || prev.symbol !== symbol;
     const appended =
-      prev && prev.type === chartType && n === prev.len + 1 &&
+      sameSeries && prev !== null && n === prev.len + 1 &&
       candles[0].time === prev.first && candles[n - 2].time === prev.last;
     const updatedInPlace =
-      prev && prev.type === chartType && n === prev.len && n > 0 &&
+      sameSeries && prev !== null && n === prev.len && n > 0 &&
       candles[0].time === prev.first && candles[n - 1].time === prev.last;
-    const prependedHistory = prev && !appended && !updatedInPlace && n > 0 && candles[0].time < prev.first;
-    const willReframe = !dataLoading && (key !== dataKeyRef.current || prependedHistory);
+    const prependedHistory = sameSeries && prev !== null && !appended && !updatedInPlace && n > prev.len && candles[0].time < prev.first;
+    const prevRangeBefore = prependedHistory ? ts.getVisibleLogicalRange() : null;
+    const addedBars = prependedHistory && prev ? n - prev.len : 0;
+    const willReframe = !dataLoading && key !== dataKeyRef.current;
 
     // Sync forward timeline whitespace points BEFORE any logical-range math so
     // future market timestamps show on the time axis without revealing future prices.
     if (gridSeries && allTimes !== lastTimeGridRef.current) {
-      const keepVisible = !willReframe && !savedRangeRef.current ? ts.getVisibleLogicalRange() : null;
+      const keepVisible = !willReframe && !prependedHistory && !savedRangeRef.current ? ts.getVisibleLogicalRange() : null;
       lastTimeGridRef.current = allTimes;
       gridSeries.setData(allTimes.length ? allTimes.map((t) => ({ time: t as UTCTimestamp })) : []);
       if (keepVisible) ts.setVisibleLogicalRange(keepVisible);
@@ -762,13 +811,21 @@ export default function BacktestChart({
           ts.setVisibleLogicalRange({ from: baseRange.from + barShift, to: baseRange.to + barShift });
         }
       } else {
+        if (symbolChanged && chartType === "baseline") {
+          series.applyOptions({ baseValue: { type: "price", price: candles[0].close } } as never);
+        }
         series.setData(candles.map((c) => toPoint(chartType, c)) as never);
+        if (symbolChanged) {
+          chart.priceScale("right").applyOptions({ autoScale: true });
+          if (!scaleRef.current.auto) {
+            useBacktest.getState().updatePane(paneIdRef.current, { scale: { ...scaleRef.current, auto: true } });
+          }
+        }
       }
     }
-    lastSetRef.current = { len: n, first: candles[0].time, last: candles[n - 1].time, type: chartType };
+    lastSetRef.current = { len: n, first: candles[0].time, last: candles[n - 1].time, type: chartType, symbol, timeframe };
 
-    // Frame the view: on a new replay window / timeframe / symbol, or when context bars arrive.
-    // While a (re)load is in flight the bars on screen are the old dataset — frame once the new one lands.
+    // Frame the view: on a new replay window / timeframe / symbol; preserve scroll offset when older history prepends.
     if (willReframe) {
       const keepRange = savedRangeRef.current && key === dataKeyRef.current;
       dataKeyRef.current = key;
@@ -780,6 +837,8 @@ export default function BacktestChart({
       } else {
         ts.setVisibleLogicalRange({ from: idx - bars * 0.72, to: idx + bars * 0.28 });
       }
+    } else if (prependedHistory && prevRangeBefore && addedBars > 0) {
+      ts.setVisibleLogicalRange({ from: prevRangeBefore.from + addedBars, to: prevRangeBefore.to + addedBars });
     } else if (savedRangeRef.current) {
       ts.setVisibleLogicalRange(savedRangeRef.current);
     }
@@ -1192,6 +1251,9 @@ export default function BacktestChart({
           from = Date.UTC(new Date(last * 1000).getUTCFullYear(), 0, 1) / 1000;
         } else if (cmd.seconds !== "all") {
           from = last - cmd.seconds;
+        }
+        if (cmd.seconds === "all" || from < cs[0].time) {
+          loadMoreCbRef.current?.();
         }
         frame(Math.max(-5, Math.floor(proj.timeToLogical(from))));
       } else if (cmd.type === "goto") {

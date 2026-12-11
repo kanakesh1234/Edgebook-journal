@@ -10,6 +10,7 @@ import { FirmBadge } from "@/components/ui/firm-badge";
 import { Sym } from "./symbols";
 import { dayShort, groupMonthDay, monthLabel, pathLabel, pct, tradeTitle, type Node } from "./journal-model";
 import { mistakeOf } from "@/lib/mistakes";
+import { formatGapShort } from "@/lib/trade-timing";
 import { cn } from "@/lib/utils";
 
 export type Money = (n: number) => string;
@@ -64,6 +65,8 @@ export const TradeRow = memo(function TradeRow({ entry, showDate, p }: { entry: 
   const thumb = useThumb(entry);
   const selected = p.selectedIds.has(entry.id);
   const challenge = useApp((s) => (entry.challengeId ? s.settings.challenges?.find((c) => c.id === entry.challengeId) : undefined));
+  const gapLabel = formatGapShort(entry.gapFromPreviousMs);
+  const isIncomplete = Boolean(entry.incomplete || (entry.reviewStatus ?? reviewStatusOf(entry)) === "incomplete");
   return (
     <button
       type="button" role="listitem"
@@ -90,7 +93,7 @@ export const TradeRow = memo(function TradeRow({ entry, showDate, p }: { entry: 
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {challenge && <FirmBadge source={challenge} size="xs" />}
           <p className="truncate text-[15px] font-medium capitalize tracking-[-0.01em] text-ink">
             {tradeTitle(entry)}
@@ -103,6 +106,29 @@ export const TradeRow = memo(function TradeRow({ entry, showDate, p }: { entry: 
               </span>
             ) : null}
           </p>
+          {gapLabel && (
+            <span className="num shrink-0 rounded-full border border-white/[0.07] bg-ink/[0.04] px-2 py-px text-[11px] font-medium text-faint dark:bg-white/[0.04]">
+              {gapLabel}
+            </span>
+          )}
+          {entry.setupQuality ? (
+            <span className="shrink-0 rounded-full border border-white/[0.1] bg-white/[0.05] px-2 py-px text-[11px] font-bold tabular-nums text-[#D8B36A]">
+              {entry.setupQuality}
+            </span>
+          ) : (
+            <span
+              title="Ungraded trade — open Review to grade"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#D8B36A]/30 bg-[#D8B36A]/[0.09] px-2 py-px text-[10.5px] font-semibold text-[#D8B36A]"
+            >
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#D8B36A]" aria-hidden />
+              <span>grade</span>
+            </span>
+          )}
+          {isIncomplete && (
+            <span className="shrink-0 rounded-full border border-gold/25 bg-gold/[0.08] px-2 py-px text-[11px] font-medium text-gold">
+              Complete
+            </span>
+          )}
         </div>
         <p className="mt-px truncate text-[13px] text-muted">
           {showDate && <span>{dayShort(entry.date)}{entry.setup || entry.notes ? " · " : ""}</span>}
@@ -124,6 +150,8 @@ export const TradeTile = memo(function TradeTile({ entry, showDate, p, anchor }:
   const thumb = useThumb(entry);
   const selected = p.selectedIds.has(entry.id);
   const unreviewed = (entry.reviewStatus ?? reviewStatusOf(entry)) !== "reviewed";
+  const isIncomplete = Boolean(entry.incomplete || (entry.reviewStatus ?? reviewStatusOf(entry)) === "incomplete");
+  const gapLabel = formatGapShort(entry.gapFromPreviousMs);
   const challenge = useApp((s) => (entry.challengeId ? s.settings.challenges?.find((c) => c.id === entry.challengeId) : undefined));
   return (
     <button
@@ -148,7 +176,21 @@ export const TradeTile = memo(function TradeTile({ entry, showDate, p, anchor }:
           </div>
         )}
         {p.selectMode && <span className="absolute left-2 top-2"><SelectDot on={selected} /></span>}
-        {!p.selectMode && unreviewed && <span aria-label="Needs review" className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-gold-strong ring-2 ring-white/70" />}
+        {!p.selectMode && !entry.setupQuality && (
+          <span
+            title="Ungraded trade — open Review to grade"
+            className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border border-[#D8B36A]/35 bg-black/65 px-2 py-0.5 text-[10.5px] font-semibold text-[#D8B36A] backdrop-blur-md"
+          >
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#D8B36A]" aria-hidden />
+            <span>grade</span>
+          </span>
+        )}
+        {!p.selectMode && entry.setupQuality && isIncomplete && (
+          <span className="absolute right-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[10.5px] font-medium text-gold backdrop-blur-md">
+            Complete
+          </span>
+        )}
+        {!p.selectMode && entry.setupQuality && !isIncomplete && unreviewed && <span aria-label="Needs review" className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-gold-strong ring-2 ring-white/70" />}
         {entry.lessonIds?.length ? (
           <span title="Linked to a lesson" className="absolute bottom-2 left-2 grid h-[22px] w-[22px] place-items-center rounded-full bg-black/45 text-white backdrop-blur-md">
             <Sym name="bulb" className="h-3.5 w-3.5" />
@@ -168,7 +210,7 @@ export const TradeTile = memo(function TradeTile({ entry, showDate, p, anchor }:
         <p className={cn("kpi shrink-0 text-[14px] tabular-nums", tone(entry.pnl))}>{p.money(entry.pnl)}</p>
       </div>
       <MistakeTag entry={entry} className="mb-0.5 ml-0.5" />
-      <p className="truncate px-0.5 text-[12.5px] text-muted">{[showDate ? dayShort(entry.date) : null, entry.setup, entry.rr != null ? `${entry.rr > 0 ? "+" : ""}${entry.rr}R` : null].filter(Boolean).join(" · ") || "\u00A0"}</p>
+      <p className="truncate px-0.5 text-[12.5px] text-muted">{[showDate ? dayShort(entry.date) : null, gapLabel, entry.setup, entry.rr != null ? `${entry.rr > 0 ? "+" : ""}${entry.rr}R` : null].filter(Boolean).join(" · ") || "\u00A0"}</p>
     </button>
   );
 });

@@ -32,7 +32,7 @@ import { DisciplineView } from "@/components/progress/discipline-view";
 import { PropStatsView } from "@/components/progress/prop-stats-view";
 import { StrategiesView } from "@/components/progress/strategies-view";
 import { WhatIfView } from "@/components/progress/what-if-view";
-import { TagsView } from "@/components/progress/tags-view";
+import { MarketContextView } from "@/components/progress/market-context-view";
 import {
   DEFAULT_ANALYTICS_FILTER,
   isAnalyticsFiltered,
@@ -45,12 +45,12 @@ const MIN_TRADES_THRESHOLD = 10;
 
 const TABS: { id: ProgressTabId; label: string }[] = [
   { id: "overview", label: "Overview" },
+  { id: "context", label: "Context" },
   { id: "behaviour", label: "Behaviour" },
   { id: "what-if", label: "What if" },
   { id: "discipline", label: "Discipline" },
   { id: "prop", label: "Prop" },
   { id: "strategies", label: "Strategies" },
-  { id: "tags", label: "Tags" },
 ];
 
 const VALID_TABS = new Set<string>(TABS.map((t) => t.id));
@@ -68,6 +68,8 @@ function formatSignedR(value: number): string {
 
 export default function ProgressPage() {
   const allEntries = useApp((s) => s.entries);
+  const allPlans = useApp((s) => s.plans);
+  const dailyPlans = useApp((s) => s.dailyPlans);
   const dayLogs = useApp((s) => s.dayLogs);
   const rawSettings = useApp((s) => s.settings);
   const feeLedger = rawSettings.feeLedger ?? [];
@@ -274,8 +276,8 @@ export default function ProgressPage() {
         </div>
       )}
 
-      {/* Clean Empty State when < 10 real trades and not previewing (except Prop tab which uses real challenges & feeLedger) */}
-      {isLowData && !previewSample && tab !== "prop" ? (
+      {/* Clean Empty State when < 10 real trades and not previewing (except Prop and Context tabs which use real plans & challenges) */}
+      {isLowData && !previewSample && tab !== "prop" && tab !== "context" ? (
         <section className="panel mx-auto max-w-xl px-6 py-14 text-center sm:px-12">
           <div className="relative mx-auto grid w-fit place-items-center">
             <Ring value={scopedEntries.length / MIN_TRADES_THRESHOLD} size={112} stroke={9} />
@@ -615,6 +617,16 @@ export default function ProgressPage() {
                   </>
                 )}
 
+                {tab === "context" && (
+                  <MarketContextView
+                    entries={filteredEntries}
+                    plans={allPlans}
+                    dailyPlans={dailyPlans}
+                    unit={unit}
+                    currency={settings.currency}
+                  />
+                )}
+
                 {tab === "behaviour" && (
                   <BehaviourView entries={filteredEntries} unit={unit} currency={settings.currency} />
                 )}
@@ -647,10 +659,6 @@ export default function ProgressPage() {
                     activeChallenge={challenge}
                     currency={settings.currency}
                   />
-                )}
-
-                {tab === "tags" && (
-                  <TagsView entries={filteredEntries} unit={unit} currency={settings.currency} />
                 )}
 
                 {tab === "strategies" && (

@@ -26,6 +26,16 @@ import { uid } from "./utils";
 import { purgeTradeTraces } from "./cleanup";
 import { syncAiBrainMemory } from "./ai-brain";
 import { generateDemoEntries } from "./seed";
+import {
+  matchMacroEventsToTrade,
+  mergeMacroCalendarEvents,
+  type MacroCalendarEvent,
+  type MacroCalendarStore,
+} from "./macro-news";
+import {
+  computeTradeGapAndIndex,
+  hydrateDailyPlansMap,
+} from "./trade-timing";
 import { toast } from "@/components/ui/toast";
 
 export interface EntryDraft {
@@ -37,6 +47,8 @@ export interface EntryDraft {
   setup: string;
   /** Canonical playbook setup reference. */
   setupId?: string;
+  /** Optional setup quality grade (A+ / A / B / C). */
+  setupQuality?: JournalEntry["setupQuality"];
   notes: string;
   images: JournalEntry["images"];
   videos?: JournalEntry["videos"];
@@ -67,6 +79,7 @@ export interface EntryDraft {
   realizedPnl?: number | null;
   unrealizedPnl?: number | null;
   holdDuration?: string | null;
+  holdMinutes?: number | null;
   checklist?: JournalEntry["checklist"];
   /** Canonical pre-trade execution checklist — captured before recording. */
   preTradeChecklist?: JournalEntry["preTradeChecklist"];
@@ -74,8 +87,24 @@ export interface EntryDraft {
   review?: JournalEntry["review"];
   reviewStatus?: JournalEntry["reviewStatus"];
   planId?: string;
+  /** NY trading date key referencing dailyPlans[planDate] (reactive carry-forward). */
+  planDate?: string;
+  /** Gap in ms since previous trade exit (or entry if exit missing). */
+  gapFromPreviousMs?: number | null;
+  /** 1-based index of this trade within the NY trading day. */
+  tradeIndexOfDay?: number | null;
+  /** True when logged without chart or autopsy details ("complete later"). */
+  incomplete?: boolean;
+  /** Stable broker order/position ID for capture deduplication. */
+  brokerTradeId?: string;
+  /** Origin of this trade record. */
+  brokerSource?: JournalEntry["brokerSource"];
+  /** Commissions / fees paid on this trade in account currency. */
+  fees?: number | null;
   /** Lessons linked to this trade (references only). */
   lessonIds?: string[];
+  /** Automatic macro economic calendar association (America/New_York, non-causal). */
+  macroContext?: JournalEntry["macroContext"];
 }
 
 interface AppState {
@@ -87,6 +116,14 @@ interface AppState {
   dayLogs: NoTradeLog[];
   /** Pre-trade plans — "what I intend to do if my setup appears". */
   plans: TradePlan[];
+  /** Daily plans keyed by NY trading date (YYYY-MM-DD) for same-day carry-forward. */
+  dailyPlans: Record<string, TradePlan>;
+  /** Automatic background-synced macro economic calendar (historical + upcoming). */
+  macroCalendar: MacroCalendarStore;
+  upsertMacroCalendarEvents(
+    incoming: MacroCalendarEvent[],
+    meta?: { status?: "live" | "fallback" | "error"; error?: string | null },
+  ): Promise<void>;
 
   init(externalUser?: User): Promise<void>;
   /** Local (dev) session lookup — used by the bootstrap for the email/password path. */
@@ -114,6 +151,8 @@ interface AppState {
   removeNoTradeDay(date: string): Promise<void>;
 
   savePlan(plan: TradePlan): Promise<void>;
+  /** Save or update the canonical daily plan for `plan.date` (YYYY-MM-DD NY). */
+  saveDailyPlan(plan: TradePlan): Promise<void>;
   deletePlan(id: string): Promise<void>;
   linkPlanToTrade(planId: string, tradeId: string): Promise<void>;
   saveChallenge(challenge: Challenge): Promise<void>;
@@ -126,7 +165,7 @@ interface AppState {
   saveSetup(setup: PlaybookSetup): Promise<void>;
   deleteSetup(id: string): Promise<void>;
   createEntries(drafts: EntryDraft[]): Promise<JournalEntry[]>;
-  saveTradeReview(entryId: string, patch: { review?: JournalEntry["review"]; checklist?: JournalEntry["checklist"]; reflection?: JournalEntry["reflection"]; reviewStatus?: JournalEntry["reviewStatus"] }): Promise<void>;
+  saveTradeReview(entryId: string, patch: { review?: JournalEntry["review"]; checklist?: JournalEntry["checklist"]; reflection?: JournalEntry["reflection"]; reviewStatus?: JournalEntry["reviewStatus"]; setupQuality?: JournalEntry["setupQuality"] }): Promise<void>;
   updateSettings(patch: Partial<JournalSettings>): Promise<void>;
   setDayLimit(date: string, amount: number): Promise<boolean>;
   replaceJournal(payload: JournalPayload): Promise<void>;
@@ -307,11 +346,14 @@ async function persistNow(
     syncedSettings = settings;
   }
 
+  const { macroCalendar, dailyPlans } = useApp.getState();
   const payload: JournalPayload = {
     entries,
     settings: syncedSettings,
     dayLogs,
     plans,
+    ...(Object.keys(dailyPlans).length > 0 ? { dailyPlans } : {}),
+    ...(macroCalendar.events.length > 0 || macroCalendar.lastSyncedAt ? { macroCalendar } : {}),
     version: 2,
     ...tombstoneFields(),
   };
@@ -365,11 +407,32 @@ export const useApp = create<AppState>((set, get) => ({
   settings: defaultSettings(),
   dayLogs: [],
   plans: [],
+  dailyPlans: {},
+  macroCalendar: { events: [] },
+
+  async upsertMacroCalendarEvents(incoming, meta) {
+    const { user, entries, settings, dayLogs, plans, macroCalendar } = get();
+    const now = Date.now();
+    const mergedEvents = incoming.length > 0
+      ? mergeMacroCalendarEvents(macroCalendar.events, incoming)
+      : macroCalendar.events;
+    const nextCal: MacroCalendarStore = {
+      events: mergedEvents,
+      lastSyncedAt: meta?.status === "live" ? now : macroCalendar.lastSyncedAt,
+      lastStatus: meta?.status ?? macroCalendar.lastStatus,
+      lastError: meta?.error !== undefined ? meta.error : macroCalendar.lastError ?? null,
+    };
+    set({ macroCalendar: nextCal });
+    // Only persist to IndexedDB/Drive when live events were merged or updated
+    if (user && incoming.length > 0 && meta?.status === "live") {
+      await persist(user.id, entries, settings, dayLogs, plans, { silent: true });
+    }
+  },
 
   async init(externalUser?: User) {
     const user = externalUser ?? (await auth.getSession());
     if (!user) {
-      set({ status: "guest", user: null, entries: [], settings: defaultSettings(), dayLogs: [], plans: [] });
+      set({ status: "guest", user: null, entries: [], settings: defaultSettings(), dayLogs: [], plans: [], dailyPlans: {}, macroCalendar: { events: [] } });
       return;
     }
     let payload: JournalPayload | null = null;
@@ -408,6 +471,7 @@ export const useApp = create<AppState>((set, get) => ({
 
     const loadedEntries = payload?.entries ?? [];
     const loadedPlans = payload?.plans ?? [];
+    const loadedDailyPlans = hydrateDailyPlansMap(loadedPlans, payload?.dailyPlans);
     const baseSettings = { ...defaultSettings(), ...(payload?.settings ?? {}) };
     const syncedSettings: JournalSettings = {
       ...baseSettings,
@@ -420,6 +484,8 @@ export const useApp = create<AppState>((set, get) => ({
       settings: syncedSettings,
       dayLogs: payload?.dayLogs ?? [],
       plans: loadedPlans,
+      dailyPlans: loadedDailyPlans,
+      macroCalendar: payload?.macroCalendar ?? { events: [] },
     });
     if (dataStore.kind === "cloud" && hasPendingDriveSync(user.id)) {
       void get().refreshFromCloud({ silent: true, force: true });
@@ -483,11 +549,48 @@ export const useApp = create<AppState>((set, get) => ({
       );
     }
 
-    const { entries, settings, dayLogs, plans } = get();
-    // Deduplicate by planId so retries/re-saves never create duplicate records
-    const existingByPlan = draft.planId ? entries.find((e) => e.planId === draft.planId) : undefined;
+    const { entries, settings, dayLogs, plans, dailyPlans, macroCalendar } = get();
+    if (draft.brokerTradeId) {
+      const existingByBroker = entries.find((e) => e.brokerTradeId === draft.brokerTradeId);
+      if (existingByBroker) {
+        const updated: JournalEntry = { ...existingByBroker, ...draft, updatedAt: Date.now() };
+        const next = entries.map((e) => (e.id === existingByBroker.id ? updated : e));
+        set({ entries: next });
+        await persist(user.id, next, settings, dayLogs, plans);
+        return updated;
+      }
+    }
+    const autoMacroContext =
+      draft.macroContext !== undefined
+        ? draft.macroContext
+        : matchMacroEventsToTrade({
+            date: draft.date,
+            entryTime: draft.entryTime,
+            exitTime: draft.exitTime,
+            instrument: draft.instrument,
+            events: macroCalendar.events,
+          });
+    const dayPlan = dailyPlans[draft.date];
+    const now = Date.now();
+    const timing = computeTradeGapAndIndex(entries, {
+      date: draft.date,
+      entryTime: draft.entryTime,
+      createdAt: now,
+    });
+    const enrichedDraft: EntryDraft = {
+      ...draft,
+      planDate: draft.planDate ?? (dayPlan ? draft.date : undefined),
+      planId: draft.planId ?? dayPlan?.id,
+      gapFromPreviousMs: draft.gapFromPreviousMs !== undefined ? draft.gapFromPreviousMs : timing.gapFromPreviousMs,
+      tradeIndexOfDay: draft.tradeIndexOfDay !== undefined ? draft.tradeIndexOfDay : timing.tradeIndexOfDay,
+      ...(autoMacroContext ? { macroContext: autoMacroContext } : {}),
+    };
+    const isSharedDailyPlan = Boolean(dayPlan && enrichedDraft.planId === dayPlan.id);
+    const existingByPlan = !isSharedDailyPlan && enrichedDraft.planId
+      ? entries.find((e) => e.planId === enrichedDraft.planId)
+      : undefined;
     if (existingByPlan) {
-      const updated: JournalEntry = { ...existingByPlan, ...draft, updatedAt: Date.now() };
+      const updated: JournalEntry = { ...existingByPlan, ...enrichedDraft, updatedAt: now };
       const next = entries.map((e) => (e.id === existingByPlan.id ? updated : e));
       set({ entries: next });
       await persist(user.id, next, settings, dayLogs, plans);
@@ -496,10 +599,10 @@ export const useApp = create<AppState>((set, get) => ({
 
     const entry: JournalEntry = {
       id: uid("e"),
-      ...draft,
-      reviewStatus: draft.reviewStatus ?? "not_reviewed",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      ...enrichedDraft,
+      reviewStatus: enrichedDraft.reviewStatus ?? "not_reviewed",
+      createdAt: now,
+      updatedAt: now,
     };
     const next = [...entries, entry];
     let plansNext = plans;
@@ -559,10 +662,25 @@ export const useApp = create<AppState>((set, get) => ({
       }),
     ]);
 
-    const { entries, settings, dayLogs, plans } = get();
+    const { entries, settings, dayLogs, plans, macroCalendar } = get();
     const prev = entries.find((e) => e.id === id);
     if (!prev) throw new Error("Entry not found");
-    const updated: JournalEntry = { ...prev, ...draft, updatedAt: Date.now() };
+    const autoMacroContext =
+      draft.macroContext !== undefined
+        ? draft.macroContext
+        : matchMacroEventsToTrade({
+            date: draft.date,
+            entryTime: draft.entryTime,
+            exitTime: draft.exitTime,
+            instrument: draft.instrument,
+            events: macroCalendar.events,
+          });
+    const updated: JournalEntry = {
+      ...prev,
+      ...draft,
+      ...(autoMacroContext ? { macroContext: autoMacroContext } : { macroContext: prev.macroContext }),
+      updatedAt: Date.now(),
+    };
     const next = entries.map((e) => (e.id === id ? updated : e));
     set({ entries: next });
     await persist(user.id, next, settings, dayLogs, plans);
@@ -704,13 +822,26 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   async savePlan(plan) {
-    const { user, entries, settings, dayLogs, plans } = get();
+    const { user, entries, settings, dayLogs, plans, dailyPlans } = get();
     if (!user) throw new Error("Not signed in");
     delete _deletedPlanIds[plan.id];
     const exists = plans.some((p) => p.id === plan.id);
     const next = exists ? plans.map((p) => (p.id === plan.id ? plan : p)) : [...plans, plan];
-    set({ plans: next });
+    const nextDailyPlans = plan.date ? { ...dailyPlans, [plan.date]: plan } : dailyPlans;
+    set({ plans: next, dailyPlans: nextDailyPlans });
     await persist(user.id, entries, settings, dayLogs, next);
+  },
+
+  async saveDailyPlan(plan) {
+    const { user, entries, settings, dayLogs, plans, dailyPlans } = get();
+    if (!user) throw new Error("Not signed in");
+    delete _deletedPlanIds[plan.id];
+    const stamped: TradePlan = { ...plan, updatedAt: Date.now() };
+    const exists = plans.some((p) => p.id === stamped.id);
+    const nextPlans = exists ? plans.map((p) => (p.id === stamped.id ? stamped : p)) : [...plans, stamped];
+    const nextDailyPlans = { ...dailyPlans, [stamped.date]: stamped };
+    set({ plans: nextPlans, dailyPlans: nextDailyPlans });
+    await persist(user.id, entries, settings, dayLogs, nextPlans);
   },
 
   async deletePlan(id) {
@@ -897,18 +1028,38 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   async createEntries(drafts) {
-    const { user, entries, settings, dayLogs, plans } = get();
+    const { user, entries, settings, dayLogs, plans, dailyPlans } = get();
     if (!user) throw new Error("Not signed in");
     if (drafts.length === 0) return [];
     const now = Date.now();
-    const created: JournalEntry[] = drafts.map((draft, i) => ({
-      id: uid(`e${now.toString(36)}-${i}`),
-      ...draft,
-      reviewStatus: draft.reviewStatus ?? "not_reviewed",
-      createdAt: now + i,
-      updatedAt: now + i,
-    }));
-    const next = [...entries, ...created];
+    const seenBrokerIds = new Set(entries.map((e) => e.brokerTradeId).filter(Boolean));
+    const running = [...entries];
+    const created: JournalEntry[] = [];
+    drafts.forEach((draft, i) => {
+      if (draft.brokerTradeId && seenBrokerIds.has(draft.brokerTradeId)) return;
+      if (draft.brokerTradeId) seenBrokerIds.add(draft.brokerTradeId);
+      const dayPlan = dailyPlans[draft.date];
+      const timing = computeTradeGapAndIndex(running, {
+        date: draft.date,
+        entryTime: draft.entryTime,
+        createdAt: now + i,
+      });
+      const entry: JournalEntry = {
+        id: uid(`e${now.toString(36)}-${i}`),
+        ...draft,
+        planDate: draft.planDate ?? (dayPlan ? draft.date : undefined),
+        planId: draft.planId ?? dayPlan?.id,
+        gapFromPreviousMs: draft.gapFromPreviousMs !== undefined ? draft.gapFromPreviousMs : timing.gapFromPreviousMs,
+        tradeIndexOfDay: draft.tradeIndexOfDay !== undefined ? draft.tradeIndexOfDay : timing.tradeIndexOfDay,
+        reviewStatus: draft.reviewStatus ?? "not_reviewed",
+        createdAt: now + i,
+        updatedAt: now + i,
+      };
+      running.push(entry);
+      created.push(entry);
+    });
+    if (created.length === 0) return [];
+    const next = running;
     const tradedDays = new Set(created.map((c) => c.date));
     const nextDayLogs = dayLogs.some((d) => tradedDays.has(d.date))
       ? dayLogs.filter((d) => !tradedDays.has(d.date))
@@ -947,13 +1098,16 @@ export const useApp = create<AppState>((set, get) => ({
     if (!user) throw new Error("Not signed in");
     const prev = entries.find((e) => e.id === entryId);
     if (!prev) throw new Error("Entry not found");
+    const nextReview = patch.review ? { ...prev.review, ...patch.review } : prev.review;
     const updated: JournalEntry = {
       ...prev,
-      review: { ...prev.review, ...patch.review },
+      ...(patch.setupQuality !== undefined ? { setupQuality: patch.setupQuality } : {}),
+      incomplete: false,
+      review: nextReview,
       checklist: patch.checklist ?? prev.checklist,
       reflection: patch.reflection ?? prev.reflection,
       reviewStatus: patch.reviewStatus ?? reviewStatusOf({
-        review: { ...prev.review, ...patch.review },
+        review: nextReview,
         reflection: patch.reflection ?? prev.reflection,
         images: prev.images,
         checklist: patch.checklist ?? prev.checklist,
@@ -989,13 +1143,24 @@ export const useApp = create<AppState>((set, get) => ({
     const settings = { ...defaultSettings(), ...payload.settings };
     const dayLogs = payload.dayLogs ?? [];
     const plans = payload.plans ?? get().plans;
-    set({ entries: payload.entries ?? [], settings, dayLogs, plans });
+    const dailyPlans = hydrateDailyPlansMap(plans, payload.dailyPlans);
+    const macroCalendar = payload.macroCalendar ?? get().macroCalendar;
+    set({ entries: payload.entries ?? [], settings, dayLogs, plans, dailyPlans, macroCalendar });
     await persist(user.id, payload.entries ?? [], settings, dayLogs, plans);
   },
 
   exportPayload() {
-    const { entries, settings, dayLogs, plans } = get();
-    return { entries, settings, dayLogs, plans, version: 2, exportedAt: Date.now() };
+    const { entries, settings, dayLogs, plans, dailyPlans, macroCalendar } = get();
+    return {
+      entries,
+      settings,
+      dayLogs,
+      plans,
+      ...(Object.keys(dailyPlans).length > 0 ? { dailyPlans } : {}),
+      ...(macroCalendar.events.length > 0 ? { macroCalendar } : {}),
+      version: 2,
+      exportedAt: Date.now(),
+    };
   },
 
   async loadDemoData() {
@@ -1052,6 +1217,8 @@ export const useApp = create<AppState>((set, get) => ({
               settings: st.settings,
               dayLogs: st.dayLogs,
               plans: st.plans,
+              ...(Object.keys(st.dailyPlans).length > 0 ? { dailyPlans: st.dailyPlans } : {}),
+              ...(st.macroCalendar.events.length > 0 ? { macroCalendar: st.macroCalendar } : {}),
               version: 2,
               ...tombstoneFields(),
             };
@@ -1062,11 +1229,15 @@ export const useApp = create<AppState>((set, get) => ({
             _deletedSetupIds = pruneTombstones(merged.deletedSetupIds);
             _deletedChallengeIds = pruneTombstones(merged.deletedChallengeIds);
             const mergedSettings = { ...defaultSettings(), ...merged.settings };
+            const mergedPlans = merged.plans ?? [];
+            const mergedDailyPlans = hydrateDailyPlansMap(mergedPlans, merged.dailyPlans);
             set({
               entries: merged.entries ?? [],
               settings: mergedSettings,
               dayLogs: merged.dayLogs ?? [],
-              plans: merged.plans ?? [],
+              plans: mergedPlans,
+              dailyPlans: mergedDailyPlans,
+              macroCalendar: merged.macroCalendar ?? st.macroCalendar,
             });
             await persist(user.id, merged.entries ?? [], mergedSettings, merged.dayLogs ?? [], merged.plans ?? [], {
               silent: opts?.silent ?? true,
@@ -1088,7 +1259,14 @@ export const useApp = create<AppState>((set, get) => ({
 
         const nextEntries = cloud.entries ?? [];
         const nextPlans = cloud.plans ?? [];
+        const nextDailyPlans = hydrateDailyPlansMap(nextPlans, cloud.dailyPlans);
         const nextDayLogs = cloud.dayLogs ?? [];
+        const nextMacroCalendar = cloud.macroCalendar
+          ? {
+              ...cloud.macroCalendar,
+              events: mergeMacroCalendarEvents(st.macroCalendar.events, cloud.macroCalendar.events),
+            }
+          : st.macroCalendar;
         _deletedEntryIds = pruneTombstones(cloud.deletedEntryIds);
         _deletedPlanIds = pruneTombstones(cloud.deletedPlanIds);
         _deletedDayLogs = pruneTombstones(cloud.deletedDayLogs);
@@ -1105,6 +1283,8 @@ export const useApp = create<AppState>((set, get) => ({
           settings: syncedSettings,
           dayLogs: nextDayLogs,
           plans: nextPlans,
+          ...(Object.keys(nextDailyPlans).length > 0 ? { dailyPlans: nextDailyPlans } : {}),
+          ...(nextMacroCalendar.events.length > 0 ? { macroCalendar: nextMacroCalendar } : {}),
           version: 2,
           ...tombstoneFields(),
           storedAt: cloudStoredAt ?? undefined,
@@ -1114,6 +1294,8 @@ export const useApp = create<AppState>((set, get) => ({
           settings: syncedSettings,
           dayLogs: nextDayLogs,
           plans: nextPlans,
+          dailyPlans: nextDailyPlans,
+          macroCalendar: nextMacroCalendar,
         });
         setSyncPhase("synced", { pendingCount: 0, message: null, lastSyncedAt: Date.now() });
         return true;

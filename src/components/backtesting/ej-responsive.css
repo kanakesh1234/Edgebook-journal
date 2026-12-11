@@ -435,34 +435,7 @@
   }
 }
 
-/* ---------- TradingView Right Utility Rail & Docked Order Panel ---------- */
-.tv-right-rail {
-  width: 42px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 3px;
-  background: var(--tv-bg);
-  border-left: 0.5px solid var(--tv-hair);
-}
-.tv-right-rail .ej-lbtn::before {
-  left: auto;
-  right: -3px;
-  border-radius: 2px 0 0 2px;
-}
-.tv-rail-dot {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
-  background: var(--tv-active);
-  box-shadow: 0 0 0 1.5px var(--tv-bg);
-}
-
+/* ---------- Docked Order Panel ---------- */
 .tv-right-dock {
   width: 276px;
   flex: none;

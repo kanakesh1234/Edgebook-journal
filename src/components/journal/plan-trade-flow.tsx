@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useApp, type EntryDraft } from "@/lib/store";
 import { useUi } from "@/lib/ui-store";
 import {
+  MAX_IMAGES_PER_ENTRY,
   PLAN_EMOTIONS,
   setupRules,
   type JournalEntry,
@@ -12,6 +13,7 @@ import {
   type PartialExitFill,
   type PlanRuleState,
   type ProfitLeftReason,
+  type SetupQuality,
   type StopAdjustment,
   type TradeDirection,
   type TradePlan,
@@ -31,10 +33,21 @@ import {
   type SyncPhase,
 } from "@/lib/services/storage";
 import { currencySymbol, formatDateMedium, formatNyParts, todayKey, weekdayLong } from "@/lib/format";
+import {
+  emptyDailyBiasAnalysis,
+  ensureInitialSnapshot,
+  hasDailyBiasContent,
+  inferPlanBiasFromDailyBias,
+  recordConfirmedBiasLearning,
+  resolveDailyBiasConfig,
+  synthesizeThesisFromDailyBias,
+  type DailyBiasAnalysis,
+  type DailyBiasConfig,
+} from "@/lib/daily-bias";
+import { DailyBiasPanel } from "./daily-bias-panel";
 import { dayLimitFor } from "@/lib/risk";
 import { Modal } from "@/components/ui/modal";
 import { ShieldIcon } from "@/components/ui/icons";
-import { Sym } from "@/components/journal/symbols";
 import { cn, uid } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { dropImageUrl, processImageFile } from "@/lib/images";
@@ -60,7 +73,7 @@ import {
 import { PeakProfitLinkCard, StopTrailInteractive } from "./stop-trail-card";
 import { toast } from "@/components/ui/toast";
 import { ImageUploader, type UploadItem } from "./image-uploader";
-import { AutopsyBody, useAutopsy } from "./autopsy";
+import { AutopsyBody, useAutopsy, type ReviewFieldKey } from "./autopsy";
 import { RiskMeter } from "./risk-meter";
 import { WinOddsCard } from "./win-odds-card";
 import { WinOddsRing } from "./win-odds-ring";
@@ -69,62 +82,62 @@ import { analyzePreTradeThought } from "@/lib/ai-brain";
 import type { InterventionAction, PlanSnapshot } from "@/lib/minato/plan-intervention";
 import { PlanIntervention } from "./plan-intervention";
 import { usePlanIntervention } from "./use-plan-intervention";
-import { useForexFactoryNews } from "./use-forexfactory-news";
+import { useMacroCalendar } from "./use-macro-calendar";
+import { getMacroEventsForDate, groupMacroEventsByTime, type MacroTimeGroup } from "@/lib/macro-news";
+import {
+  detectNyKillZone,
+  findPreviousDayPlan,
+} from "@/lib/trade-timing";
 import { useMinatoReminders } from "@/lib/minato/reminders";
 import { ruleStats, statFor } from "@/lib/rule-stats";
 import { MISTAKE_CATEGORIES } from "@/lib/mistakes";
-import { recurringMistakes, thisWeekStart } from "@/lib/weekly";
 import {
-  BinaryChoice,
   CheckRow,
   Collapse,
   Stepper,
   ChoiceCard,
-  Chip,
-  Disclosure,
-  FLOW_EXPAND,
+  GlassCard,
   Hint,
   IconCheck,
+  InsetDisclosureRow,
+  InsetGroup,
   Label,
   PrimaryButton,
   QuietButton,
   Segmented,
-  Reveal,
+  SegmentedControl,
+  SettingsTile,
   SheetFrame,
-  Stagger,
   StepTitle,
   StepTransition,
-  TextBlock,
   TextBox,
-  ThoughtTextarea,
+  TimeField,
   useIsDesktop,
   type Rail,
   GlyphArrowIn,
   GlyphArrowOut,
-  GlyphFlag,
-  GlyphStop,
+  GlyphArrowUp,
+  GlyphArrowDown,
+  GlyphMore,
+  GlyphShield,
   GlyphTarget,
   GlyphTimer,
   IconTile,
-  TicketCard,
-  TimeField,
   StatStrip,
+  formatThousandsLive,
+  mapCaretAfterCommas,
 } from "./flow-ui";
 
 /**
- * PLAN & RECORD — one calm, continuous ritual with offline-first browser caching.
+ * PLAN & RECORD — calm, continuous ritual with offline-first browser caching.
  *
- *   plan → thought → setup (+ its rules) → trade → chart → autopsy → done
+ *   plan → setup (+ its rules) → trade → chart → autopsy → done
  */
-type StepId = "plan" | "thought" | "setup" | "trade" | "chart" | "autopsy" | "done";
-type NewsEvent = { id: string; name: string; time: string };
-type ThoughtKind = "thought" | "idea" | "impulse";
-type ThoughtItem = { id: string; text: string; kind?: ThoughtKind };
+type StepId = "plan" | "setup" | "trade" | "chart" | "autopsy" | "done";
 type ImportRow = { date: string; pnl: number; rr: number | null; instrument: string; direction: TradeDirection | null; setup: string; notes: string; entryTime: string | null };
 
 const RAIL_LABEL: Record<StepId, string> = {
   plan: "Plan",
-  thought: "Thought",
   setup: "Setup",
   trade: "Log trade",
   chart: "Chart",
@@ -132,82 +145,223 @@ const RAIL_LABEL: Record<StepId, string> = {
   done: "Done",
 };
 
-const PRIMARY_EMOTIONS = PLAN_EMOTIONS.slice(0, 6);
-const MORE_EMOTIONS = PLAN_EMOTIONS.slice(6);
-
-const label = (e: string) => e.charAt(0) + e.slice(1).toLowerCase();
-const IconPlus = () => (
-  <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
-    <path d="M12 5v14M5 12h14" />
-  </svg>
-);
 const GlyphCamera = () => (
   <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.3-1.8a1.5 1.5 0 0 1 1.2-.6h2a1.5 1.5 0 0 1 1.2.6L15.5 6h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-9Z" />
     <circle cx="12" cy="12.5" r="3.2" />
   </svg>
 );
-const GlyphBolt = () => (
-  <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M13 3 5.5 13.5h5.5L10 21l8.5-11.5H13L13 3Z" />
-  </svg>
-);
-const GlyphSparkBulb = () => (
-  <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.8 10.6c.6.5 1.1 1.3 1.3 2.1h5c.2-.8.7-1.6 1.3-2.1A6 6 0 0 0 12 3Z" />
-  </svg>
-);
 
-const NEXT_KIND: Record<ThoughtKind, ThoughtKind> = {
-  thought: "impulse",
-  impulse: "idea",
-  idea: "thought",
-};
+/** Card-free Apple HIG Hero P&L input: single centered text run, real minus, natural caret, rAF tween on programmatic/sign changes. */
+function HeroPnlInput({
+  pnl,
+  sym,
+  isNegative,
+  pnlValue,
+  pnlInvalid,
+  pulseSeq,
+  onChangeRaw,
+  onToggleSign,
+  onSetSign,
+  onEnterNext,
+}: {
+  pnl: string;
+  sym: string;
+  isNegative: boolean;
+  pnlValue: number;
+  pnlInvalid: boolean;
+  pulseSeq: number;
+  onChangeRaw: (nextPnl: string) => void;
+  onToggleSign: () => void;
+  onSetSign: (neg: boolean) => void;
+  onEnterNext: () => void;
+}) {
+  const reduceMotion = useReducedMotion();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [focused, setFocused] = useState(false);
+  const [tweenDisplay, setTweenDisplay] = useState<string | null>(null);
+  const prevNumRef = useRef<number | null>(Number.isFinite(pnlValue) ? pnlValue : null);
 
-/** Infers the Apple squircle icon tile & tag for a thought, idea, or impulse line. */
-function thoughtVisual(text: string, manualKind?: ThoughtKind): { kind: ThoughtKind; tile: string; glyph: React.ReactNode; tag: string } {
-  const t = text.toLowerCase();
-  const detected: ThoughtKind =
-    manualKind ??
-    (/\b(fomo|urge|impulse|rush|chase|early|revenge|hesitat|fear|greed|anxious|tempt|force)\b/.test(t)
-      ? "impulse"
-      : /\b(idea|if|sweep|fvg|smt|target|retest|setup|displacement|level|draw)\b/.test(t)
-        ? "idea"
-        : "thought");
+  useEffect(() => {
+    const nextNum = Number.isFinite(pnlValue) ? pnlValue : null;
+    const prevNum = prevNumRef.current;
+    prevNumRef.current = nextNum;
 
-  if (detected === "impulse") {
-    return {
-      kind: "impulse",
-      tile: "bg-gradient-to-b from-[#ff9f0a] to-[#d97706]",
-      glyph: <GlyphBolt />,
-      tag: "Impulse",
+    if (focused || reduceMotion || nextNum === null || prevNum === null || nextNum === prevNum) {
+      setTweenDisplay(null);
+      return;
+    }
+    let raf = 0;
+    const start = performance.now();
+    const dur = 240;
+    const hasDecimals = Math.abs(nextNum % 1) > 1e-6;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const cur = prevNum + (nextNum - prevNum) * eased;
+      const abs = Math.abs(cur);
+      const rounded = hasDecimals ? abs.toFixed(2) : String(Math.round(abs));
+      const sign = cur < -1e-6 ? "\u2212" : "";
+      setTweenDisplay(`${sign}${sym}${formatThousandsLive(rounded)}`);
+      if (t < 1) raf = requestAnimationFrame(tick);
+      else setTweenDisplay(null);
     };
-  }
-  if (detected === "idea") {
-    if (/\b(invalid|cut|stop|sl|abort)\b/.test(t)) {
-      return { kind: "idea", tile: "bg-loss", glyph: <GlyphStop />, tag: "Guard" };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [pnlValue, focused, reduceMotion, sym]);
+
+  const unsignedRaw = pnl.replace(/^-/, "");
+  const formattedUnsigned = formatThousandsLive(unsignedRaw);
+  const prefix = `${isNegative ? "\u2212" : ""}${sym}`;
+  const fullDisplay = unsignedRaw || isNegative ? `${prefix}${formattedUnsigned}` : "";
+  const shownValue = !focused && tweenDisplay !== null ? tweenDisplay : fullDisplay;
+
+  const clampCaretToDigits = (el: HTMLInputElement) => {
+    const minPos = prefix.length;
+    if ((el.selectionStart ?? 0) < minPos && el.selectionStart === el.selectionEnd) {
+      try {
+        el.setSelectionRange(minPos, minPos);
+      } catch {
+        // ignore
+      }
     }
-    if (/\b(wait|sit|hands|patience|chop)\b/.test(t)) {
-      return { kind: "idea", tile: "bg-[#5e5ce6]", glyph: <GlyphTimer />, tag: "Patience" };
-    }
-    if (/\b(target|tp|runner|high|low)\b/.test(t) && !/\bsweep\b/.test(t)) {
-      return { kind: "idea", tile: "bg-profit", glyph: <GlyphFlag />, tag: "Target" };
-    }
-    return {
-      kind: "idea",
-      tile: "bg-gradient-to-b from-gold-strong to-gold-deep",
-      glyph: <GlyphSparkBulb />,
-      tag: "Idea",
-    };
-  }
-  return {
-    kind: "thought",
-    tile: "bg-gradient-to-b from-[#6e6ce8] to-[#5250c9]",
-    glyph: <GlyphTarget />,
-    tag: "Thought",
   };
+
+  const toneClass = pnlInvalid
+    ? "text-[#FF453A]"
+    : pnlValue > 0
+      ? "text-[#30D158]"
+      : pnlValue < 0 || isNegative
+        ? "text-[#FF453A]"
+        : "text-ink";
+
+  return (
+    <div className="flex flex-col items-center py-3 text-center">
+      <motion.div
+        key={`pnl-pulse-${pulseSeq}`}
+        animate={pulseSeq > 0 ? { scale: [1, 1.02, 1] } : undefined}
+        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+        onClick={() => inputRef.current?.focus()}
+        className={cn(
+          "w-full cursor-text rounded-[14px] px-2 py-1 transition-shadow duration-200",
+          pulseSeq > 0 && (!pnl.trim() || pnlInvalid) && "ring-2 ring-[#FF453A]/60",
+        )}
+      >
+        <input
+          ref={inputRef}
+          id="flow-pnl"
+          aria-label="Profit or loss amount"
+          inputMode="decimal"
+          enterKeyHint="next"
+          autoComplete="off"
+          spellCheck={false}
+          value={shownValue}
+          placeholder={`${sym}0`}
+          aria-invalid={pnlInvalid || undefined}
+          onFocus={(e) => {
+            setFocused(true);
+            setTweenDisplay(null);
+            const el = e.currentTarget;
+            if (el.value) {
+              requestAnimationFrame(() => {
+                try {
+                  el.setSelectionRange(el.value.length, el.value.length);
+                } catch {
+                  // ignore
+                }
+              });
+            }
+          }}
+          onBlur={() => setFocused(false)}
+          onClick={(e) => {
+            if (e.currentTarget.value) clampCaretToDigits(e.currentTarget);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "-" || e.key === "\u2212") {
+              e.preventDefault();
+              onToggleSign();
+              return;
+            }
+            if (e.key === "+") {
+              e.preventDefault();
+              if (isNegative) onSetSign(false);
+              return;
+            }
+            if (e.key === "Backspace") {
+              const el = e.currentTarget;
+              if (el.selectionStart === el.selectionEnd && (el.selectionStart ?? 0) <= prefix.length) {
+                if (!unsignedRaw && isNegative) {
+                  e.preventDefault();
+                  onChangeRaw("");
+                  return;
+                }
+                if (unsignedRaw) {
+                  e.preventDefault();
+                  return;
+                }
+              }
+            }
+            if (e.key === "Enter") {
+              e.preventDefault();
+              onEnterNext();
+            }
+          }}
+          onChange={(e) => {
+            const input = e.currentTarget;
+            const rawVal = input.value;
+            const caret = input.selectionStart ?? rawVal.length;
+            const beforeCaret = rawVal.slice(0, caret);
+            const digitsBefore = beforeCaret.replace(/[^\d.]/g, "").length;
+            const cleanedDigits = cleanNumber(rawVal).replace(/^-/, "");
+            const nextPnl = cleanedDigits ? (isNegative ? `-${cleanedDigits}` : cleanedDigits) : isNegative ? "-" : "";
+            onChangeRaw(nextPnl);
+            const formatted = formatThousandsLive(cleanedDigits);
+            const nextPrefix = cleanedDigits || isNegative ? prefix : "";
+            const nextCaret = nextPrefix.length + mapCaretAfterCommas(formatted, digitsBefore);
+            requestAnimationFrame(() => {
+              if (document.activeElement === input) {
+                try {
+                  input.setSelectionRange(nextCaret, nextCaret);
+                } catch {
+                  // ignore
+                }
+              }
+            });
+          }}
+          className={cn(
+            "w-full border-0 bg-transparent p-0 text-center text-[56px] sm:text-[64px] font-semibold leading-[1.06] tracking-[-0.03em] tabular-nums caret-[#D8B36A] transition-colors duration-200 !shadow-none !outline-none !ring-0 placeholder:text-ink/25 dark:placeholder:text-white/20",
+            toneClass,
+          )}
+        />
+      </motion.div>
+      {pnlInvalid && (
+        <p role="alert" className="mt-1 text-[13px] text-[#FF453A]">
+          Numbers only
+        </p>
+      )}
+      <div className="mt-3 w-[184px]">
+        <SegmentedControl
+          id="flow-pnl-sign"
+          fullWidth
+          layoutId="pnl-sign-seg"
+          label="Outcome sign"
+          value={isNegative ? "loss" : "profit"}
+          onChange={(v) => {
+            if (!v) return;
+            onSetSign(v === "loss");
+          }}
+          options={[
+            { id: "loss", label: "Loss" },
+            { id: "profit", label: "Profit" },
+          ]}
+        />
+      </div>
+    </div>
+  );
 }
 
+const MONO_TILE = "bg-ink/[0.07] !text-ink dark:bg-white/[0.08] dark:!text-white/85";
+const stripAutoThesis = (raw?: string | null) => (!raw || /^Daily Bias:\s/i.test(raw.trim()) ? "" : raw);
 
 const cleanNumber = (v: string) => v.replace(/[^\d.\-−]/g, "").replace("−", "-");
 const DEFAULT_INSTRUMENT = "MNQ";
@@ -222,60 +376,143 @@ const parsePrice = (v: string): number | null => {
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
 };
+const formatPriceOnBlur = (v: string): string => {
+  const n = parsePrice(v);
+  if (n === null) return "";
+  const raw = v.trim();
+  if (raw.includes(".")) {
+    const decimals = raw.split(".")[1]?.length ?? 0;
+    if (decimals > 2) return String(Number(n.toFixed(5)));
+  }
+  return n.toFixed(2);
+};
 const fmtPts = (n: number) => String(Math.round(n * 100) / 100);
 const minutesBetween = (a: string, b: string): number | null => {
   const m = (t: string) => {
-    const x = /^(\d{2}):(\d{2})/.exec(t);
+    const x = /^(\d{1,2}):(\d{2})/.exec(t.trim());
     return x ? Number(x[1]) * 60 + Number(x[2]) : null;
   };
   const s1 = m(a),
     s2 = m(b);
-  return s1 === null || s2 === null || s2 < s1 ? null : s2 - s1;
+  if (s1 === null || s2 === null) return null;
+  return s2 >= s1 ? s2 - s1 : 1440 - s1 + s2;
 };
 const fmtHeld = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ""}`);
 
-/**
- * Pacing for the progressive question reveal inside the Plan step. The flow waits a beat after you
- * pause typing (`REVEAL_SETTLE_MS`) or tap an answer (`REVEAL_AFTER_PICK_MS`) before the next question
- * slides in — enough time to breathe, not so long it feels like the app is thinking.
- */
-const REVEAL_SETTLE_MS = 900;
-const REVEAL_AFTER_PICK_MS = 500;
+const impactDotTone = (impact: string | undefined) => {
+  const norm = (impact ?? "").toLowerCase();
+  if (norm === "high") return "bg-loss";
+  if (norm === "medium") return "bg-gold-strong";
+  return "bg-amber-300/80";
+};
 
-function useSettledReveal(text: string, alreadyAnsweredDownstream: boolean, open: boolean, minChars = 3, delayMs = REVEAL_SETTLE_MS): { settled: boolean } {
-  const [latched, setLatched] = useState(false);
+/** Minimal horizontally scrollable news strip with grouped same-time pills + Liquid Glass popover. */
+function CompactNewsStrip({ groups }: { groups: MacroTimeGroup[] }) {
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    if (!open) setLatched(false);
-  }, [open]);
+    if (!openKey) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpenKey(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenKey(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [openKey]);
 
-  const trimmed = text.trim();
-  useEffect(() => {
-    if (alreadyAnsweredDownstream) {
-      setLatched(true);
-      return;
-    }
-    if (trimmed.length < minChars) return;
-    const timer = window.setTimeout(() => setLatched(true), delayMs);
-    return () => window.clearTimeout(timer);
-  }, [trimmed, alreadyAnsweredDownstream, minChars, delayMs]);
+  if (groups.length === 0) return null;
+  const activeGroup = openKey ? groups.find((g) => g.time === openKey) ?? null : null;
 
-  return {
-    settled: latched || alreadyAnsweredDownstream,
-  };
-}
+  return (
+    <div ref={wrapRef} className="relative">
+      <div
+        role="region"
+        aria-label="Macro events"
+        className="flex items-center gap-2 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {groups.map((g) => {
+          const groupKey = g.time || "all-day";
+          const isOpen = openKey === groupKey;
+          const single = g.events.length === 1 ? g.events[0]! : null;
+          const label = single
+            ? `${single.currency ? `${single.currency} ` : ""}${single.name}`
+            : `${g.events.length} events`;
+          return (
+            <button
+              key={groupKey}
+              type="button"
+              aria-expanded={isOpen}
+              onClick={() => {
+                haptic.selection();
+                setOpenKey((cur) => (cur === groupKey ? null : groupKey));
+              }}
+              className={cn(
+                "inline-flex min-h-9 shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[12px] font-medium leading-none backdrop-blur-xl transition-all duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50",
+                isOpen
+                  ? "border-gold/45 bg-gold/[0.1] text-ink"
+                  : "border-white/[0.08] bg-white/[0.04] text-ink/90 hover:border-white/[0.16] hover:bg-white/[0.07]",
+              )}
+            >
+              <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", impactDotTone(g.impact))} aria-hidden />
+              <span className="max-w-[14rem] truncate">{label}</span>
+              {g.time && g.time !== "all-day" && (
+                <>
+                  <span className="text-faint/60" aria-hidden>·</span>
+                  <span className="tabular-nums text-muted">{g.time}</span>
+                </>
+              )}
+            </button>
+          );
+        })}
+      </div>
 
-/** Latch a flag a beat after it turns true, so tapping an answer chip reveals the follow-up question with intent. */
-function useDelayedFlag(flag: boolean, open: boolean, delayMs = REVEAL_AFTER_PICK_MS): boolean {
-  const [on, setOn] = useState(false);
-  useEffect(() => {
-    if (!open || !flag) {
-      setOn(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setOn(true), delayMs);
-    return () => window.clearTimeout(timer);
-  }, [flag, open, delayMs]);
-  return on;
+      <AnimatePresence>
+        {activeGroup && (
+          <motion.div
+            initial={{ opacity: 0, y: -4, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            role="dialog"
+            aria-label="Scheduled macro events"
+            className="mt-2 overflow-hidden rounded-[18px] border border-white/[0.1] bg-[#16171a]/95 p-3 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
+          >
+            <div className="mb-2 flex items-center justify-between px-1">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-faint">
+                {activeGroup.time && activeGroup.time !== "all-day" ? `${activeGroup.time} NY` : "All day"}
+              </span>
+              <span className="text-[11px] tabular-nums text-faint">
+                {activeGroup.events.length} {activeGroup.events.length === 1 ? "event" : "events"}
+              </span>
+            </div>
+            <ul className="divide-y divide-white/[0.06]">
+              {activeGroup.events.map((ev) => (
+                <li key={ev.id} className="flex items-center justify-between gap-3 px-1 py-2 text-[12.5px]">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", impactDotTone(ev.impact))} aria-hidden />
+                    {ev.currency && <span className="shrink-0 font-semibold text-muted">{ev.currency}</span>}
+                    <span className="truncate text-ink">{ev.name}</span>
+                  </span>
+                  {ev.forecast && (
+                    <span className="shrink-0 tabular-nums text-[11.5px] text-faint">{ev.forecast}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
 }
 
 const DEFAULT_SYNC_STATUS = { phase: "synced" as SyncPhase, message: null, pendingCount: 0, lastSyncedAt: null };
@@ -294,7 +531,9 @@ export function PlanTradeFlow({
 }) {
   const entries = useApp((s) => s.entries);
   const plans = useApp((s) => s.plans);
+  const dailyPlans = useApp((s) => s.dailyPlans);
   const settings = useApp((s) => s.settings);
+  const macroCalendar = useApp((s) => s.macroCalendar);
   const dayLimit = dayLimitFor(todayKey(), plans, settings.dayLimits);
   const playbook = settings.playbook ?? [];
   const challenges = settings.challenges ?? [];
@@ -310,6 +549,14 @@ export function PlanTradeFlow({
   const [dir, setDir] = useState<1 | -1>(1);
   const [resetSeq, setResetSeq] = useState(0);
   const [restoredFromCache, setRestoredFromCache] = useState(false);
+  const [copiedYesterday, setCopiedYesterday] = useState(false);
+  const [pnlPulseSeq, setPnlPulseSeq] = useState(0);
+  const [dirPulseSeq, setDirPulseSeq] = useState(0);
+  const [showHoldOverride, setShowHoldOverride] = useState(false);
+  const [reviewHighlight, setReviewHighlight] = useState<{ field: ReviewFieldKey | null; seq: number }>({ field: null, seq: 0 });
+  const [railMenuOpen, setRailMenuOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const carriedPlanRef = useRef(false);
   const discardingRef = useRef(false);
   const draftSaveTimerRef = useRef<number | null>(null);
   const onResetFlowRef = useRef(onResetFlow);
@@ -317,22 +564,39 @@ export function PlanTradeFlow({
 
   // Discipline gate: planning a 2nd (or later) trade after a loss stops at the plan until it is acknowledged.
   const today = todayKey();
+  const todaysPlan = dailyPlans[today] ?? null;
+  const previousDayPlan = useMemo(
+    () => (todaysPlan ? null : findPreviousDayPlan(today, dailyPlans, plans)),
+    [today, todaysPlan, dailyPlans, plans],
+  );
   const lossesToday = useMemo(() => entries.filter((e) => e.date === today && e.pnl < 0).length, [entries, today]);
   const [lockChecked, setLockChecked] = useState(false);
   const [lockAck, setLockAck] = useState(false);
   const lockOpen = open && step === "plan" && lossesToday >= 1 && !lockAck;
   const thirdTrade = lossesToday >= 2;
 
-  // plan & thought state
+  const dailyBiasConfig = useMemo(() => resolveDailyBiasConfig(settings.dailyBiasConfig), [settings.dailyBiasConfig]);
+  const historicalBiasReads = useMemo(
+    () => plans.map((p) => p.dailyBias?.current ?? p.dailyBias?.initialSnapshot?.read ?? null).filter(Boolean),
+    [plans],
+  );
+  const saveDailyBiasConfig = (next: DailyBiasConfig) => {
+    void useApp.getState().updateSettings({ dailyBiasConfig: next });
+  };
+
+  // plan state
+  const reduceMotion = useReducedMotion();
+  const [planFocusActive, setPlanFocusActive] = useState(false);
+  const [dailyBias, setDailyBias] = useState<DailyBiasAnalysis>(() => emptyDailyBiasAnalysis(resolveDailyBiasConfig(useApp.getState().settings.dailyBiasConfig)));
+  const [setupQuality, setSetupQuality] = useState<SetupQuality | null>(null);
+
+  useEffect(() => {
+    if (step !== "plan") setPlanFocusActive(false);
+  }, [step]);
   const [thesis, setThesis] = useState("");
   const [emotion, setEmotion] = useState<(typeof PLAN_EMOTIONS)[number] | "">("");
-  const [moreEmotions, setMoreEmotions] = useState(false);
   const [emotionReason, setEmotionReason] = useState("");
-  const [newsAnswer, setNewsAnswer] = useState<boolean | null>(null);
-  const [newsEvents, setNewsEvents] = useState<NewsEvent[]>([]);
-  const [thoughts, setThoughts] = useState<ThoughtItem[]>([{ id: "th-1", text: "" }]);
   const [watch, setWatch] = useState<string[]>([]);
-  const [moreWatch, setMoreWatch] = useState(false);
   const [autoWatchApplied, setAutoWatchApplied] = useState(false);
   const [instrument, setInstrument] = useState(DEFAULT_INSTRUMENT);
   const [draw, setDraw] = useState("");
@@ -350,6 +614,7 @@ export function PlanTradeFlow({
   const [rr, setRr] = useState("");
   const [entryTime, setEntryTime] = useState("");
   const [exitTime, setExitTime] = useState("");
+  const [manualHoldMin, setManualHoldMin] = useState("");
   const [entryPrice, setEntryPrice] = useState("");
   const [exitPrice, setExitPrice] = useState("");
   const [entryAt, setEntryAt] = useState<number | null>(null);
@@ -371,9 +636,7 @@ export function PlanTradeFlow({
   const [exitLinkedStopId, setExitLinkedStopId] = useState<string | null>(null);
   const [profitLeftReasonKey, setProfitLeftReasonKey] = useState<ProfitLeftReason | null>(null);
   const [profitLeftReason, setProfitLeftReason] = useState("");
-  const [levelsOpen, setLevelsOpen] = useState(false);
   const [quantity, setQuantity] = useState("1");
-  const [pnlDone, setPnlDone] = useState(false);
   const pnlEditedManuallyRef = useRef(false);
   const manualFieldEditsRef = useRef<{
     instrument?: boolean;
@@ -387,8 +650,6 @@ export function PlanTradeFlow({
     quantity?: boolean;
     exitReason?: boolean;
   }>({});
-  const [tvSnapshot, setTvSnapshot] = useState<TradingViewSnapshot | null>(null);
-  const [tvDismissed, setTvDismissed] = useState(false);
   const [importRows, setImportRows] = useState<ImportRow[] | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
@@ -399,6 +660,7 @@ export function PlanTradeFlow({
   createdIdRef.current = createdId;
   const [images, setImages] = useState<UploadItem[]>([]);
   const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const autopsy = useAutopsy(createdId, open && createdId !== null);
@@ -412,8 +674,36 @@ export function PlanTradeFlow({
   const history = useMemo(() => ruleStats(plans, entries), [plans, entries]);
 
   const finalInstrument = instrument.trim().toUpperCase() || DEFAULT_INSTRUMENT;
-  const nonEmptyThoughts = useMemo(() => thoughts.map((t) => t.text.trim()).filter(Boolean), [thoughts]);
-  const combinedThoughtsText = useMemo(() => nonEmptyThoughts.join(" · "), [nonEmptyThoughts]);
+
+  const hasBiasInput = useMemo(() => hasDailyBiasContent(dailyBias.current), [dailyBias.current]);
+  const effectiveThesis = useMemo(
+    () => thesis.trim() || synthesizeThesisFromDailyBias(dailyBias.current),
+    [thesis, dailyBias.current],
+  );
+
+  // Automatic background macro calendar sync (singleton guarded, single fetch)
+  useMacroCalendar();
+
+  const todayHighImpactMacro = useMemo(
+    () => getMacroEventsForDate(macroCalendar.events, today, finalInstrument, false),
+    [macroCalendar.events, today, finalInstrument],
+  );
+  const tradeDateHighImpactMacro = useMemo(
+    () => getMacroEventsForDate(macroCalendar.events, tradeDate, finalInstrument, false),
+    [macroCalendar.events, tradeDate, finalInstrument],
+  );
+  const groupedTradeNews = useMemo(
+    () => groupMacroEventsByTime(tradeDateHighImpactMacro),
+    [tradeDateHighImpactMacro],
+  );
+  const autoPlanNewsEvents = useMemo(
+    () =>
+      todayHighImpactMacro.map((ev) => ({
+        name: ev.currency ? `${ev.currency} ${ev.name}` : ev.name,
+        time: ev.time || undefined,
+      })),
+    [todayHighImpactMacro],
+  );
 
   /** Everything the trader has planned so far, in the shape the outlook & AI Brain read. */
   const draftPlan: PlanDraft = useMemo(
@@ -423,34 +713,33 @@ export function PlanTradeFlow({
       setupName: selectedPlaybook?.name,
       emotion: emotion || undefined,
       emotionReason: emotionReason.trim() || undefined,
-      thesis,
-      draw: draw.trim() || nonEmptyThoughts[0] || undefined,
-      invalidation: nonEmptyThoughts[1] || undefined,
-      breakPlan: combinedThoughtsText || undefined,
-      news: newsAnswer ? newsEvents.filter((e) => e.name.trim()).map((e) => e.name.trim()) : [],
+      thesis: effectiveThesis,
+      draw: dailyBias.current.delivery?.drawOnLiquidity?.trim() || draw.trim() || undefined,
+      invalidation: dailyBias.current.delivery?.invalidation?.trim() || undefined,
+      news: autoPlanNewsEvents.map((e) => e.name),
       maxLoss: dayLimit ?? undefined,
       watch: watch.map((k) => MISTAKE_CATEGORIES.find((c) => c.key === k)?.label ?? k),
       confirmedRules: rules.filter((_, i) => ruleStates[String(i)] === "ready").map((r) => r.text || ""),
       skippedRules: rules.filter((_, i) => ruleStates[String(i)] !== "ready").map((r) => r.text || ""),
       ruleTotal: rules.length,
     }),
-    [playbookId, selectedPlaybook, emotion, emotionReason, thesis, draw, nonEmptyThoughts, combinedThoughtsText, newsAnswer, newsEvents, dayLimit, watch, rules, ruleStates],
+    [playbookId, selectedPlaybook, emotion, emotionReason, effectiveThesis, dailyBias.current.delivery, draw, autoPlanNewsEvents, dayLimit, watch, rules, ruleStates],
   );
 
-  /** Silent background AI analysis — ranks mistake chips without cluttering the screen. */
+  /** Silent background AI analysis — ranks mistake risks without cluttering the screen. */
   const brainRead = useMemo(
     () =>
       analyzePreTradeThought(
         {
           date: today,
-          thesis,
+          thesis: effectiveThesis,
           emotion: emotion || undefined,
           emotionReason,
-          newsEvents: newsAnswer ? newsEvents.filter((e) => e.name.trim()) : [],
+          newsEvents: autoPlanNewsEvents,
           instrument: finalInstrument,
-          draw: draw.trim() || nonEmptyThoughts[0] || "",
-          invalidation: nonEmptyThoughts[1] || "",
-          breakPlan: combinedThoughtsText,
+          draw: dailyBias.current.delivery?.drawOnLiquidity?.trim() || draw.trim() || "",
+          invalidation: dailyBias.current.delivery?.invalidation?.trim() || "",
+          breakPlan: "",
           playbookId: playbookId || undefined,
           playbookName: selectedPlaybook?.name,
         },
@@ -459,12 +748,12 @@ export function PlanTradeFlow({
         playbook,
         settings.aiBrain,
       ),
-    [today, thesis, emotion, emotionReason, newsAnswer, newsEvents, finalInstrument, draw, nonEmptyThoughts, combinedThoughtsText, playbookId, selectedPlaybook?.name, entries, plans, playbook, settings.aiBrain],
+    [today, effectiveThesis, dailyBias.current.delivery, emotion, emotionReason, autoPlanNewsEvents, finalInstrument, draw, playbookId, selectedPlaybook?.name, entries, plans, playbook, settings.aiBrain],
   );
 
-  // Silently pre-select the #1 highest-confidence mistake trap in the background when entering Thought
+  // Silently pre-select high-confidence mistake traps when entering Setup
   useEffect(() => {
-    if (step === "thought" && !autoWatchApplied && watch.length === 0 && brainRead.suggestedWatch.length > 0) {
+    if (step === "setup" && !autoWatchApplied && watch.length === 0 && brainRead.suggestedWatch.length > 0) {
       const topKeys = brainRead.suggestedWatch.filter((s) => s.confidence >= 0.72).slice(0, 2).map((s) => s.key);
       if (topKeys.length > 0) {
         setWatch(topKeys);
@@ -478,7 +767,7 @@ export function PlanTradeFlow({
     () => ({
       date: today,
       thesis,
-      thoughts: nonEmptyThoughts,
+      thoughts: [],
       emotion: emotion || undefined,
       emotionReason: emotionReason.trim() || undefined,
       setupId: playbookId || undefined,
@@ -486,9 +775,8 @@ export function PlanTradeFlow({
       rules: rules.map((r, i) => ({ text: r.text || `Rule ${i + 1}`, confirmed: ruleStates[String(i)] === "ready" })),
       watch,
     }),
-    [today, thesis, nonEmptyThoughts, emotion, emotionReason, playbookId, selectedPlaybook?.name, rules, ruleStates, watch],
+    [today, thesis, emotion, emotionReason, playbookId, selectedPlaybook?.name, rules, ruleStates, watch],
   );
-  // Only on the checklist step, never while picking a setup or behind the discipline lock. Silent until the journal holds enough data.
   const nudge = usePlanIntervention({
     active: open && step === "setup" && !!selectedPlaybook && !pickingSetup && !lockOpen,
     sitting: open,
@@ -500,7 +788,7 @@ export function PlanTradeFlow({
   });
 
   const order: StepId[] = useMemo(
-    () => (playbook.length ? ["plan", "thought", "setup", "trade", "chart", "autopsy", "done"] : ["plan", "thought", "trade", "chart", "autopsy", "done"]),
+    () => (playbook.length ? ["plan", "setup", "trade", "chart", "autopsy", "done"] : ["plan", "trade", "chart", "autopsy", "done"]),
     [playbook.length],
   );
   const go = (to: StepId) => {
@@ -514,119 +802,17 @@ export function PlanTradeFlow({
   };
   const next = (s: StepId): StepId => order[Math.min(order.length - 1, order.indexOf(s) + 1)]!;
   const onNudgeAction = (a: InterventionAction) => {
-    if (a.id === "edit-thought") go("thought");
-    else if (a.id === "edit-plan") go("plan");
+    if (a.id === "edit-thought" || a.id === "edit-plan") go("plan");
     else if (a.id === "watch") setWatch((w) => (w.includes(a.mistakeKey) ? w : [...w, a.mistakeKey]));
     nudge.resolve();
   };
-
-  const suggestedInstruments = useMemo(() => {
-    const seen: string[] = [DEFAULT_INSTRUMENT];
-    for (const e of [...entries].sort((a, b) => b.createdAt - a.createdAt)) {
-      const i = e.instrument?.trim().toUpperCase();
-      if (i && i !== "—" && !seen.includes(i)) seen.push(i);
-      if (seen.length === 4) break;
-    }
-    return seen;
-  }, [entries]);
-
-  // Smooth delayed question reveals — each next question waits a beat before sliding in.
-  const thesisReveal = useSettledReveal(thesis, emotion !== "", open, 3, REVEAL_SETTLE_MS);
-  const reasonReveal = useSettledReveal(emotionReason, newsAnswer !== null, open, 3, REVEAL_SETTLE_MS);
-
-  const showFeeling = thesisReveal.settled;
-  // The reason question follows the feeling chips with a short, deliberate pause rather than instantly.
-  const showReason = useDelayedFlag(emotion !== "" || emotionReason.trim().length > 0, open);
-  const showNews = reasonReveal.settled;
-
-  // Minato ForexFactory Major-Impact News check & autofill
-  const ffNews = useForexFactoryNews(today, open);
-  const [ffAutofilled, setFfAutofilled] = useState(false);
 
   // Trigger Minato's Apple HIG pre-trade reminder pop-up when the trader opens Plan a Trade
   useEffect(() => {
     if (open) {
       useMinatoReminders.getState().triggerContextReminders("Before You Plan");
-    } else {
-      setFfAutofilled(false);
     }
   }, [open]);
-
-  // Autofill News Events from Minato's ForexFactory check ONLY if there are Major-Impact (Red-Folder) events
-  const applyForexFactoryToPlan = (events: typeof ffNews.events) => {
-    if (events.length > 0) {
-      setNewsAnswer(true);
-      setNewsEvents(
-        events.map((e) => ({
-          id: e.id || uid("ev"),
-          name: `${e.currency ? `${e.currency} ` : ""}${e.name}`,
-          time: e.time,
-        })),
-      );
-    } else {
-      setNewsAnswer(false);
-      setNewsEvents([]);
-    }
-    setFfAutofilled(true);
-  };
-
-  useEffect(() => {
-    if (!open || ffNews.loading || ffAutofilled) return;
-    // Autofill when the user hasn't manually typed custom events yet
-    const hasCustomEvents = newsEvents.some((e) => e.name.trim().length > 0);
-    if (newsAnswer === null || (!hasCustomEvents && ffNews.hasMajorNews)) {
-      applyForexFactoryToPlan(ffNews.events);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, ffNews.loading, ffNews.hasMajorNews, ffNews.events, ffAutofilled]);
-
-  // Listen for live "edgebook:forexfactory-news" events dispatched when asking Minato in chat
-  useEffect(() => {
-    if (!open || typeof window === "undefined") return;
-    const onFfEvent = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ date?: string; events?: typeof ffNews.events }>).detail;
-      if (detail && Array.isArray(detail.events)) {
-        applyForexFactoryToPlan(detail.events);
-      }
-    };
-    window.addEventListener("edgebook:forexfactory-news", onFfEvent);
-    return () => window.removeEventListener("edgebook:forexfactory-news", onFfEvent);
-  }, [open]);
-
-  const askMinatoForexFactory = async () => {
-    haptic.selection();
-    const res = await ffNews.refresh();
-    if (res) {
-      applyForexFactoryToPlan(res.events);
-    }
-  };
-
-  const chooseNews = (v: boolean) => {
-    setNewsAnswer(v);
-    if (v && newsEvents.length === 0) {
-      if (ffNews.events.length > 0) {
-        setNewsEvents(
-          ffNews.events.map((e) => ({
-            id: e.id || uid("ev"),
-            name: `${e.currency ? `${e.currency} ` : ""}${e.name}`,
-            time: e.time,
-          })),
-        );
-      } else {
-        setNewsEvents([{ id: uid("ev"), name: "", time: "" }]);
-      }
-    }
-  };
-  const patchEvent = (id: string, patch: Partial<NewsEvent>) => setNewsEvents((l) => l.map((e) => (e.id === id ? { ...e, ...patch } : e)));
-
-  const patchThought = (id: string, text: string) => setThoughts((list) => list.map((t) => (t.id === id ? { ...t, text } : t)));
-  const cycleThoughtKind = (id: string, currentKind: ThoughtKind) => {
-    haptic.selection();
-    setThoughts((list) => list.map((t) => (t.id === id ? { ...t, kind: NEXT_KIND[currentKind] } : t)));
-  };
-  const addThought = (initialText = "") => setThoughts((list) => [...list, { id: uid("th"), text: initialText }]);
-  const removeThought = (id: string) =>
-    setThoughts((list) => (list.length > 1 ? list.filter((t) => t.id !== id) : [{ id: list[0]!.id, text: "" }]));
 
   const resetFresh = () => {
     if (draftSaveTimerRef.current !== null) {
@@ -643,20 +829,17 @@ export function PlanTradeFlow({
     setRestoredFromCache(false);
     setStep("plan");
     setDir(1);
+    setPlanFocusActive(false);
     setLockAck(false);
     setLockChecked(false);
+    setDailyBias(emptyDailyBiasAnalysis(resolveDailyBiasConfig(useApp.getState().settings.dailyBiasConfig)));
+    setSetupQuality(null);
     setThesis("");
     setEmotion("");
-    setMoreEmotions(false);
     setEmotionReason("");
-    setNewsAnswer(null);
-    setNewsEvents([]);
-    setFfAutofilled(false);
-    setThoughts([{ id: uid("th"), text: "" }]);
     setInstrument(DEFAULT_INSTRUMENT);
     setDraw("");
     setWatch([]);
-    setMoreWatch(false);
     setAutoWatchApplied(false);
     const only = useApp.getState().settings.playbook ?? [];
     setPlaybookId(only.length === 1 ? only[0]!.id : "");
@@ -669,6 +852,9 @@ export function PlanTradeFlow({
     setRr("");
     setEntryTime("");
     setExitTime("");
+    setManualHoldMin("");
+    setShowHoldOverride(false);
+    setReviewHighlight({ field: null, seq: 0 });
     setEntryAt(null);
     setClosedAt(null);
     setPartialExits([]);
@@ -676,13 +862,14 @@ export function PlanTradeFlow({
     setRealizedPnl(null);
     setUnrealizedPnl(null);
     setQuantity("1");
-    setPnlDone(false);
     pnlEditedManuallyRef.current = false;
     manualFieldEditsRef.current = {};
     activeTvTradeKeyRef.current = null;
     closedSessionTradeRef.current = false;
     pendingForceSyncRef.current = false;
-    setTvSnapshot(null);
+    brokerTradeIdRef.current = null;
+    brokerSourceRef.current = undefined;
+    brokerFeesRef.current = null;
     setEntryPrice("");
     setExitPrice("");
     setStopLoss("");
@@ -698,14 +885,13 @@ export function PlanTradeFlow({
     setExitLinkedStopId(null);
     setProfitLeftReasonKey(null);
     setProfitLeftReason("");
-    setLevelsOpen(false);
-    setTvDismissed(false);
     setImportRows(null);
     setImportError(null);
     setCreatedId(null);
     imagesRef.current = [];
     setImages([]);
     setSaving(false);
+    setJustSaved(false);
     setSaveError(null);
     planIdRef.current = null;
     planCreatedAtRef.current = null;
@@ -740,42 +926,67 @@ export function PlanTradeFlow({
         dropImageUrl(id);
         void dataStore.deleteImage(id).catch(() => undefined);
       }
-      if (curPlanId) {
+      if (curPlanId && !carriedPlanRef.current) {
         void useApp.getState().deletePlan(curPlanId).catch(() => undefined);
       }
     }
 
+    carriedPlanRef.current = false;
     resetFresh();
   };
 
-  /**
-   * When the user clicks the top-right close (×) button at any point before finishing (`step !== "done"`),
-   * auto-delete everything cached in the browser and stored in Google Drive for this in-progress session,
-   * and reset completely fresh.
-   */
   const handleAbortAndClose = () => {
     haptic.selection();
     discardSession();
     onClose();
   };
 
+  const hydrateFromDailyPlan = (plan: TradePlan, opts?: { copyOnly?: boolean }) => {
+    const cfg = resolveDailyBiasConfig(useApp.getState().settings.dailyBiasConfig);
+    if (plan.dailyBias) {
+      setDailyBias(
+        opts?.copyOnly
+          ? { ...emptyDailyBiasAnalysis(cfg), current: { ...plan.dailyBias.current }, updatedAt: Date.now() }
+          : plan.dailyBias,
+      );
+    } else {
+      setDailyBias(emptyDailyBiasAnalysis(cfg));
+    }
+    setSetupQuality(plan.setupQuality ?? null);
+    setThesis(stripAutoThesis(plan.thesis));
+    setEmotion((plan.emotionalState as (typeof PLAN_EMOTIONS)[number]) || "");
+    setEmotionReason(plan.emotionalNote ?? "");
+    setInstrument(plan.instrument || DEFAULT_INSTRUMENT);
+    setDraw(plan.drawOnLiquidity ?? "");
+    if (!opts?.copyOnly) {
+      planIdRef.current = plan.id;
+      planCreatedAtRef.current = plan.createdAt;
+      carriedPlanRef.current = true;
+    }
+  };
+
   // Initialize or restore unfinished draft from browser cache when modal opens
   useEffect(() => {
     if (!open) return;
     discardingRef.current = false;
+    setCopiedYesterday(false);
     const cached = loadPlanDraftCache(todayKey());
     if (cached) {
-      setStep(cached.step);
+      const validStep: StepId =
+        cached.step === "plan" || cached.step === "setup" || cached.step === "trade" || cached.step === "chart"
+          ? cached.step
+          : "plan";
+      setStep(validStep);
       setDir(1);
-      setThesis(cached.thesis ?? "");
+      setDailyBias(
+        cached.dailyBias ??
+          emptyDailyBiasAnalysis(resolveDailyBiasConfig(useApp.getState().settings.dailyBiasConfig)),
+      );
+      setSetupQuality(cached.setupQuality ?? null);
+      setThesis(stripAutoThesis(cached.thesis));
       setEmotion((cached.emotion as (typeof PLAN_EMOTIONS)[number]) || "");
-      setMoreEmotions(false);
       setEmotionReason(cached.emotionReason ?? "");
-      setNewsAnswer(cached.newsAnswer ?? null);
-      setNewsEvents(cached.newsEvents ?? []);
-      setThoughts(cached.thoughts?.length ? cached.thoughts : [{ id: uid("th"), text: "" }]);
       setWatch(cached.watch ?? []);
-      setMoreWatch(false);
       setAutoWatchApplied(Boolean(cached.watch?.length));
       setInstrument(cached.instrument || DEFAULT_INSTRUMENT);
       setDraw(cached.draw ?? "");
@@ -811,34 +1022,24 @@ export function PlanTradeFlow({
       setExitLinkedStopId(cached.exitLinkedStopId ?? null);
       setProfitLeftReasonKey(cached.profitLeftReasonKey ?? null);
       setProfitLeftReason(cached.profitLeftReason ?? "");
-      setLevelsOpen(
-        Boolean(
-          cached.entryPrice ||
-            cached.exitPrice ||
-            cached.stopLoss ||
-            cached.takeProfit ||
-            cached.maxProfit ||
-            cached.maxLoss ||
-            cached.stopAdjustments?.length ||
-            cached.profitLeftReasonKey,
-        ),
-      );
       setQuantity(cached.quantity || "1");
-      setPnlDone(Boolean(cached.pnl));
       setImages((cached.images ?? []).map((meta) => ({ meta, blob: null })));
       setCreatedId(null);
       setSaving(false);
+      setJustSaved(false);
       setSaveError(null);
-      if (cached.newsAnswer !== null && cached.newsAnswer !== undefined) {
-        setFfAutofilled(true);
-      }
       setRestoredFromCache(true);
       return;
     }
     resetFresh();
+    const existingDayPlan = useApp.getState().dailyPlans[todayKey()];
+    if (existingDayPlan) {
+      hydrateFromDailyPlan(existingDayPlan);
+      const hasPlaybook = (useApp.getState().settings.playbook ?? []).length > 0;
+      setStep(hasPlaybook ? "setup" : "trade");
+    }
   }, [open]);
 
-  // Persist every change of an in-progress plan & images to browser cache (IndexedDB + localStorage) so offline drops never lose data
   const updateImagesAndCache = (nextImages: UploadItem[]) => {
     setImages(nextImages);
     for (const item of nextImages) {
@@ -857,8 +1058,6 @@ export function PlanTradeFlow({
   const updateImagesRef = useRef(updateImagesAndCache);
   updateImagesRef.current = updateImagesAndCache;
 
-  // Accept clean screenshots captured by the Safari Quick Plan extension (Option+Shift+E / camera button)
-  // AND clipboard image pastes (⌘V) on any step (Steps 1–5) when ImageUploader is not currently mounted.
   const recentEmbedImgRef = useRef<{ sig: string; at: number }>({ sig: "", at: 0 });
   useEffect(() => {
     if (!embedded || !open) return;
@@ -870,17 +1069,17 @@ export function PlanTradeFlow({
       recentEmbedImgRef.current = { sig, at: now };
 
       const current = imagesRef.current;
-      if (current.length >= 2) {
-        toast.info("Already 2 charts attached", "Remove one before adding another.");
+      if (current.length >= MAX_IMAGES_PER_ENTRY) {
+        toast.info(`Already ${MAX_IMAGES_PER_ENTRY} charts attached`, "Remove one before adding another.");
         return;
       }
       try {
         const processed = await processImageFile(file);
-        const next = [...imagesRef.current, { meta: processed.meta, blob: processed.blob }].slice(0, 2);
+        const next = [...imagesRef.current, { meta: processed.meta, blob: processed.blob }].slice(0, MAX_IMAGES_PER_ENTRY);
         imagesRef.current = next;
         updateImagesRef.current(next);
         haptic.success();
-        toast.success(label === "pasted" ? "Screenshot pasted" : "Chart captured", `${next.length}/2 attached to this trade.`);
+        toast.success(label === "pasted" ? "Screenshot pasted" : "Chart captured", `${next.length}/${MAX_IMAGES_PER_ENTRY} attached to this trade.`);
       } catch {
         toast.error("Couldn't attach screenshot");
       }
@@ -892,7 +1091,6 @@ export function PlanTradeFlow({
 
     const onEmbedPaste = (e: ClipboardEvent) => {
       if (e.defaultPrevented) return;
-      // Yield to mounted ImageUploader (Step 5 or expanded Step 2) to prevent duplicate attachments.
       if (document.querySelector('[data-paste-target="true"]')) return;
       const data = e.clipboardData;
       if (!data) return;
@@ -936,9 +1134,12 @@ export function PlanTradeFlow({
     };
   }, [embedded, open]);
 
-  // Live TradingView snapshot sync: auto-fills Entry, Buy/Sell Stop, SL, TP, Qty, and tracks SL1 -> SL2 trails
+  // Live TradingView snapshot sync
   const activeTvTradeKeyRef = useRef<string | null>(null);
   const closedSessionTradeRef = useRef(false);
+  const brokerTradeIdRef = useRef<string | null>(null);
+  const brokerSourceRef = useRef<"tradingview" | "vest" | undefined>(undefined);
+  const brokerFeesRef = useRef<number | null>(null);
   const journalSessionRef = useRef<string>(uid("jrn"));
   const pendingForceSyncRef = useRef(false);
   const tvSyncStateRef = useRef({ instrument, direction, entryPrice, exitPrice, entryTime, exitTime, stopLoss, takeProfit, quantity, pnl, maxProfit, maxLoss, stopAdjustments, exitReason });
@@ -958,9 +1159,11 @@ export function PlanTradeFlow({
     const activeElId = typeof document !== "undefined" ? document.activeElement?.id ?? null : null;
 
     if (action === "clear") {
-      // Freshly verified no open position: blank position-derived fields while preserving manual entries
       activeTvTradeKeyRef.current = null;
       closedSessionTradeRef.current = false;
+      brokerTradeIdRef.current = null;
+      brokerSourceRef.current = undefined;
+      brokerFeesRef.current = null;
       if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-pnl", editedManually: pnlEditedManuallyRef.current })) {
         setPnl("");
       }
@@ -1012,7 +1215,6 @@ export function PlanTradeFlow({
         ? `${resolved.instrument ?? ""}:${resolved.direction ?? ""}:${resolved.entryPrice ?? ""}:${resolved.entryTime ?? ""}`
         : null;
     if (isVerifiedOpen && nextTradeKey && ((activeTvTradeKeyRef.current && nextTradeKey !== activeTvTradeKeyRef.current) || closedSessionTradeRef.current)) {
-      // Strict trade isolation: wipe previous trade's execution state before applying the new position
       closedSessionTradeRef.current = false;
       pnlEditedManuallyRef.current = false;
       manualFieldEditsRef.current = {};
@@ -1042,6 +1244,9 @@ export function PlanTradeFlow({
     }
     if (nextTradeKey) activeTvTradeKeyRef.current = nextTradeKey;
     if (isCurrentSessionClose) closedSessionTradeRef.current = true;
+    if (resolved.brokerTradeId) brokerTradeIdRef.current = resolved.brokerTradeId;
+    if (resolved.brokerSource) brokerSourceRef.current = resolved.brokerSource;
+    if (resolved.fees != null) brokerFeesRef.current = resolved.fees;
 
     const cur = tvSyncStateRef.current;
     if (force) {
@@ -1057,7 +1262,6 @@ export function PlanTradeFlow({
     }
     if (resolved.entryPrice !== null && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-entry-price", editedManually: ed.entryPrice, force })) {
       setEntryPrice(String(resolved.entryPrice));
-      setLevelsOpen(true);
     }
     if (resolved.entryTime && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-in", editedManually: ed.entryTime, force })) {
       setEntryTime(resolved.entryTime);
@@ -1067,7 +1271,6 @@ export function PlanTradeFlow({
       if (resolved.closedAt != null) setClosedAt(resolved.closedAt);
       if (resolved.exitPrice !== null && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-exit-price", editedManually: ed.exitPrice, force })) {
         setExitPrice(String(resolved.exitPrice));
-        setLevelsOpen(true);
       }
       if (resolved.exitTime && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-out", editedManually: ed.exitTime, force })) {
         setExitTime(resolved.exitTime);
@@ -1088,7 +1291,6 @@ export function PlanTradeFlow({
 
     if (resolved.takeProfit !== null && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-tp", editedManually: ed.takeProfit, force })) {
       setTakeProfit(String(resolved.takeProfit));
-      setLevelsOpen(true);
     }
     if (resolved.quantity !== null && shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-qty", editedManually: ed.quantity, force })) {
       setQuantity(String(resolved.quantity));
@@ -1113,7 +1315,6 @@ export function PlanTradeFlow({
       }
     }
     if (resolved.stopLoss !== null || resolved.stopHistory.length > 0) {
-      setLevelsOpen(true);
       const latestSl = resolved.stopLoss ?? resolved.stopHistory[resolved.stopHistory.length - 1]?.price ?? null;
       const prevSlNum = parsePrice(cur.stopLoss);
       if (
@@ -1174,7 +1375,6 @@ export function PlanTradeFlow({
         hasClosedSessionTrade: closedSessionTradeRef.current,
       });
       const isSessionTrade = action === "open" || action === "close";
-      setTvSnapshot((prev) => (isSessionTrade ? snap : action === "preserve-closed" ? prev : null));
       const forced = pendingForceSyncRef.current;
       if (forced) pendingForceSyncRef.current = false;
       applyTvSnapshotToFields(snap, { force: forced });
@@ -1210,13 +1410,14 @@ export function PlanTradeFlow({
       savePlanDraftCache({
         date: todayKey(),
         updatedAt: Date.now(),
-        step: step === "plan" || step === "thought" || step === "setup" || step === "trade" || step === "chart" ? step : "plan",
+        step: step === "plan" || step === "setup" || step === "trade" || step === "chart" ? step : "plan",
         thesis,
+        dailyBias,
+        setupQuality,
         emotion,
         emotionReason,
-        newsAnswer,
-        newsEvents,
-        thoughts,
+        newsAnswer: null,
+        newsEvents: [],
         watch,
         instrument,
         draw,
@@ -1256,11 +1457,10 @@ export function PlanTradeFlow({
     createdId,
     step,
     thesis,
+    dailyBias,
+    setupQuality,
     emotion,
     emotionReason,
-    newsAnswer,
-    newsEvents,
-    thoughts,
     watch,
     instrument,
     draw,
@@ -1289,33 +1489,22 @@ export function PlanTradeFlow({
     profitLeftReason,
   ]);
 
-  // Mistakes worth watching today: AI Brain ranks silently in the background.
-  const aiSuggestedMap = useMemo(() => new Map(brainRead.suggestedWatch.map((s) => [s.key as string, s])), [brainRead.suggestedWatch]);
-  const watchOptions = useMemo(() => {
-    const rec = new Map(recurringMistakes(entries, thisWeekStart()).map((r) => [r.key as string, r.weeks]));
-    return MISTAKE_CATEGORIES.filter((c) => c.key !== "other")
-      .map((c) => ({
-        ...c,
-        weeks: rec.get(c.key) ?? 0,
-        ai: aiSuggestedMap.get(c.key) ?? null,
-      }))
-      .sort((a, b) => (b.ai?.confidence ?? 0) - (a.ai?.confidence ?? 0) || b.weeks - a.weeks);
-  }, [entries, aiSuggestedMap]);
-
-  const primaryWatchOptions = useMemo(
-    () => watchOptions.filter((o, idx) => idx < 4 || watch.includes(o.key)),
-    [watchOptions, watch],
-  );
-  const extraWatchOptions = useMemo(
-    () => watchOptions.filter((o, idx) => idx >= 4 && !watch.includes(o.key)),
-    [watchOptions, watch],
-  );
-
   /* ---------------- gating + quiet hints per step ---------------- */
   const pnlText = pnl.trim();
   const pnlValue = pnlText === "" ? NaN : Number(pnlText);
   const pnlInvalid = pnlText !== "" && !Number.isFinite(pnlValue);
-  const manualReady = Number.isFinite(pnlValue);
+  const isPnlNegative = pnlText.startsWith("-");
+  const setPnlSign = (neg: boolean) => {
+    haptic.selection();
+    pnlEditedManuallyRef.current = true;
+    setPnl((prev) => {
+      const t = prev.trim();
+      const unsigned = t.replace(/^-/, "");
+      if (neg) return unsigned ? `-${unsigned}` : "-";
+      return unsigned;
+    });
+  };
+  const togglePnlSign = () => setPnlSign(!isPnlNegative);
   const quantityValue = quantity.trim() === "" ? NaN : Number(quantity);
   const quantityOk = Number.isFinite(quantityValue) && quantityValue > 0;
   const entryN = parsePrice(entryPrice),
@@ -1325,20 +1514,49 @@ export function PlanTradeFlow({
   const isLong = direction === "long";
   const levelNote = (() => {
     if (!direction || entryN === null) return null;
-    if (stopN !== null && (isLong ? stopN >= entryN : stopN <= entryN)) return `For a ${direction}, the stop sits ${isLong ? "below" : "above"} your entry.`;
-    if (targetN !== null && (isLong ? targetN <= entryN : targetN >= entryN)) return `For a ${direction}, the target sits ${isLong ? "above" : "below"} your entry.`;
+    if (stopN !== null && (isLong ? stopN >= entryN : stopN <= entryN)) return `Stop sits ${isLong ? "below" : "above"} entry.`;
+    if (targetN !== null && (isLong ? targetN <= entryN : targetN >= entryN)) return `Target sits ${isLong ? "above" : "below"} entry.`;
     return null;
   })();
   const riskPts = entryN !== null && stopN !== null ? Math.abs(entryN - stopN) : null;
   const rewardPts = entryN !== null && targetN !== null ? Math.abs(targetN - entryN) : null;
   const movePts = direction && entryN !== null && exitN !== null ? (isLong ? exitN - entryN : entryN - exitN) : null;
+  const directionPnlMismatch = (() => {
+    if (!direction || movePts === null || !Number.isFinite(pnlValue) || pnlValue === 0 || movePts === 0) return null;
+    if (movePts > 0 && pnlValue < 0) {
+      return `${direction === "long" ? "Long" : "Short"} with +${fmtPts(Math.abs(movePts))} pts usually nets a profit — check P&L sign or fees.`;
+    }
+    if (movePts < 0 && pnlValue > 0) {
+      return `${direction === "long" ? "Long" : "Short"} with \u2212${fmtPts(Math.abs(movePts))} pts usually nets a loss — check P&L sign or direction.`;
+    }
+    return null;
+  })();
   const realizedR = movePts !== null && riskPts !== null && riskPts > 0 ? movePts / riskPts : null;
   const exactHold = exitN !== null ? formatHoldDurationMs(entryAt, closedAt) : null;
-  const heldMin =
-    exitN !== null
-      ? exactHold?.minutes ?? (entryTime.trim() && exitTime.trim() ? minutesBetween(entryTime, exitTime) : null)
-      : null;
-  const holdDurationLabel = exactHold?.label ?? (heldMin !== null ? fmtHeld(heldMin) : null);
+  const timeHeldMin = entryTime.trim() && exitTime.trim() ? minutesBetween(entryTime, exitTime) : null;
+  const autoHoldMin = exitN !== null ? exactHold?.minutes ?? timeHeldMin : timeHeldMin;
+  const parsedManualHold = manualHoldMin.trim() ? Number(manualHoldMin) : null;
+  const effectiveHoldMinutes =
+    parsedManualHold !== null && Number.isFinite(parsedManualHold) && parsedManualHold >= 0
+      ? Math.round(parsedManualHold)
+      : autoHoldMin;
+  const holdDurationLabel =
+    parsedManualHold !== null && Number.isFinite(parsedManualHold) && parsedManualHold >= 0
+      ? fmtHeld(Math.round(parsedManualHold))
+      : exactHold?.label ?? (autoHoldMin !== null ? fmtHeld(autoHoldMin) : null);
+  const isValidExitTime = (candidate: string): boolean => {
+    if (!entryTime.trim() || !candidate.trim()) return true;
+    const toSecs = (t: string) => {
+      const [h = 0, m = 0, s = 0] = t.split(":").map(Number);
+      return h * 3600 + m * 60 + s;
+    };
+    const a = toSecs(entryTime);
+    const b = toSecs(candidate);
+    if (b >= a) return true;
+    // Allow midnight crossing (e.g. 23:57 -> 00:03 or overnight sessions)
+    if (a >= 18 * 3600 && b <= 12 * 3600) return true;
+    return false;
+  };
   const levelStats = [
     riskPts !== null ? { k: "Risk", v: `${fmtPts(riskPts)} pts` } : null,
     rewardPts !== null ? { k: "Reward", v: `${fmtPts(rewardPts)} pts` } : null,
@@ -1360,41 +1578,24 @@ export function PlanTradeFlow({
       return String(Math.max(1, Math.round((base + delta) * 100) / 100));
     });
   };
-  useEffect(() => {
-    if (manualReady) setPnlDone(true);
-  }, [manualReady]);
-  useEffect(() => {
-    if (entryPrice || exitPrice || stopLoss || takeProfit || maxProfit || maxLoss || stopAdjustments.length > 0) setLevelsOpen(true);
-  }, [entryPrice, exitPrice, stopLoss, takeProfit, maxProfit, maxLoss, stopAdjustments.length]);
 
   const gate: { ok: boolean; hint: string | null } = (() => {
     switch (step) {
       case "plan":
-        if (!thesis.trim()) return { ok: false, hint: "Write your plan to continue" };
-        if (!emotion) return { ok: false, hint: "Pick how you feel" };
-        if (newsAnswer === null) return { ok: false, hint: "Any news or events today?" };
-        if (newsAnswer && !newsEvents.some((e) => e.name.trim())) return { ok: false, hint: "Name the event, or choose No news" };
+        if (!thesis.trim() && !hasBiasInput) return { ok: false, hint: "Select bias or write a read" };
         return { ok: true, hint: null };
-      case "thought":
-        return {
-          ok: true,
-          hint:
-            nonEmptyThoughts.length > 0
-              ? `${nonEmptyThoughts.length} ${nonEmptyThoughts.length === 1 ? "note" : "notes"} recorded${images.length ? ` · ${images.length} chart` : ""}`
-              : "Write a thought or continue",
-        };
       case "setup":
         if (!playbookId) return { ok: false, hint: "Choose a setup" };
-        return { ok: true, hint: skippedRules > 0 ? `${skippedRules} rule${skippedRules === 1 ? "" : "s"} unchecked — recorded as-is` : "All setup rules confirmed" };
+        return { ok: true, hint: skippedRules > 0 ? `${skippedRules} unchecked` : null };
       case "trade":
-        if (mode === "import") return importRows?.length ? { ok: true, hint: null } : { ok: false, hint: "Choose a file to import" };
-        if (!pnlText) return { ok: false, hint: "Enter the net P&L" };
-        if (pnlInvalid) return { ok: false, hint: "Numbers only — negative for a loss" };
-        if (!direction) return { ok: false, hint: "Choose long or short" };
-        if (!quantityOk) return { ok: false, hint: "Enter the quantity" };
+        if (mode === "import") return importRows?.length ? { ok: true, hint: null } : { ok: false, hint: "Choose a CSV" };
+        if (!pnlText) return { ok: false, hint: "Enter P&L" };
+        if (pnlInvalid) return { ok: false, hint: "Numbers only" };
+        if (!direction) return { ok: false, hint: "Choose direction" };
+        if (!quantityOk) return { ok: false, hint: "Enter quantity" };
         return { ok: true, hint: null };
       case "chart":
-        return images.length ? { ok: true, hint: null } : { ok: false, hint: "Add a chart screenshot, or skip for now" };
+        return { ok: true, hint: null };
       case "autopsy":
         return autopsy.ready ? { ok: true, hint: null } : { ok: false, hint: autopsy.hint };
       default:
@@ -1403,36 +1604,41 @@ export function PlanTradeFlow({
   })();
 
   /* ---------------- persistence ---------------- */
-  const buildPlan = (): TradePlan => ({
-    id: (planIdRef.current ??= uid(`pl-${Date.now().toString(36)}`)),
-    date: todayKey(),
-    challengeId: useApp.getState().settings.primaryChallengeId ?? challenges[0]?.id ?? undefined,
-    playbookId: playbookId || undefined,
-    playbookName: selectedPlaybook?.name,
-    playbookVersion: selectedPlaybook?.version,
-    instrument: finalInstrument || undefined,
-    bias: "either",
-    preSessionProcess: combinedThoughtsText || undefined,
-    thesis: thesis.trim(),
-    drawOnLiquidity: draw.trim() || nonEmptyThoughts[0] || undefined,
-    invalidation: nonEmptyThoughts[1] || undefined,
-    expectedSetup: selectedPlaybook?.name,
-    emotionalState: emotion || undefined,
-    emotionalNote: emotionReason.trim() || undefined,
-    whatCouldBreakPlan: combinedThoughtsText || undefined,
-    watchMistakes: watch.length ? watch : undefined,
-    maxLoss: dayLimit ?? undefined,
-    newsEvents: newsAnswer ? newsEvents.filter((e) => e.name.trim()).map((e) => ({ name: e.name.trim(), time: e.time || undefined })) : [],
-    rules: rules.map((r, i) => ({
-      label: r.text ? `Rule ${i + 1}: ${r.text}` : `Rule ${i + 1}`,
-      state: ruleStates[String(i)] === "ready" ? "ready" : "skipped",
-      note: r.description,
-    })),
-    preTradeScreenshotIds: images.map((i) => i.meta.id),
-    status: "executed",
-    createdAt: (planCreatedAtRef.current ??= Date.now()),
-    updatedAt: Date.now(),
-  });
+  const buildPlan = (): TradePlan => {
+    const frozenBias = ensureInitialSnapshot(dailyBias, thesis);
+    const hasStructuredBias = hasDailyBiasContent(frozenBias.current) || Boolean(frozenBias.initialSnapshot);
+    return {
+      id: (planIdRef.current ??= uid(`pl-${Date.now().toString(36)}`)),
+      date: todayKey(),
+      challengeId: useApp.getState().settings.primaryChallengeId ?? challenges[0]?.id ?? undefined,
+      playbookId: playbookId || undefined,
+      playbookName: selectedPlaybook?.name,
+      playbookVersion: selectedPlaybook?.version,
+      setupQuality: setupQuality ?? null,
+      killZone: todaysPlan?.killZone ?? detectNyKillZone(),
+      instrument: finalInstrument || undefined,
+      bias: inferPlanBiasFromDailyBias(frozenBias.current),
+      thesis: thesis.trim() || synthesizeThesisFromDailyBias(frozenBias.current),
+      drawOnLiquidity: frozenBias.current.delivery?.drawOnLiquidity?.trim() || draw.trim() || undefined,
+      invalidation: frozenBias.current.delivery?.invalidation?.trim() || undefined,
+      expectedSetup: selectedPlaybook?.name,
+      emotionalState: emotion || undefined,
+      emotionalNote: emotionReason.trim() || undefined,
+      watchMistakes: watch.length ? watch : undefined,
+      maxLoss: dayLimit ?? undefined,
+      newsEvents: autoPlanNewsEvents,
+      rules: rules.map((r, i) => ({
+        label: r.text ? `Rule ${i + 1}: ${r.text}` : `Rule ${i + 1}`,
+        state: ruleStates[String(i)] === "ready" ? "ready" : "skipped",
+        note: r.description,
+      })),
+      preTradeScreenshotIds: images.map((i) => i.meta.id),
+      dailyBias: hasStructuredBias ? frozenBias : undefined,
+      status: "executed",
+      createdAt: (planCreatedAtRef.current ??= Date.now()),
+      updatedAt: Date.now(),
+    };
+  };
 
   const challengeId = () => useApp.getState().settings.primaryChallengeId ?? challenges[0]?.id ?? undefined;
 
@@ -1444,6 +1650,7 @@ export function PlanTradeFlow({
     direction: live.direction,
     setup: live.setup,
     setupId: live.setupId,
+    setupQuality: live.setupQuality ?? null,
     notes: live.notes,
     images: live.images,
     videos: live.videos,
@@ -1477,30 +1684,39 @@ export function PlanTradeFlow({
     setSaveError(null);
     try {
       const plan = buildPlan();
-      const planWrite = useApp.getState().savePlan(plan);
+      carriedPlanRef.current = true;
+      const planWrite = useApp.getState().saveDailyPlan(plan);
+      if (plan.dailyBias?.current) {
+        const learnedCfg = recordConfirmedBiasLearning(dailyBiasConfig, plan.dailyBias.current);
+        if (learnedCfg !== dailyBiasConfig) {
+          void useApp.getState().updateSettings({ dailyBiasConfig: learnedCfg });
+        }
+      }
       if (mode === "manual") {
-        const live =
-          (createdId ? useApp.getState().entries.find((e) => e.id === createdId) : undefined) ??
-          useApp.getState().entries.find((e) => e.planId === plan.id);
+        const live = createdId ? useApp.getState().entries.find((e) => e.id === createdId) : undefined;
         const blobs = new Map<string, Blob>();
         for (const item of images) if (item.blob) blobs.set(item.meta.id, item.blob);
         const trail = summarizeStopTrail(stopAdjustments, direction, entryN);
         const leftOptLabel = profitLeftReasonKey ? profitLeftReasonOption(profitLeftReasonKey)?.label : null;
         const leftCombinedReason = [leftOptLabel, profitLeftReason.trim() || null].filter(Boolean).join(" · ");
+        const effectiveDate = tradeDate <= todayKey() ? tradeDate : todayKey();
         const draft: EntryDraft = {
-          date: tradeDate <= todayKey() ? tradeDate : todayKey(),
+          date: effectiveDate,
           pnl: Math.round(pnlValue * 100) / 100,
           rr: manualR ?? (realizedR !== null ? Math.round(realizedR * 100) / 100 : null),
           instrument: finalInstrument,
           direction,
           setup: selectedPlaybook?.name ?? "",
           setupId: playbookId || undefined,
-          notes: live?.notes || combinedThoughtsText || "",
+          setupQuality: setupQuality ?? null,
+          notes: live?.notes || "",
           images: images.length ? images.map((i) => i.meta) : (live?.images ?? []),
           videos: live?.videos ?? [],
           compareImage: live?.compareImage,
           challengeId: challengeId(),
           planId: plan.id,
+          planDate: effectiveDate,
+          incomplete: true,
           entryTime: entryTime.trim() || undefined,
           exitTime: exitTime.trim() || undefined,
           entryPrice: entryN,
@@ -1524,7 +1740,11 @@ export function PlanTradeFlow({
           linkedHedges: linkedHedges.length ? linkedHedges : undefined,
           realizedPnl,
           unrealizedPnl,
+          brokerTradeId: brokerTradeIdRef.current ?? undefined,
+          brokerSource: brokerSourceRef.current,
+          fees: brokerFeesRef.current,
           holdDuration: holdDurationLabel ?? live?.holdDuration ?? null,
+          holdMinutes: effectiveHoldMinutes ?? live?.holdMinutes ?? null,
           ...(trail.movedCount > 0 || leftCombinedReason
             ? {
                 review: {
@@ -1564,6 +1784,7 @@ export function PlanTradeFlow({
             direction: row.direction,
             setup: row.setup || selectedPlaybook?.name || "",
             setupId: row.setup ? undefined : playbookId || undefined,
+            setupQuality: setupQuality ?? null,
             notes: row.notes,
             entryTime: row.entryTime ?? undefined,
             images: [] as JournalEntry["images"],
@@ -1583,9 +1804,12 @@ export function PlanTradeFlow({
       const nextSession = uid("jrn");
       journalSessionRef.current = nextSession;
       setActiveEmbedJournalSession(nextSession);
-      setTvSnapshot(null);
       postToEmbedHost("edgebook:trade-saved");
       setRestoredFromCache(false);
+      haptic.success();
+      setJustSaved(true);
+      await new Promise((r) => window.setTimeout(r, 420));
+      setJustSaved(false);
       go("chart");
     } catch {
       setSaveError("Couldn't save — try again.");
@@ -1607,7 +1831,7 @@ export function PlanTradeFlow({
         return;
       }
       if (result.rows.length === 0) {
-        setImportError("No valid rows found in that file.");
+        setImportError("No valid rows found.");
         return;
       }
       setImportRows(
@@ -1623,7 +1847,7 @@ export function PlanTradeFlow({
         })),
       );
     } catch {
-      setImportError("Couldn't read that file — try re-exporting it.");
+      setImportError("Couldn't read that file.");
     }
   };
 
@@ -1646,7 +1870,7 @@ export function PlanTradeFlow({
       );
       go("autopsy");
     } catch {
-      setSaveError("Couldn't save the chart — try again.");
+      setSaveError("Couldn't save chart — try again.");
     } finally {
       setSaving(false);
     }
@@ -1656,7 +1880,6 @@ export function PlanTradeFlow({
     if (!(await autopsy.submit())) return;
     setSaving(true);
     try {
-      // Flush any cached screenshots and journal writes to Google Drive safely
       await Promise.allSettled([flushOfflineImages()]);
       await useApp.getState().retryDriveSync({ silent: true }).catch(() => undefined);
 
@@ -1674,9 +1897,28 @@ export function PlanTradeFlow({
     }
   };
 
+  const finishIncomplete = () => {
+    haptic.selection();
+    clearAllDraftCaches();
+    if (embedded) {
+      discardingRef.current = true;
+      resetFresh();
+      postToEmbedHost("edgebook:finish-and-collapse");
+      onResetFlowRef.current?.("finish");
+    } else {
+      go("done");
+    }
+  };
+
   const onContinue = () => {
     if (!gate.ok || saving) return;
-    if (step === "plan" || step === "thought" || step === "setup") go(next(step));
+    if (step === "plan") {
+      const frozen = ensureInitialSnapshot(dailyBias, thesis);
+      if (frozen !== dailyBias) setDailyBias(frozen);
+      carriedPlanRef.current = true;
+      void useApp.getState().saveDailyPlan(buildPlan());
+      go(next(step));
+    } else if (step === "setup") go(next(step));
     else if (step === "trade") void saveTrade();
     else if (step === "chart") void saveCharts();
     else if (step === "autopsy") void completeAutopsy();
@@ -1695,14 +1937,63 @@ export function PlanTradeFlow({
           : "Continue";
   const back = step === "plan" || step === "done" ? null : step === "chart" ? (mode === "manual" ? "trade" : null) : step === "autopsy" ? "chart" : prev(step);
 
+  const triggerMissingFieldPulse = () => {
+    if (step === "autopsy") {
+      if (autopsy.firstUnanswered) {
+        haptic.error();
+        setReviewHighlight((prev) => ({ field: autopsy.firstUnanswered, seq: prev.seq + 1 }));
+      }
+      return;
+    }
+    if (step !== "trade" || mode !== "manual") return;
+    if (!pnlText || pnlInvalid) {
+      haptic.error();
+      setPnlPulseSeq((n) => n + 1);
+      document.getElementById("flow-pnl")?.focus();
+    } else if (!direction) {
+      haptic.error();
+      setDirPulseSeq((n) => n + 1);
+      const dirBtn = document.querySelector<HTMLButtonElement>("#flow-direction-control button");
+      dirBtn?.focus();
+    }
+  };
+
   const continueRef = useRef(onContinue);
   continueRef.current = onContinue;
+  const pulseRef = useRef(triggerMissingFieldPulse);
+  pulseRef.current = triggerMissingFieldPulse;
+  const gateOkRef = useRef(gate.ok);
+  gateOkRef.current = gate.ok;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   useEffect(() => {
     if (!open || lockOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
-        continueRef.current();
+        if (!gateOkRef.current && (stepRef.current === "trade" || stepRef.current === "autopsy")) {
+          pulseRef.current();
+        } else {
+          continueRef.current();
+        }
+        return;
+      }
+      if (stepRef.current === "trade" && modeRef.current === "manual" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const t = e.target as HTMLElement | null;
+        const editing = Boolean(t && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT"));
+        if (!editing) {
+          if (e.key === "l" || e.key === "L") {
+            e.preventDefault();
+            haptic.selection();
+            manualFieldEditsRef.current.direction = true;
+            setDirection("long");
+          } else if (e.key === "s" || e.key === "S") {
+            e.preventDefault();
+            haptic.selection();
+            manualFieldEditsRef.current.direction = true;
+            setDirection("short");
+          }
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1715,42 +2006,66 @@ export function PlanTradeFlow({
     steps: order.filter((s) => s !== "done").map((id) => ({ id, label: RAIL_LABEL[id] })),
     current: step,
     aside: (
-      <div className="space-y-2.5">
-        <div>
-          <p className="text-[14px] font-semibold tracking-[-0.01em] text-ink">{weekdayLong(today)}</p>
-          <p className="mt-0.5 text-[12.5px] text-faint">{formatDateMedium(today)}</p>
+      <div className="relative flex items-end justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium tracking-[-0.01em] text-ink/75 dark:text-white/70">{weekdayLong(today)}</p>
+          <p className="mt-0.5 text-[12px] text-ink/45 dark:text-white/40">{formatDateMedium(today)}</p>
         </div>
-        <div
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium",
-            isOffline ? "bg-gold/15 text-gold-deep dark:text-gold" : "bg-profit/12 text-profit",
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!createdId && (
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="Draft options"
+                aria-expanded={railMenuOpen}
+                title="Draft options"
+                onClick={() => {
+                  haptic.selection();
+                  setRailMenuOpen((v) => !v);
+                  setConfirmReset(false);
+                }}
+                className="grid h-7 w-7 place-items-center rounded-full border border-white/[0.07] bg-white/[0.03] text-muted transition-colors hover:border-white/[0.14] hover:text-ink"
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+                  <circle cx="3.5" cy="8" r="1.3" />
+                  <circle cx="8" cy="8" r="1.3" />
+                  <circle cx="12.5" cy="8" r="1.3" />
+                </svg>
+              </button>
+              {railMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute bottom-9 right-0 z-30 min-w-[136px] rounded-[14px] border border-white/[0.1] bg-[#16161d]/95 p-1 shadow-[0_14px_32px_-8px_rgba(0,0,0,0.7)] backdrop-blur-xl"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      if (!confirmReset) {
+                        setConfirmReset(true);
+                        return;
+                      }
+                      for (const item of images) {
+                        void dataStore.deleteImage(item.meta.id).catch(() => undefined);
+                      }
+                      setRailMenuOpen(false);
+                      setConfirmReset(false);
+                      resetFresh();
+                    }}
+                    className={cn(
+                      "flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-left text-[12px] font-medium transition-colors",
+                      confirmReset
+                        ? "bg-[#FF453A]/15 text-[#FF453A]"
+                        : "text-muted hover:bg-white/[0.06] hover:text-ink",
+                    )}
+                  >
+                    <span>{confirmReset ? "Confirm reset" : "Reset draft"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
-          title={
-            isOffline
-              ? "Offline mode: your plan and charts are saved in browser cache and will sync to Google Drive automatically when internet returns."
-              : "Every step is cached locally and synced with Google Drive."
-          }
-        >
-          <span className={cn("h-1.5 w-1.5 rounded-full", isOffline ? "animate-pulse bg-gold-strong" : "bg-profit")} aria-hidden />
-          <span>{isOffline ? "Offline · Cached locally" : "Drive + local cache"}</span>
         </div>
-        {restoredFromCache && !createdId && (
-          <div className="flex items-center justify-between text-[11.5px] text-muted">
-            <span>Draft restored</span>
-            <button
-              type="button"
-              onClick={() => {
-                for (const item of images) {
-                  void dataStore.deleteImage(item.meta.id).catch(() => undefined);
-                }
-                resetFresh();
-              }}
-              className="font-medium text-gold hover:underline"
-            >
-              Reset
-            </button>
-          </div>
-        )}
       </div>
     ),
   };
@@ -1764,7 +2079,7 @@ export function PlanTradeFlow({
     saved: "Saved",
     syncing: "Syncing",
     synced: "Synced",
-    failed: "Sync failed",
+    failed: "Failed",
   };
 
   const syncDotClass =
@@ -1787,7 +2102,7 @@ export function PlanTradeFlow({
           setSaveError(null);
           void useApp.getState().retryDriveSync();
         }}
-        title={syncStatus.message ? `${syncStatus.message} — Click to retry` : "Sync failed — Click to retry Google Drive sync"}
+        title={syncStatus.message ? `${syncStatus.message} — Click to retry` : "Sync failed — Click to retry"}
         className="inline-flex h-6 items-center gap-1.5 rounded-full border border-loss/35 bg-loss/10 px-2 text-[10.5px] font-semibold text-loss transition-colors hover:bg-loss/16 active:scale-95"
       >
         <span className={cn("h-1.5 w-1.5 rounded-full", syncDotClass)} aria-hidden />
@@ -1815,31 +2130,56 @@ export function PlanTradeFlow({
     )
   ) : null;
 
+  const tradeModeControl =
+    step === "trade" && !createdId && !inlineLock ? (
+      <Segmented
+        layoutId="trade-mode-seg"
+        compact
+        label="Entry mode"
+        value={mode}
+        onChange={(m) => {
+          setMode(m);
+          setSaveError(null);
+        }}
+        options={[
+          { id: "manual", label: "Manual" },
+          { id: "import", label: "Import" },
+        ]}
+      />
+    ) : null;
+
   const sheet = (
     <SheetFrame
       embedded={embedded}
       rail={rail}
       onClose={handleAbortAndClose}
       onBack={inlineLock ? undefined : back ? () => go(back) : undefined}
-      headerRight={syncBadge}
-      hint={
-        inlineLock ? (
-          <Hint text={thirdTrade ? "Third trade lockout" : "Discipline pause"} tone="muted" />
-        ) : step === "done" ? null : (
-          <div className="flex items-center gap-2 min-w-0">
-            <Hint text={hintText} tone={hintTone} />
-            {embedded && images.length > 0 && step !== "chart" && (
-              <span className="shrink-0 rounded-full bg-profit/12 px-2 py-0.5 text-[10.5px] font-semibold text-profit">
-                {images.length}/2 img
-              </span>
-            )}
+      headerRight={
+        tradeModeControl || syncBadge ? (
+          <div className="flex items-center gap-2">
+            {tradeModeControl}
+            {syncBadge}
           </div>
+        ) : undefined
+      }
+      hint={
+        inlineLock ? null : step === "done" ? null : (
+          (saveError || autopsy.error || (embedded && images.length > 0 && step !== "chart")) ? (
+            <div className="flex min-w-0 items-center gap-2">
+              {(saveError || autopsy.error) && <Hint text={saveError ?? autopsy.error} tone="warn" />}
+              {embedded && images.length > 0 && step !== "chart" && (
+                <span className="shrink-0 rounded-full bg-[#30D158]/14 px-2 py-0.5 text-[10.5px] font-semibold text-[#30D158]">
+                  {images.length}/2
+                </span>
+              )}
+            </div>
+          ) : null
         )
       }
       actions={
         inlineLock ? (
           <>
-            <QuietButton onClick={handleAbortAndClose}>Done for today</QuietButton>
+            <QuietButton onClick={handleAbortAndClose}>Done</QuietButton>
             <PrimaryButton shortcut={false} disabled={!lockChecked} onClick={() => setLockAck(true)}>
               {thirdTrade ? "Proceed" : "Continue"}
             </PrimaryButton>
@@ -1847,11 +2187,23 @@ export function PlanTradeFlow({
         ) : (
           <>
             {step === "chart" && (
-              <QuietButton disabled={saving} onClick={() => go("autopsy")}>
-                Skip for now
+              <QuietButton disabled={saving} onClick={finishIncomplete}>
+                Complete later
               </QuietButton>
             )}
-            <PrimaryButton shortcut={!embedded} disabled={!gate.ok} loading={saving || (step === "autopsy" && autopsy.saving)} onClick={onContinue}>
+            {step === "autopsy" && (
+              <QuietButton disabled={saving || autopsy.saving} onClick={finishIncomplete}>
+                Complete later
+              </QuietButton>
+            )}
+            <PrimaryButton
+              shortcut={!embedded}
+              disabled={!gate.ok}
+              loading={saving || (step === "autopsy" && autopsy.saving)}
+              success={step === "trade" && justSaved}
+              onClick={onContinue}
+              onDisabledClick={triggerMissingFieldPulse}
+            >
               {continueLabel}
             </PrimaryButton>
           </>
@@ -1860,23 +2212,23 @@ export function PlanTradeFlow({
     >
       {inlineLock ? (
         <div className="py-2">
-          <div className="rounded-[20px] border border-loss/25 bg-raised p-4 shadow-panel">
+          <GlassCard className="border-loss/25 p-4">
             <div className="flex items-start gap-3">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-loss/30 bg-loss/[0.08] text-loss">
                 <ShieldIcon className="h-5 w-5" />
               </span>
               <div className="min-w-0 flex-1">
                 <h2 className="text-[19px] font-semibold leading-tight tracking-[-0.02em] text-ink">
-                  {thirdTrade ? "Time to stop for today" : "Pause before trade #2"}
+                  {thirdTrade ? "Stop for today" : "Pause before trade #2"}
                 </h2>
                 <p className="mt-1.5 text-[13px] leading-snug text-muted">
                   {thirdTrade ? (
                     <>
-                      That&apos;s <strong className="text-loss">{lossesToday} losses</strong> today. A third trade is where tilt takes over. Step away and come back fresh tomorrow.
+                      <strong className="text-loss">{lossesToday} losses</strong> today. Step away and return fresh tomorrow.
                     </>
                   ) : (
                     <>
-                      You have <strong className="text-loss">1 loss</strong> today. Reset and review it first. Continue only if this is a fresh, planned setup.
+                      <strong className="text-loss">1 loss</strong> today. Continue only if this is a fresh, planned setup.
                     </>
                   )}
                 </p>
@@ -1888,710 +2240,576 @@ export function PlanTradeFlow({
                 onClick={() => setLockChecked((v) => !v)}
                 title={
                   thirdTrade
-                    ? "I'm trading beyond my 2-trade plan and I take responsibility."
-                    : "I've reset and this trade follows my plan."
+                    ? "I'm trading beyond my 2-trade limit."
+                    : "I've reset and this follows my plan."
                 }
               />
             </div>
-          </div>
+          </GlassCard>
         </div>
       ) : (
-      <StepTransition stepKey={step} dir={dir}>
-            {step === "plan" && (
-              <div>
-                <StepTitle title="What's the plan?" subtitle="A sentence or two is plenty." />
-                <div className="space-y-2.5 pt-7">
-                  <Label done={thesisReveal.settled && thesis.trim().length > 0} htmlFor="flow-plan">
-                    Your read
-                  </Label>
-                  <TextBlock
-                    id="flow-plan"
-                    autoFocus
-                    value={thesis}
-                    onChange={(e) => setThesis(e.target.value)}
-                    placeholder="What do you expect, and why?"
-                    className="lg:min-h-32"
+        <StepTransition stepKey={step} dir={dir}>
+          {step === "plan" && (
+            <div>
+              <motion.div
+                initial={false}
+                animate={planFocusActive ? { height: 0, opacity: 0 } : { height: "auto", opacity: 1 }}
+                transition={reduceMotion ? { duration: 0.14 } : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+                aria-hidden={planFocusActive || undefined}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <StepTitle title="Plan" />
+                  {previousDayPlan && (
+                    <button
+                      type="button"
+                      aria-label={copiedYesterday ? "Copied yesterday's plan" : "Copy yesterday's plan"}
+                      title={copiedYesterday ? "Copied yesterday's plan" : "Copy yesterday's plan"}
+                      onClick={() => {
+                        haptic.selection();
+                        hydrateFromDailyPlan(previousDayPlan, { copyOnly: true });
+                        setCopiedYesterday(true);
+                        window.setTimeout(() => setCopiedYesterday(false), 1800);
+                      }}
+                      className={cn(
+                        "grid h-9 w-9 shrink-0 place-items-center rounded-full border backdrop-blur-xl transition-all active:scale-[0.95]",
+                        copiedYesterday
+                          ? "border-[#30D158]/40 bg-[#30D158]/[0.14] text-[#30D158]"
+                          : "border-white/[0.09] bg-white/[0.04] text-muted hover:border-gold/45 hover:text-ink",
+                      )}
+                    >
+                      {copiedYesterday ? (
+                        <IconCheck className="h-4 w-4" />
+                      ) : (
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                          <path d="M3 3v5h5" />
+                          <path d="M12 7v5l3 2" />
+                        </svg>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+              <div className={cn("space-y-6 transition-[padding] duration-200", planFocusActive ? "pt-1" : "pt-5")}>
+                <DailyBiasPanel
+                  analysis={dailyBias}
+                  onChangeAnalysis={setDailyBias}
+                  quickRead={thesis}
+                  onChangeQuickRead={setThesis}
+                  config={dailyBiasConfig}
+                  onSaveConfig={saveDailyBiasConfig}
+                  historicalReads={historicalBiasReads}
+                  embedded={embedded}
+                  executionState={emotion}
+                  onChangeExecutionState={(v) => setEmotion(v as (typeof PLAN_EMOTIONS)[number] | "")}
+                  executionStateNote={emotionReason}
+                  onChangeExecutionStateNote={setEmotionReason}
+                  onFocusModeChange={setPlanFocusActive}
+                />
+              </div>
+            </div>
+          )}
+
+          {step === "setup" && (
+            <div className="space-y-5">
+              {(todaysPlan || hasBiasInput) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic.selection();
+                      go("plan");
+                    }}
+                    className="inline-flex min-h-8 items-center gap-2 rounded-full border border-white/[0.09] bg-white/[0.04] px-3 py-1 text-[12px] font-medium text-ink backdrop-blur-xl transition-colors hover:border-gold/45 hover:bg-white/[0.07] active:scale-[0.97]"
+                  >
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        dailyBias.current.dailyBias?.id === "bullish"
+                          ? "bg-profit"
+                          : dailyBias.current.dailyBias?.id === "bearish"
+                            ? "bg-loss"
+                            : "bg-gold-strong",
+                      )}
+                      aria-hidden
+                    />
+                    <span>Plan</span>
+                    {dailyBias.current.dailyBias?.label && (
+                      <span className="text-muted">· {dailyBias.current.dailyBias.label}</span>
+                    )}
+                  </button>
+                </div>
+              )}
+              <div className="flex flex-wrap items-start justify-between gap-2.5">
+                <div className="min-w-0 flex-1 basis-[12rem]">
+                  <StepTitle
+                    title={selectedPlaybook ? selectedPlaybook.name : "Setup"}
+                    subtitle={selectedPlaybook ? `${confirmedRules}/${rules.length}` : undefined}
                   />
                 </div>
-                <AnimatePresence initial={false}>
-                  {showFeeling && (
-                    <Reveal key="plan-feeling" delay={0.08}>
-                      <div className="space-y-3">
-                        <Label done={emotion !== ""}>How are you feeling?</Label>
-                        <Stagger className="flex flex-wrap gap-2" delay={0.05}>
-                          {PRIMARY_EMOTIONS.map((e) => (
-                            <Chip key={e} selected={emotion === e} onClick={() => setEmotion(emotion === e ? "" : e)}>
-                              {label(e)}
-                            </Chip>
-                          ))}
-                          {(moreEmotions || MORE_EMOTIONS.includes(emotion as never)) &&
-                            MORE_EMOTIONS.map((e) => (
-                              <Chip key={e} selected={emotion === e} onClick={() => setEmotion(emotion === e ? "" : e)}>
-                                {label(e)}
-                              </Chip>
-                            ))}
-                          {!moreEmotions && !MORE_EMOTIONS.includes(emotion as never) && (
-                            <Chip selected={false} onClick={() => setMoreEmotions(true)}>
-                              More…
-                            </Chip>
-                          )}
-                        </Stagger>
-                      </div>
-                    </Reveal>
+                <div className="flex shrink-0 items-center gap-2">
+                  {playbook.length > 1 && selectedPlaybook && !pickingSetup && (
+                    <button
+                      type="button"
+                      onClick={() => setPickingSetup(true)}
+                      className="min-h-9 rounded-full border border-white/[0.08] bg-white/[0.04] px-3.5 py-1 text-[12.5px] font-medium text-muted backdrop-blur-xl transition-colors hover:border-white/[0.16] hover:text-ink"
+                    >
+                      Change
+                    </button>
                   )}
-                  {showReason && (
-                    <Reveal key="plan-reason" focus delay={0.08}>
-                      <div className="space-y-2.5">
-                        <Label hint="optional" done={reasonReveal.settled && emotionReason.trim().length > 0} htmlFor="flow-reason">
-                          {emotion ? `What's behind feeling ${label(emotion).toLowerCase()}?` : "What's behind that feeling?"}
-                        </Label>
-                        <TextBlock id="flow-reason" maxLength={280} value={emotionReason} onChange={(e) => setEmotionReason(e.target.value)} placeholder="A few words is plenty." />
-                      </div>
-                    </Reveal>
-                  )}
-                  {showNews && (
-                    <Reveal key="plan-news" delay={0.08}>
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <Label
-                            done={newsAnswer !== null}
-                            hint={
-                              ffNews.loading
-                                ? "checking…"
-                                : ffNews.hasMajorNews
-                                  ? `${ffNews.events.length} major today`
-                                  : undefined
-                            }
-                          >
-                            Any news or events today?
-                          </Label>
-                          <button
-                            type="button"
-                            onClick={() => void askMinatoForexFactory()}
-                            disabled={ffNews.loading}
-                            title="Refresh major news from ForexFactory"
-                            aria-label="Refresh major news"
-                            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-muted transition-colors hover:bg-ink/[0.05] hover:text-ink active:scale-95 disabled:opacity-40"
-                          >
-                            <svg
-                              viewBox="0 0 24 24"
-                              className={cn("h-3.5 w-3.5", ffNews.loading && "animate-spin")}
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              aria-hidden
-                            >
-                              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                              <path d="M21 3v6h-6" />
-                            </svg>
-                            <span>Sync</span>
-                          </button>
-                        </div>
-
-                        <Stagger className="flex flex-wrap gap-2" delay={0.05}>
-                          <Chip selected={newsAnswer === true} onClick={() => chooseNews(true)}>
-                            Yes
-                          </Chip>
-                          <Chip selected={newsAnswer === false} onClick={() => chooseNews(false)}>
-                            No news
-                          </Chip>
-                        </Stagger>
-                        <AnimatePresence initial={false}>
-                          {newsAnswer && (
-                            <Collapse key="news-list">
-                              <ul className="mt-1 divide-y divide-line-soft overflow-hidden rounded-2xl border border-line bg-raised">
-                                <AnimatePresence initial={false}>
-                                  {newsEvents.map((ev) => (
-                                    <motion.li key={ev.id} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={FLOW_EXPAND} className="overflow-hidden">
-                                      <div className="flex items-center gap-2 px-4 py-2.5 transition-colors focus-within:bg-gold/[0.04]">
-                                        <input
-                                          autoFocus
-                                          aria-label="Event name"
-                                          value={ev.name}
-                                          onChange={(e) => patchEvent(ev.id, { name: e.target.value })}
-                                          placeholder="Event name, e.g. CPI, FOMC"
-                                          maxLength={80}
-                                          className="min-w-0 flex-1 bg-transparent py-1.5 text-[16px] text-ink outline-none placeholder:text-faint"
-                                        />
-                                        <input
-                                          type="time"
-                                          aria-label="Event time"
-                                          value={ev.time}
-                                          onChange={(e) => patchEvent(ev.id, { time: e.target.value })}
-                                          className="shrink-0 rounded-lg bg-ink/[0.05] px-2.5 py-1.5 text-[15px] tabular-nums text-ink outline-none transition-colors hover:bg-ink/[0.08] focus:bg-ink/[0.08]"
-                                        />
-                                        {newsEvents.length > 1 && (
-                                          <button
-                                            type="button"
-                                            aria-label="Remove event"
-                                            onClick={() => setNewsEvents((l) => l.filter((x) => x.id !== ev.id))}
-                                            className="shrink-0 rounded-lg p-1.5 text-faint/50 outline-none transition-all hover:bg-loss/10 hover:text-loss focus-visible:ring-2 focus-visible:ring-loss/30 active:scale-90"
-                                          >
-                                            <Sym name="trash" className="h-4 w-4" strokeWidth={1.8} />
-                                          </button>
-                                        )}
-                                      </div>
-                                    </motion.li>
-                                  ))}
-                                </AnimatePresence>
-                                <li>
-                                  <button
-                                    type="button"
-                                    onClick={() => setNewsEvents((l) => [...l, { id: uid("ev"), name: "", time: "" }])}
-                                    className="flex w-full items-center gap-2 px-4 py-3 text-left text-[15px] font-medium text-gold transition-colors hover:bg-gold/[0.05]"
-                                  >
-                                    <IconPlus /> Add event
-                                  </button>
-                                </li>
-                              </ul>
-                            </Collapse>
-                          )}
-                        </AnimatePresence>
-                      </div>
-                    </Reveal>
-                  )}
-                </AnimatePresence>
-              </div>
-            )}
-
-            {step === "thought" && (
-              <div>
-                <StepTitle
-                  title="Before you enter"
-                  subtitle="Note any thought or impulse."
-                />
-
-                {/* Apple-style thought list */}
-                <div className="space-y-2.5 pt-7">
-                  <Label done={nonEmptyThoughts.length > 0}>Your mind right now</Label>
-
-                  <ul className="divide-y divide-line-soft overflow-hidden rounded-[22px] border border-line bg-raised shadow-panel">
-                    <AnimatePresence initial={false}>
-                      {thoughts.map((th, idx) => {
-                        const vis = thoughtVisual(th.text, th.kind);
-                        return (
-                          <motion.li
-                            key={th.id}
-                            initial={{ opacity: 0, height: 0 }}
-                            animate={{ opacity: 1, height: "auto" }}
-                            exit={{ opacity: 0, height: 0 }}
-                            transition={FLOW_EXPAND}
-                            className="overflow-hidden"
-                          >
-                            <div className="flex gap-3 px-4 py-3.5 transition-colors focus-within:bg-gold/[0.04]">
-                              <button
-                                type="button"
-                                onClick={() => cycleThoughtKind(th.id, vis.kind)}
-                                title={`${vis.tag} — tap to change`}
-                                className="mt-0.5 shrink-0 self-start rounded-[9px] outline-none transition-transform active:scale-90 focus-visible:ring-2 focus-visible:ring-gold-strong/50"
-                              >
-                                <IconTile tile={vis.tile}>{vis.glyph}</IconTile>
-                              </button>
-                              <div className="min-w-0 flex-1">
-                                <ThoughtTextarea
-                                  autoFocus={idx === thoughts.length - 1}
-                                  aria-label={`Thought or impulse ${idx + 1}`}
-                                  value={th.text}
-                                  onChange={(e) => patchThought(th.id, e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey && th.text.trim()) {
-                                      e.preventDefault();
-                                      addThought();
-                                    }
-                                  }}
-                                  placeholder={
-                                    idx === 0
-                                      ? "Write a thought or impulse…"
-                                      : "Another…"
-                                  }
-                                  maxLength={280}
-                                />
-                              </div>
-                              {thoughts.length > 1 && (
-                                <button
-                                  type="button"
-                                  aria-label="Remove thought"
-                                  onClick={() => removeThought(th.id)}
-                                  className="mt-0.5 shrink-0 self-start rounded-lg p-1.5 text-faint/50 outline-none transition-all hover:bg-loss/10 hover:text-loss focus-visible:ring-2 focus-visible:ring-loss/30 active:scale-90"
-                                >
-                                  <Sym name="trash" className="h-4 w-4" strokeWidth={1.8} />
-                                </button>
-                              )}
-                            </div>
-                          </motion.li>
-                        );
-                      })}
-                    </AnimatePresence>
-                    <li>
-                      <button
-                        type="button"
-                        onClick={() => addThought()}
-                        className="flex w-full items-center gap-2.5 px-4 py-3.5 text-left text-[14.5px] font-medium text-gold transition-colors hover:bg-gold/[0.05]"
-                      >
-                        <IconPlus /> Add another
-                      </button>
-                    </li>
-                  </ul>
+                  {selectedPlaybook && !pickingSetup && <WinOddsRing draft={draftPlan} entries={entries} plans={plans} />}
                 </div>
+              </div>
 
-                {/* Optional extras — tucked away, Apple-clean */}
-                <div className="pt-6">
-                  <Disclosure
-                    key={`add-more-${resetSeq}`}
-                    label="Add more"
-                    defaultOpen={false}
-                  >
-                    <div className="space-y-6 pt-1">
-                      {/* Chart snapshot */}
-                      <div className="space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2.5">
-                            <IconTile tile="bg-gradient-to-b from-[#0ea5e9] to-[#0284c7]" className="h-6 w-6 rounded-[7px]">
-                              <GlyphCamera />
-                            </IconTile>
-                            <Label done={images.length > 0}>
-                              Chart snapshot
-                            </Label>
-                          </div>
-                          {images.length > 0 && <span className="text-[12px] font-medium text-profit">{images.length}/2</span>}
-                        </div>
-                        <ImageUploader items={images} onChange={updateImagesAndCache} max={2} variant="apple" />
+              {(!selectedPlaybook || pickingSetup) && (
+                <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Setup">
+                  {playbook.map((p) => {
+                    const n = setupRules(p).length;
+                    return (
+                      <ChoiceCard
+                        key={p.id}
+                        selected={playbookId === p.id}
+                        title={p.name}
+                        meta={`${n} ${n === 1 ? "rule" : "rules"}`}
+                        onClick={() => {
+                          setPlaybookId(p.id);
+                          setRuleStates({});
+                          setPickingSetup(false);
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+
+              <PlanIntervention inline={embedded} item={nudge.current} onAction={onNudgeAction} onDismiss={nudge.dismiss} onMute={nudge.mute} />
+
+              <AnimatePresence initial={false}>
+                {selectedPlaybook && rules.length > 0 && (
+                  <Collapse key={selectedPlaybook.id}>
+                    <div className="space-y-2.5 pb-1">
+                      <div className="h-[3px] overflow-hidden rounded-full bg-white/[0.08]">
+                        <div className="h-full rounded-full bg-profit transition-[width] duration-300" style={{ width: `${(confirmedRules / rules.length) * 100}%` }} />
                       </div>
-
-                      {/* Guard against */}
-                      <div className="space-y-2.5">
-                        <Label done={watch.length > 0}>
-                          Guard against
-                        </Label>
-                        <div className="flex flex-wrap gap-2">
-                          {primaryWatchOptions.map((o) => {
-                            const isSelected = watch.includes(o.key);
-                            return (
-                              <Chip
-                                key={o.key}
-                                tone="gold"
-                                selected={isSelected}
-                                onClick={() => setWatch((w) => (w.includes(o.key) ? w.filter((k) => k !== o.key) : [...w, o.key]))}
-                              >
-                                <span>{o.label}</span>
-                              </Chip>
-                            );
-                          })}
-                          {moreWatch &&
-                            extraWatchOptions.map((o) => {
-                              const isSelected = watch.includes(o.key);
-                              return (
-                                <Chip
-                                  key={o.key}
-                                  tone="gold"
-                                  selected={isSelected}
-                                  onClick={() => setWatch((w) => (w.includes(o.key) ? w.filter((k) => k !== o.key) : [...w, o.key]))}
-                                >
-                                  <span>{o.label}</span>
-                                </Chip>
-                              );
-                            })}
-                          {!moreWatch && extraWatchOptions.length > 0 && (
-                            <Chip selected={false} onClick={() => setMoreWatch(true)}>
-                              More…
-                            </Chip>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Instrument & Key level */}
-                      <div className="grid gap-4 border-t border-line-soft pt-5 sm:grid-cols-2">
-                        <div className="space-y-2.5">
-                          <Label htmlFor="flow-instrument">Instrument</Label>
-                          <TextBox
-                            id="flow-instrument"
-                            value={instrument}
-                            onChange={(e) => {
-                              manualFieldEditsRef.current.instrument = true;
-                              setInstrument(e.target.value.toUpperCase());
-                            }}
-                            placeholder="MNQ"
-                          />
-                          {suggestedInstruments.length > 1 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {suggestedInstruments.map((i) => (
-                                <button
-                                  key={i}
-                                  type="button"
-                                  onClick={() => {
-                                    haptic.selection();
-                                    manualFieldEditsRef.current.instrument = true;
-                                    setInstrument(i);
-                                  }}
+                      <GlassCard className="divide-y divide-white/[0.06]">
+                        {rules.map((r, i) => {
+                          const checked = ruleStates[String(i)] === "ready";
+                          const h = statFor(history, playbookId, r.text || `Rule ${i + 1}`);
+                          const keptPct = h && h.planned >= 3 ? Math.round(((h.planned - h.skipped) / h.planned) * 100) : null;
+                          return (
+                            <button
+                              key={i}
+                              type="button"
+                              role="checkbox"
+                              aria-checked={checked}
+                              onClick={() => {
+                                haptic.selection();
+                                setRuleStates({ ...ruleStates, [String(i)]: checked ? "waiting" : "ready" });
+                              }}
+                              className={cn(
+                                "flex min-h-[52px] w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-white/[0.03] active:bg-white/[0.05]",
+                                checked && "bg-profit/[0.06]",
+                              )}
+                            >
+                              <div className="flex min-w-0 flex-1 items-start gap-3">
+                                <span
                                   className={cn(
-                                    "rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium transition-colors",
-                                    finalInstrument === i
-                                      ? "border-gold/55 bg-gold/12 text-gold-deep dark:text-gold"
-                                      : "border-line bg-raised text-muted hover:text-ink",
+                                    "mt-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full border transition-all duration-200",
+                                    checked ? "border-profit bg-profit text-canvas" : "border-white/[0.16] text-transparent",
                                   )}
                                 >
-                                  {i}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                        <div className="space-y-2.5">
-                          <Label htmlFor="flow-draw">Key level</Label>
-                          <TextBox
-                            id="flow-draw"
-                            value={draw}
-                            onChange={(e) => setDraw(e.target.value)}
-                            placeholder="London low, 15m FVG…"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </Disclosure>
-                </div>
-              </div>
-            )}
-
-            {step === "setup" && (
-              <div className="space-y-5">
-                <div className="flex flex-wrap items-start justify-between gap-2.5">
-                  <div className="min-w-0 flex-1 basis-[12rem]">
-                    <StepTitle title={selectedPlaybook ? selectedPlaybook.name : "Pick your setup"} subtitle={selectedPlaybook ? `${confirmedRules} of ${rules.length} rules confirmed` : "Select the playbook setup you are trading."} />
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {playbook.length > 1 && selectedPlaybook && !pickingSetup && (
-                      <button
-                        type="button"
-                        onClick={() => setPickingSetup(true)}
-                        className="rounded-full border border-line bg-raised px-3 py-1 text-[12.5px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
-                      >
-                        Change setup
-                      </button>
-                    )}
-                    {selectedPlaybook && !pickingSetup && <WinOddsRing draft={draftPlan} entries={entries} plans={plans} />}
-                  </div>
-                </div>
-
-                {(!selectedPlaybook || pickingSetup) && (
-                  <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Setup">
-                    {playbook.map((p) => {
-                      const n = setupRules(p).length;
-                      return (
-                        <ChoiceCard
-                          key={p.id}
-                          selected={playbookId === p.id}
-                          title={p.name}
-                          meta={`${n} ${n === 1 ? "rule" : "rules"}`}
-                          onClick={() => {
-                            setPlaybookId(p.id);
-                            setRuleStates({});
-                            setPickingSetup(false);
-                          }}
-                        />
-                      );
-                    })}
-                  </div>
-                )}
-
-                <PlanIntervention inline={embedded} item={nudge.current} onAction={onNudgeAction} onDismiss={nudge.dismiss} onMute={nudge.mute} />
-
-                <AnimatePresence initial={false}>
-                  {selectedPlaybook && rules.length > 0 && (
-                    <Collapse key={selectedPlaybook.id}>
-                      <div className="space-y-2.5 pb-1">
-                        <div className="h-[3px] overflow-hidden rounded-full bg-line-soft">
-                          <div className="h-full rounded-full bg-profit transition-[width] duration-300" style={{ width: `${(confirmedRules / rules.length) * 100}%` }} />
-                        </div>
-                        <div className="divide-y divide-line-soft overflow-hidden rounded-[22px] border border-line bg-raised shadow-panel">
-                          {rules.map((r, i) => {
-                            const checked = ruleStates[String(i)] === "ready";
-                            const h = statFor(history, playbookId, r.text || `Rule ${i + 1}`);
-                            const keptPct = h && h.planned >= 3 ? Math.round(((h.planned - h.skipped) / h.planned) * 100) : null;
-                            return (
-                              <button
-                                key={i}
-                                type="button"
-                                role="checkbox"
-                                aria-checked={checked}
-                                onClick={() => {
-                                  haptic.selection();
-                                  setRuleStates({ ...ruleStates, [String(i)]: checked ? "waiting" : "ready" });
-                                }}
-                                className={cn(
-                                  "flex w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-ink/[0.025] active:bg-ink/[0.05]",
-                                  checked && "bg-profit/[0.05]",
-                                )}
-                              >
-                                <div className="flex min-w-0 flex-1 items-start gap-3">
-                                  <span
-                                    className={cn(
-                                      "mt-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full border transition-all duration-200",
-                                      checked ? "border-profit bg-profit text-canvas" : "border-line-strong text-transparent",
-                                    )}
-                                  >
-                                    <IconCheck className="h-3 w-3" />
+                                  <IconCheck className="h-3 w-3" />
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className={cn("block break-words whitespace-normal text-[14.5px] font-medium leading-snug", checked ? "text-ink" : "text-ink/90")}>
+                                    {r.text || `Rule ${i + 1}`}
                                   </span>
-                                  <span className="min-w-0 flex-1">
-                                    <span className={cn("block break-words whitespace-normal leading-snug text-[14.5px] font-medium", checked ? "text-ink" : "text-ink/90")}>
-                                      {r.text || `Rule ${i + 1}`}
+                                  {r.description && (
+                                    <span className="mt-0.5 block break-words whitespace-normal text-[12px] leading-relaxed text-muted">
+                                      {r.description}
                                     </span>
-                                    {r.description && (
-                                      <span className="mt-0.5 block break-words whitespace-normal text-[12px] leading-relaxed text-muted">
-                                        {r.description}
-                                      </span>
-                                    )}
-                                  </span>
-                                </div>
-                                {keptPct !== null && (
-                                  <span className="mt-0.5 shrink-0 self-start rounded-full bg-ink/[0.05] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-faint">
-                                    {keptPct}% kept
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </Collapse>
-                  )}
-                </AnimatePresence>
-              </div>
-            )}
+                                  )}
+                                </span>
+                              </div>
+                              {keptPct !== null && (
+                                <span className="mt-0.5 shrink-0 self-start rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-faint">
+                                  {keptPct}%
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </GlassCard>
+                    </div>
+                  </Collapse>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
 
-            {step === "trade" && (
-              <div className="space-y-6">
-                {playbook.length === 0 && !createdId && <WinOddsCard draft={draftPlan} entries={entries} plans={plans} />}
-                {!createdId && (
-                  <div className="flex items-center justify-between gap-2.5">
-                    <div className="min-w-0 flex-1">
-                      <Segmented
-                        value={mode}
-                        onChange={(m) => {
-                          setMode(m);
-                          setSaveError(null);
+          {step === "trade" && (
+            <div className="space-y-6 pb-8">
+              {/* 1. Large Title + Subtitle */}
+              <div className="flex items-start justify-between gap-3">
+                <StepTitle title="Log trade" subtitle={`${formatDateMedium(tradeDate)} · ${finalInstrument}`} />
+                {!createdId && embedded && mode === "manual" && (
+                  <button
+                    type="button"
+                    aria-label="Sync with TradingView"
+                    title="Sync with TradingView"
+                    onClick={() => {
+                      haptic.selection();
+                      pendingForceSyncRef.current = true;
+                      postToEmbedHost("edgebook:request-tv-state", { force: true, sessionId: journalSessionRef.current });
+                    }}
+                    className="mt-1 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-ink/[0.06] px-3 text-[13px] font-medium text-ink transition-colors hover:bg-ink/[0.1] active:scale-[0.97] dark:bg-[#2C2C2E] dark:text-white/85"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="M13.5 8a5.5 5.5 0 1 1-1.38-3.65" />
+                      <path d="M13.5 2.5v2.75H10.75" />
+                    </svg>
+                    <span>Sync</span>
+                  </button>
+                )}
+              </div>
+
+              {groupedTradeNews.length > 0 && <CompactNewsStrip groups={groupedTradeNews} />}
+              {playbook.length === 0 && !createdId && <WinOddsCard draft={draftPlan} entries={entries} plans={plans} />}
+
+              {mode === "manual" && (
+                <div className="space-y-6">
+                  {/* 2. Card-free Hero P&L + Loss|Profit SegmentedControl */}
+                  <HeroPnlInput
+                    pnl={pnl}
+                    sym={sym}
+                    isNegative={isPnlNegative}
+                    pnlValue={pnlValue}
+                    pnlInvalid={pnlInvalid}
+                    pulseSeq={pnlPulseSeq}
+                    onChangeRaw={(nextPnl) => {
+                      pnlEditedManuallyRef.current = true;
+                      setPnl(nextPnl);
+                    }}
+                    onToggleSign={togglePnlSign}
+                    onSetSign={setPnlSign}
+                    onEnterNext={() => {
+                      if (!direction) {
+                        document.querySelector<HTMLButtonElement>("#flow-direction-control button")?.focus();
+                      } else {
+                        document.getElementById("flow-entry-price")?.focus();
+                      }
+                    }}
+                  />
+
+                  {/* 3. Full-width Long|Short SegmentedControl (no conflicting arrows; semantic label tint only when selected) */}
+                  <div className="space-y-2">
+                    <motion.div
+                      key={`dir-pulse-${dirPulseSeq}`}
+                      animate={dirPulseSeq > 0 && !direction ? { scale: [1, 1.015, 1] } : undefined}
+                      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                      className={cn(
+                        "rounded-[10px] transition-shadow duration-200",
+                        dirPulseSeq > 0 && !direction && "ring-2 ring-[#D8B36A]/65",
+                      )}
+                    >
+                      <SegmentedControl
+                        id="flow-direction-control"
+                        fullWidth
+                        layoutId="trade-direction-seg"
+                        label="Direction"
+                        value={direction}
+                        onChange={(v) => {
+                          if (!v) return;
+                          manualFieldEditsRef.current.direction = true;
+                          setDirection(v);
                         }}
                         options={[
-                          { id: "manual", label: "Manual" },
-                          { id: "import", label: "Import CSV" },
+                          { id: "long", label: "Long", tone: "profit" },
+                          { id: "short", label: "Short", tone: "loss" },
                         ]}
                       />
-                    </div>
-                    {embedded && mode === "manual" && (
-                      <button
-                        type="button"
-                        aria-label="Sync with TradingView"
-                        title="Sync with TradingView"
-                        onClick={() => {
-                          haptic.selection();
-                          pendingForceSyncRef.current = true;
-                          postToEmbedHost("edgebook:request-tv-state", { force: true, sessionId: journalSessionRef.current });
-                        }}
-                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-line-strong/80 bg-raised/90 px-3 text-[12px] font-semibold tracking-[-0.01em] text-ink shadow-[0_1px_3px_rgb(0_0_0/0.12),inset_0_1px_0_rgb(255_255_255/0.06)] backdrop-blur-md transition-all hover:border-gold/50 hover:bg-ink/[0.06] active:scale-[0.96]"
-                      >
-                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="text-gold-strong" aria-hidden>
-                          <path d="M13.5 8a5.5 5.5 0 1 1-1.38-3.65" />
-                          <path d="M13.5 2.5v2.75H10.75" />
-                        </svg>
-                        <span>Sync</span>
-                      </button>
-                    )}
+                    </motion.div>
+
+                    {/* Non-blocking footnote when direction + points disagree with P&L sign */}
+                    <AnimatePresence initial={false}>
+                      {directionPnlMismatch && (
+                        <Collapse key="dir-pnl-mismatch">
+                          <p role="note" className="px-1 text-[13px] leading-[1.38] text-ink/60 dark:text-white/60">
+                            {directionPnlMismatch}
+                          </p>
+                        </Collapse>
+                      )}
+                    </AnimatePresence>
                   </div>
-                )}
 
-                {mode === "manual" && (
-                  <div>
+                  {/* 4. Inset group: Execution (Entry / Exit / Hold time) */}
+                  <InsetGroup title="Execution">
+                    {/* Entry row */}
                     <div
-                      onClick={() => document.getElementById("flow-pnl")?.focus()}
-                      className="cursor-text rounded-[26px] border border-line bg-raised px-6 py-7 text-center transition-[border-color,box-shadow] duration-150 focus-within:border-gold/50 focus-within:ring-4 focus-within:ring-gold/10"
+                      onClick={() => document.getElementById("flow-entry-price")?.focus()}
+                      className="flex min-h-[56px] cursor-text items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
                     >
-                      <Label htmlFor="flow-pnl">Net P&amp;L</Label>
-                      <div className="mt-3 flex items-baseline justify-center gap-1.5">
-                        <span className="text-[28px] text-faint">{sym}</span>
-                        <input
-                          id="flow-pnl"
-                          inputMode="decimal"
-                          enterKeyHint="next"
-                          autoComplete="off"
-                          value={pnl}
-                          onChange={(e) => {
-                            pnlEditedManuallyRef.current = true;
-                            setPnl(cleanNumber(e.target.value));
-                          }}
-                          placeholder="0.00"
-                          aria-invalid={pnlInvalid || undefined}
-                          style={{ width: `${Math.max(pnl.length, 4)}ch` }}
-                          className={cn(
-                            "max-w-full border-0 bg-transparent p-0 text-center text-[44px] font-semibold tracking-[-0.03em] tabular-nums !shadow-none !outline-none !ring-0 placeholder:text-faint/60",
-                            pnlValue > 0 && "text-profit",
-                            pnlValue < 0 && "text-loss",
-                            pnlInvalid && "text-loss",
-                          )}
-                        />
-                      </div>
-                      <p className="mt-2 min-h-5 text-[12.5px] text-faint">
-                        {pnlInvalid ? <span className="text-loss">Numbers only — negative for a loss</span> : "Negative for a loss"}
-                      </p>
-                    </div>
-
-                    {(pnlDone || direction !== null) && (
-                      <Reveal>
-                        <div className="space-y-3">
-                          <Label done={direction !== null}>Direction</Label>
-                          <BinaryChoice
-                            value={direction === null ? null : direction === "long"}
-                            onChange={(v) => {
-                              manualFieldEditsRef.current.direction = true;
-                              setDirection(v ? "long" : "short");
-                            }}
-                            options={["Long", "Short"]}
-                          />
-                        </div>
-                      </Reveal>
-                    )}
-
-                    {direction !== null && (
-                      <Reveal>
-                        <div className="space-y-3">
-                          <Label hint="price & NY time · optional" done={entryN !== null && exitN !== null}>
-                            Entry &amp; exit
-                          </Label>
-                          <div className="grid grid-cols-2 gap-3">
-                            <TicketCard
-                              id="flow-entry-price"
-                              title="Entry"
-                              tile="bg-gradient-to-b from-gold-strong to-gold-deep"
-                              glyph={<GlyphArrowIn />}
-                              price={entryPrice}
-                              onPrice={(v) => {
-                                manualFieldEditsRef.current.entryPrice = Boolean(v.trim());
-                                setEntryPrice(cleanPrice(v));
-                              }}
-                              time={entryTime}
-                              onTime={(t) => {
+                      <div className="flex min-w-0 items-center gap-3">
+                        <SettingsTile hue="blue">
+                          <GlyphArrowIn />
+                        </SettingsTile>
+                        <div className="min-w-0">
+                          <label htmlFor="flow-entry-price" className="block text-[15px] font-medium leading-[1.25] text-ink">
+                            Entry
+                          </label>
+                          <div onClick={(e) => e.stopPropagation()} className="mt-0.5">
+                            <TimeField
+                              id="flow-in"
+                              label="Entry time"
+                              variant="inline"
+                              value={entryTime}
+                              onChange={(t) => {
                                 manualFieldEditsRef.current.entryTime = true;
                                 setEntryTime(t);
                               }}
-                              timeId="flow-in"
+                              onEnterNext={() => document.getElementById("flow-exit-price")?.focus()}
+                              tradingDateLabel={formatDateMedium(tradeDate)}
                             />
-                            <TicketCard
-                              id="flow-exit-price"
-                              title="Exit"
-                              tile="bg-gradient-to-b from-[#8f99a8] to-[#667085]"
-                              glyph={<GlyphArrowOut />}
-                              price={exitPrice}
-                              placeholder="—"
-                              onPrice={(v) => {
-                                manualFieldEditsRef.current.exitPrice = Boolean(v.trim());
-                                setExitPrice(cleanPrice(v));
-                              }}
-                              onBlur={() => {
-                                if (exitN !== null && !exitReason) {
-                                  const inf = inferExitReason({
-                                    exitPrice: exitN,
-                                    entryPrice: entryN,
-                                    stopLoss: stopN,
-                                    takeProfit: targetN,
-                                    stopAdjustments,
-                                  });
-                                  if (inf) {
-                                    setExitReason(inf.exitReason);
-                                    setExitLinkedStopId(inf.exitLinkedStopId);
-                                  }
-                                }
-                              }}
-                              time={exitTime}
-                              onTime={(t) => {
+                          </div>
+                        </div>
+                      </div>
+                      <input
+                        id="flow-entry-price"
+                        aria-label="Entry price"
+                        inputMode="decimal"
+                        enterKeyHint="next"
+                        autoComplete="off"
+                        value={entryPrice}
+                        onChange={(e) => {
+                          manualFieldEditsRef.current.entryPrice = Boolean(e.target.value.trim());
+                          setEntryPrice(cleanPrice(e.target.value));
+                        }}
+                        onBlur={() => {
+                          if (entryPrice.trim()) setEntryPrice(formatPriceOnBlur(entryPrice));
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            document.getElementById("flow-exit-price")?.focus();
+                          }
+                        }}
+                        placeholder="0.00"
+                        className="w-[128px] shrink-0 border-0 bg-transparent p-0 text-right text-[17px] font-medium tabular-nums text-ink !shadow-none !outline-none !ring-0 placeholder:text-ink/30 dark:placeholder:text-white/30"
+                      />
+                    </div>
+
+                    {/* Exit row */}
+                    <div
+                      onClick={() => document.getElementById("flow-exit-price")?.focus()}
+                      className="flex min-h-[56px] cursor-text items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <SettingsTile hue="orange">
+                          <GlyphArrowOut />
+                        </SettingsTile>
+                        <div className="min-w-0">
+                          <label htmlFor="flow-exit-price" className="block text-[15px] font-medium leading-[1.25] text-ink">
+                            Exit
+                          </label>
+                          <div onClick={(e) => e.stopPropagation()} className="mt-0.5">
+                            <TimeField
+                              id="flow-out"
+                              label="Exit time"
+                              variant="inline"
+                              value={exitTime}
+                              onChange={(t) => {
                                 manualFieldEditsRef.current.exitTime = true;
                                 setExitTime(t);
                               }}
-                              timeId="flow-out"
-                              foot={
-                                movePts !== null || heldMin !== null || exitReason ? (
-                                  <>
-                                    {movePts !== null && (
-                                      <span className={cn("font-medium", movePts > 0 && "text-profit", movePts < 0 && "text-loss")}>
-                                        {movePts > 0 ? "+" : movePts < 0 ? "−" : ""}
-                                        {fmtPts(Math.abs(movePts))} pts
-                                      </span>
-                                    )}
-                                    {movePts !== null && holdDurationLabel !== null && " · "}
-                                    {holdDurationLabel !== null && `held ${holdDurationLabel}`}
-                                    {exitReason && (
-                                      <>
-                                        {(movePts !== null || holdDurationLabel !== null) && " · "}
-                                        <span className="font-semibold uppercase tracking-[0.04em] text-muted">
-                                          {exitReason === "sl"
-                                            ? "STOP LOSS"
-                                            : exitReason === "trailed-sl"
-                                              ? "TRAILED SL"
-                                              : exitReason === "tp"
-                                                ? "TAKE PROFIT"
-                                                : exitReason === "breakeven"
-                                                  ? "BREAKEVEN"
-                                                  : "MANUAL"}
-                                        </span>
-                                      </>
-                                    )}
-                                  </>
-                                ) : undefined
-                              }
+                              validateTime={isValidExitTime}
+                              tradingDateLabel={formatDateMedium(tradeDate)}
                             />
                           </div>
-
-                          {/* Minimal Major-Impact News Pills on the Log Trade step (only when major news exists) */}
-                          {!ffNews.loading && ffNews.hasMajorNews && (
-                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                              {ffNews.events.map((ev) => (
-                                <span
-                                  key={ev.id}
-                                  className="inline-flex items-center gap-1.5 rounded-full bg-loss/[0.08] px-2.5 py-1 text-[12px] font-medium leading-none text-ink"
-                                >
-                                  <span className="h-1.5 w-1.5 rounded-full bg-loss" aria-hidden />
-                                  <span>{ev.name}</span>
-                                  <span className="text-[11.5px] tabular-nums text-muted">{ev.time}</span>
-                                </span>
-                              ))}
-                            </div>
-                          )}
-
-                          <AnimatePresence initial={false}>
-                            {!levelsOpen && (
-                              <Collapse key="add-levels">
-                                <button type="button" onClick={() => setLevelsOpen(true)} className="flex min-h-11 items-center gap-1.5 text-[15px] font-medium text-gold transition-opacity hover:opacity-80">
-                                  <IconPlus /> Add stop loss &amp; take profit
-                                </button>
-                              </Collapse>
-                            )}
-                          </AnimatePresence>
                         </div>
-                      </Reveal>
-                    )}
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end">
+                        <input
+                          id="flow-exit-price"
+                          aria-label="Exit price"
+                          inputMode="decimal"
+                          enterKeyHint="done"
+                          autoComplete="off"
+                          value={exitPrice}
+                          onChange={(e) => {
+                            manualFieldEditsRef.current.exitPrice = Boolean(e.target.value.trim());
+                            setExitPrice(cleanPrice(e.target.value));
+                          }}
+                          onBlur={() => {
+                            const formatted = exitPrice.trim() ? formatPriceOnBlur(exitPrice) : "";
+                            if (formatted) setExitPrice(formatted);
+                            const parsedExit = parsePrice(formatted || exitPrice);
+                            if (parsedExit !== null && !exitReason) {
+                              const inf = inferExitReason({
+                                exitPrice: parsedExit,
+                                entryPrice: entryN,
+                                stopLoss: stopN,
+                                takeProfit: targetN,
+                                stopAdjustments,
+                              });
+                              if (inf) {
+                                setExitReason(inf.exitReason);
+                                setExitLinkedStopId(inf.exitLinkedStopId);
+                              }
+                            }
+                          }}
+                          placeholder="—"
+                          className="w-[128px] border-0 bg-transparent p-0 text-right text-[17px] font-medium tabular-nums text-ink !shadow-none !outline-none !ring-0 placeholder:text-ink/30 dark:placeholder:text-white/30"
+                        />
+                        {(movePts !== null || exitReason) && (
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[13px] leading-[1.2] tabular-nums">
+                            {movePts !== null && (
+                              <span
+                                className={cn(
+                                  "font-medium",
+                                  movePts > 0
+                                    ? "text-[#30D158]"
+                                    : movePts < 0
+                                      ? "text-[#FF453A]"
+                                      : "text-ink/60 dark:text-white/60",
+                                )}
+                              >
+                                {movePts > 0 ? "+" : movePts < 0 ? "\u2212" : ""}
+                                {fmtPts(Math.abs(movePts))} pts
+                              </span>
+                            )}
+                            {exitReason && (
+                              <span className="text-ink/45 dark:text-white/45">
+                                {movePts !== null ? "· " : ""}
+                                {exitReason === "sl"
+                                  ? "SL"
+                                  : exitReason === "trailed-sl"
+                                    ? "Trailed SL"
+                                    : exitReason === "tp"
+                                      ? "TP"
+                                      : exitReason === "breakeven"
+                                        ? "BE"
+                                        : "Manual"}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
 
-                    {direction !== null && levelsOpen && (
-                      <Reveal>
-                        <div className="space-y-3">
-                          <Label hint="optional" done={stopN !== null && targetN !== null}>
-                            Stop loss &amp; take profit
-                          </Label>
-                          <div className="grid grid-cols-2 gap-3">
-                            <TicketCard
+                    {/* Hold time row (auto-derived, tap-to-override as separate field) */}
+                    <div>
+                      <button
+                        type="button"
+                        aria-expanded={showHoldOverride}
+                        onClick={() => {
+                          haptic.selection();
+                          setShowHoldOverride((v) => {
+                            const nextOpen = !v;
+                            if (nextOpen) {
+                              requestAnimationFrame(() => document.getElementById("flow-hold-min")?.focus());
+                            }
+                            return nextOpen;
+                          });
+                        }}
+                        className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-black/[0.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#D8B36A]/55 dark:hover:bg-white/[0.02]"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <SettingsTile hue="indigo">
+                            <GlyphTimer />
+                          </SettingsTile>
+                          <div className="min-w-0">
+                            <span className="block text-[15px] font-medium leading-[1.25] text-ink">Hold time</span>
+                            <span className="mt-0.5 block text-[13px] leading-[1.2] text-ink/50 dark:text-white/50">
+                              {manualHoldMin.trim() ? "Overridden" : autoHoldMin !== null ? "Auto · tap to override" : "Tap to set"}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="shrink-0 text-[17px] font-medium tabular-nums text-ink">
+                          {holdDurationLabel ?? "—"}
+                        </span>
+                      </button>
+                      <AnimatePresence initial={false}>
+                        {showHoldOverride && (
+                          <Collapse key="hold-override">
+                            <div className="flex items-center justify-between gap-3 border-t border-black/[0.06] px-4 py-2.5 dark:border-white/[0.08]">
+                              <label htmlFor="flow-hold-min" className="pl-[40px] text-[13px] text-ink/60 dark:text-white/60">
+                                Override (minutes)
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  id="flow-hold-min"
+                                  aria-label="Override hold time in minutes"
+                                  inputMode="numeric"
+                                  autoComplete="off"
+                                  value={manualHoldMin}
+                                  onChange={(e) => setManualHoldMin(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
+                                  placeholder={autoHoldMin !== null ? String(autoHoldMin) : "0"}
+                                  className="w-20 rounded-[8px] bg-black/[0.06] px-2.5 py-1 text-right text-[15px] font-medium tabular-nums text-ink focus:outline-none focus:ring-2 focus:ring-[#D8B36A]/55 dark:bg-[#1C1C1E] placeholder:text-ink/30 dark:placeholder:text-white/30"
+                                />
+                                {manualHoldMin.trim() && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      haptic.selection();
+                                      setManualHoldMin("");
+                                    }}
+                                    className="text-[13px] font-medium text-ink/60 transition-colors hover:text-ink dark:text-white/60 dark:hover:text-white"
+                                  >
+                                    Reset
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </Collapse>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  </InsetGroup>
+
+                  {/* 5. Inset group of disclosure rows: SL / TP, MFE / MAE, More */}
+                  <InsetGroup>
+                    <InsetDisclosureRow
+                      key={`sl-tp-${resetSeq}`}
+                      title="SL / TP"
+                      icons={
+                        <>
+                          <SettingsTile hue="red"><GlyphShield /></SettingsTile>
+                          <SettingsTile hue="green"><GlyphTarget /></SettingsTile>
+                        </>
+                      }
+                      hasValue={stopN !== null || targetN !== null}
+                      summary={
+                        [stopN !== null ? `SL ${stopLoss}` : null, targetN !== null ? `TP ${takeProfit}` : null]
+                          .filter(Boolean)
+                          .join(" · ") || undefined
+                      }
+                      defaultOpen={false}
+                    >
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-2 divide-x divide-black/[0.08] dark:divide-white/[0.1]">
+                          <div className="pr-3">
+                            <label htmlFor="flow-sl" className="block text-[13px] text-ink/60 dark:text-white/60">
+                              Stop loss
+                            </label>
+                            <input
                               id="flow-sl"
-                              title="Stop loss"
-                              tile="bg-loss"
-                              glyph={<GlyphStop />}
-                              price={stopLoss}
-                              onPrice={(v) => {
-                                manualFieldEditsRef.current.stopLoss = Boolean(v.trim());
-                                setStopLoss(cleanPrice(v));
+                              inputMode="decimal"
+                              autoComplete="off"
+                              value={stopLoss}
+                              onChange={(e) => {
+                                manualFieldEditsRef.current.stopLoss = Boolean(e.target.value.trim());
+                                setStopLoss(cleanPrice(e.target.value));
                               }}
                               onBlur={() => {
-                                if (stopN !== null && stopN > 0) {
+                                const formatted = stopLoss.trim() ? formatPriceOnBlur(stopLoss) : "";
+                                if (formatted) setStopLoss(formatted);
+                                const parsedStop = parsePrice(formatted || stopLoss);
+                                if (parsedStop !== null && parsedStop > 0) {
                                   setStopAdjustments((prev) =>
                                     recordPriceAdjustment(prev, {
                                       kind: "sl",
-                                      toPrice: stopN,
+                                      toPrice: parsedStop,
                                       direction,
                                       entryPrice: entryN,
                                       source: "manual",
@@ -2599,96 +2817,156 @@ export function PlanTradeFlow({
                                   );
                                 }
                               }}
-                              invalid={levelNote !== null && stopN !== null && entryN !== null && (isLong ? stopN >= entryN : stopN <= entryN)}
-                              foot={riskPts !== null ? `${fmtPts(riskPts)} pts from entry` : ""}
+                              placeholder="0.00"
+                              aria-invalid={Boolean(levelNote && stopN !== null && entryN !== null && (isLong ? stopN >= entryN : stopN <= entryN)) || undefined}
+                              className="mt-1 w-full border-0 bg-transparent p-0 text-[17px] font-medium tabular-nums text-ink !shadow-none !outline-none !ring-0 placeholder:text-ink/30 dark:placeholder:text-white/30"
                             />
-                            <TicketCard
+                            {riskPts !== null && (
+                              <span className="mt-0.5 block text-[13px] tabular-nums text-ink/50 dark:text-white/50">
+                                {fmtPts(riskPts)} pts
+                              </span>
+                            )}
+                          </div>
+                          <div className="pl-3">
+                            <label htmlFor="flow-tp" className="block text-[13px] text-ink/60 dark:text-white/60">
+                              Take profit
+                            </label>
+                            <input
                               id="flow-tp"
-                              title="Take profit"
-                              tile="bg-profit"
-                              glyph={<GlyphTarget />}
-                              price={takeProfit}
-                              onPrice={(v) => {
-                                manualFieldEditsRef.current.takeProfit = Boolean(v.trim());
-                                setTakeProfit(cleanPrice(v));
+                              inputMode="decimal"
+                              autoComplete="off"
+                              value={takeProfit}
+                              onChange={(e) => {
+                                manualFieldEditsRef.current.takeProfit = Boolean(e.target.value.trim());
+                                setTakeProfit(cleanPrice(e.target.value));
                               }}
-                              invalid={levelNote !== null && targetN !== null && entryN !== null && (isLong ? targetN <= entryN : targetN >= entryN)}
-                              foot={rewardPts !== null ? `${fmtPts(rewardPts)} pts from entry` : ""}
+                              onBlur={() => {
+                                if (takeProfit.trim()) setTakeProfit(formatPriceOnBlur(takeProfit));
+                              }}
+                              placeholder="0.00"
+                              aria-invalid={Boolean(levelNote && targetN !== null && entryN !== null && (isLong ? targetN <= entryN : targetN >= entryN)) || undefined}
+                              className="mt-1 w-full border-0 bg-transparent p-0 text-[17px] font-medium tabular-nums text-ink !shadow-none !outline-none !ring-0 placeholder:text-ink/30 dark:placeholder:text-white/30"
+                            />
+                            {rewardPts !== null && (
+                              <span className="mt-0.5 block text-[13px] tabular-nums text-ink/50 dark:text-white/50">
+                                {fmtPts(rewardPts)} pts
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <AnimatePresence initial={false}>
+                          {levelNote && (
+                            <Collapse key="level-note">
+                              <p role="status" className="text-[13px] text-[#FF453A]">
+                                {levelNote}
+                              </p>
+                            </Collapse>
+                          )}
+                        </AnimatePresence>
+                        <AnimatePresence initial={false}>
+                          {levelStats.length > 0 && (
+                            <Collapse key="level-stats">
+                              <StatStrip stats={levelStats} />
+                            </Collapse>
+                          )}
+                        </AnimatePresence>
+                        <StopTrailInteractive
+                          adjustments={stopAdjustments}
+                          onChange={setStopAdjustments}
+                          direction={direction}
+                          entryPrice={entryN}
+                          currentStopPrice={stopN}
+                          onCurrentStopChange={(s) => {
+                            manualFieldEditsRef.current.stopLoss = Boolean(s.trim());
+                            setStopLoss(cleanPrice(s));
+                          }}
+                        />
+                      </div>
+                    </InsetDisclosureRow>
+
+                    <InsetDisclosureRow
+                      key={`mfe-mae-${resetSeq}`}
+                      title="MFE / MAE"
+                      icons={
+                        <>
+                          <SettingsTile hue="green"><GlyphArrowUp /></SettingsTile>
+                          <SettingsTile hue="red"><GlyphArrowDown /></SettingsTile>
+                        </>
+                      }
+                      hasValue={Boolean(maxProfit.trim() || maxLoss.trim())}
+                      summary={
+                        [
+                          maxProfit.trim() ? `+${sym}${maxProfit}` : null,
+                          maxLoss.trim() ? `\u2212${sym}${maxLoss.replace(/^-/, "")}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || undefined
+                      }
+                      defaultOpen={false}
+                    >
+                      <PeakProfitLinkCard
+                        maxProfit={maxProfit}
+                        onMaxProfitChange={setMaxProfit}
+                        maxProfitPrice={maxProfitPrice}
+                        onMaxProfitPriceChange={setMaxProfitPrice}
+                        maxLoss={maxLoss}
+                        onMaxLossChange={setMaxLoss}
+                        maxLossPrice={maxLossPrice}
+                        onMaxLossPriceChange={setMaxLossPrice}
+                        closedPnl={Number.isFinite(pnlValue) ? pnlValue : null}
+                        exitPrice={exitN}
+                        exitReason={exitReason}
+                        onExitReasonChange={(r) => {
+                          manualFieldEditsRef.current.exitReason = true;
+                          setExitReason(r);
+                        }}
+                        exitLinkedStopId={exitLinkedStopId}
+                        onExitLinkedStopIdChange={setExitLinkedStopId}
+                        profitLeftReasonKey={profitLeftReasonKey}
+                        onProfitLeftReasonKeyChange={setProfitLeftReasonKey}
+                        profitLeftReason={profitLeftReason}
+                        onProfitLeftReasonChange={setProfitLeftReason}
+                        stopAdjustments={stopAdjustments}
+                        sym={sym}
+                      />
+                    </InsetDisclosureRow>
+
+                    <InsetDisclosureRow
+                      key={`more-detail-${resetSeq}`}
+                      title="More"
+                      icons={<SettingsTile hue="gray"><GlyphMore /></SettingsTile>}
+                      hasValue={quantity !== "1" || Boolean(rr.trim()) || tradeDate !== todayKey() || finalInstrument !== DEFAULT_INSTRUMENT}
+                      summary={
+                        [
+                          finalInstrument !== DEFAULT_INSTRUMENT ? finalInstrument : null,
+                          quantity !== "1" ? `Qty ${quantity}` : null,
+                          rr.trim() ? `${rr}R` : null,
+                          tradeDate !== todayKey() ? formatDateMedium(tradeDate) : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || undefined
+                      }
+                      defaultOpen={false}
+                    >
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="space-y-1.5">
+                            <Label htmlFor="flow-instrument">Instrument</Label>
+                            <TextBox
+                              id="flow-instrument"
+                              value={instrument}
+                              onChange={(e) => {
+                                manualFieldEditsRef.current.instrument = true;
+                                setInstrument(e.target.value.toUpperCase());
+                              }}
+                              placeholder={DEFAULT_INSTRUMENT}
+                              className="font-medium uppercase"
                             />
                           </div>
-                          <AnimatePresence initial={false}>
-                            {levelNote && (
-                              <Collapse key="level-note">
-                                <p role="status" className="px-1 text-[13px] text-loss">
-                                  {levelNote}
-                                </p>
-                              </Collapse>
-                            )}
-                          </AnimatePresence>
-                          <AnimatePresence initial={false}>
-                            {levelStats.length > 0 && (
-                              <Collapse key="level-stats">
-                                <StatStrip stats={levelStats} />
-                              </Collapse>
-                            )}
-                          </AnimatePresence>
-                          <StopTrailInteractive
-                            adjustments={stopAdjustments}
-                            onChange={setStopAdjustments}
-                            direction={direction}
-                            entryPrice={entryN}
-                            currentStopPrice={stopN}
-                            onCurrentStopChange={(s) => {
-                              manualFieldEditsRef.current.stopLoss = Boolean(s.trim());
-                              setStopLoss(cleanPrice(s));
-                            }}
-                          />
-                        </div>
-                      </Reveal>
-                    )}
-
-                    {direction !== null && (pnlDone || maxProfit.trim() !== "" || maxLoss.trim() !== "" || exitN !== null) && (
-                      <Reveal>
-                        <PeakProfitLinkCard
-                          maxProfit={maxProfit}
-                          onMaxProfitChange={setMaxProfit}
-                          maxProfitPrice={maxProfitPrice}
-                          onMaxProfitPriceChange={setMaxProfitPrice}
-                          maxLoss={maxLoss}
-                          onMaxLossChange={setMaxLoss}
-                          maxLossPrice={maxLossPrice}
-                          onMaxLossPriceChange={setMaxLossPrice}
-                          closedPnl={Number.isFinite(pnlValue) ? pnlValue : null}
-                          exitPrice={exitN}
-                          exitReason={exitReason}
-                          onExitReasonChange={(r) => {
-                            manualFieldEditsRef.current.exitReason = true;
-                            setExitReason(r);
-                          }}
-                          exitLinkedStopId={exitLinkedStopId}
-                          onExitLinkedStopIdChange={setExitLinkedStopId}
-                          profitLeftReasonKey={profitLeftReasonKey}
-                          onProfitLeftReasonKeyChange={setProfitLeftReasonKey}
-                          profitLeftReason={profitLeftReason}
-                          onProfitLeftReasonChange={setProfitLeftReason}
-                          stopAdjustments={stopAdjustments}
-                          sym={sym}
-                        />
-                      </Reveal>
-                    )}
-
-                    {direction !== null && (
-                      <Reveal delay={0.12}>
-                        <div className="space-y-3">
-                          <Label done={quantityOk} hint="contracts, shares or lots" htmlFor="flow-qty">
-                            Quantity
-                          </Label>
-                          <div className="flex items-center gap-3">
-                            <div
-                              onClick={() => document.getElementById("flow-qty")?.focus()}
-                              className="flex h-14 min-w-0 flex-1 cursor-text items-center rounded-2xl border border-line bg-raised px-5 transition-[border-color,box-shadow] duration-150 focus-within:border-gold/50 focus-within:ring-4 focus-within:ring-gold/10"
-                            >
-                              <input
+                          <div className="space-y-1.5">
+                            <Label htmlFor="flow-qty">Quantity</Label>
+                            <div className="flex items-center gap-2">
+                              <TextBox
                                 id="flow-qty"
                                 inputMode="decimal"
                                 enterKeyHint="done"
@@ -2699,24 +2977,19 @@ export function PlanTradeFlow({
                                   setQuantity(e.target.value.replace(/[^\d.]/g, ""));
                                 }}
                                 placeholder="1"
-                                className="w-full min-w-0 border-0 bg-transparent p-0 text-[26px] font-semibold tracking-tight text-ink tabular-nums !shadow-none !outline-none !ring-0 placeholder:text-faint/60"
+                                className="font-medium tabular-nums"
                               />
+                              <Stepper label="Quantity" onStep={stepQuantity} canDecrement={!(quantityValue <= 1)} />
                             </div>
-                            <Stepper label="Quantity" onStep={stepQuantity} canDecrement={!(quantityValue <= 1)} />
                           </div>
                         </div>
-                      </Reveal>
-                    )}
-
-                    <div className="pt-7">
-                      <Disclosure key={`more-detail-${resetSeq}`} label="More detail" defaultOpen={false}>
-                        <div className="grid grid-cols-2 gap-4">
-                          <div className="space-y-2.5">
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="space-y-1.5">
                             <Label htmlFor="flow-date">Day</Label>
                             <TextBox id="flow-date" type="date" max={todayKey()} value={tradeDate} onChange={(e) => setTradeDate(e.target.value)} />
                           </div>
-                          <div className="space-y-2.5">
-                            <Label htmlFor="flow-rr" hint={manualR === null && realizedR !== null ? "auto from your prices" : undefined}>
+                          <div className="space-y-1.5">
+                            <Label htmlFor="flow-rr" hint={manualR === null && realizedR !== null ? "Auto" : undefined}>
                               R multiple
                             </Label>
                             <TextBox
@@ -2725,160 +2998,163 @@ export function PlanTradeFlow({
                               placeholder={realizedR !== null ? realizedR.toFixed(2) : "2.5"}
                               value={rr}
                               onChange={(e) => setRr(cleanNumber(e.target.value))}
-                              className="tabular-nums font-medium"
+                              className="font-medium tabular-nums"
                             />
                           </div>
                         </div>
-                      </Disclosure>
-                    </div>
-                  </div>
-                )}
+                      </div>
+                    </InsetDisclosureRow>
+                  </InsetGroup>
+                </div>
+              )}
 
-                {mode === "import" && (
-                  <div className="space-y-4">
-                    <input
-                      ref={importRef}
-                      type="file"
-                      accept=".csv,.txt,.tsv,text/csv,text/plain"
-                      hidden
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void loadImportFile(f);
-                        e.target.value = "";
-                      }}
-                    />
-                    {!importRows ? (
-                      <>
+              {mode === "import" && (
+                <div className="space-y-4">
+                  <input
+                    ref={importRef}
+                    type="file"
+                    accept=".csv,.txt,.tsv,text/csv,text/plain"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void loadImportFile(f);
+                      e.target.value = "";
+                    }}
+                  />
+                  {!importRows ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => importRef.current?.click()}
+                        className="flex w-full flex-col items-center gap-1.5 rounded-[26px] border border-dashed border-white/[0.14] bg-white/[0.03] px-6 py-12 backdrop-blur-xl transition-colors hover:border-gold/55"
+                      >
+                        <span className="text-[16px] font-semibold text-ink">Choose CSV</span>
+                        <span className="text-[12.5px] text-muted">Broker export</span>
+                      </button>
+                      {importError && <p className="px-1 text-[13px] text-loss">{importError}</p>}
+                    </>
+                  ) : (
+                    <div className="space-y-3">
+                      <p className="flex items-center gap-2 text-[14px] text-ink">
+                        <span className="grid h-5 w-5 place-items-center rounded-full bg-profit/15 text-profit">
+                          <IconCheck className="h-3 w-3" />
+                        </span>
+                        {importRows.length} {importRows.length === 1 ? "trade" : "trades"}
                         <button
                           type="button"
-                          onClick={() => importRef.current?.click()}
-                          className="flex w-full flex-col items-center gap-1.5 rounded-[26px] border border-dashed border-line-strong bg-raised px-6 py-12 transition-colors hover:border-gold/60"
+                          onClick={() => {
+                            setImportRows(null);
+                            setImportError(null);
+                          }}
+                          className="ml-auto text-[13px] font-medium text-gold hover:underline"
                         >
-                          <span className="text-[16px] font-semibold text-ink">Choose a CSV</span>
-                          <span className="text-[13px] text-muted">Broker or spreadsheet export</span>
+                          Change
                         </button>
-                        {importError && <p className="px-1 text-[13px] text-loss">{importError}</p>}
-                      </>
-                    ) : (
-                      <div className="space-y-3">
-                        <p className="flex items-center gap-2 text-[14px] text-ink">
-                          <span className="grid h-5 w-5 place-items-center rounded-full bg-profit/15 text-profit">
-                            <IconCheck className="h-3 w-3" />
-                          </span>
-                          {importRows.length} {importRows.length === 1 ? "trade" : "trades"} ready
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setImportRows(null);
-                              setImportError(null);
-                            }}
-                            className="ml-auto text-[13px] font-medium text-gold hover:underline"
-                          >
-                            Change file
-                          </button>
-                        </p>
-                        <ul className="divide-y divide-line-soft overflow-hidden rounded-2xl border border-line bg-raised">
+                      </p>
+                      <GlassCard>
+                        <ul className="divide-y divide-white/[0.06]">
                           {importRows.slice(0, 4).map((r, i) => (
                             <li key={i} className="flex items-center justify-between px-4 py-2.5 text-[14px]">
                               <span className="text-muted">
                                 {r.date} · <span className="text-ink">{r.instrument}</span>
                               </span>
-                              <span className={cn("tabular-nums font-semibold", r.pnl > 0 ? "text-profit" : r.pnl < 0 ? "text-loss" : "text-muted")}>
+                              <span className={cn("font-semibold tabular-nums", r.pnl > 0 ? "text-profit" : r.pnl < 0 ? "text-loss" : "text-muted")}>
                                 {r.pnl}
                               </span>
                             </li>
                           ))}
                           {importRows.length > 4 && <li className="px-4 py-2.5 text-[13px] text-faint">+{importRows.length - 4} more</li>}
                         </ul>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
+                      </GlassCard>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
-            {step === "chart" && (
-              <div className="space-y-8">
-                <StepTitle
-                  title="Add your chart"
-                  subtitle={importRows && importRows.length > 1 ? "Up to two screenshots, attached to the first trade." : "Screenshots & trade screen recording."}
-                />
-                {embedded && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptic.selection();
-                      postToEmbedHost("edgebook:capture-request");
-                    }}
-                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-gold/40 bg-gold/[0.08] px-3.5 py-2.5 text-left transition-all hover:bg-gold/[0.14] active:scale-[0.99]"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <IconTile tile="bg-gradient-to-b from-gold-strong to-gold-deep" className="h-7 w-7 rounded-[8px]">
-                        <GlyphCamera />
-                      </IconTile>
-                      <span>
-                        <span className="block text-[13px] font-semibold text-ink">Capture TradingView chart</span>
-                        <span className="block text-[11px] text-muted">Temporarily hides Quick Plan cleanly</span>
-                      </span>
-                    </span>
-                    <kbd className="shrink-0 rounded-md border border-line-strong bg-surface/80 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted">
-                      ⌥⇧E
-                    </kbd>
-                  </button>
-                )}
-                <ImageUploader items={images} onChange={updateImagesAndCache} max={2} />
-              </div>
-            )}
-
-            {step === "autopsy" && <AutopsyBody a={autopsy} onAddChart={() => go("chart")} />}
-
-            {step === "done" && (
-              <div className="flex min-h-[20rem] flex-col items-center justify-center text-center">
-                <motion.div
-                  initial={{ scale: 0.6, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  transition={{ type: "spring", stiffness: 380, damping: 22 }}
-                  className="grid h-16 w-16 place-items-center rounded-full bg-gradient-to-b from-gold-strong to-gold-deep text-on-gold shadow-[0_12px_28px_-10px_var(--gold-strong)]"
+          {step === "chart" && (
+            <div className="space-y-6">
+              <StepTitle title="Chart" />
+              {embedded && (
+                <button
+                  type="button"
+                  aria-label="Capture TradingView chart"
+                  onClick={() => {
+                    haptic.selection();
+                    postToEmbedHost("edgebook:capture-request");
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-gold/40 bg-gold/[0.08] px-3.5 py-2.5 text-left transition-all hover:bg-gold/[0.14] active:scale-[0.99]"
                 >
-                  <IconCheck className="h-7 w-7" />
+                  <span className="flex items-center gap-2.5">
+                    <IconTile tile={MONO_TILE} className="h-7 w-7 rounded-[8px]">
+                      <GlyphCamera />
+                    </IconTile>
+                    <span className="text-[13px] font-semibold text-ink">Capture chart</span>
+                  </span>
+                  <kbd className="shrink-0 rounded-md border border-line-strong bg-surface/80 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted">
+                    ⌥⇧E
+                  </kbd>
+                </button>
+              )}
+              <ImageUploader items={images} onChange={updateImagesAndCache} max={MAX_IMAGES_PER_ENTRY} />
+            </div>
+          )}
+
+          {step === "autopsy" && (
+            <AutopsyBody
+              a={autopsy}
+              onAddChart={() => go("chart")}
+              highlightField={reviewHighlight.field}
+              highlightSeq={reviewHighlight.seq}
+            />
+          )}
+
+          {step === "done" && (
+            <div className="flex min-h-[20rem] flex-col items-center justify-center text-center">
+              <motion.div
+                initial={{ scale: 0.6, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ type: "spring", stiffness: 380, damping: 22 }}
+                className="grid h-16 w-16 place-items-center rounded-full bg-gradient-to-b from-gold-strong to-gold-deep text-on-gold shadow-[0_12px_28px_-10px_var(--gold-strong)]"
+              >
+                <IconCheck className="h-7 w-7" />
+              </motion.div>
+              <h2 className="mt-7 text-[32px] font-semibold tracking-[-0.025em] text-ink">Logged.</h2>
+              <p className="mt-2 max-w-[22rem] text-[14.5px] leading-snug text-muted">
+                {isOffline ? "Saved offline. Will sync automatically." : "Saved to your journal."}
+              </p>
+              {autopsy.risk && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay: 0.15 }}
+                  className="mt-6 w-full max-w-[24rem] text-left"
+                >
+                  <RiskMeter risk={autopsy.risk} currency={settings.currency} label="Today vs limit" />
                 </motion.div>
-                <h2 className="mt-7 text-[32px] font-semibold tracking-[-0.025em] text-ink">Logged.</h2>
-                <p className="mt-2 max-w-[22rem] text-[15px] leading-snug text-muted">
-                  {isOffline
-                    ? "Saved on this device. It syncs when you're back online."
-                    : "Process noted — the outcome is just data."}
-                </p>
-                {autopsy.risk && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay: 0.15 }}
-                    className="mt-6 w-full max-w-[24rem] text-left"
-                  >
-                    <RiskMeter risk={autopsy.risk} currency={settings.currency} label="Today vs your limit" />
-                  </motion.div>
-                )}
-                {createdId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (embedded) {
-                        window.open("/minato", "_blank", "noopener,noreferrer");
-                      } else {
-                        useUi.getState().openMinatoWithTrade(createdId);
-                        onClose();
-                      }
-                    }}
-                    className="mt-6 text-[14px] font-medium text-gold hover:underline"
-                  >
-                    Talk it through with MINATO
-                  </button>
-                )}
-              </div>
-            )}
-          </StepTransition>
+              )}
+              {createdId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (embedded) {
+                      window.open("/minato", "_blank", "noopener,noreferrer");
+                    } else {
+                      useUi.getState().openMinatoWithTrade(createdId);
+                      onClose();
+                    }
+                  }}
+                  className="mt-6 text-[14px] font-medium text-gold hover:underline"
+                >
+                  Review with MINATO
+                </button>
+              )}
+            </div>
+          )}
+        </StepTransition>
       )}
-        </SheetFrame>
+    </SheetFrame>
   );
 
   return (
@@ -2900,16 +3176,16 @@ export function PlanTradeFlow({
             </span>
             <div>
               <h2 className="text-[22px] font-semibold leading-tight tracking-[-0.02em] text-ink">
-                {thirdTrade ? "Time to stop for today" : "Pause before trade #2"}
+                {thirdTrade ? "Stop for today" : "Pause before trade #2"}
               </h2>
               <p className="mt-2 text-[15px] leading-snug text-muted">
                 {thirdTrade ? (
                   <>
-                    That&apos;s <strong className="text-loss">{lossesToday} losses</strong> today. A third trade is where tilt takes over. Step away and come back fresh tomorrow.
+                    <strong className="text-loss">{lossesToday} losses</strong> today. Step away and return fresh tomorrow.
                   </>
                 ) : (
                   <>
-                    You have <strong className="text-loss">1 loss</strong> today. Reset and review it first. Continue only if this is a fresh, planned setup.
+                    <strong className="text-loss">1 loss</strong> today. Continue only if this is a fresh, planned setup.
                   </>
                 )}
               </p>
@@ -2921,15 +3197,15 @@ export function PlanTradeFlow({
               onClick={() => setLockChecked((v) => !v)}
               title={
                 thirdTrade
-                  ? "I'm trading beyond my 2-trade plan and I take responsibility."
-                  : "I've reset and this trade follows my plan."
+                  ? "I'm trading beyond my 2-trade limit."
+                  : "I've reset and this follows my plan."
               }
             />
           </div>
           <div className="mt-6 flex items-center justify-end gap-2">
-            <QuietButton onClick={handleAbortAndClose}>Close — I&apos;m done for today</QuietButton>
+            <QuietButton onClick={handleAbortAndClose}>Done for today</QuietButton>
             <PrimaryButton disabled={!lockChecked} onClick={() => setLockAck(true)}>
-              {thirdTrade ? "Proceed anyway" : "Continue to plan"}
+              {thirdTrade ? "Proceed" : "Continue"}
             </PrimaryButton>
           </div>
         </div>

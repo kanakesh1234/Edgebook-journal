@@ -52,8 +52,11 @@ export function parseClockMinutes(hhmm?: string | null): number | null {
   return h * 60 + min;
 }
 
-/** Derive hold duration in minutes from entry/exit clock times or holdDuration text. */
+/** Derive hold duration in minutes from explicit holdMinutes, entry/exit clock times, or holdDuration text. */
 export function parseHoldMinutes(entry: JournalEntry): number | null {
+  if (typeof entry.holdMinutes === "number" && Number.isFinite(entry.holdMinutes) && entry.holdMinutes >= 0) {
+    return entry.holdMinutes;
+  }
   const start = parseClockMinutes(entry.entryTime);
   const end = parseClockMinutes(entry.exitTime);
   if (start !== null && end !== null) {

@@ -4,7 +4,7 @@ import { motion, useReducedMotion } from "motion/react";
 import type { AnalyticsInsight } from "@/lib/stats";
 import { cn } from "@/lib/utils";
 
-export type ProgressTabId = "overview" | "behaviour" | "what-if" | "discipline" | "prop" | "strategies" | "tags";
+export type ProgressTabId = "overview" | "context" | "behaviour" | "what-if" | "discipline" | "prop" | "strategies";
 
 function targetTabForInsight(id: string): ProgressTabId {
   if (id === "revenge-reentry" || id === "late-trades") return "behaviour";

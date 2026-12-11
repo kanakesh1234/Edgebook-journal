@@ -11,6 +11,7 @@
  */
 
 import { TRADING_TZ } from "../tz";
+import { classifyMacroEventFamily, type MacroCalendarEvent, type MacroImpact } from "../macro-news";
 
 export interface MajorNewsEvent {
   id: string;
@@ -23,6 +24,7 @@ export interface MajorNewsEvent {
   time: string;
   /** Human-readable NY time, e.g. "08:30 AM NY" */
   timeLabel: string;
+  actual?: string;
   forecast?: string;
   previous?: string;
   source: "forexfactory" | "us-macro-schedule";
@@ -33,6 +35,7 @@ export interface RawForexFactoryItem {
   country?: string;
   date?: string;
   impact?: string;
+  actual?: string;
   forecast?: string;
   previous?: string;
 }
@@ -44,6 +47,13 @@ export interface ForexFactoryLookupResult {
   hasMajorNews: boolean;
   events: MajorNewsEvent[];
   upcomingWeekEvents?: MajorNewsEvent[];
+}
+
+export interface MacroCalendarFeedResult {
+  fetchedAt: number;
+  live: boolean;
+  source: "forexfactory-live" | "us-macro-schedule";
+  events: MacroCalendarEvent[];
 }
 
 // In-memory cache of the ForexFactory weekly feed (15 minutes TTL)
@@ -100,6 +110,77 @@ export function toNyDateAndTime(isoString: string): { date: string; time: string
   return { date, time, timeLabel };
 }
 
+function normalizeImpact(raw?: string): MacroImpact | null {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (v === "high" || v === "red" || v === "3") return "High";
+  if (v === "medium" || v === "orange" || v === "2") return "Medium";
+  return null;
+}
+
+/**
+ * Filter raw ForexFactory JSON items into normalized MacroCalendarEvent records
+ * across any date(s) in the weekly feed, supporting High and optionally Medium impact.
+ */
+export function parseMacroForexFactoryEvents(
+  rawItems: RawForexFactoryItem[],
+  opts?: {
+    targetDate?: string;
+    currencies?: string[];
+    includeMedium?: boolean;
+    now?: number;
+  },
+): MacroCalendarEvent[] {
+  const currencies = opts?.currencies ?? ["USD"];
+  const allowedCurrencies = new Set(currencies.map((c) => c.toUpperCase()));
+  const includeMedium = opts?.includeMedium ?? true;
+  const seen = new Set<string>();
+  const out: MacroCalendarEvent[] = [];
+  const now = opts?.now ?? Date.now();
+
+  for (const item of rawItems) {
+    const impact = normalizeImpact(item.impact);
+    if (!impact) continue;
+    if (impact === "Medium" && !includeMedium) continue;
+
+    const country = (item.country ?? "USD").trim().toUpperCase();
+    if (allowedCurrencies.size > 0 && !allowedCurrencies.has(country) && !allowedCurrencies.has("ALL")) {
+      continue;
+    }
+
+    const title = (item.title ?? "").trim();
+    if (!title || !item.date) continue;
+
+    const ny = toNyDateAndTime(item.date);
+    if (!ny) continue;
+    if (opts?.targetDate && ny.date !== opts.targetDate) continue;
+
+    const dedupeKey = `${ny.date}:${ny.time}:${country}:${title.toLowerCase()}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    out.push({
+      id: `ff-${ny.date}-${ny.time.replace(":", "")}-${country.toLowerCase()}-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24)}`,
+      name: title,
+      currency: country,
+      impact,
+      date: ny.date,
+      time: ny.time,
+      timeLabel: ny.timeLabel,
+      scheduledIso: item.date,
+      ...(item.actual ? { actual: item.actual } : {}),
+      ...(item.forecast ? { forecast: item.forecast } : {}),
+      ...(item.previous ? { previous: item.previous } : {}),
+      source: "forexfactory",
+      eventFamily: classifyMacroEventFamily(title),
+      updatedAt: now,
+    });
+  }
+
+  return out.sort(
+    (a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.name.localeCompare(b.name),
+  );
+}
+
 /**
  * Filter raw ForexFactory JSON items to ONLY Major/High-Impact (`High` / `Red`) events
  * for the target date (`YYYY-MM-DD`), prioritizing USD (and EUR/GBP/CAD/JPY/AUD if requested).
@@ -140,6 +221,7 @@ export function filterMajorForexFactoryEvents(
       date: ny.date,
       time: ny.time,
       timeLabel: ny.timeLabel,
+      ...(item.actual ? { actual: item.actual } : {}),
       ...(item.forecast ? { forecast: item.forecast } : {}),
       ...(item.previous ? { previous: item.previous } : {}),
       source: "forexfactory",
@@ -314,6 +396,43 @@ export async function fetchMajorForexFactoryEventsServer(
     hasMajorNews: majorEvents.length > 0,
     events: majorEvents,
     ...(upcomingWeekEvents ? { upcomingWeekEvents } : {}),
+  };
+}
+
+/**
+ * Automatic background weekly macro calendar loader.
+ * Returns normalized High + Medium impact economic events across the live
+ * current-week and next-week ForexFactory feeds (converted to America/New_York).
+ * Does NOT fabricate live status when the external feed is unreachable.
+ */
+export async function fetchWeeklyMacroCalendarServer(opts?: {
+  currencies?: string[];
+  includeMedium?: boolean;
+}): Promise<MacroCalendarFeedResult> {
+  const currencies = opts?.currencies ?? ["USD", "EUR", "GBP", "JPY", "CAD", "AUD"];
+  const includeMedium = opts?.includeMedium ?? true;
+  const now = Date.now();
+  const { items, live } = await fetchLiveForexFactoryFeed();
+
+  if (items.length > 0) {
+    const events = parseMacroForexFactoryEvents(items, {
+      currencies,
+      includeMedium,
+      now,
+    });
+    return {
+      fetchedAt: now,
+      live,
+      source: "forexfactory-live",
+      events,
+    };
+  }
+
+  return {
+    fetchedAt: now,
+    live: false,
+    source: "us-macro-schedule",
+    events: [],
   };
 }
 

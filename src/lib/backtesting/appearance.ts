@@ -75,7 +75,12 @@ export function resetAppearance() {
   for (const l of listeners) l();
 }
 
-function subscribe(cb: () => void) {
+export function getChartAppearance(): ChartAppearance {
+  load();
+  return snapshot;
+}
+
+export function subscribeChartAppearance(cb: () => void): () => void {
   load();
   listeners.add(cb);
   return () => { listeners.delete(cb); };
@@ -83,7 +88,7 @@ function subscribe(cb: () => void) {
 
 export function useChartAppearance(): ChartAppearance {
   // Client-side snapshot loads lazily; server snapshot is the stable default.
-  return useSyncExternalStore(subscribe, () => { load(); return snapshot; }, () => DEFAULT_APPEARANCE);
+  return useSyncExternalStore(subscribeChartAppearance, () => { load(); return snapshot; }, () => DEFAULT_APPEARANCE);
 }
 
 /** Site surface colours (globals.css Obsidian dark & ivory light). */

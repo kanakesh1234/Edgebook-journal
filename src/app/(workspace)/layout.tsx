@@ -8,6 +8,7 @@ import { useBootstrap } from "@/lib/bootstrap";
 import { LogoMark } from "@/components/landing/logo";
 import { BottomTabs, MobileTopBar, Sidebar, TabletRail } from "@/components/shell/nav";
 import { EntryFormModal } from "@/components/journal/entry-form-modal";
+import { useMacroCalendar } from "@/components/journal/use-macro-calendar";
 import { Minato } from "@/components/ai/minato";
 import { AppErrorBoundary } from "@/components/ui/error-boundary";
 
@@ -38,6 +39,7 @@ function Splash() {
 export default function WorkspaceLayout({ children }: { children: React.ReactNode }) {
   useBootstrap();
   const status = useApp((s) => s.status);
+  useMacroCalendar();
   const router = useRouter();
   const pathname = usePathname();
 

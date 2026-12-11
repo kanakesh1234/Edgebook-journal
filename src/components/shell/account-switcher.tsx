@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useApp } from "@/lib/store";
-import { formatMoney } from "@/lib/format";
+import { useUi } from "@/lib/ui-store";
+import { MASKED_BALANCE, formatMoney } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
 import { firmMetaById } from "@/lib/prop-presets";
 import {
@@ -14,9 +14,9 @@ import {
   sortAccountsByProximity,
   type AccountEvaluation,
 } from "@/lib/prop-rules";
+import { FirmLogo } from "@/components/lab/firm-logo";
 import { cn } from "@/lib/utils";
 import {
-  ArrowRightIcon,
   CheckIcon,
   ChevronDownIcon,
   PlusIcon,
@@ -24,9 +24,10 @@ import {
   XIcon,
 } from "@/components/ui/icons";
 
-type FilterTab = "all" | "funded" | "eval" | "archived";
-
-const SPRING = { type: "spring", stiffness: 460, damping: 36 } as const;
+const POPOVER_SPRING = { type: "spring", stiffness: 450, damping: 34, mass: 0.8 } as const;
+const HOVER_SPRING = { type: "spring", stiffness: 520, damping: 38, mass: 0.68 } as const;
+const CHECK_SPRING = { type: "spring", stiffness: 560, damping: 32 } as const;
+const APPLE_EASE = [0.32, 0.72, 0, 1] as const;
 
 interface PopoverCoords {
   direction: "up" | "down";
@@ -39,8 +40,9 @@ interface PopoverCoords {
   transformOrigin: string;
 }
 
-function dotTone(ev: AccountEvaluation | null): string {
+function statusDotClass(ev: AccountEvaluation | null): string {
   if (!ev) return "bg-muted";
+  if (ev.accountStatus === "archived") return "bg-faint";
   if (ev.health === "breached") return "bg-loss";
   if (ev.health === "at_risk" || ev.health === "paused" || ev.health === "consistency_blocked") {
     return "bg-gold";
@@ -48,15 +50,41 @@ function dotTone(ev: AccountEvaluation | null): string {
   return "bg-profit";
 }
 
-function headroomLabel(ev: AccountEvaluation, currency: Parameters<typeof formatMoney>[1]): string {
+function headroomLabel(
+  ev: AccountEvaluation,
+  currency: Parameters<typeof formatMoney>[1],
+  masked = false,
+): string {
   if (ev.accountStatus === "archived") return "Archived";
   if (ev.accountStatus === "passed") return "Passed";
   if (ev.health === "breached") return "Breached";
+  if (masked) return `${MASKED_BALANCE} left`;
   if (!Number.isFinite(ev.roomToFail)) {
-    return formatMoney(ev.currentBalance, currency, { compact: true });
+    return "";
   }
   const val = formatMoney(Math.floor(ev.roomToFail), currency, { decimals: 0 });
   return ev.drawdown.isEstimate ? `≤ ${val} est.` : `${val} left`;
+}
+
+function accountSubtitle(ev: AccountEvaluation): string | null {
+  const parts: string[] = [];
+  const nameLower = ev.challenge.name.toLowerCase();
+  if (ev.challenge.firmName) {
+    const firmLower = ev.challenge.firmName.toLowerCase();
+    if (!nameLower.includes(firmLower)) {
+      parts.push(ev.challenge.firmName);
+    }
+  }
+  if (ev.challenge.accountNumber) {
+    parts.push(`#${ev.challenge.accountNumber}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+function accountKindShort(ev: AccountEvaluation): string {
+  if (ev.accountKind === "funded") return "Funded";
+  if (ev.accountKind === "personal") return "Personal";
+  return "Eval";
 }
 
 function triggerProgress(ev: AccountEvaluation | null): { pct: number; tone: string } {
@@ -64,8 +92,8 @@ function triggerProgress(ev: AccountEvaluation | null): { pct: number; tone: str
   if (ev.health === "breached") return { pct: 100, tone: "bg-loss" };
   if (ev.accountKind === "evaluation" && ev.profitTargetAmount && ev.profitTargetAmount > 0) {
     return {
-      pct: ev.targetProgressPct,
-      tone: ev.drawdown.budgetUsed >= 0.8 ? "bg-gold" : "bg-gradient-to-r from-profit to-gold",
+      pct: Math.max(0, Math.min(100, ev.targetProgressPct)),
+      tone: ev.drawdown.budgetUsed >= 0.8 ? "bg-gold" : "bg-profit",
     };
   }
   const maxDD = ev.challenge.maxDrawdown ?? 0;
@@ -79,6 +107,110 @@ function triggerProgress(ev: AccountEvaluation | null): { pct: number; tone: str
   return { pct: 0, tone: "bg-gold" };
 }
 
+function AllAccountsGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.45}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={cn("h-3.5 w-3.5", className)}
+      aria-hidden
+    >
+      <rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1.35" />
+      <rect x="9" y="2.25" width="4.75" height="4.75" rx="1.35" />
+      <rect x="2.25" y="9" width="4.75" height="4.75" rx="1.35" />
+      <rect x="9" y="9" width="4.75" height="4.75" rx="1.35" />
+    </svg>
+  );
+}
+
+function SelectorChevrons({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.55}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={cn("h-3.5 w-3.5", className)}
+      aria-hidden
+    >
+      <path d="M5.25 6.25 8 3.5l2.75 2.75" />
+      <path d="M5.25 9.75 8 12.5l2.75-2.75" />
+    </svg>
+  );
+}
+
+function AccountBadge({
+  ev,
+  size = "sm",
+  showStatusDot = true,
+  ringClass = "ring-overlay",
+  className,
+}: {
+  ev: AccountEvaluation | null;
+  size?: "xs" | "sm";
+  showStatusDot?: boolean;
+  ringClass?: string;
+  className?: string;
+}) {
+  const firm = ev ? firmMetaById(ev.challenge.firmId) : undefined;
+  const dim = size === "xs" ? "h-5 w-5 rounded-[6px]" : "h-[30px] w-[30px] rounded-[8px]";
+
+  if (!ev) {
+    return (
+      <span
+        className={cn(
+          "relative grid shrink-0 place-items-center bg-ink/[0.045] text-muted ring-1 ring-inset ring-line/85 dark:bg-white/[0.06] dark:ring-white/[0.09]",
+          dim,
+          className,
+        )}
+      >
+        <AllAccountsGlyph className={size === "xs" ? "h-3 w-3" : "h-3.5 w-3.5"} />
+      </span>
+    );
+  }
+
+  return (
+    <span className={cn("relative inline-flex shrink-0", className)}>
+      {firm ? (
+        <FirmLogo
+          firm={firm}
+          size={size === "xs" ? "xs" : "sm"}
+          eager
+          className={cn(
+            "ring-1 ring-inset ring-black/10 transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] dark:ring-white/12",
+            size === "sm" && "h-[30px] w-[30px] rounded-[8px]",
+          )}
+        />
+      ) : (
+        <span
+          className={cn(
+            "grid place-items-center bg-ink/[0.045] font-mono text-[10px] font-semibold tracking-tight text-muted ring-1 ring-inset ring-line/85 transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] dark:bg-white/[0.06] dark:ring-white/[0.09]",
+            dim,
+          )}
+        >
+          {ev.challenge.name.slice(0, 2).toUpperCase()}
+        </span>
+      )}
+      {showStatusDot && (
+        <span
+          className={cn(
+            "absolute -bottom-[1.5px] -right-[1.5px] rounded-full ring-[1.5px]",
+            ringClass,
+            size === "xs" ? "h-[5.5px] w-[5.5px]" : "h-[7px] w-[7px]",
+            statusDotClass(ev),
+          )}
+        />
+      )}
+    </span>
+  );
+}
+
 function computePopoverCoords(
   rect: DOMRect,
   asideRight: number | null,
@@ -89,58 +221,53 @@ function computePopoverCoords(
   const vh = window.innerHeight;
   const edgePad = 12;
 
-  // Top bar / floating dock pills open downwards safely within viewport
   if (variant === "mobile-pill" || variant === "dock-pill") {
-    const width = Math.min(328, vw - edgePad * 2);
+    const width = Math.min(344, vw - edgePad * 2);
     const right = Math.max(edgePad, vw - rect.right);
-    const top = rect.bottom + 10;
+    const top = rect.bottom + 8;
     return {
       direction: "down",
       right,
       top,
       width,
-      maxHeight: Math.max(200, vh - top - edgePad),
+      maxHeight: Math.max(220, vh - top - edgePad),
       transformOrigin: "top right",
     };
   }
 
-  // Collapsed sidebar / tablet rail (narrow or icon-only): expand UPWARDS beside rail to avoid covering icons
   if (isIconOnly || (variant === "rail" && vw < 1280)) {
     const anchorRight = asideRight ?? rect.right;
-    const width = Math.min(312, vw - anchorRight - edgePad * 2);
+    const width = Math.min(352, vw - anchorRight - edgePad * 2);
     const left = Math.min(anchorRight + 10, vw - width - edgePad);
     const bottom = Math.max(edgePad, vh - rect.bottom);
     return {
       direction: "up",
       left: Math.max(edgePad, left),
       bottom,
-      width: Math.max(240, width),
-      maxHeight: Math.max(200, vh - bottom - edgePad),
+      width: Math.max(272, width),
+      maxHeight: Math.max(220, vh - bottom - edgePad),
       transformOrigin: "bottom left",
     };
   }
 
-  // Expanded desktop sidebar: sits above Settings/Theme footer, strictly EXPANDS UPWARDS above trigger
   if (variant === "sidebar") {
-    const width = Math.min(316, Math.max(rect.width, 296), vw - edgePad * 2);
+    const width = Math.min(352, Math.max(rect.width + 116, 344), vw - edgePad * 2);
     const spaceAbove = rect.top - edgePad;
     const bottom = Math.max(edgePad, vh - rect.top + 8);
-    // Keep trigger's left edge aligned while ensuring zero right overflow
     const left = Math.min(rect.left, vw - width - edgePad);
     return {
       direction: "up",
       left: Math.max(edgePad, left),
       bottom,
       width,
-      maxHeight: Math.max(200, spaceAbove - 8),
+      maxHeight: Math.max(220, spaceAbove - 8),
       transformOrigin: "bottom left",
     };
   }
 
-  // Mobile MenuSheet row: prefer upwards when space permits, auto-flip down if near top of sheet
   const spaceAbove = rect.top - edgePad;
   const spaceBelow = vh - rect.bottom - edgePad;
-  const width = Math.min(Math.max(rect.width, 280), vw - edgePad * 2);
+  const width = Math.min(Math.max(rect.width, 300), vw - edgePad * 2);
   const left = Math.max(edgePad, Math.min(rect.left, vw - width - edgePad));
 
   if (spaceAbove >= 260 || spaceAbove >= spaceBelow) {
@@ -149,7 +276,7 @@ function computePopoverCoords(
       left,
       bottom: Math.max(edgePad, vh - rect.top + 8),
       width,
-      maxHeight: Math.max(190, spaceAbove - 8),
+      maxHeight: Math.max(200, spaceAbove - 8),
       transformOrigin: "bottom center",
     };
   }
@@ -159,13 +286,11 @@ function computePopoverCoords(
     left,
     top: rect.bottom + 8,
     width,
-    maxHeight: Math.max(190, spaceBelow - 8),
+    maxHeight: Math.max(200, spaceBelow - 8),
     transformOrigin: "top center",
   };
 }
 
-// Shared single-entry memo cache so the 3 mounted switcher instances (sidebar, rail, mobile bar)
-// do not recompute prop-rule evaluations 3x on every trade or settings update.
 let _evalCacheKey: {
   challenges: unknown;
   entries: unknown;
@@ -206,8 +331,10 @@ export function AccountSwitcher({
   onNavigate?: () => void;
 }) {
   const router = useRouter();
+  const reduce = useReducedMotion();
   const entries = useApp((s) => s.entries);
   const settings = useApp((s) => s.settings);
+  const hideBalances = useUi((s) => s.hideBalances);
   const challenges = useMemo(() => settings.challenges ?? [], [settings.challenges]);
   const feeLedger = useMemo(() => settings.feeLedger ?? [], [settings.feeLedger]);
   const primaryId = settings.primaryChallengeId ?? null;
@@ -224,8 +351,10 @@ export function AccountSwitcher({
 
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<FilterTab>("all");
   const [query, setQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -264,43 +393,50 @@ export function AccountSwitcher({
     };
   }, [open, updateCoords]);
 
-  const counts = useMemo(() => {
-    const active = evaluations.filter(
-      (e) => e.accountStatus !== "archived" && e.accountStatus !== "passed",
-    );
-    return {
-      all: active.length,
-      funded: active.filter((e) => e.accountKind === "funded").length,
-      eval: active.filter((e) => e.accountKind === "evaluation").length,
-      archived: evaluations.filter(
-        (e) => e.accountStatus === "archived" || e.accountStatus === "passed",
-      ).length,
-    };
-  }, [evaluations]);
-
-  const filtered = useMemo(() => {
+  const { activeCount, activeSections, archivedAccounts, hasMatches } = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return evaluations.filter((ev) => {
-      const inactive = ev.accountStatus === "archived" || ev.accountStatus === "passed";
-      if (tab === "archived" && !inactive) return false;
-      if (tab === "all" && inactive) return false;
-      if (tab === "funded" && (inactive || ev.accountKind !== "funded")) return false;
-      if (tab === "eval" && (inactive || ev.accountKind !== "evaluation")) return false;
+    const matchesQuery = (ev: AccountEvaluation) => {
       if (!q) return true;
       const hay = [
         ev.challenge.name,
         ev.challenge.firmName,
         ev.challenge.planName,
         ev.challenge.accountNumber,
+        ev.accountKind,
+        ev.accountStatus,
       ]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
       return hay.includes(q);
-    });
-  }, [evaluations, tab, query]);
+    };
 
-  // Global "/" shortcut (only in primary desktop/tablet instances, and yields if a page search input claims "/")
+    const allActive = evaluations.filter(
+      (e) => e.accountStatus !== "archived" && e.accountStatus !== "passed",
+    );
+    const matchingActive = allActive.filter(matchesQuery);
+    const matchingArchived = evaluations
+      .filter((e) => e.accountStatus === "archived" || e.accountStatus === "passed")
+      .filter(matchesQuery);
+
+    const funded = matchingActive.filter((e) => e.accountKind === "funded");
+    const evals = matchingActive.filter((e) => e.accountKind === "evaluation");
+    const personal = matchingActive.filter((e) => e.accountKind === "personal");
+
+    const sections: { id: string; label: string; items: AccountEvaluation[] }[] = [];
+    if (funded.length > 0) sections.push({ id: "funded", label: "Funded", items: funded });
+    if (evals.length > 0) sections.push({ id: "eval", label: "Evaluations", items: evals });
+    if (personal.length > 0) sections.push({ id: "personal", label: "Personal", items: personal });
+
+    return {
+      activeCount: allActive.length,
+      activeSections: sections,
+      archivedAccounts: matchingArchived,
+      hasMatches: matchingActive.length > 0 || matchingArchived.length > 0,
+    };
+  }, [evaluations, query]);
+
+  // Global "/" shortcut
   useEffect(() => {
     if (variant !== "sidebar" && variant !== "rail" && variant !== "dock-pill") return;
     const onKey = (e: KeyboardEvent) => {
@@ -320,13 +456,19 @@ export function AccountSwitcher({
     return () => window.removeEventListener("keydown", onKey);
   }, [variant]);
 
-  // Focus search when opened, handle Escape & outside click across portal boundary
+  // Open/close lifecycle: auto-expand archived only if active account is archived/passed
   useEffect(() => {
     if (!open) {
       setQuery("");
+      setHoveredKey(null);
+      setSearchFocused(false);
       return;
     }
-    const id = window.setTimeout(() => searchRef.current?.focus(), 40);
+    const isSelectedArchived =
+      activeEval?.accountStatus === "archived" || activeEval?.accountStatus === "passed";
+    setShowArchived(Boolean(isSelectedArchived));
+
+    const id = window.setTimeout(() => searchRef.current?.focus(), 45);
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (containerRef.current?.contains(target)) return;
@@ -347,7 +489,7 @@ export function AccountSwitcher({
       document.removeEventListener("pointerdown", onDown);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [open]);
+  }, [open, activeEval]);
 
   const selectAccount = async (id: string | null) => {
     haptic.selection();
@@ -360,11 +502,27 @@ export function AccountSwitcher({
     haptic.selection();
     setOpen(false);
     onNavigate?.();
-    router.push(createNew ? "/lab#accounts-new" : "/lab#accounts");
+    const targetHash = createNew ? "#accounts-new" : "#accounts";
+    if (window.location.pathname === "/lab") {
+      window.location.hash = targetHash;
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    } else {
+      router.push(`/lab${targetHash}`);
+    }
   };
 
-  // Keyboard Up/Down navigation across account rows
   const onPopoverKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Enter" && document.activeElement === searchRef.current) {
+      const firstOption = popoverRef.current?.querySelector<HTMLButtonElement>(
+        "[data-switcher-option='true']",
+      );
+      if (firstOption) {
+        e.preventDefault();
+        firstOption.click();
+      }
+      return;
+    }
+
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") {
       return;
     }
@@ -386,27 +544,135 @@ export function AccountSwitcher({
     if (e.key === "ArrowDown") {
       const next = currentIdx < 0 ? 0 : (currentIdx + 1) % listButtons.length;
       listButtons[next].focus();
+    } else if (currentIdx === 0) {
+      searchRef.current?.focus();
     } else {
-      const prev = currentIdx <= 0 ? listButtons.length - 1 : currentIdx - 1;
+      const prev = currentIdx < 0 ? listButtons.length - 1 : currentIdx - 1;
       listButtons[prev].focus();
     }
+  };
+
+  const renderAccountRow = (ev: AccountEvaluation, muted = false) => {
+    const selected = primaryId === ev.challenge.id;
+    const hovered = hoveredKey === ev.challenge.id;
+    const nearLimit =
+      ev.challenge.maxDrawdown &&
+      ev.challenge.maxDrawdown > 0 &&
+      ev.drawdown.budgetUsed >= 0.8;
+    const breached = ev.health === "breached";
+    const rawRoomStr = headroomLabel(ev, settings.currency, hideBalances);
+    const roomStr = muted && ev.accountStatus === "archived" ? "" : rawRoomStr;
+    const balanceStr = hideBalances
+      ? MASKED_BALANCE
+      : formatMoney(ev.currentBalance, settings.currency, { decimals: 2 });
+    const subtitle = accountSubtitle(ev);
+
+    return (
+      <button
+        key={ev.challenge.id}
+        type="button"
+        data-switcher-option="true"
+        onMouseEnter={() => setHoveredKey(ev.challenge.id)}
+        onFocus={() => setHoveredKey(ev.challenge.id)}
+        onClick={() => void selectAccount(ev.challenge.id)}
+        className={cn(
+          "group/row relative isolate flex w-full items-center justify-between gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-[background-color,opacity,transform] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/45",
+          selected &&
+            "bg-ink/[0.055] ring-1 ring-inset ring-line-strong/55 dark:bg-white/[0.075] dark:ring-white/[0.1]",
+          muted && !selected && "opacity-70 hover:opacity-100",
+        )}
+      >
+        {hovered && !selected && (
+          <motion.span
+            layoutId="account-switcher-hover"
+            transition={reduce ? { duration: 0 } : HOVER_SPRING}
+            className="pointer-events-none absolute inset-0 -z-10 rounded-[11px] bg-ink/[0.04] dark:bg-white/[0.05]"
+          />
+        )}
+
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover/row:translate-x-[1.5px]">
+          <AccountBadge
+            ev={ev}
+            size="sm"
+            showStatusDot={!muted}
+            ringClass={selected ? "ring-overlay" : "ring-overlay"}
+            className="transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover/row:scale-[1.06]"
+          />
+          <div className="min-w-0 flex-1">
+            <div
+              className={cn(
+                "truncate text-[13px] leading-[1.25] tracking-[-0.014em] text-ink",
+                selected ? "font-semibold" : "font-medium",
+              )}
+            >
+              {ev.challenge.name}
+            </div>
+            {subtitle && (
+              <div className="mt-[2px] truncate text-[11px] leading-[1.2] text-faint">
+                {subtitle}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="text-right">
+            <div className="num text-[12.5px] font-medium leading-[1.25] tracking-[-0.012em] text-ink">
+              {balanceStr}
+            </div>
+            {roomStr && (
+              <div
+                className={cn(
+                  "num mt-[2px] text-[10.5px] font-normal leading-[1.2]",
+                  breached
+                    ? "text-loss"
+                    : nearLimit
+                      ? "text-gold"
+                      : muted
+                        ? "text-faint"
+                        : "text-muted/85",
+                )}
+              >
+                {roomStr}
+              </div>
+            )}
+          </div>
+          <span className="flex w-3.5 shrink-0 items-center justify-end">
+            {selected && (
+              <motion.span
+                initial={reduce ? false : { scale: 0.6, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={CHECK_SPRING}
+                className="text-gold"
+              >
+                <CheckIcon className="h-3.5 w-3.5" />
+              </motion.span>
+            )}
+          </span>
+        </div>
+      </button>
+    );
   };
 
   const prog = triggerProgress(activeEval);
   const label = activeEval ? activeEval.challenge.name : "All accounts";
   const sub = activeEval
-    ? headroomLabel(activeEval, settings.currency)
-    : `${counts.all} active`;
+    ? headroomLabel(activeEval, settings.currency, hideBalances)
+    : `${activeCount} active`;
 
-  const enterOffsetY = coords?.direction === "down" ? -8 : 8;
-  const listMaxHeight = coords ? Math.max(120, coords.maxHeight - 134) : 260;
+  const isSearching = query.trim().length > 0;
+  const showSectionHeaders = activeSections.length > 1;
+  const enterOffsetY = coords?.direction === "down" ? -7 : 7;
+  const listMaxHeight = coords ? Math.max(150, coords.maxHeight - 104) : 320;
+  const motionTransition = reduce ? { duration: 0.12 } : POPOVER_SPRING;
+  const showTriggerProgress = Boolean(activeEval && (prog.pct > 0 || activeEval.health === "breached"));
 
   return (
     <div
       ref={containerRef}
       className={cn(
         "relative",
-        variant === "sidebar" && (collapsed ? "px-2" : "px-4"),
+        variant === "sidebar" && (collapsed ? "px-2" : "px-3.5"),
         variant === "rail" && (expanded ? "w-full px-1" : "flex justify-center"),
       )}
     >
@@ -423,13 +689,18 @@ export function AccountSwitcher({
           aria-expanded={open}
           title={`${label} · ${sub} (Press / to switch)`}
           className={cn(
-            "relative mx-auto grid h-11 w-11 place-items-center rounded-xl border transition-all duration-200 active:scale-95",
+            "group relative mx-auto grid h-10 w-10 place-items-center rounded-[12px] ring-1 ring-inset transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50",
             open
-              ? "border-gold/50 bg-raised text-ink shadow-sm"
-              : "border-line bg-raised/70 text-ink hover:border-line-strong hover:bg-raised",
+              ? "bg-raised text-ink ring-line-strong shadow-xs"
+              : "bg-raised/60 text-ink ring-line/80 hover:bg-raised hover:ring-line-strong",
           )}
         >
-          <span className={cn("h-2.5 w-2.5 rounded-full ring-4 ring-surface/80", dotTone(activeEval))} />
+          <AccountBadge
+            ev={activeEval}
+            size="sm"
+            ringClass="ring-surface"
+            className="transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.06]"
+          />
         </button>
       ) : variant === "mobile-pill" || variant === "dock-pill" ? (
         <button
@@ -443,18 +714,28 @@ export function AccountSwitcher({
           aria-expanded={open}
           aria-label={`Switch account: ${label}`}
           className={cn(
-            "flex items-center gap-1.5 rounded-full border text-left transition-all duration-200 active:scale-95",
+            "flex items-center gap-2 rounded-full text-left ring-1 ring-inset transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50",
             variant === "dock-pill"
-              ? "h-8 max-w-[176px] px-3"
-              : "h-9 max-w-[148px] px-2.5",
+              ? "h-8 max-w-[196px] pl-1.5 pr-2.5"
+              : "h-9 max-w-[110px] pl-1.5 pr-2 sm:max-w-[164px] sm:pr-2.5",
             open
-              ? "border-gold/50 bg-raised text-ink"
-              : "border-line bg-surface/85 text-ink hover:border-line-strong hover:bg-raised",
+              ? "bg-raised text-ink ring-line-strong"
+              : "bg-surface/85 text-ink ring-line/85 hover:bg-raised hover:ring-line-strong",
           )}
         >
-          <span className={cn("h-2 w-2 shrink-0 rounded-full", dotTone(activeEval))} />
+          <AccountBadge
+            ev={activeEval}
+            size="xs"
+            showStatusDot={Boolean(activeEval)}
+            ringClass="ring-surface"
+          />
           <span className="truncate text-[12px] font-medium tracking-[-0.01em]">{label}</span>
-          <ChevronDownIcon className={cn("h-3 w-3 shrink-0 text-faint transition-transform duration-200", open && "rotate-180")} />
+          <SelectorChevrons
+            className={cn(
+              "h-3 w-3 shrink-0 text-faint transition-colors duration-150",
+              open && "text-ink",
+            )}
+          />
         </button>
       ) : (
         <button
@@ -467,81 +748,109 @@ export function AccountSwitcher({
           aria-haspopup="dialog"
           aria-expanded={open}
           className={cn(
-            "group w-full rounded-[14px] border px-3 py-2.5 text-left transition-all duration-200 active:scale-[0.985]",
+            "group relative w-full overflow-hidden rounded-[13px] px-2.5 py-2.5 text-left ring-1 ring-inset transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.985]",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/55",
             open
-              ? "border-gold/45 bg-raised shadow-panel"
-              : activeEval?.health === "at_risk"
-                ? "border-gold/35 bg-gold/[0.06] hover:border-gold/50"
-                : activeEval?.health === "breached"
-                  ? "border-loss/35 bg-loss/[0.06] hover:border-loss/50"
-                  : "border-line bg-raised/70 hover:border-line-strong hover:bg-raised",
+              ? "bg-raised ring-line-strong shadow-xs dark:shadow-[inset_0_0.5px_0_rgb(255_255_255/0.09)]"
+              : activeEval?.health === "breached"
+                ? "bg-loss/[0.05] ring-loss/30 hover:bg-loss/[0.08]"
+                : activeEval?.health === "at_risk"
+                  ? "bg-gold/[0.05] ring-gold/30 hover:bg-gold/[0.08]"
+                  : "bg-raised/60 ring-line/75 hover:bg-raised hover:ring-line-strong dark:shadow-[inset_0_0.5px_0_rgb(255_255_255/0.05)]",
           )}
         >
-          <div className="flex items-center gap-2">
-            <span className={cn("h-2 w-2 shrink-0 rounded-full", dotTone(activeEval))} />
-            <span className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">
-              {label}
-            </span>
-            <ChevronDownIcon
-              className={cn(
-                "h-3.5 w-3.5 shrink-0 text-faint transition-transform duration-200 group-hover:text-muted",
-                open ? "rotate-0 text-gold" : "rotate-180",
-              )}
-            />
-          </div>
-
-          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11.5px]">
-            <span
-              className={cn(
-                "num truncate font-medium",
-                activeEval?.health === "breached"
-                  ? "text-loss"
-                  : activeEval?.health === "at_risk"
-                    ? "text-gold"
-                    : "text-muted",
-              )}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={primaryId ?? "__all__"}
+              initial={reduce ? false : { opacity: 0, y: 3 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduce ? undefined : { opacity: 0, y: -3 }}
+              transition={{ duration: 0.16, ease: APPLE_EASE }}
+              className="flex items-center gap-2.5"
             >
-              {sub}
-            </span>
-            {activeEval && (
-              <span className="shrink-0 rounded-md border border-line-soft bg-surface/80 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-faint">
-                {activeEval.accountKind === "funded"
-                  ? "Funded"
-                  : activeEval.accountKind === "personal"
-                    ? "Personal"
-                    : "Eval"}
-              </span>
-            )}
-          </div>
+              <AccountBadge
+                ev={activeEval}
+                size="sm"
+                ringClass="ring-surface"
+                className="transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.05]"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[12.5px] font-semibold leading-[1.25] tracking-[-0.014em] text-ink">
+                  {label}
+                </div>
+                <div className="mt-[2px] flex items-center gap-1.5 text-[11px] leading-[1.2]">
+                  <span
+                    className={cn(
+                      "num truncate font-medium",
+                      activeEval?.health === "breached"
+                        ? "text-loss"
+                        : activeEval?.health === "at_risk"
+                          ? "text-gold"
+                          : "text-muted",
+                    )}
+                  >
+                    {sub}
+                  </span>
+                  {activeEval && (
+                    <>
+                      <span className="text-faint/55">·</span>
+                      <span className="shrink-0 text-faint">{accountKindShort(activeEval)}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <SelectorChevrons
+                className={cn(
+                  "shrink-0 text-faint transition-colors duration-150 group-hover:text-muted",
+                  open && "text-ink",
+                )}
+              />
+            </motion.div>
+          </AnimatePresence>
 
-          {activeEval && (
-            <div className="mt-2 h-[3px] w-full overflow-hidden rounded-full bg-canvas/80">
+          {showTriggerProgress && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-ink/[0.06] dark:bg-white/[0.06]">
               <div
-                className={cn("h-full rounded-full transition-all duration-500", prog.tone)}
-                style={{ width: `${Math.max(4, prog.pct)}%` }}
+                className={cn(
+                  "h-full transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]",
+                  prog.tone,
+                )}
+                style={{ width: `${Math.min(100, prog.pct)}%` }}
               />
             </div>
           )}
         </button>
       )}
 
-      {/* ---------------- Viewport-Safe Glass Portal Popover ---------------- */}
+      {/* ---------------- Native macOS-Inspired Portal Popover ---------------- */}
       {mounted &&
-        open &&
-        coords &&
         createPortal(
           <AnimatePresence>
+            {open && coords && (
               <motion.div
+                key="account-switcher-popover"
                 ref={popoverRef}
                 role="dialog"
                 aria-modal="false"
                 aria-label="Switch trading account"
                 onKeyDown={onPopoverKeyDown}
-                initial={{ opacity: 0, scale: 0.96, y: enterOffsetY }}
+                initial={
+                  reduce
+                    ? { opacity: 0 }
+                    : { opacity: 0, scale: 0.965, y: enterOffsetY }
+                }
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.97, y: enterOffsetY * 0.6, transition: { duration: 0.12 } }}
-                transition={SPRING}
+                exit={
+                  reduce
+                    ? { opacity: 0, transition: { duration: 0.1 } }
+                    : {
+                        opacity: 0,
+                        scale: 0.975,
+                        y: enterOffsetY * 0.65,
+                        transition: { duration: 0.14, ease: APPLE_EASE },
+                      }
+                }
+                transition={motionTransition}
                 style={{
                   position: "fixed",
                   zIndex: 95,
@@ -554,212 +863,262 @@ export function AccountSwitcher({
                   transformOrigin: coords.transformOrigin,
                 }}
                 className={cn(
-                  "flex flex-col overflow-hidden rounded-[20px] border border-line-strong bg-overlay/95 shadow-overlay backdrop-blur-2xl",
-                  "dark:shadow-[0_24px_64px_-16px_rgb(0_0_0/0.85),inset_0_1px_0_rgb(255_255_255/0.08)]",
+                  "flex flex-col overflow-hidden rounded-[18px] border border-line-strong/80 bg-overlay/[0.96] backdrop-blur-2xl backdrop-saturate-[1.65]",
+                  "shadow-[0_0_0_0.5px_rgb(38_34_26/0.08),0_6px_16px_-4px_rgb(38_34_26/0.09),0_22px_50px_-14px_rgb(38_34_26/0.2),inset_0_0.5px_0_rgb(255_255_255/0.95)]",
+                  "dark:border-white/[0.1] dark:bg-[#19191f]/[0.95] dark:shadow-[0_0_0_0.5px_rgb(255_255_255/0.08),0_8px_20px_-4px_rgb(0_0_0/0.55),0_28px_64px_-14px_rgb(0_0_0/0.82),inset_0_0.5px_0_rgb(255_255_255/0.1)]",
                 )}
               >
-                {/* Search */}
-                <div className="shrink-0 border-b border-line-soft p-2.5">
-                  <div className="relative flex items-center">
-                    <SearchIcon className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-faint" />
+                {/* Inset Spotlight-style Search Well */}
+                <div className="shrink-0 p-2 pb-1.5">
+                  <div
+                    className={cn(
+                      "relative flex h-9 items-center rounded-[11px] px-2.5 transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]",
+                      searchFocused
+                        ? "bg-raised ring-1 ring-inset ring-line-strong/95 shadow-[0_1px_2px_rgb(38_34_26/0.04)] dark:bg-white/[0.075] dark:ring-white/[0.16]"
+                        : "bg-ink/[0.04] ring-1 ring-inset ring-transparent hover:bg-ink/[0.06] dark:bg-white/[0.04] dark:hover:bg-white/[0.06]",
+                    )}
+                  >
+                    <SearchIcon
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0 transition-colors duration-200",
+                        searchFocused ? "text-ink/80" : "text-faint",
+                      )}
+                    />
                     <input
                       ref={searchRef}
                       type="text"
                       value={query}
+                      spellCheck={false}
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      onFocus={() => setSearchFocused(true)}
+                      onBlur={() => setSearchFocused(false)}
                       onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Switch account… (/)"
+                      placeholder="Search accounts…"
                       aria-label="Search accounts"
-                      className="h-8 w-full rounded-[10px] border border-line bg-surface/80 pl-8 pr-7 text-[12.5px] text-ink placeholder:text-faint focus:border-gold/50 focus:outline-none"
+                      className="h-full min-w-0 flex-1 bg-transparent pl-2 pr-6 text-[12.5px] tracking-[-0.008em] text-ink placeholder:text-faint/85 focus:outline-none"
                     />
-                    {query && (
-                      <button
-                        type="button"
-                        onClick={() => setQuery("")}
-                        aria-label="Clear search"
-                        className="absolute right-1.5 grid h-5 w-5 place-items-center rounded-md text-faint hover:text-ink"
-                      >
-                        <XIcon className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Filter pills */}
-                  <div className="mt-2 flex items-center gap-1 overflow-x-auto [scrollbar-width:none]" role="tablist" aria-label="Account filters">
-                    {(
-                      [
-                        { id: "all", label: "All", count: counts.all },
-                        { id: "funded", label: "Funded", count: counts.funded },
-                        { id: "eval", label: "Evals", count: counts.eval },
-                        { id: "archived", label: "Archived", count: counts.archived },
-                      ] as { id: FilterTab; label: string; count: number }[]
-                    ).map((item) => {
-                      const active = tab === item.id;
-                      return (
-                        <button
-                          key={item.id}
+                    <AnimatePresence mode="wait" initial={false}>
+                      {query ? (
+                        <motion.button
+                          key="clear-btn"
                           type="button"
-                          role="tab"
-                          aria-selected={active}
+                          initial={reduce ? false : { opacity: 0, scale: 0.75 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={reduce ? undefined : { opacity: 0, scale: 0.75 }}
+                          transition={{ duration: 0.14, ease: APPLE_EASE }}
                           onClick={() => {
-                            haptic.selection();
-                            setTab(item.id);
+                            setQuery("");
+                            searchRef.current?.focus();
                           }}
-                          className={cn(
-                            "inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
-                            active
-                              ? "bg-ink text-canvas"
-                              : "bg-well text-muted hover:bg-well-hover hover:text-ink",
-                          )}
+                          aria-label="Clear search"
+                          className="absolute right-2 grid h-5 w-5 place-items-center rounded-full bg-ink/[0.07] text-muted transition-colors hover:bg-ink/[0.12] hover:text-ink dark:bg-white/[0.09] dark:hover:bg-white/[0.15]"
                         >
-                          <span>{item.label}</span>
-                          <span className={cn("num text-[10px]", active ? "opacity-75" : "text-faint")}>
-                            {item.count}
-                          </span>
-                        </button>
-                      );
-                    })}
+                          <XIcon className="h-2.5 w-2.5" />
+                        </motion.button>
+                      ) : !searchFocused ? (
+                        <motion.span
+                          key="slash-hint"
+                          aria-hidden
+                          initial={reduce ? false : { opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={reduce ? undefined : { opacity: 0 }}
+                          transition={{ duration: 0.14 }}
+                          className="pointer-events-none absolute right-2 grid h-[18px] min-w-[18px] place-items-center rounded-[5px] bg-ink/[0.055] px-1 font-mono text-[10px] font-medium text-faint/75 dark:bg-white/[0.06]"
+                        >
+                          /
+                        </motion.span>
+                      ) : null}
+                    </AnimatePresence>
                   </div>
                 </div>
 
-                {/* Accounts list */}
+                {/* Naturally Organized Accounts List */}
                 <div
-                  className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2"
+                  onMouseLeave={() => setHoveredKey(null)}
+                  className="min-h-[148px] flex-1 overflow-y-auto px-1.5 pb-1.5 pt-0.5"
                   style={{ maxHeight: listMaxHeight }}
                 >
-                  {/* All Accounts global scope row */}
-                  <button
-                    type="button"
-                    data-switcher-option="true"
-                    onClick={() => void selectAccount(null)}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-[12px] px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/55",
-                      primaryId === null
-                        ? "bg-gold/[0.12] text-ink"
-                        : "text-ink hover:bg-well",
-                    )}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="h-2 w-2 rounded-full bg-muted" />
-                        <span className="text-[13px] font-medium">All accounts</span>
-                      </div>
-                      <p className="mt-0.5 pl-4 text-[11px] text-faint">
-                        Combined P&amp;L &amp; untagged trades
-                      </p>
-                    </div>
-                    {primaryId === null && <CheckIcon className="h-3.5 w-3.5 shrink-0 text-gold" />}
-                  </button>
-
-                  {filtered.length === 0 ? (
-                    <p className="px-3 py-5 text-center text-[12px] text-faint">
-                      {challenges.length === 0 ? "No accounts yet." : "No accounts match this filter."}
-                    </p>
-                  ) : (
-                    filtered.map((ev) => {
-                      const selected = primaryId === ev.challenge.id;
-                      const nearLimit =
-                        ev.challenge.maxDrawdown &&
-                        ev.challenge.maxDrawdown > 0 &&
-                        ev.drawdown.budgetUsed >= 0.8;
-                      const breached = ev.health === "breached";
-                      const roomStr = headroomLabel(ev, settings.currency);
-                      const firm = firmMetaById(ev.challenge.firmId);
-
-                      return (
+                  {/* All Accounts global scope */}
+                  {(!isSearching || "all accounts".includes(query.trim().toLowerCase())) && (() => {
+                    const isAllSelected = primaryId === null;
+                    const isAllHovered = hoveredKey === "__all__";
+                    return (
+                      <>
                         <button
-                          key={ev.challenge.id}
                           type="button"
                           data-switcher-option="true"
-                          onClick={() => void selectAccount(ev.challenge.id)}
+                          onMouseEnter={() => setHoveredKey("__all__")}
+                          onFocus={() => setHoveredKey("__all__")}
+                          onClick={() => void selectAccount(null)}
                           className={cn(
-                            "flex w-full items-center justify-between gap-2.5 rounded-[12px] border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/55",
-                            selected
-                              ? "border-gold/40 bg-gold/[0.12]"
-                              : breached
-                                ? "border-loss/25 bg-loss/[0.05] hover:border-loss/40"
-                                : nearLimit
-                                  ? "border-gold/30 bg-gold/[0.06] hover:border-gold/45"
-                                  : "border-transparent hover:bg-well",
+                            "group/row relative isolate flex w-full items-center justify-between gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/45",
+                            isAllSelected &&
+                              "bg-ink/[0.055] ring-1 ring-inset ring-line-strong/55 dark:bg-white/[0.075] dark:ring-white/[0.1]",
                           )}
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              {firm ? (
-                                <span
-                                  className="grid h-5 w-5 shrink-0 place-items-center rounded-md border border-line bg-surface font-mono text-[9.5px] font-bold text-ink"
-                                  style={{ borderColor: `${firm.accent}55` }}
-                                >
-                                  {firm.monogram}
-                                </span>
-                              ) : (
-                                <span className={cn("h-2 w-2 shrink-0 rounded-full", dotTone(ev))} />
-                              )}
-                              <span className="truncate text-[13px] font-medium text-ink">
-                                {ev.challenge.name}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex items-center gap-1.5 pl-7 text-[11px] text-faint">
-                              <span className="truncate">
-                                {ev.challenge.firmName ??
-                                  (ev.accountKind === "funded"
-                                    ? "Funded"
-                                    : ev.accountKind === "personal"
-                                      ? "Personal"
-                                      : "Evaluation")}
-                              </span>
-                              {ev.challenge.accountNumber && (
-                                <>
-                                  <span>·</span>
-                                  <span className="num">#{ev.challenge.accountNumber}</span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="flex shrink-0 items-center gap-2">
+                          {isAllHovered && !isAllSelected && (
+                            <motion.span
+                              layoutId="account-switcher-hover"
+                              transition={reduce ? { duration: 0 } : HOVER_SPRING}
+                              className="pointer-events-none absolute inset-0 -z-10 rounded-[11px] bg-ink/[0.04] dark:bg-white/[0.05]"
+                            />
+                          )}
+                          <div className="flex min-w-0 flex-1 items-center gap-2.5 transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover/row:translate-x-[1.5px]">
+                            <AccountBadge
+                              ev={null}
+                              size="sm"
+                              showStatusDot={false}
+                              className="transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover/row:scale-[1.06]"
+                            />
                             <span
                               className={cn(
-                                "num text-[11.5px] font-semibold",
-                                breached
-                                  ? "text-loss"
-                                  : nearLimit
-                                    ? "text-gold"
-                                    : "text-muted",
+                                "truncate text-[13px] tracking-[-0.014em] text-ink",
+                                isAllSelected ? "font-semibold" : "font-medium",
                               )}
                             >
-                              {roomStr}
+                              All accounts
                             </span>
-                            {selected && <CheckIcon className="h-3.5 w-3.5 text-gold" />}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span className="num text-[11px] font-medium text-faint">
+                              {activeCount} active
+                            </span>
+                            <span className="flex w-3.5 shrink-0 items-center justify-end">
+                              {isAllSelected && (
+                                <motion.span
+                                  initial={reduce ? false : { scale: 0.6, opacity: 0 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  transition={CHECK_SPRING}
+                                  className="text-gold"
+                                >
+                                  <CheckIcon className="h-3.5 w-3.5" />
+                                </motion.span>
+                              )}
+                            </span>
                           </div>
                         </button>
-                      );
-                    })
+                        {(activeSections.length > 0 || archivedAccounts.length > 0) && (
+                          <div className="mx-2 my-1.5 h-px bg-line-soft/80 dark:bg-white/[0.06]" />
+                        )}
+                      </>
+                    );
+                  })()}
+
+                  {!hasMatches ? (
+                    <div className="flex min-h-[136px] flex-col items-center justify-center px-3 text-center">
+                      <p className="text-[12.5px] font-medium text-muted">
+                        {challenges.length === 0 ? "No accounts yet" : "No matching accounts"}
+                      </p>
+                      {isSearching && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuery("");
+                            searchRef.current?.focus();
+                          }}
+                          className="mt-1.5 text-[11.5px] font-medium text-gold transition-opacity hover:opacity-80"
+                        >
+                          Clear search
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {activeSections.map((section) => (
+                        <div key={section.id}>
+                          {showSectionHeaders && (
+                            <div className="px-2.5 pb-1 pt-0.5 text-[11px] font-medium tracking-[-0.005em] text-faint">
+                              {section.label}
+                            </div>
+                          )}
+                          <div className="space-y-0.5">
+                            {section.items.map((ev) => renderAccountRow(ev, false))}
+                          </div>
+                        </div>
+                      ))}
+
+                      {/* Archived / Passed Accounts — quiet collapsible disclosure, or auto-expanded during search */}
+                      {archivedAccounts.length > 0 && (
+                        <div className="pt-0.5">
+                          {isSearching ? (
+                            <>
+                              <div className="px-2.5 pb-1 pt-0.5 text-[11px] font-medium tracking-[-0.005em] text-faint">
+                                Archived
+                              </div>
+                              <div className="space-y-0.5">
+                                {archivedAccounts.map((ev) => renderAccountRow(ev, true))}
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  haptic.selection();
+                                  setShowArchived((v) => !v);
+                                }}
+                                aria-expanded={showArchived}
+                                className="flex w-full items-center justify-between rounded-[9px] px-2.5 py-1.5 text-[11.5px] font-medium tracking-[-0.005em] text-faint transition-colors hover:bg-ink/[0.035] hover:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/45 dark:hover:bg-white/[0.04]"
+                              >
+                                <span className="flex items-center gap-1.5">
+                                  <span>Archived</span>
+                                  <span className="num rounded-full bg-ink/[0.05] px-1.5 py-[1px] text-[10px] font-medium text-faint dark:bg-white/[0.06]">
+                                    {archivedAccounts.length}
+                                  </span>
+                                </span>
+                                <ChevronDownIcon
+                                  className={cn(
+                                    "h-3 w-3 text-faint transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]",
+                                    showArchived && "rotate-180",
+                                  )}
+                                />
+                              </button>
+                              <AnimatePresence initial={false}>
+                                {showArchived && (
+                                  <motion.div
+                                    key="archived-group"
+                                    initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                                    animate={{ opacity: 1, height: "auto" }}
+                                    exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                                    transition={{ duration: 0.2, ease: APPLE_EASE }}
+                                    className="overflow-hidden"
+                                  >
+                                    <div className="space-y-0.5 pt-1">
+                                      {archivedAccounts.map((ev) => renderAccountRow(ev, true))}
+                                    </div>
+                                  </motion.div>
+                                )}
+                              </AnimatePresence>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 
-                {/* Footer actions */}
-                <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line-soft bg-surface/65 px-2.5 py-2">
-                  <Link
-                    href="/lab#accounts"
-                    onClick={() => {
-                      setOpen(false);
-                      onNavigate?.();
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-medium text-muted transition-colors hover:bg-well hover:text-ink"
-                  >
-                    <span>Manage all accounts</span>
-                    <ArrowRightIcon className="h-3 w-3" />
-                  </Link>
+                {/* Understated Anchored Footer Actions */}
+                <div className="flex shrink-0 items-center justify-between gap-1 border-t border-line-soft/80 bg-canvas/55 px-2 py-1.5 dark:border-white/[0.06] dark:bg-white/[0.02]">
                   <button
                     type="button"
                     onClick={() => goLabAccounts(true)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-gold-strong px-2.5 py-1 text-[11.5px] font-semibold text-on-gold transition-colors hover:bg-gold-strong-hover active:scale-95"
+                    className="inline-flex items-center gap-1.5 rounded-[9px] px-2.5 py-1.5 text-[12px] font-medium tracking-[-0.01em] text-ink/90 transition-all duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-ink/[0.055] hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/45 dark:hover:bg-white/[0.07]"
                   >
-                    <PlusIcon className="h-3 w-3" />
-                    <span>New</span>
+                    <PlusIcon className="h-3.5 w-3.5 text-gold" />
+                    <span>Create New Account</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goLabAccounts(false)}
+                    className="inline-flex items-center rounded-[9px] px-2.5 py-1.5 text-[12px] font-medium tracking-[-0.01em] text-muted transition-all duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-ink/[0.055] hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/45 dark:hover:bg-white/[0.07]"
+                  >
+                    Manage Accounts
                   </button>
                 </div>
               </motion.div>
+            )}
           </AnimatePresence>,
           document.body,
         )}

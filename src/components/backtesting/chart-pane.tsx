@@ -32,6 +32,7 @@ export default function ChartPane({
 }: Props) {
   const base1m = useBacktest((s) => s.allCandles[pane.symbol]) ?? EMPTY_CANDLES;
   const hist1m = useBacktest((s) => s.historyCandles[pane.symbol]) ?? EMPTY_CANDLES;
+  const hourlyHist = useBacktest((s) => s.hourlyHistoryCandles[pane.symbol]) ?? EMPTY_CANDLES;
   const dailyHist = useBacktest((s) => s.dailyHistoryCandles[pane.symbol]) ?? EMPTY_CANDLES;
   const subBars = useBacktest((s) => s.subCandles[`${pane.symbol}:${pane.timeframe}`]) ?? EMPTY_CANDLES;
   const currentTime = useBacktest((s) => s.currentTime);
@@ -41,6 +42,7 @@ export default function ChartPane({
   const toggleExpandPane = useBacktest((s) => s.toggleExpandPane);
   const updatePositionRisk = useBacktest((s) => s.updatePositionRisk);
   const updatePendingOrder = useBacktest((s) => s.updatePendingOrder);
+  const loadMoreHistory = useBacktest((s) => s.loadMoreHistory);
 
   const isSubMinute = timeframeToSeconds(pane.timeframe) < 60;
   const isLoading = Boolean(
@@ -48,8 +50,8 @@ export default function ChartPane({
   );
 
   const projectedBase = useMemo(
-    () => (isSubMinute ? null : buildProjectedTimeframeBase(base1m, hist1m, dailyHist, pane.timeframe)),
-    [isSubMinute, base1m, hist1m, dailyHist, pane.timeframe],
+    () => (isSubMinute ? null : buildProjectedTimeframeBase(base1m, hist1m, dailyHist, pane.timeframe, hourlyHist)),
+    [isSubMinute, base1m, hist1m, dailyHist, pane.timeframe, hourlyHist],
   );
 
   const subAllTimes = useMemo(
@@ -82,6 +84,10 @@ export default function ChartPane({
     (id: string, price: number) => updatePendingOrder(pane.symbol, id, { price }),
     [updatePendingOrder, pane.symbol],
   );
+  const handleLoadMoreHistory = useCallback(
+    () => { void loadMoreHistory(pane.symbol, pane.timeframe); },
+    [loadMoreHistory, pane.symbol, pane.timeframe],
+  );
 
   return (
     <div
@@ -104,6 +110,7 @@ export default function ChartPane({
         symbol={pane.symbol}
         anchorTime={anchorTime}
         tickSize={tickSize}
+        onLoadMoreHistory={handleLoadMoreHistory}
         onUpdatePositionRisk={handleUpdatePositionRisk}
         onUpdatePendingOrderPrice={handleUpdatePendingOrderPrice}
       />

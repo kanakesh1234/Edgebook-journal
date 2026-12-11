@@ -40,6 +40,16 @@ import { utcToNyDateKey, navigateToNextSession, navigateToPreviousSession, utcTo
 import { uid } from '../utils';
 import { barCovers, timeframeSec } from './journal-replay';
 import { clearAllLiveTicks, getLiveExecutionPrice, snapPriceToTick } from './live-tick';
+import {
+  DEFAULT_KILL_ZONE,
+  findNextKillZoneStartUtc,
+  formatKillZoneDayLabel,
+  getKillZoneColor,
+  getKillZoneLabel,
+  isUtcInKillZone,
+  presetForKillZone,
+  type KillZoneConfig,
+} from './kill-zones';
 
 /* ------------------------------------------------------------------ */
 /*  Engine registry — lives outside Zustand state.                    */
@@ -175,8 +185,14 @@ export interface BacktestStoreState {
   activePaneId: string;
   expandedPaneId: string | null;
   panes: ChartPaneConfig[];
+  /** Hourly left-hand context bars per symbol (always strictly < replay start hour). */
+  hourlyHistoryCandles: Record<string, CandleData[]>;
   /** Daily left-hand context bars per symbol (always strictly < replay start day). */
   dailyHistoryCandles: Record<string, CandleData[]>;
+  /** Progressive backward history fetch flags keyed by `${symbol}:${tier}`. */
+  historyLoadingMore: Record<string, boolean>;
+  /** True once the data source returns no older bars for `${symbol}:${tier}`. */
+  historyExhausted: Record<string, boolean>;
   /** Sub-minute candle cache keyed by `${symbol}:${tf}` when a pane selects < 1m. */
   subCandles: Record<string, CandleData[]>;
   /** True while lazily loading a symbol added via pane picker or ArrowUp/Down. */
@@ -208,6 +224,10 @@ export interface BacktestStoreState {
   /** Replay "Jump to" is waiting for a bar click. */
   selectingBar: boolean;
   tradePanelOpen: boolean;
+  /** Active Kill Zone filter for replay (auto-advances across days/weekends/holidays). */
+  killZone: KillZoneConfig;
+  /** Subtle transient pill shown when Kill Zone auto-jumps to the next trading day. */
+  killZoneTransition: { id: string; label: string; zoneName: string; color: string } | null;
 
   /* --- Results --- */
   showResults: boolean;
@@ -338,10 +358,14 @@ export interface BacktestStoreState {
   setScale: (patch: Partial<{ mode: 'normal' | 'log' | 'percent'; auto: boolean; invert: boolean }>) => void;
   setSelectingBar: (v: boolean) => void;
   setTradePanelOpen: (v: boolean) => void;
+  setKillZone: (patch: Partial<KillZoneConfig>) => void;
+  clearKillZoneTransition: () => void;
   /** Fast-forward the replay (through the order engine, bar by bar) to a bar time. Forward only. */
   advanceTo: (time: number) => void;
   /** Fetch bars before the replay window for left-hand context. Never throws. */
   loadHistory: (onlySymbols?: string[]) => Promise<void>;
+  /** Progressively fetch older historical bars before the earliest loaded bar. Never throws. */
+  loadMoreHistory: (symbol: string, timeframe: Timeframe) => Promise<void>;
 
   /** Session navigation. */
   navigateNextDay: () => Promise<void>;
@@ -364,19 +388,27 @@ export type ActiveTool = DrawingToolType | 'cursor' | 'crosshair' | 'dot' | 'poi
 
 const HISTORY_CAP = 60;
 
-/** How far back (calendar days) the left-hand context reaches, by timeframe. */
+/** How far back (calendar days) initial left-hand context reaches, by timeframe. */
 function lookbackDays(tf: string): number {
   const m = /^(\d+)(s|m|h|d|w)$/i.exec(tf.trim());
-  if (!m) return 3;
+  if (!m) return 5;
   const n = Number(m[1]);
   const unit = m[2].toLowerCase();
   const secs = unit === 's' ? n : unit === 'm' ? n * 60 : unit === 'h' ? n * 3600 : unit === 'd' ? n * 86400 : n * 604800;
-  if (secs <= 60) return 2;
-  if (secs <= 300) return 3;
-  if (secs <= 900) return 5;
-  if (secs <= 3600) return 10;
-  if (secs <= 14400) return 30;
-  return 180;
+  if (secs <= 60) return 5;
+  if (secs <= 300) return 7;
+  if (secs <= 900) return 14;
+  if (secs <= 3600) return 180;
+  if (secs <= 14400) return 365;
+  return 3650;
+}
+
+/** Merge two candle arrays chronologically without duplicate timestamps (newer wins on collision). */
+function mergeCandlesUnique(older: readonly CandleData[], newer: readonly CandleData[]): CandleData[] {
+  const map = new Map<number, CandleData>();
+  for (const c of older) map.set(c.time, c);
+  for (const c of newer) map.set(c.time, c);
+  return Array.from(map.values()).sort((a, b) => a.time - b.time);
 }
 
 const DEFAULT_CHART_SETTINGS: ChartSettings = {
@@ -477,7 +509,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   activePaneId: 'pane-1',
   expandedPaneId: null,
   panes: [{ id: 'pane-1', symbol: '', timeframe: '1m', chartType: 'candlestick', scale: { ...DEFAULT_PANE_SCALE } }],
+  hourlyHistoryCandles: {},
   dailyHistoryCandles: {},
+  historyLoadingMore: {},
+  historyExhausted: {},
   subCandles: {},
   symbolLoading: {},
 
@@ -502,6 +537,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   historyCandles: {},
   selectingBar: false,
   tradePanelOpen: false,
+  killZone: { ...DEFAULT_KILL_ZONE },
+  killZoneTransition: null,
 
   // Results
   showResults: false,
@@ -535,7 +572,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         chartType: 'candlestick',
         scale: { ...DEFAULT_PANE_SCALE },
       }],
+      hourlyHistoryCandles: {},
       dailyHistoryCandles: {},
+      historyLoadingMore: {},
+      historyExhausted: {},
       subCandles: {},
       symbolLoading: {},
       currentTime: 0,
@@ -642,7 +682,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       tradeScript: resumeTradeScript(session.config, session.trades.length, session.clockPosition, activePane.timeframe),
       tradePanelOpen: false,
       historyCandles: {},
+      hourlyHistoryCandles: {},
       dailyHistoryCandles: {},
+      historyLoadingMore: {},
+      historyExhausted: {},
       subCandles: {},
       symbolLoading: {},
       layout: session.layout ?? '1',
@@ -863,8 +906,11 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       void get().ensureSymbolLoaded(patch.symbol);
     }
     const targetTf = nextPane.timeframe;
-    if (timeframeToSeconds(targetTf) < 60) {
+    const targetSecs = timeframeToSeconds(targetTf);
+    if (targetSecs < 60) {
       void get().ensureSubCandles(nextPane.symbol, targetTf);
+    } else if (targetSecs >= 3600 && targetSecs < 86400 && (get().hourlyHistoryCandles[nextPane.symbol]?.length ?? 0) === 0) {
+      void get().loadMoreHistory(nextPane.symbol, targetTf);
     }
   },
 
@@ -952,10 +998,62 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   setCurrentTime: (time) => set({ currentTime: time }),
 
   advanceClock: () => {
-    const { allCandles, activeInstrument, currentTime, instruments } = get();
+    const { allCandles, activeInstrument, currentTime, instruments, killZone } = get();
     const candles = allCandles[activeInstrument] || [];
     const nextCandle = firstCandleAfter(candles, currentTime);
     if (nextCandle) {
+      // Kill Zone filter: if next bar exits the active window, smoothly jump to the next trading day's kill zone.
+      if (killZone.id !== 'off' && !isUtcInKillZone(nextCandle.time, killZone)) {
+        const jumpUtc = findNextKillZoneStartUtc(candles, currentTime, killZone);
+        if (jumpUtc === null) {
+          set({ playing: false, status: 'completed' });
+          return;
+        }
+        clearAllLiveTicks();
+        // If any positions or pending orders exist, run engines across skipped bars so SL/TP remain accurate.
+        const hasActiveOrders =
+          Object.values(engineRegistry.orderEngines).some(
+            (e) => e.openPositions.length > 0 || e.pendingOrders.length > 0,
+          );
+        if (hasActiveOrders) {
+          const startIdx = idxAtOrBefore(candles, currentTime) + 1;
+          const endIdx = idxAtOrBefore(candles, jumpUtc);
+          for (let i = Math.max(0, startIdx); i <= endIdx; i++) {
+            const t = candles[i].time;
+            for (const symbol of instruments) {
+              const engine = engineRegistry.orderEngines[symbol];
+              if (!engine) continue;
+              const bar = candleAtTime(allCandles[symbol], t);
+              if (bar) {
+                const trades = engine.processCandle(bar);
+                for (const trade of trades) {
+                  engineRegistry.accountTracker?.recordTrade(
+                    trade,
+                    utcToNyDateKey(trade.exitTime ?? trade.entryTime),
+                  );
+                }
+              }
+            }
+          }
+        }
+        set({
+          currentTime: jumpUtc,
+          killZoneTransition: {
+            id: uid('kz'),
+            label: formatKillZoneDayLabel(jumpUtc, killZone),
+            zoneName: getKillZoneLabel(killZone),
+            color: getKillZoneColor(killZone),
+          },
+        });
+        get().updateVisibleCandles();
+        get().syncEngineState();
+        const acct = engineRegistry.accountTracker?.state;
+        if (acct?.breached) {
+          set({ playing: false, status: 'breached' });
+        }
+        return;
+      }
+
       runTradeScript(nextCandle.time, 'pre');
       // Process every instrument's engine against its candle at (or up to)
       // the new time — the clock is global, so all engines step together.
@@ -1374,37 +1472,144 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
   loadHistory: async (onlySymbols) => {
     try {
-      const { config, instruments, allCandles } = get();
+      const { config, instruments, allCandles, panes } = get();
       if (!config) return;
       const { loadSymbolCandles } = await import('./data/loader');
       const skipCache = Boolean(config.journalReplay || config.replayTrade);
       const targets = onlySymbols?.length ? onlySymbols : instruments;
       const days1m = lookbackDays('1m');
+      const days1h = lookbackDays('4h');
       const days1d = lookbackDays('1D');
 
       await Promise.all(targets.map(async (symbol) => {
         const first = (allCandles[symbol] || [])[0]?.time;
         if (!first) return;
+        const firstHourBucket = Math.floor(first / 3600) * 3600;
         const firstDayBucket = Math.floor(first / 86400) * 86400;
         const start1mIso = new Date((first - days1m * 86400) * 1000).toISOString();
         const end1mIso = new Date(first * 1000).toISOString();
         const start1dIso = new Date((firstDayBucket - days1d * 86400) * 1000).toISOString();
         const end1dIso = new Date(firstDayBucket * 1000).toISOString();
+        const needsHourly = panes.some((p) => p.symbol === symbol && timeframeToSeconds(p.timeframe) >= 3600 && timeframeToSeconds(p.timeframe) < 86400);
 
-        const [res1m, res1d] = await Promise.all([
+        const [res1m, res1d, res1h] = await Promise.all([
           loadSymbolCandles(symbol, '1m', start1mIso, end1mIso, { skipCache }),
           loadSymbolCandles(symbol, '1D', start1dIso, end1dIso, { skipCache }),
+          needsHourly
+            ? loadSymbolCandles(
+                symbol,
+                '1h',
+                new Date((firstHourBucket - days1h * 86400) * 1000).toISOString(),
+                new Date(firstHourBucket * 1000).toISOString(),
+                { skipCache },
+              )
+            : Promise.resolve(null),
         ]);
 
         // Session may have moved on (day navigation) while we waited.
         if ((get().allCandles[symbol] || [])[0]?.time !== first) return;
         set(s => ({
-          historyCandles: { ...s.historyCandles, [symbol]: res1m.candles.filter(c => c.time < first) },
-          dailyHistoryCandles: { ...s.dailyHistoryCandles, [symbol]: res1d.candles.filter(c => c.time < firstDayBucket) },
+          historyCandles: {
+            ...s.historyCandles,
+            [symbol]: mergeCandlesUnique(res1m.candles.filter(c => c.time < first), s.historyCandles[symbol] || []),
+          },
+          dailyHistoryCandles: {
+            ...s.dailyHistoryCandles,
+            [symbol]: mergeCandlesUnique(res1d.candles.filter(c => c.time < firstDayBucket), s.dailyHistoryCandles[symbol] || []),
+          },
+          ...(res1h ? {
+            hourlyHistoryCandles: {
+              ...s.hourlyHistoryCandles,
+              [symbol]: mergeCandlesUnique(res1h.candles.filter(c => c.time < firstHourBucket), s.hourlyHistoryCandles[symbol] || []),
+            },
+          } : {}),
         }));
       }));
     } catch {
       /* context bars are optional — a failed fetch must never break the replay */
+    }
+  },
+
+  loadMoreHistory: async (symbol, timeframe) => {
+    try {
+      const st = get();
+      if (!symbol || !st.config) return;
+      const secs = timeframeToSeconds(timeframe);
+      if (secs < 60) return;
+      const tier: '1m' | '1h' | '1D' = secs >= 86400 ? '1D' : secs >= 3600 ? '1h' : '1m';
+      const key = `${symbol}:${tier}`;
+      if (st.historyLoadingMore[key] || st.historyExhausted[key]) return;
+
+      const anchorFirst = (st.allCandles[symbol] || [])[0]?.time;
+      if (!anchorFirst) return;
+
+      const existing = tier === '1D'
+        ? (st.dailyHistoryCandles[symbol] || [])
+        : tier === '1h'
+          ? (st.hourlyHistoryCandles[symbol] || [])
+          : (st.historyCandles[symbol] || []);
+
+      const defaultEnd = tier === '1D'
+        ? Math.floor(anchorFirst / 86400) * 86400
+        : tier === '1h'
+          ? Math.floor(anchorFirst / 3600) * 3600
+          : anchorFirst;
+      const endSec = existing.length > 0 ? existing[0].time : defaultEnd;
+      const stepDays = tier === '1D' ? 3650 : tier === '1h' ? 365 : 14;
+      const startSec = Math.max(0, endSec - stepDays * 86400);
+      if (startSec >= endSec) {
+        set(s => ({ historyExhausted: { ...s.historyExhausted, [key]: true } }));
+        return;
+      }
+
+      set(s => ({ historyLoadingMore: { ...s.historyLoadingMore, [key]: true } }));
+      const { loadSymbolCandles } = await import('./data/loader');
+      const skipCache = Boolean(st.config.journalReplay || st.config.replayTrade);
+      const res = await loadSymbolCandles(
+        symbol,
+        tier,
+        new Date(startSec * 1000).toISOString(),
+        new Date(endSec * 1000).toISOString(),
+        { skipCache },
+      );
+
+      // Abort if session moved to another day while loading.
+      if ((get().allCandles[symbol] || [])[0]?.time !== anchorFirst) {
+        set(s => ({ historyLoadingMore: { ...s.historyLoadingMore, [key]: false } }));
+        return;
+      }
+
+      const older = res.candles.filter((c) => c.time < endSec);
+      if (older.length === 0) {
+        set(s => ({
+          historyLoadingMore: { ...s.historyLoadingMore, [key]: false },
+          historyExhausted: { ...s.historyExhausted, [key]: true },
+        }));
+        return;
+      }
+
+      set(s => {
+        if (tier === '1D') {
+          return {
+            dailyHistoryCandles: { ...s.dailyHistoryCandles, [symbol]: mergeCandlesUnique(older, s.dailyHistoryCandles[symbol] || []) },
+            historyLoadingMore: { ...s.historyLoadingMore, [key]: false },
+          };
+        }
+        if (tier === '1h') {
+          return {
+            hourlyHistoryCandles: { ...s.hourlyHistoryCandles, [symbol]: mergeCandlesUnique(older, s.hourlyHistoryCandles[symbol] || []) },
+            historyLoadingMore: { ...s.historyLoadingMore, [key]: false },
+          };
+        }
+        return {
+          historyCandles: { ...s.historyCandles, [symbol]: mergeCandlesUnique(older, s.historyCandles[symbol] || []) },
+          historyLoadingMore: { ...s.historyLoadingMore, [key]: false },
+        };
+      });
+    } catch {
+      const secs = timeframeToSeconds(timeframe);
+      const tier = secs >= 86400 ? '1D' : secs >= 3600 ? '1h' : '1m';
+      set(s => ({ historyLoadingMore: { ...s.historyLoadingMore, [`${symbol}:${tier}`]: false } }));
     }
   },
 
@@ -1449,7 +1654,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         dataWarning: failed.length ? failed.map((r) => r.error).join(' ') : (results.find((r) => r.warning)?.warning ?? null),
         status: 'paused',
         historyCandles: {},
+        hourlyHistoryCandles: {},
         dailyHistoryCandles: {},
+        historyLoadingMore: {},
+        historyExhausted: {},
         subCandles: {},
         tradeScript: get().tradeScript === 'done' ? 'done' : 'off',
       });
@@ -1503,7 +1711,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         dataWarning: failed.length ? failed.map((r) => r.error).join(' ') : (results.find((r) => r.warning)?.warning ?? null),
         status: 'paused',
         historyCandles: {},
+        hourlyHistoryCandles: {},
         dailyHistoryCandles: {},
+        historyLoadingMore: {},
+        historyExhausted: {},
         subCandles: {},
         tradeScript: get().tradeScript === 'done' ? 'done' : 'off',
       });
@@ -1530,6 +1741,44 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   },
 
   setShowResults: (show) => set({ showResults: show }),
+
+  setKillZone: (patch) => {
+    const st = get();
+    let next: KillZoneConfig = { ...st.killZone, ...patch };
+    if (patch.id && patch.id !== 'off' && patch.id !== 'custom') {
+      const preset = presetForKillZone(patch.id);
+      if (preset) {
+        next = {
+          id: preset.id,
+          startHHMM: patch.startHHMM ?? preset.startHHMM,
+          endHHMM: patch.endHHMM ?? preset.endHHMM,
+          timeZone: patch.timeZone ?? preset.timeZone,
+        };
+      }
+    }
+    set({ killZone: next });
+    // If enabling a Kill Zone while currently outside it, jump immediately to the next matching window.
+    if (next.id !== 'off' && st.currentTime > 0 && !isUtcInKillZone(st.currentTime, next)) {
+      const candles = st.allCandles[st.activeInstrument] || [];
+      const jumpUtc = findNextKillZoneStartUtc(candles, st.currentTime, next);
+      if (jumpUtc !== null) {
+        clearAllLiveTicks();
+        set({
+          currentTime: jumpUtc,
+          killZoneTransition: {
+            id: uid('kz'),
+            label: formatKillZoneDayLabel(jumpUtc, next),
+            zoneName: getKillZoneLabel(next),
+            color: getKillZoneColor(next),
+          },
+        });
+        get().updateVisibleCandles();
+        get().syncEngineState();
+      }
+    }
+  },
+
+  clearKillZoneTransition: () => set({ killZoneTransition: null }),
 
   setStatus: (status) => set({ status }),
   setDataLoading: (loading) => set({ dataLoading: loading }),
@@ -1567,7 +1816,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       alerts: [],
       alertNotice: null,
       historyCandles: {},
+      hourlyHistoryCandles: {},
       dailyHistoryCandles: {},
+      historyLoadingMore: {},
+      historyExhausted: {},
       subCandles: {},
       symbolLoading: {},
       layout: '1',
@@ -1575,6 +1827,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       expandedPaneId: null,
       panes: [{ id: 'pane-1', symbol: '', timeframe: '1m', chartType: 'candlestick', scale: { ...DEFAULT_PANE_SCALE } }],
       selectingBar: false,
+      killZone: { ...DEFAULT_KILL_ZONE },
+      killZoneTransition: null,
       showResults: false,
     });
   },

@@ -8,6 +8,7 @@ import { useApp } from "@/lib/store";
 import { useUi } from "@/lib/ui-store";
 import { formatVideoDuration } from "@/lib/videos";
 import { useImageUrls } from "@/lib/hooks";
+import { formatGapShort } from "@/lib/trade-timing";
 import { CheckIcon, ImageIcon, TrendingDownIcon, TrendingUpIcon } from "@/components/ui/icons";
 import { FirmBadge } from "@/components/ui/firm-badge";
 import { cn } from "@/lib/utils";
@@ -61,6 +62,8 @@ export function EntryCard({
   const thumbLoading = !thumb && imageIds.length > 0 && imageIds.some((id) => !(id in urls));
   const tone = entry.pnl > 0 ? "text-profit" : entry.pnl < 0 ? "text-loss" : "text-muted";
   const Dir = entry.direction === "short" ? TrendingDownIcon : TrendingUpIcon;
+  const gapLabel = formatGapShort(entry.gapFromPreviousMs);
+  const isIncomplete = Boolean(entry.incomplete || (entry.reviewStatus ?? reviewStatusOf(entry)) === "incomplete");
   const title = [entry.instrument !== "—" ? entry.instrument : null, entry.direction, entry.tradeNumber ? `Trade ${entry.tradeNumber}` : null]
     .filter(Boolean)
     .join(" · ");
@@ -127,12 +130,35 @@ export function EntryCard({
       </div>
 
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <ReviewDot entry={entry} />
           {challenge && <FirmBadge source={challenge} size="xs" />}
           <p className="truncate text-[14.5px] font-semibold capitalize tracking-[-0.01em] text-ink">
             {title || "Trade"}
           </p>
+          {gapLabel && (
+            <span className="num shrink-0 rounded-full border border-white/[0.07] bg-ink/[0.04] px-2 py-px text-[11px] font-medium text-faint dark:bg-white/[0.04]">
+              {gapLabel}
+            </span>
+          )}
+          {entry.setupQuality ? (
+            <span className="shrink-0 rounded-full border border-white/[0.1] bg-white/[0.05] px-2 py-px text-[11px] font-bold tabular-nums text-[#D8B36A]">
+              {entry.setupQuality}
+            </span>
+          ) : (
+            <span
+              title="Ungraded trade — open Review to grade"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#D8B36A]/30 bg-[#D8B36A]/[0.09] px-2 py-px text-[10.5px] font-semibold text-[#D8B36A]"
+            >
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#D8B36A]" aria-hidden />
+              <span>grade</span>
+            </span>
+          )}
+          {isIncomplete && (
+            <span className="shrink-0 rounded-full border border-gold/25 bg-gold/[0.08] px-2 py-px text-[11px] font-medium text-gold">
+              Complete
+            </span>
+          )}
           {showDate && <span className="shrink-0 text-[12px] text-faint">{formatDateMedium(entry.date)}</span>}
         </div>
         <p className="mt-0.5 truncate text-[13px] text-muted">

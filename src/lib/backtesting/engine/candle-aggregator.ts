@@ -113,6 +113,7 @@ export function buildProjectedTimeframeBase(
   history1m: readonly CandleData[],
   dailyHistory: readonly CandleData[],
   targetTf: Timeframe,
+  hourlyHistory: readonly CandleData[] = [],
 ): ProjectedTimeframeBase {
   const firstBaseTime = base1m.length > 0 ? base1m[0].time : Infinity;
   const combined1m: CandleData[] = [];
@@ -135,14 +136,25 @@ export function buildProjectedTimeframeBase(
 
   const agg = aggregateCandles(combined1m, sec);
   let fullAgg = agg;
+  const firstKnownTime = combined1m.length > 0 ? combined1m[0].time : firstBaseTime;
+
   if (targetTf === '1D' && dailyHistory.length > 0) {
-    const firstKnownTime = combined1m.length > 0 ? combined1m[0].time : firstBaseTime;
     const first1mDayBucket = Number.isFinite(firstKnownTime) ? Math.floor(firstKnownTime / 86400) * 86400 : Infinity;
     const firstReplayDayBucket = Number.isFinite(firstBaseTime) ? Math.floor(firstBaseTime / 86400) * 86400 : Infinity;
     const cutoff = Math.min(first1mDayBucket, firstReplayDayBucket);
     const prefix: CandleData[] = [];
     for (let i = 0; i < dailyHistory.length; i++) {
       if (dailyHistory[i].time < cutoff) prefix.push(dailyHistory[i]);
+    }
+    if (prefix.length > 0) fullAgg = [...prefix, ...agg];
+  } else if (sec >= 3600 && sec < 86400 && hourlyHistory.length > 0) {
+    const first1mBucket = Number.isFinite(firstKnownTime) ? Math.floor(firstKnownTime / sec) * sec : Infinity;
+    const firstReplayBucket = Number.isFinite(firstBaseTime) ? Math.floor(firstBaseTime / sec) * sec : Infinity;
+    const cutoff = Math.min(first1mBucket, firstReplayBucket);
+    const hourlyAgg = sec === 3600 ? hourlyHistory : aggregateCandles([...hourlyHistory], sec);
+    const prefix: CandleData[] = [];
+    for (let i = 0; i < hourlyAgg.length; i++) {
+      if (hourlyAgg[i].time < cutoff) prefix.push(hourlyAgg[i]);
     }
     if (prefix.length > 0) fullAgg = [...prefix, ...agg];
   }

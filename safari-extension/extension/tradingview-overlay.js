@@ -1177,6 +1177,9 @@
       maxLossPrice: null,
       maxLossAt: null,
       stopHistory: [],
+      brokerTradeId: typeof b.brokerTradeId === "string" ? b.brokerTradeId : null,
+      brokerSource: b.brokerSource === "vest" ? "vest" : (location.hostname.includes("vestmarkets.com") ? "vest" : "tradingview"),
+      fees: typeof b.fees === "number" ? b.fees : null,
       closedAt: isOpen ? null : (b.closedAt ?? null),
       capturedAt: Date.now(),
     };
@@ -2598,7 +2601,8 @@
         saveWindow();
         if (msg.dataUrl) {
           const ny = nyTimeParts();
-          pendingCaptures.push({ dataUrl: msg.dataUrl, fileName: `TradingView ${ny.hh}.${ny.mm}.${ny.ss} NY.png` });
+          const brokerPrefix = location.hostname.includes("vestmarkets.com") ? "Vest Markets" : "TradingView";
+          pendingCaptures.push({ dataUrl: msg.dataUrl, fileName: `${brokerPrefix} ${ny.hh}.${ny.mm}.${ny.ss} NY.png` });
           flushCaptures();
           toast("Clean chart attached");
         }

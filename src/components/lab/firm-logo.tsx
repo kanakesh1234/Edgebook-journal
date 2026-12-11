@@ -34,7 +34,8 @@ export const FIRM_LOGO_SRC: Record<string, string> = {
 };
 
 const SIZE_STYLES = {
-  sm: "h-8 w-8 rounded-[10px] text-[10.5px]",
+  xs: "h-5 w-5 rounded-[6px] text-[8.5px]",
+  sm: "h-8 w-8 rounded-[9px] text-[10.5px]",
   md: "h-10 w-10 rounded-[12px] text-[12px]",
   lg: "h-11 w-11 rounded-[13px] text-[13px]",
 } as const;
@@ -43,11 +44,13 @@ export function FirmLogo({
   firm,
   fallbackMonogram,
   size = "md",
+  eager = false,
   className,
 }: {
   firm?: Pick<PropFirmMeta, "id" | "name" | "monogram" | "accent"> | null;
   fallbackMonogram?: string;
-  size?: "sm" | "md" | "lg";
+  size?: "xs" | "sm" | "md" | "lg";
+  eager?: boolean;
   className?: string;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -75,8 +78,8 @@ export function FirmLogo({
         <img
           src={src}
           alt={firm ? `${firm.name} logo` : ""}
-          loading="lazy"
-          decoding="async"
+          loading={eager ? "eager" : "lazy"}
+          decoding={eager ? "sync" : "async"}
           onError={() => setFailedSrc(src ?? null)}
           className="h-full w-full object-cover"
         />

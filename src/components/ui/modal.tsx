@@ -102,9 +102,9 @@ export function Modal({ open, onClose, title, description, size = "md", children
             aria-label="Close dialog"
             tabIndex={-1}
             variants={{ hidden: { opacity: 0 }, visible: { opacity: 1 } }}
-            transition={{ duration: 0.22 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             onClick={onClose}
-            className="absolute inset-0 cursor-default bg-black/65 backdrop-blur-[6px]"
+            className="absolute inset-0 cursor-default bg-black/70 backdrop-blur-[10px]"
           />
 
           {/* Panel */}
@@ -115,15 +115,15 @@ export function Modal({ open, onClose, title, description, size = "md", children
             aria-modal="true"
             aria-label={label ?? (typeof title === "string" ? title : undefined)}
             variants={{
-              hidden: { opacity: 0, y: 28, scale: 0.985 },
+              hidden: { opacity: 0, y: 14, scale: 0.96 },
               visible: { opacity: 1, y: 0, scale: 1 },
             }}
-            transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             style={keyboardInset > 0 ? { maxHeight: `calc(100dvh - ${keyboardInset}px - 1rem)` } : undefined}
             className={cn(
-              "relative flex max-h-[92dvh] w-full flex-col overflow-hidden border border-line-strong/80 bg-surface shadow-overlay outline-none dark:border-line-strong",
-              "ring-1 ring-inset ring-white/55 dark:ring-white/[0.08]",
-              "rounded-t-[26px] pb-[var(--safe-bottom)] sm:rounded-[24px] sm:pb-0",
+              "relative flex max-h-[92dvh] w-full flex-col overflow-hidden bg-surface/88 backdrop-blur-[40px] backdrop-saturate-[180%] outline-none dark:bg-[#1C1C1E]/[0.72]",
+              "shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_32px_90px_-18px_rgba(0,0,0,0.42)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_36px_96px_-16px_rgba(0,0,0,0.82)]",
+              "rounded-t-[28px] pb-[var(--safe-bottom)] sm:rounded-[28px] sm:pb-0",
               sizes[size],
             )}
           >

@@ -23,6 +23,17 @@ import TooltipLayer from "@/components/backtesting/ej-tooltip";
 import ToastHost, { toast } from "@/components/backtesting/ej-toast";
 import EJMark from "@/components/backtesting/ej-mark";
 import { I } from "@/components/backtesting/tv-icons";
+import { QrSyncPopover, PhoneSyncPill } from "@/components/backtesting/qr-sync-popover";
+import { backtestSyncTransport, getPaneVisibleRange, type BacktestSyncSnapshot } from "@/lib/backtesting/sync-transport";
+import { getChartAppearance, subscribeChartAppearance } from "@/lib/backtesting/appearance";
+import { useIndicators } from "@/lib/backtesting/indicator-store";
+import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
+import {
+  buildProjectedTimeframeBase,
+  candleIdxAtOrBefore,
+  sliceProjectedCandles,
+  timeframeToSeconds,
+} from "@/lib/backtesting/engine/candle-aggregator";
 import "@/components/backtesting/tv.css";
 import "@/components/backtesting/ej.css";
 import "@/components/backtesting/ej-tools.css";
@@ -37,6 +48,8 @@ function BacktestWorkspaceInner() {
   const searchParams = useSearchParams();
   const sessionId = searchParams.get("id");
   const { resolved: theme } = useTheme();
+  const themeRef = useRef<"light" | "dark">(theme);
+  themeRef.current = theme;
 
   const config = useBacktest((s) => s.config);
   const status = useBacktest((s) => s.status);
@@ -63,9 +76,6 @@ function BacktestWorkspaceInner() {
   const saveSession = useBacktest((s) => s.saveSession);
   const setStatus = useBacktest((s) => s.setStatus);
   const speed = useBacktest((s) => s.speed);
-  const tradePanelOpen = useBacktest((s) => s.tradePanelOpen);
-  const setTradePanelOpen = useBacktest((s) => s.setTradePanelOpen);
-  const activeOrdersCount = useBacktest((s) => s.openPositions.length + s.pendingOrders.length);
   const compactDock = useCompactDock();
   const favVisible = useUiPrefs((p) => p.fav.visible);
 
@@ -75,7 +85,35 @@ function BacktestWorkspaceInner() {
   // Leaving the workspace. A session opened from the journal ("Replay this trade" / "Open day") is throw-away:
   // never saved to IndexedDB or Drive; reset memory and return to the journal. Normal backtests are saved and return to the Lab.
   const isJournalReplaySession = Boolean(config?.journalReplay || config?.replayTrade);
+  const [qrSession, setQrSession] = useState<{
+    paneId: string;
+    token: string;
+    lanUrl: string;
+    qrSvg: string;
+    x: number;
+    y: number;
+    popoverOpen: boolean;
+    connected: boolean;
+  } | null>(null);
+  const qrTokenRef = useRef<string | null>(null);
+  qrTokenRef.current = qrSession?.token ?? null;
+  const disconnectGraceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const endQrSession = (restore = true) => {
+    if (disconnectGraceRef.current) {
+      clearTimeout(disconnectGraceRef.current);
+      disconnectGraceRef.current = null;
+    }
+    const tok = qrTokenRef.current;
+    if (tok) void backtestSyncTransport.revokeSession(tok);
+    setQrSession(null);
+    if (restore && useBacktest.getState().expandedPaneId) {
+      useBacktest.getState().restoreLayout();
+    }
+  };
+
   const leave = async () => {
+    endQrSession(false);
     const st = useBacktest.getState();
     if (st.config?.journalReplay || st.config?.replayTrade) {
       const { discardReplaySession } = await import("@/lib/backtesting/persistence");
@@ -116,8 +154,181 @@ function BacktestWorkspaceInner() {
     return () => document.removeEventListener("fullscreenchange", on);
   }, []);
 
-  // Context menu → Settings…
-  useEffect(() => onChartCommand((c) => { if (c.type === "settings") setSettingsOpen(true); }), []);
+  // Context menu → Settings… & Show QR
+  useEffect(() => {
+    return onChartCommand((c) => {
+      if (c.type === "settings") { setSettingsOpen(true); return; }
+      if (c.type === "show-qr") {
+        const prevTok = qrTokenRef.current;
+        void (async () => {
+          let needsNew = true;
+          setQrSession((cur) => {
+            if (cur && cur.paneId === c.paneId) { needsNew = false; return { ...cur, x: c.x, y: c.y, popoverOpen: true }; }
+            return cur;
+          });
+          if (!needsNew) return;
+          if (prevTok) void backtestSyncTransport.revokeSession(prevTok);
+          try {
+            const created = await backtestSyncTransport.createSession(c.paneId);
+            setQrSession({
+              paneId: c.paneId,
+              token: created.token,
+              lanUrl: created.lanUrl,
+              qrSvg: created.qrSvg,
+              x: c.x,
+              y: c.y,
+              popoverOpen: true,
+              connected: false,
+            });
+          } catch {
+            toast({ kind: "warn", text: "Could not start phone sync" });
+          }
+        })();
+      }
+    });
+  }, []);
+
+  // Host QR sync subscription: handle phone controls, layout morph + 5s grace restore, and snapshot streaming
+  useEffect(() => {
+    if (!qrSession?.token) return;
+    const token = qrSession.token;
+    const paneId = qrSession.paneId;
+    let autoHideTimer: ReturnType<typeof setTimeout> | null = null;
+    let pubTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const buildSnapshot = (): BacktestSyncSnapshot | null => {
+      const st = useBacktest.getState();
+      const pane = st.panes.find((p) => p.id === paneId) ?? st.panes[0];
+      if (!pane) return null;
+      const sym = pane.symbol || st.activeInstrument;
+      const tf = pane.timeframe;
+      const isSub = timeframeToSeconds(tf) < 60;
+      let candles = [] as BacktestSyncSnapshot["candles"];
+      if (isSub) {
+        const sub = st.subCandles[`${sym}:${tf}`] ?? [];
+        const idx = candleIdxAtOrBefore(sub, st.currentTime + 59);
+        candles = idx >= 0 ? sub.slice(0, idx + 1) : [];
+      } else {
+        const base1m = st.allCandles[sym] ?? [];
+        const hist1m = st.historyCandles[sym] ?? [];
+        const hourly = st.hourlyHistoryCandles[sym] ?? [];
+        const daily = st.dailyHistoryCandles[sym] ?? [];
+        const proj = buildProjectedTimeframeBase(base1m, hist1m, daily, tf, hourly);
+        candles = sliceProjectedCandles(proj, st.currentTime);
+      }
+      const trimmed = candles.length > 450 ? candles.slice(-450) : candles;
+      const spec = resolveInstrumentSpec(sym);
+      return {
+        paneId: pane.id,
+        symbol: sym,
+        timeframe: tf,
+        chartType: pane.chartType,
+        theme: themeRef.current,
+        appearance: getChartAppearance(),
+        scale: pane.scale,
+        visibleRange: getPaneVisibleRange(pane.id),
+        currentTime: st.currentTime,
+        playing: st.playing,
+        speed: st.speed,
+        status: st.status,
+        tickSize: spec.tickSize,
+        pointValue: spec.pointValue,
+        candles: trimmed,
+        drawings: st.drawings[sym] ?? [],
+        drawingsHidden: st.drawingsHidden,
+        indicators: useIndicators.getState().list,
+        positions: st.openPositions.filter((p) => p.symbol === sym),
+        trades: st.closedTrades.filter((t) => t.symbol === sym),
+        updatedAt: Date.now(),
+      };
+    };
+
+    const schedulePublish = (immediate = false) => {
+      if (immediate) {
+        if (pubTimer) { clearTimeout(pubTimer); pubTimer = null; }
+        const snap = buildSnapshot();
+        if (snap) void backtestSyncTransport.publishSnapshot(token, snap);
+        return;
+      }
+      if (pubTimer) return;
+      pubTimer = setTimeout(() => {
+        pubTimer = null;
+        const snap = buildSnapshot();
+        if (snap) void backtestSyncTransport.publishSnapshot(token, snap);
+      }, 80);
+    };
+
+    schedulePublish(true);
+
+    const unsubHost = backtestSyncTransport.subscribeHost(token, {
+      onControl: (ctrl) => {
+        const st = useBacktest.getState();
+        if (ctrl.type === "play") st.setPlaying(true);
+        else if (ctrl.type === "pause") st.setPlaying(false);
+        else if (ctrl.type === "toggle-play") {
+          if (st.status !== "completed" && st.status !== "breached") st.setPlaying(!st.playing);
+        } else if (ctrl.type === "step-fwd") {
+          if (!st.playing) st.advanceClock();
+        } else if (ctrl.type === "step-back") {
+          if (!st.playing) st.stepBack();
+        } else if (ctrl.type === "set-speed") {
+          st.setSpeed(ctrl.speed as Parameters<typeof st.setSpeed>[0]);
+        }
+      },
+      onPeerStatus: (connected) => {
+        setQrSession((cur) => (cur && cur.token === token ? { ...cur, connected } : cur));
+        if (connected) {
+          if (disconnectGraceRef.current) {
+            clearTimeout(disconnectGraceRef.current);
+            disconnectGraceRef.current = null;
+          }
+          schedulePublish(true);
+          const st = useBacktest.getState();
+          if (st.panes.length > 1) {
+            const other = st.panes.find((p) => p.id !== paneId);
+            if (other && st.expandedPaneId !== other.id) {
+              st.expandPane(other.id);
+            }
+          }
+          if (autoHideTimer) clearTimeout(autoHideTimer);
+          autoHideTimer = setTimeout(() => {
+            setQrSession((cur) => (cur && cur.token === token ? { ...cur, popoverOpen: false } : cur));
+          }, 900);
+        } else {
+          if (disconnectGraceRef.current) clearTimeout(disconnectGraceRef.current);
+          disconnectGraceRef.current = setTimeout(() => {
+            disconnectGraceRef.current = null;
+            const st = useBacktest.getState();
+            if (st.expandedPaneId) st.restoreLayout();
+          }, 5000);
+        }
+      },
+    });
+
+    const unsubStore = useBacktest.subscribe(() => schedulePublish(false));
+    const unsubInd = useIndicators.subscribe(() => schedulePublish(false));
+    const unsubAppearance = subscribeChartAppearance(() => schedulePublish(false));
+    const onPageHide = () => { void backtestSyncTransport.revokeSession(token); };
+    window.addEventListener("pagehide", onPageHide);
+
+    return () => {
+      unsubHost();
+      unsubStore();
+      unsubInd();
+      unsubAppearance();
+      window.removeEventListener("pagehide", onPageHide);
+      if (pubTimer) clearTimeout(pubTimer);
+      if (autoHideTimer) clearTimeout(autoHideTimer);
+    };
+  }, [qrSession?.token, qrSession?.paneId, theme]);
+
+  // Revoke any active QR token on unmount
+  useEffect(() => {
+    return () => {
+      if (disconnectGraceRef.current) clearTimeout(disconnectGraceRef.current);
+      if (qrTokenRef.current) void backtestSyncTransport.revokeSession(qrTokenRef.current);
+    };
+  }, []);
 
   // Load session from IndexedDB if we have an ID (or switched session ID)
   useEffect(() => {
@@ -459,48 +670,10 @@ function BacktestWorkspaceInner() {
           {!panelsHidden && <PaperPanel />}
         </div>
 
-        {/* Desktop TradingView Right Panel & Slim Utility Rail */}
+        {/* Desktop Order Ticket Dock */}
         {!panelsHidden && !compactDock && ticketOpen && (
           <aside className="tv-right-dock" aria-label="Order ticket panel">
             <OrderTicket onClose={() => setTicketOpen(false)} />
-          </aside>
-        )}
-        {!panelsHidden && !compactDock && (
-          <aside className="tv-right-rail" aria-label="Workspace panels">
-            <button
-              type="button"
-              className={`ej-lbtn${ticketOpen ? " is-on" : ""}`}
-              data-tip="Order Panel"
-              data-tip-side="left"
-              aria-label="Order Panel"
-              aria-pressed={ticketOpen}
-              onClick={() => setTicketOpen((o) => !o)}
-            >
-              <I name="trade" size={18} filled={ticketOpen} />
-            </button>
-            <button
-              type="button"
-              className={`ej-lbtn${tradePanelOpen ? " is-on" : ""}`}
-              data-tip={tradePanelOpen ? "Hide Paper Trading" : "Paper Trading"}
-              data-tip-side="left"
-              aria-label="Paper Trading panel"
-              aria-pressed={tradePanelOpen}
-              onClick={() => setTradePanelOpen(!tradePanelOpen)}
-            >
-              <I name="list" size={18} />
-              {activeOrdersCount > 0 && <span className="tv-rail-dot" aria-hidden="true" />}
-            </button>
-            <button
-              type="button"
-              className={`ej-lbtn${replayOpen ? " is-on" : ""}`}
-              data-tip="Bar Replay controls"
-              data-tip-side="left"
-              aria-label="Bar Replay controls"
-              aria-pressed={replayOpen}
-              onClick={() => setReplayOpen((o) => !o)}
-            >
-              <I name="replay" size={18} filled={replayOpen} />
-            </button>
           </aside>
         )}
       </div>
@@ -520,6 +693,36 @@ function BacktestWorkspaceInner() {
       )}
 
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+
+      {qrSession && (() => {
+        const syncedPane = panes.find((p) => p.id === qrSession.paneId) ?? panes[0];
+        const syncedSym = syncedPane?.symbol || activeInstrument;
+        const syncedTf = syncedPane?.timeframe || "5m";
+        return (
+          <>
+            <QrSyncPopover
+              open={qrSession.popoverOpen}
+              x={qrSession.x}
+              y={qrSession.y}
+              symbol={syncedSym}
+              timeframe={syncedTf}
+              lanUrl={qrSession.lanUrl}
+              qrSvg={qrSession.qrSvg}
+              connected={qrSession.connected}
+              onClose={() => setQrSession((cur) => (cur ? { ...cur, popoverOpen: false } : null))}
+              onDisconnect={() => endQrSession(true)}
+            />
+            <PhoneSyncPill
+              visible={!qrSession.popoverOpen}
+              symbol={syncedSym}
+              timeframe={syncedTf}
+              connected={qrSession.connected}
+              onShowQr={() => setQrSession((cur) => (cur ? { ...cur, popoverOpen: true } : null))}
+              onDisconnect={() => endQrSession(true)}
+            />
+          </>
+        );
+      })()}
 
       {showResults && (
         <SessionResults onReturnToSessions={() => { void leave(); }} />

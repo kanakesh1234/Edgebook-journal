@@ -43,9 +43,250 @@ export function OverviewChartsRow({
 }) {
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <HoldTimeAnalyticsCard entries={entries} unit={unit} currency={currency} />
       <HoldTimeScatterCard entries={entries} unit={unit} currency={currency} />
       <HalfHourPnlCard entries={entries} unit={unit} currency={currency} />
     </div>
+  );
+}
+
+const HOLD_BUCKETS = [
+  { id: "lt5", label: "<5m", min: 0, max: 5 },
+  { id: "5to15", label: "5–15m", min: 5, max: 15 },
+  { id: "15to30", label: "15–30m", min: 15, max: 30 },
+  { id: "30to60", label: "30–60m", min: 30, max: 60 },
+  { id: "60plus", label: "1h+", min: 60, max: Infinity },
+] as const;
+
+function HoldTimeAnalyticsCard({
+  entries,
+  unit,
+  currency,
+}: {
+  entries: JournalEntry[];
+  unit: StatUnit;
+  currency: CurrencyCode;
+}) {
+  const reduce = useReducedMotion();
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const scatter = useMemo(() => computeHoldScatterStats(entries), [entries]);
+
+  const summary = useMemo(() => {
+    const pts = scatter.points;
+    const allAvg = pts.length > 0 ? pts.reduce((s, p) => s + p.holdMin, 0) / pts.length : null;
+    const wins = pts.filter((p) => p.isWin === true);
+    const losses = pts.filter((p) => p.isWin === false);
+    const winAvg = wins.length > 0 ? wins.reduce((s, p) => s + p.holdMin, 0) / wins.length : null;
+    const lossAvg = losses.length > 0 ? losses.reduce((s, p) => s + p.holdMin, 0) / losses.length : null;
+
+    const buckets = HOLD_BUCKETS.map((b) => {
+      const inB = pts.filter((p) => p.holdMin >= b.min && p.holdMin < b.max);
+      const netPnl = inB.reduce((s, p) => s + p.pnl, 0);
+      const totalR = inB.reduce((s, p) => s + (p.rr ?? 0), 0);
+      const bWins = inB.filter((p) => p.isWin === true).length;
+      const bDecided = inB.filter((p) => p.isWin !== null).length;
+      return {
+        ...b,
+        trades: inB.length,
+        netPnl,
+        totalR,
+        winRate: bDecided > 0 ? bWins / bDecided : 0,
+      };
+    });
+
+    return { allAvg, winAvg, lossAvg, buckets, count: pts.length };
+  }, [scatter.points]);
+
+  const layout = useMemo(() => {
+    const W = 520;
+    const H = 156;
+    const padL = 48;
+    const padR = 14;
+    const padT = 14;
+    const padB = 24;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const vals = summary.buckets.map((b) => (unit === "r" ? b.totalR : b.netPnl));
+    const rawMin = Math.min(0, ...vals);
+    const rawMax = Math.max(0, ...vals);
+    const span = Math.max(rawMax - rawMin, unit === "r" ? 1 : 50);
+    const yMin = rawMin - span * 0.1;
+    const yMax = rawMax + span * 0.12;
+    const toY = (v: number) => padT + ((yMax - v) / (yMax - yMin || 1)) * plotH;
+    const stepW = plotW / summary.buckets.length;
+    const barW = Math.min(44, Math.max(18, stepW * 0.48));
+    return { W, H, padL, padR, padT, padB, plotW, plotH, yMin, yMax, toY, stepW, barW };
+  }, [summary.buckets, unit]);
+
+  const zeroY = layout.toY(0);
+  const hovered = hoveredId ? summary.buckets.find((b) => b.id === hoveredId) ?? null : null;
+
+  return (
+    <motion.section
+      initial={reduce ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.28, ease: EASE_IOS }}
+      className="panel relative flex flex-col justify-between p-5 lg:col-span-12"
+      aria-label="Hold time analytics"
+    >
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-[15px] font-semibold tracking-[-0.012em] text-ink">
+            Hold time
+          </h2>
+          <p className="mt-0.5 text-[12px] text-muted">
+            P&amp;L by hold-time bucket
+          </p>
+        </div>
+
+        <dl className="flex flex-wrap items-center gap-4 sm:gap-6">
+          <div>
+            <dt className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-faint">Avg hold</dt>
+            <dd className="kpi num mt-0.5 text-[18px] font-semibold text-ink">
+              {summary.allAvg != null ? formatHoldLabel(summary.allAvg) : "—"}
+            </dd>
+          </div>
+          <div className="h-7 w-px bg-line-soft" aria-hidden />
+          <div>
+            <dt className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-faint">Winners</dt>
+            <dd className="kpi num mt-0.5 text-[18px] font-semibold text-profit">
+              {summary.winAvg != null ? formatHoldLabel(summary.winAvg) : "—"}
+            </dd>
+          </div>
+          <div className="h-7 w-px bg-line-soft" aria-hidden />
+          <div>
+            <dt className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-faint">Losers</dt>
+            <dd className="kpi num mt-0.5 text-[18px] font-semibold text-loss">
+              {summary.lossAvg != null ? formatHoldLabel(summary.lossAvg) : "—"}
+            </dd>
+          </div>
+        </dl>
+      </div>
+
+      {summary.count === 0 ? (
+        <div className="flex h-[156px] items-center justify-center rounded-[12px] border border-dashed border-line-soft px-4 text-center text-[13px] text-muted">
+          Log hold time or entry &amp; exit times to see hold-time buckets.
+        </div>
+      ) : (
+        <div className="relative">
+          <svg
+            viewBox={`0 0 ${layout.W} ${layout.H}`}
+            className="block h-[156px] w-full overflow-visible"
+            role="img"
+            aria-label="Bar chart of net P&L by trade hold time bucket"
+          >
+            {[layout.yMax, 0, layout.yMin].map((val, idx) => {
+              const y = layout.toY(val);
+              const isZero = idx === 1;
+              return (
+                <g key={idx}>
+                  <line
+                    x1={layout.padL}
+                    x2={layout.W - layout.padR}
+                    y1={y}
+                    y2={y}
+                    stroke={isZero ? "var(--line-strong)" : "var(--line-soft)"}
+                    strokeWidth={isZero ? 1.1 : 1}
+                    strokeDasharray={isZero ? undefined : "3 3"}
+                  />
+                  <text
+                    x={layout.padL - 8}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    className="num fill-faint text-[10px]"
+                  >
+                    {unit === "r"
+                      ? `${val === 0 ? "0" : val > 0 ? `+${val.toFixed(1)}` : val.toFixed(1)}R`
+                      : val === 0
+                        ? formatMoney(0, currency, { compact: true })
+                        : formatSignedMoney(val, currency, { compact: true })}
+                  </text>
+                </g>
+              );
+            })}
+
+            {summary.buckets.map((b, i) => {
+              const val = unit === "r" ? b.totalR : b.netPnl;
+              const cx = layout.padL + i * layout.stepW + layout.stepW / 2;
+              const x = cx - layout.barW / 2;
+              const yVal = layout.toY(val);
+              const barY = val >= 0 ? yVal : zeroY;
+              const barH = b.trades > 0 ? Math.max(3, Math.abs(zeroY - yVal)) : 2;
+              const active = hoveredId === b.id;
+              const fill =
+                b.trades === 0
+                  ? "var(--line-strong)"
+                  : val > 0
+                    ? "var(--profit)"
+                    : val < 0
+                      ? "var(--loss)"
+                      : "var(--muted)";
+
+              return (
+                <g
+                  key={b.id}
+                  className="cursor-pointer"
+                  onMouseEnter={() => setHoveredId(b.id)}
+                  onMouseLeave={() => setHoveredId(null)}
+                >
+                  <rect
+                    x={cx - layout.stepW / 2}
+                    y={layout.padT}
+                    width={layout.stepW}
+                    height={layout.plotH}
+                    fill="transparent"
+                  />
+                  <rect
+                    x={x}
+                    y={barY}
+                    width={layout.barW}
+                    height={barH}
+                    rx={5}
+                    fill={fill}
+                    fillOpacity={b.trades === 0 ? 0.3 : active ? 0.98 : 0.78}
+                  />
+                  <text
+                    x={cx}
+                    y={layout.H - 6}
+                    textAnchor="middle"
+                    className={cn("num text-[10.5px]", active ? "fill-ink font-medium" : "fill-faint")}
+                  >
+                    {b.label}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+
+          {hovered && (
+            <div
+              className="pointer-events-none absolute top-1 right-1 z-20 rounded-full border border-line bg-overlay/95 px-3 py-1 text-[11.5px] shadow-[var(--shadow-rest)] backdrop-blur-md"
+              role="status"
+            >
+              <span className="font-medium text-ink">{hovered.label}</span>
+              <span className="text-faint">
+                {" "}· {hovered.trades} {hovered.trades === 1 ? "trade" : "trades"}
+                {hovered.trades > 0 ? ` · ${Math.round(hovered.winRate * 100)}%` : ""} ·{" "}
+              </span>
+              <span
+                className={cn(
+                  "num font-medium",
+                  (unit === "r" ? hovered.totalR : hovered.netPnl) > 0
+                    ? "text-profit"
+                    : (unit === "r" ? hovered.totalR : hovered.netPnl) < 0
+                      ? "text-loss"
+                      : "text-muted",
+                )}
+              >
+                {unit === "r"
+                  ? formatSignedR(hovered.totalR)
+                  : formatSignedMoney(hovered.netPnl, currency)}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </motion.section>
   );
 }
 

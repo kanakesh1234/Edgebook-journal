@@ -119,10 +119,10 @@ export function StopTrailInteractive({
   if (slSteps.length === 0 && currentStopPrice === null) return null;
 
   return (
-    <div className="overflow-hidden rounded-[22px] border border-line bg-raised shadow-panel">
+    <div className="overflow-hidden rounded-[22px] border border-line/85 bg-raised/90 backdrop-blur-xl shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_12px_32px_-20px_rgb(0_0_0/0.6)] dark:border-white/[0.08] dark:bg-white/[0.038]">
       <div className="flex items-center justify-between gap-3 px-4 py-3.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <IconTile tile="bg-[#5e5ce6]" className="h-7 w-7 shrink-0 rounded-[8px]">
+          <IconTile tile="bg-ink/[0.07] !text-ink dark:bg-white/[0.08] dark:!text-white/85" className="h-7 w-7 shrink-0 rounded-[8px]">
             <GlyphTrail />
           </IconTile>
           <div className="min-w-0">
@@ -546,21 +546,21 @@ export function PeakProfitLinkCard({
   const showProfitLeftPrompt = Boolean((capture && capture.gaveBack > 0) || profitLeftReasonKey || profitLeftReason?.trim());
 
   return (
-    <div className="overflow-hidden rounded-[22px] border border-line bg-raised shadow-panel">
+    <div className="overflow-hidden rounded-[22px] border border-line/85 bg-raised/90 backdrop-blur-xl shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_12px_32px_-20px_rgb(0_0_0/0.6)] dark:border-white/[0.08] dark:bg-white/[0.038]">
       <div className="flex items-center justify-between gap-3 px-4 py-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <IconTile tile="bg-profit" className="h-7 w-7 rounded-[8px]">
+          <IconTile tile="bg-ink/[0.07] !text-ink dark:bg-white/[0.08] dark:!text-white/85" className="h-7 w-7 rounded-[8px]">
             <Sym name="arrowUpRight" className="h-[15px] w-[15px]" strokeWidth={2.2} />
           </IconTile>
           <div className="min-w-0">
             <p className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink">
-              Peak profit, drawdown &amp; exit
+              MFE, MAE &amp; Exit
             </p>
-            <p className="text-[11.5px] text-faint">
-              {capture && capture.gaveBack > 0
-                ? `Left ${formatSignedMoney(capture.gaveBack)} on table`
-                : "Maximum favorable profit, adverse loss & exit"}
-            </p>
+            {capture && capture.gaveBack > 0 && (
+              <p className="text-[11.5px] text-faint">
+                Left {formatSignedMoney(capture.gaveBack)}
+              </p>
+            )}
           </div>
         </div>
         {capture?.capturePct != null && (
@@ -579,52 +579,52 @@ export function PeakProfitLinkCard({
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3 border-t border-line-soft px-4 py-3">
+      <div className="grid grid-cols-2 gap-3 border-t border-line-soft/80 px-4 py-3 dark:border-white/[0.06]">
         <label className="block">
-          <span className="text-[11.5px] font-medium text-muted">Maximum favorable profit ({sym})</span>
+          <span className="text-[11.5px] font-medium text-muted">MFE ({sym})</span>
           <input
             inputMode="decimal"
             value={maxProfit}
             onChange={(e) => onMaxProfitChange(e.target.value.replace(/[^\d.]/g, ""))}
             placeholder="0.00"
-            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-profit outline-none focus:border-gold/60"
+            className="mt-1 w-full rounded-xl border border-line/80 bg-surface/80 px-3 py-2 text-[14.5px] font-semibold tabular-nums text-profit outline-none focus:border-gold/60 dark:border-white/[0.08] dark:bg-white/[0.04]"
           />
         </label>
         <label className="block">
-          <span className="text-[11.5px] font-medium text-muted">Peak price</span>
+          <span className="text-[11.5px] font-medium text-muted">Peak</span>
           <input
             inputMode="decimal"
             value={maxProfitPrice}
             onChange={(e) => onMaxProfitPriceChange(e.target.value.replace(/[^\d.]/g, ""))}
             placeholder="Optional"
-            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-ink outline-none focus:border-gold/60"
+            className="mt-1 w-full rounded-xl border border-line/80 bg-surface/80 px-3 py-2 text-[14.5px] font-semibold tabular-nums text-ink outline-none focus:border-gold/60 dark:border-white/[0.08] dark:bg-white/[0.04]"
           />
         </label>
         <label className="block">
-          <span className="text-[11.5px] font-medium text-muted">Maximum adverse loss ({sym})</span>
+          <span className="text-[11.5px] font-medium text-muted">MAE ({sym})</span>
           <input
             inputMode="decimal"
             value={maxLoss}
             onChange={(e) => onMaxLossChange(e.target.value.replace(/[^\d.]/g, ""))}
             placeholder="0.00"
-            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-loss outline-none focus:border-gold/60"
+            className="mt-1 w-full rounded-xl border border-line/80 bg-surface/80 px-3 py-2 text-[14.5px] font-semibold tabular-nums text-loss outline-none focus:border-gold/60 dark:border-white/[0.08] dark:bg-white/[0.04]"
           />
         </label>
         <label className="block">
-          <span className="text-[11.5px] font-medium text-muted">Worst price</span>
+          <span className="text-[11.5px] font-medium text-muted">Worst</span>
           <input
             inputMode="decimal"
             value={maxLossPrice}
             onChange={(e) => onMaxLossPriceChange(e.target.value.replace(/[^\d.]/g, ""))}
             placeholder="Optional"
-            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-ink outline-none focus:border-gold/60"
+            className="mt-1 w-full rounded-xl border border-line/80 bg-surface/80 px-3 py-2 text-[14.5px] font-semibold tabular-nums text-ink outline-none focus:border-gold/60 dark:border-white/[0.08] dark:bg-white/[0.04]"
           />
         </label>
       </div>
 
-      <div className="space-y-2.5 border-t border-line-soft px-4 py-3">
+      <div className="space-y-2.5 border-t border-line-soft/80 px-4 py-3 dark:border-white/[0.06]">
         <p className="text-[12px] font-medium text-muted">
-          Where did you close?{exitPrice != null ? ` (${exitPrice})` : ""}
+          Exit{exitPrice != null ? ` · ${exitPrice}` : ""}
         </p>
         <div className="flex flex-wrap gap-1.5">
           {EXIT_REASON_OPTIONS.map((o) => (
