@@ -15,6 +15,7 @@ import { toast } from "./ej-toast";
 import AnimatedNumber from "./ej-number";
 import IndicatorsMenu from "./indicators-menu";
 import ConceptsMenu from "./concept-engine/concepts-menu";
+import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
 import EJMark from "./ej-mark";
 import MobileSheet, { useCompactDock, useMobileUI } from "./mobile-sheet";
 
@@ -150,6 +151,9 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
   }, []);
   const tradePanelOpen = useBacktest((s) => s.tradePanelOpen);
   const setTradePanelOpen = useBacktest((s) => s.setTradePanelOpen);
+  const conceptEnabled = useConceptEngineUI((s) => s.enabled);
+  const checklistOpen = useConceptEngineUI((s) => s.checklistOpen);
+  const toggleChecklist = useConceptEngineUI((s) => s.toggleChecklist);
   const [moreOpen, setMoreOpen] = useState(false);
 
   const handleEnd = async () => {
@@ -237,6 +241,18 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
       {/* Indicators & ICT Concept Engine */}
       <IndicatorsMenu />
       <ConceptsMenu />
+      {conceptEnabled && !compactDock && (
+        <button
+          type="button"
+          className={`tv-tbtn${checklistOpen ? " is-on" : ""}`}
+          data-tip="Guided NY 9:30 Open Checklist & Coach"
+          aria-label="Guided NY 9:30 Open Checklist"
+          aria-pressed={checklistOpen}
+          onClick={toggleChecklist}
+        >
+          <span className="ej-num" style={{ fontSize: 12, fontWeight: 600 }}>NY 9:30</span>
+        </button>
+      )}
       {!compactDock && <i className="tv-sep" />}
 
       {/* Alert & Replay (moved inside ••• sheet on phone dock to keep all primary controls visible) */}
@@ -306,6 +322,11 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
               <button type="button" role="menuitem" className={`ej-sheet-row${replayOpen ? " is-on" : ""}`} onClick={() => { onToggleReplay(); setMoreOpen(false); }}>
                 <I name="replay" size={20} filled={replayOpen} />{replayOpen ? "Hide replay bar" : "Show replay bar"}
               </button>
+              {conceptEnabled && (
+                <button type="button" role="menuitem" className={`ej-sheet-row${checklistOpen ? " is-on" : ""}`} onClick={() => { toggleChecklist(); setMoreOpen(false); }}>
+                  <I name="check" size={20} />{checklistOpen ? "Hide NY 9:30 Checklist" : "NY 9:30 Checklist"}
+                </button>
+              )}
 
               <div style={{ padding: "8px 16px 4px", fontSize: 11.5, color: "var(--tv-muted)", textTransform: "uppercase", letterSpacing: "0.06em" }}>Chart style</div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, padding: "4px 14px 8px" }}>

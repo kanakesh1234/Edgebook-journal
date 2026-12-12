@@ -19,6 +19,8 @@ export interface ConceptUiState {
   density: DensityMode;
   /** Show chart-anchored plain-language reaction notes. */
   showReactionNotes: boolean;
+  /** Guided NY 9:30 Open Checklist + Trade Coach drawer visibility. */
+  checklistOpen: boolean;
   categories: Record<ConceptCategory, boolean>;
   timeframes: Record<ConceptTimeframe, boolean>;
   showSwept: boolean;
@@ -30,6 +32,8 @@ export interface ConceptUiState {
   togglePracticeRevealed: () => void;
   setDensity: (density: DensityMode) => void;
   setShowReactionNotes: (show: boolean) => void;
+  setChecklistOpen: (open: boolean) => void;
+  toggleChecklist: () => void;
   toggleCategory: (cat: ConceptCategory) => void;
   toggleTimeframe: (tf: ConceptTimeframe) => void;
   setShowSwept: (show: boolean) => void;
@@ -75,6 +79,8 @@ function loadInitial(): Partial<ConceptUiState> {
       density: isDensity(parsed.density) ? parsed.density : "normal",
       showReactionNotes:
         typeof parsed.showReactionNotes === "boolean" ? parsed.showReactionNotes : true,
+      checklistOpen:
+        typeof parsed.checklistOpen === "boolean" ? parsed.checklistOpen : true,
       categories: { ...DEFAULT_CATEGORIES, ...(parsed.categories ?? {}) },
       timeframes: { ...DEFAULT_TIMEFRAMES, ...(parsed.timeframes ?? {}) },
       showSwept: typeof parsed.showSwept === "boolean" ? parsed.showSwept : false,
@@ -96,6 +102,7 @@ function persist(s: ConceptUiState) {
         mode: s.mode,
         density: s.density,
         showReactionNotes: s.showReactionNotes,
+        checklistOpen: s.checklistOpen,
         categories: s.categories,
         timeframes: s.timeframes,
         showSwept: s.showSwept,
@@ -115,6 +122,7 @@ export const useConceptEngineUI = create<ConceptUiState>((set) => ({
   practiceRevealed: false,
   density: init.density ?? "normal",
   showReactionNotes: init.showReactionNotes ?? true,
+  checklistOpen: init.checklistOpen ?? true,
   categories: init.categories ?? DEFAULT_CATEGORIES,
   timeframes: init.timeframes ?? DEFAULT_TIMEFRAMES,
   showSwept: init.showSwept ?? false,
@@ -148,6 +156,18 @@ export const useConceptEngineUI = create<ConceptUiState>((set) => ({
   setShowReactionNotes: (showReactionNotes) =>
     set((s) => {
       const next = { ...s, showReactionNotes };
+      persist(next);
+      return next;
+    }),
+  setChecklistOpen: (checklistOpen) =>
+    set((s) => {
+      const next = { ...s, checklistOpen };
+      persist(next);
+      return next;
+    }),
+  toggleChecklist: () =>
+    set((s) => {
+      const next = { ...s, checklistOpen: !s.checklistOpen };
       persist(next);
       return next;
     }),
