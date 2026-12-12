@@ -239,6 +239,7 @@ export class LanSseSyncTransport implements BacktestSyncTransport {
       let inflight = false;
       let lastRev = initialRev;
       let consecutiveErrors = 0;
+      let consecutiveNotFound = 0;
 
       const tick = async () => {
         if (stopped || inflight) return;
@@ -262,11 +263,17 @@ export class LanSseSyncTransport implements BacktestSyncTransport {
           };
           if (stopped) return;
           if (data.status === "not_found") {
+            consecutiveNotFound++;
+            if (consecutiveNotFound < 2) {
+              handlers.onConnectionChange("reconnecting");
+              return;
+            }
             stopped = true;
             handlers.onConnectionChange("ended");
             handlers.onRevoked();
             return;
           }
+          consecutiveNotFound = 0;
           if (typeof data.rev === "number" && data.rev > lastRev) {
             lastRev = data.rev;
           }

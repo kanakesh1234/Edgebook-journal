@@ -98,6 +98,9 @@ function BacktestWorkspaceInner() {
   } | null>(null);
   const qrTokenRef = useRef<string | null>(null);
   qrTokenRef.current = qrSession?.token ?? null;
+  const qrPaneIdRef = useRef<string | null>(null);
+  qrPaneIdRef.current = qrSession?.paneId ?? null;
+  const qrReqSeqRef = useRef(0);
   const seededQrTokenRef = useRef<string | null>(null);
   const disconnectGraceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -208,18 +211,21 @@ function BacktestWorkspaceInner() {
     return onChartCommand((c) => {
       if (c.type === "settings") { setSettingsOpen(true); return; }
       if (c.type === "show-qr") {
+        if (qrPaneIdRef.current === c.paneId && qrTokenRef.current) {
+          setQrSession((cur) => (cur && cur.paneId === c.paneId ? { ...cur, x: c.x, y: c.y, popoverOpen: true } : cur));
+          return;
+        }
+        const seq = ++qrReqSeqRef.current;
         const prevTok = qrTokenRef.current;
         void (async () => {
-          let needsNew = true;
-          setQrSession((cur) => {
-            if (cur && cur.paneId === c.paneId) { needsNew = false; return { ...cur, x: c.x, y: c.y, popoverOpen: true }; }
-            return cur;
-          });
-          if (!needsNew) return;
           if (prevTok) void backtestSyncTransport.revokeSession(prevTok);
           try {
             const initSnap = buildSyncSnapshotForPane(c.paneId);
             const created = await backtestSyncTransport.createSession(c.paneId, initSnap);
+            if (qrReqSeqRef.current !== seq) {
+              void backtestSyncTransport.revokeSession(created.token);
+              return;
+            }
             seededQrTokenRef.current = initSnap ? created.token : null;
             setQrSession({
               paneId: c.paneId,
@@ -233,7 +239,9 @@ function BacktestWorkspaceInner() {
               mode: created.mode ?? "sse",
             });
           } catch {
-            toast({ kind: "warn", text: "Could not start phone sync" });
+            if (qrReqSeqRef.current === seq) {
+              toast({ kind: "warn", text: "Could not start phone sync" });
+            }
           }
         })();
       }

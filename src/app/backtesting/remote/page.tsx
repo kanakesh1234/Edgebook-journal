@@ -131,10 +131,17 @@ function RemoteChartInner() {
     }
     let cancelled = false;
     let unsub: (() => void) | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    void backtestSyncTransport.fetchInitialSnapshot(token).then((res) => {
+    const connectWithRetry = async (attempt = 0) => {
+      const res = await backtestSyncTransport.fetchInitialSnapshot(token);
       if (cancelled) return;
       if (res.status === "not_found") {
+        // Brief retry in case cloud relay (Drive) is still indexing a newly created session.
+        if (attempt < 2) {
+          retryTimer = setTimeout(() => { void connectWithRetry(attempt + 1); }, 600 * (attempt + 1));
+          return;
+        }
         setConn("ended");
         return;
       }
@@ -152,10 +159,13 @@ function RemoteChartInner() {
         res.mode ?? "sse",
         res.rev ?? 0,
       );
-    });
+    };
+
+    void connectWithRetry(0);
 
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
       unsub?.();
     };
   }, [token]);
