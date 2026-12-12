@@ -178,7 +178,7 @@ function StepRail({ rail }: { rail: Rail }) {
   return (
     <aside
       aria-label="Progress"
-      className="hidden w-[13.5rem] shrink-0 border-r border-line bg-canvas dark:border-white/[0.07] dark:bg-canvas/65 lg:block"
+      className="hidden w-[13.5rem] shrink-0 border-r border-line bg-surface dark:border-white/[0.07] dark:bg-canvas/65 lg:block"
     >
       <div className="sticky top-0 flex min-h-[36rem] flex-col px-6 py-7">
         <p className="text-[11px] font-medium tracking-[0.04em] text-faint">{rail.title ?? "Plan & Record"}</p>
@@ -262,10 +262,10 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
       className={cn("flex", embedded ? "h-dvh min-h-0 flex-col" : "min-h-[30rem]", rail && !embedded ? "flex-col lg:min-h-[36rem] lg:flex-row" : "flex-col")}
     >
       {rail && !embedded && <StepRail rail={rail} />}
-      <div className={cn("relative flex min-w-0 flex-1 flex-col", embedded && "min-h-0")}>
+      <div className={cn("relative flex min-w-0 flex-1 flex-col bg-canvas dark:bg-transparent", embedded && "min-h-0")}>
         <header
           className={cn(
-            "sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface dark:border-white/[0.07] dark:bg-surface/88 dark:backdrop-blur-[40px] dark:backdrop-saturate-[180%]",
+            "sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b border-line-soft bg-canvas dark:border-white/[0.07] dark:bg-surface/88 dark:backdrop-blur-[40px] dark:backdrop-saturate-[180%]",
             embedded ? "h-11 px-3" : "h-14 px-4",
             rail && !embedded && "lg:h-[56px] lg:px-6",
           )}
@@ -335,7 +335,7 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
         </div>
         <footer
           className={cn(
-            "sticky bottom-0 z-30 shrink-0 border-t border-line bg-surface dark:border-white/[0.07] dark:bg-surface/88 dark:backdrop-blur-[40px] dark:backdrop-saturate-[180%]",
+            "sticky bottom-0 z-30 shrink-0 border-t border-line-soft bg-canvas dark:border-white/[0.07] dark:bg-surface/88 dark:backdrop-blur-[40px] dark:backdrop-saturate-[180%]",
             embedded ? "px-4 py-3" : "px-5 pb-[calc(0.875rem+var(--safe-bottom))] pt-3 sm:px-8 sm:py-4",
             rail && !embedded && "lg:px-10 lg:py-4",
           )}
