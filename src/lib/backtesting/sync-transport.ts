@@ -1,7 +1,7 @@
 /* ------------------------------------------------------------------ */
 /*  Backtesting Phone Sync Transport Abstraction                      */
 /*  Keep transport behind a small interface so a cloud relay          */
-/*  (WebSocket / Supabase / PartyKit) can swap in without UI changes. */
+/*  (WebSocket / Drive poll / PartyKit) can swap in without UI edits. */
 /* ------------------------------------------------------------------ */
 
 import type { CandleData } from "./data/types";
@@ -10,6 +10,8 @@ import type { SimPosition, SimTrade } from "./engine/order-engine";
 import type { IndicatorInst } from "./indicators";
 import type { ChartAppearance } from "./appearance";
 import type { ChartScaleState } from "./layouts";
+
+export type SyncTransportMode = "sse" | "poll";
 
 export interface BacktestSyncSnapshot {
   paneId: string;
@@ -38,6 +40,8 @@ export interface BacktestSyncSnapshot {
 export interface InitialSnapshotResult {
   status: "ok" | "pending" | "not_found";
   snapshot: BacktestSyncSnapshot | null;
+  mode?: SyncTransportMode;
+  rev?: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -72,6 +76,7 @@ export interface CreatedSyncSession {
   lanIp: string | null;
   qrSvg: string;
   expiresAt: number;
+  mode?: SyncTransportMode;
 }
 
 export interface HostSyncHandlers {
@@ -86,25 +91,35 @@ export interface ClientSyncHandlers {
 }
 
 export interface BacktestSyncTransport {
-  createSession(paneId: string): Promise<CreatedSyncSession>;
+  createSession(paneId: string, initialSnapshot?: BacktestSyncSnapshot | null): Promise<CreatedSyncSession>;
   fetchInitialSnapshot(token: string): Promise<InitialSnapshotResult>;
   publishSnapshot(token: string, snapshot: BacktestSyncSnapshot): Promise<void>;
-  subscribeHost(token: string, handlers: HostSyncHandlers): () => void;
-  subscribeClient(token: string, handlers: ClientSyncHandlers): () => void;
+  subscribeHost(token: string, handlers: HostSyncHandlers, mode?: SyncTransportMode): () => void;
+  subscribeClient(
+    token: string,
+    handlers: ClientSyncHandlers,
+    mode?: SyncTransportMode,
+    initialRev?: number,
+  ): () => void;
   sendControl(token: string, control: BacktestSyncControl): Promise<void>;
   revokeSession(token: string): Promise<void>;
 }
 
 /**
- * Default LAN transport backed by Next.js `/api/backtesting/sync` (SSE + REST).
- * No phone login, single-session opaque token, zero secrets in QR.
+ * Dual-mode transport backed by Next.js `/api/backtesting/sync`:
+ *  - Local dev (`mode: "sse"`): instant in-memory SSE push.
+ *  - Serverless / Vercel (`mode: "poll"`): persistent Admin Drive relay + clean HTTP polling
+ *    so requests landing on different Lambda instances never falsely trigger "Session ended".
  */
 export class LanSseSyncTransport implements BacktestSyncTransport {
-  async createSession(paneId: string): Promise<CreatedSyncSession> {
+  async createSession(
+    paneId: string,
+    initialSnapshot?: BacktestSyncSnapshot | null,
+  ): Promise<CreatedSyncSession> {
     const res = await fetch("/api/backtesting/sync", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "create", paneId }),
+      body: JSON.stringify({ action: "create", paneId, snapshot: initialSnapshot ?? undefined }),
     });
     if (!res.ok) throw new Error("Failed to create sync session");
     return (await res.json()) as CreatedSyncSession;
@@ -115,10 +130,11 @@ export class LanSseSyncTransport implements BacktestSyncTransport {
       const res = await fetch(`/api/backtesting/sync?token=${encodeURIComponent(token)}&init=1`, {
         cache: "no-store",
       });
-      if (!res.ok) return { status: "not_found", snapshot: null };
+      if (res.status === 404) return { status: "not_found", snapshot: null };
+      if (!res.ok) return { status: "pending", snapshot: null, mode: "poll" };
       return (await res.json()) as InitialSnapshotResult;
     } catch {
-      return { status: "pending", snapshot: null };
+      return { status: "pending", snapshot: null, mode: "poll" };
     }
   }
 
@@ -130,7 +146,63 @@ export class LanSseSyncTransport implements BacktestSyncTransport {
     }).catch(() => {});
   }
 
-  subscribeHost(token: string, handlers: HostSyncHandlers): () => void {
+  subscribeHost(
+    token: string,
+    handlers: HostSyncHandlers,
+    mode: SyncTransportMode = "sse",
+  ): () => void {
+    if (mode === "poll") {
+      let stopped = false;
+      let inflight = false;
+      let lastConnected: boolean | null = null;
+      let lastCount = -1;
+
+      const tick = async () => {
+        if (stopped || inflight) return;
+        inflight = true;
+        try {
+          const res = await fetch(
+            `/api/backtesting/sync?token=${encodeURIComponent(token)}&role=host&poll=1`,
+            { cache: "no-store" },
+          );
+          if (!res.ok || stopped) return;
+          const data = (await res.json()) as {
+            status?: string;
+            connected?: boolean;
+            count?: number;
+            controls?: BacktestSyncControl[];
+          };
+          if (stopped) return;
+          const connected = Boolean(data.connected);
+          const count = typeof data.count === "number" ? data.count : connected ? 1 : 0;
+          if (connected !== lastConnected || count !== lastCount) {
+            lastConnected = connected;
+            lastCount = count;
+            handlers.onPeerStatus(connected, count);
+          }
+          if (Array.isArray(data.controls)) {
+            for (const ctrl of data.controls) {
+              handlers.onControl(ctrl);
+            }
+          }
+        } catch {
+          // transient poll failure; retry next interval
+        } finally {
+          inflight = false;
+        }
+      };
+
+      void tick();
+      const timer = setInterval(() => {
+        void tick();
+      }, 1200);
+
+      return () => {
+        stopped = true;
+        clearInterval(timer);
+      };
+    }
+
     const es = new EventSource(`/api/backtesting/sync?token=${encodeURIComponent(token)}&role=host`);
     const onControl = (ev: MessageEvent) => {
       try {
@@ -156,7 +228,73 @@ export class LanSseSyncTransport implements BacktestSyncTransport {
     };
   }
 
-  subscribeClient(token: string, handlers: ClientSyncHandlers): () => void {
+  subscribeClient(
+    token: string,
+    handlers: ClientSyncHandlers,
+    mode: SyncTransportMode = "sse",
+    initialRev = 0,
+  ): () => void {
+    if (mode === "poll") {
+      let stopped = false;
+      let inflight = false;
+      let lastRev = initialRev;
+      let consecutiveErrors = 0;
+
+      const tick = async () => {
+        if (stopped || inflight) return;
+        inflight = true;
+        try {
+          const res = await fetch(
+            `/api/backtesting/sync?token=${encodeURIComponent(token)}&role=client&poll=1&sinceRev=${lastRev}`,
+            { cache: "no-store" },
+          );
+          if (stopped) return;
+          if (!res.ok) {
+            consecutiveErrors++;
+            if (consecutiveErrors >= 2) handlers.onConnectionChange("reconnecting");
+            return;
+          }
+          consecutiveErrors = 0;
+          const data = (await res.json()) as {
+            status?: "ok" | "unchanged" | "pending" | "not_found";
+            rev?: number;
+            snapshot?: BacktestSyncSnapshot | null;
+          };
+          if (stopped) return;
+          if (data.status === "not_found") {
+            stopped = true;
+            handlers.onConnectionChange("ended");
+            handlers.onRevoked();
+            return;
+          }
+          if (typeof data.rev === "number" && data.rev > lastRev) {
+            lastRev = data.rev;
+          }
+          if (data.snapshot) {
+            handlers.onSnapshot(data.snapshot);
+          }
+          handlers.onConnectionChange("connected");
+        } catch {
+          if (!stopped) {
+            consecutiveErrors++;
+            if (consecutiveErrors >= 2) handlers.onConnectionChange("reconnecting");
+          }
+        } finally {
+          inflight = false;
+        }
+      };
+
+      void tick();
+      const timer = setInterval(() => {
+        void tick();
+      }, 950);
+
+      return () => {
+        stopped = true;
+        clearInterval(timer);
+      };
+    }
+
     let closed = false;
     handlers.onConnectionChange("connecting");
     const es = new EventSource(`/api/backtesting/sync?token=${encodeURIComponent(token)}&role=client`);

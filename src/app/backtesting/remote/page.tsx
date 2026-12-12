@@ -122,30 +122,41 @@ function RemoteChartInner() {
   const cc = useMemo(() => candleColorsFor(resolvedTheme, resolvedAppearance), [resolvedTheme, resolvedAppearance]);
   darkBgRef.current = pal.darkBg;
 
-  // Fetch initial snapshot immediately before subscribing to live SSE updates
-  // so the chart mounts ONCE with exact desktop theme/appearance/scale/range (zero flash).
+  // Fetch initial snapshot first so we learn the server transport mode ("sse" vs "poll")
+  // and initial revision before subscribing, mounting the chart ONCE with zero flash.
   useEffect(() => {
     if (!token) {
       setConn("ended");
       return;
     }
     let cancelled = false;
+    let unsub: (() => void) | null = null;
+
     void backtestSyncTransport.fetchInitialSnapshot(token).then((res) => {
       if (cancelled) return;
       if (res.status === "not_found") {
         setConn("ended");
-      } else if (res.snapshot) {
-        setSnap((prev) => prev ?? res.snapshot);
+        return;
       }
+      if (res.snapshot) {
+        setSnap((prev) => prev ?? res.snapshot);
+        setConn("connected");
+      }
+      unsub = backtestSyncTransport.subscribeClient(
+        token,
+        {
+          onSnapshot: (s) => setSnap(s),
+          onRevoked: () => setConn("ended"),
+          onConnectionChange: (state) => setConn(state),
+        },
+        res.mode ?? "sse",
+        res.rev ?? 0,
+      );
     });
-    const unsub = backtestSyncTransport.subscribeClient(token, {
-      onSnapshot: (s) => setSnap(s),
-      onRevoked: () => setConn("ended"),
-      onConnectionChange: (state) => setConn(state),
-    });
+
     return () => {
       cancelled = true;
-      unsub();
+      unsub?.();
     };
   }, [token]);
 

@@ -24,7 +24,7 @@ import ToastHost, { toast } from "@/components/backtesting/ej-toast";
 import EJMark from "@/components/backtesting/ej-mark";
 import { I } from "@/components/backtesting/tv-icons";
 import { QrSyncPopover, PhoneSyncPill } from "@/components/backtesting/qr-sync-popover";
-import { backtestSyncTransport, getPaneVisibleRange, type BacktestSyncSnapshot } from "@/lib/backtesting/sync-transport";
+import { backtestSyncTransport, getPaneVisibleRange, type BacktestSyncSnapshot, type SyncTransportMode } from "@/lib/backtesting/sync-transport";
 import { getChartAppearance, subscribeChartAppearance } from "@/lib/backtesting/appearance";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
@@ -94,10 +94,59 @@ function BacktestWorkspaceInner() {
     y: number;
     popoverOpen: boolean;
     connected: boolean;
+    mode: SyncTransportMode;
   } | null>(null);
   const qrTokenRef = useRef<string | null>(null);
   qrTokenRef.current = qrSession?.token ?? null;
+  const seededQrTokenRef = useRef<string | null>(null);
   const disconnectGraceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const buildSyncSnapshotForPane = (paneId: string): BacktestSyncSnapshot | null => {
+    const st = useBacktest.getState();
+    const pane = st.panes.find((p) => p.id === paneId) ?? st.panes[0];
+    if (!pane) return null;
+    const sym = pane.symbol || st.activeInstrument;
+    const tf = pane.timeframe;
+    const isSub = timeframeToSeconds(tf) < 60;
+    let candles = [] as BacktestSyncSnapshot["candles"];
+    if (isSub) {
+      const sub = st.subCandles[`${sym}:${tf}`] ?? [];
+      const idx = candleIdxAtOrBefore(sub, st.currentTime + 59);
+      candles = idx >= 0 ? sub.slice(0, idx + 1) : [];
+    } else {
+      const base1m = st.allCandles[sym] ?? [];
+      const hist1m = st.historyCandles[sym] ?? [];
+      const hourly = st.hourlyHistoryCandles[sym] ?? [];
+      const daily = st.dailyHistoryCandles[sym] ?? [];
+      const proj = buildProjectedTimeframeBase(base1m, hist1m, daily, tf, hourly);
+      candles = sliceProjectedCandles(proj, st.currentTime);
+    }
+    const trimmed = candles.length > 450 ? candles.slice(-450) : candles;
+    const spec = resolveInstrumentSpec(sym);
+    return {
+      paneId: pane.id,
+      symbol: sym,
+      timeframe: tf,
+      chartType: pane.chartType,
+      theme: themeRef.current,
+      appearance: getChartAppearance(),
+      scale: pane.scale,
+      visibleRange: getPaneVisibleRange(pane.id),
+      currentTime: st.currentTime,
+      playing: st.playing,
+      speed: st.speed,
+      status: st.status,
+      tickSize: spec.tickSize,
+      pointValue: spec.pointValue,
+      candles: trimmed,
+      drawings: st.drawings[sym] ?? [],
+      drawingsHidden: st.drawingsHidden,
+      indicators: useIndicators.getState().list,
+      positions: st.openPositions.filter((p) => p.symbol === sym),
+      trades: st.closedTrades.filter((t) => t.symbol === sym),
+      updatedAt: Date.now(),
+    };
+  };
 
   const endQrSession = (restore = true) => {
     if (disconnectGraceRef.current) {
@@ -169,7 +218,9 @@ function BacktestWorkspaceInner() {
           if (!needsNew) return;
           if (prevTok) void backtestSyncTransport.revokeSession(prevTok);
           try {
-            const created = await backtestSyncTransport.createSession(c.paneId);
+            const initSnap = buildSyncSnapshotForPane(c.paneId);
+            const created = await backtestSyncTransport.createSession(c.paneId, initSnap);
+            seededQrTokenRef.current = initSnap ? created.token : null;
             setQrSession({
               paneId: c.paneId,
               token: created.token,
@@ -179,6 +230,7 @@ function BacktestWorkspaceInner() {
               y: c.y,
               popoverOpen: true,
               connected: false,
+              mode: created.mode ?? "sse",
             });
           } catch {
             toast({ kind: "warn", text: "Could not start phone sync" });
@@ -193,72 +245,31 @@ function BacktestWorkspaceInner() {
     if (!qrSession?.token) return;
     const token = qrSession.token;
     const paneId = qrSession.paneId;
+    const mode = qrSession.mode;
+    const publishDelayMs = mode === "poll" ? 650 : 80;
     let autoHideTimer: ReturnType<typeof setTimeout> | null = null;
     let pubTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const buildSnapshot = (): BacktestSyncSnapshot | null => {
-      const st = useBacktest.getState();
-      const pane = st.panes.find((p) => p.id === paneId) ?? st.panes[0];
-      if (!pane) return null;
-      const sym = pane.symbol || st.activeInstrument;
-      const tf = pane.timeframe;
-      const isSub = timeframeToSeconds(tf) < 60;
-      let candles = [] as BacktestSyncSnapshot["candles"];
-      if (isSub) {
-        const sub = st.subCandles[`${sym}:${tf}`] ?? [];
-        const idx = candleIdxAtOrBefore(sub, st.currentTime + 59);
-        candles = idx >= 0 ? sub.slice(0, idx + 1) : [];
-      } else {
-        const base1m = st.allCandles[sym] ?? [];
-        const hist1m = st.historyCandles[sym] ?? [];
-        const hourly = st.hourlyHistoryCandles[sym] ?? [];
-        const daily = st.dailyHistoryCandles[sym] ?? [];
-        const proj = buildProjectedTimeframeBase(base1m, hist1m, daily, tf, hourly);
-        candles = sliceProjectedCandles(proj, st.currentTime);
-      }
-      const trimmed = candles.length > 450 ? candles.slice(-450) : candles;
-      const spec = resolveInstrumentSpec(sym);
-      return {
-        paneId: pane.id,
-        symbol: sym,
-        timeframe: tf,
-        chartType: pane.chartType,
-        theme: themeRef.current,
-        appearance: getChartAppearance(),
-        scale: pane.scale,
-        visibleRange: getPaneVisibleRange(pane.id),
-        currentTime: st.currentTime,
-        playing: st.playing,
-        speed: st.speed,
-        status: st.status,
-        tickSize: spec.tickSize,
-        pointValue: spec.pointValue,
-        candles: trimmed,
-        drawings: st.drawings[sym] ?? [],
-        drawingsHidden: st.drawingsHidden,
-        indicators: useIndicators.getState().list,
-        positions: st.openPositions.filter((p) => p.symbol === sym),
-        trades: st.closedTrades.filter((t) => t.symbol === sym),
-        updatedAt: Date.now(),
-      };
-    };
 
     const schedulePublish = (immediate = false) => {
       if (immediate) {
         if (pubTimer) { clearTimeout(pubTimer); pubTimer = null; }
-        const snap = buildSnapshot();
+        const snap = buildSyncSnapshotForPane(paneId);
         if (snap) void backtestSyncTransport.publishSnapshot(token, snap);
         return;
       }
       if (pubTimer) return;
       pubTimer = setTimeout(() => {
         pubTimer = null;
-        const snap = buildSnapshot();
+        const snap = buildSyncSnapshotForPane(paneId);
         if (snap) void backtestSyncTransport.publishSnapshot(token, snap);
-      }, 80);
+      }, publishDelayMs);
     };
 
-    schedulePublish(true);
+    if (seededQrTokenRef.current === token) {
+      seededQrTokenRef.current = null;
+    } else {
+      schedulePublish(true);
+    }
 
     const unsubHost = backtestSyncTransport.subscribeHost(token, {
       onControl: (ctrl) => {
@@ -303,7 +314,7 @@ function BacktestWorkspaceInner() {
           }, 5000);
         }
       },
-    });
+    }, mode);
 
     const unsubStore = useBacktest.subscribe(() => schedulePublish(false));
     const unsubInd = useIndicators.subscribe(() => schedulePublish(false));
@@ -320,7 +331,7 @@ function BacktestWorkspaceInner() {
       if (pubTimer) clearTimeout(pubTimer);
       if (autoHideTimer) clearTimeout(autoHideTimer);
     };
-  }, [qrSession?.token, qrSession?.paneId, theme]);
+  }, [qrSession?.token, qrSession?.paneId, qrSession?.mode, theme]);
 
   // Revoke any active QR token on unmount
   useEffect(() => {
