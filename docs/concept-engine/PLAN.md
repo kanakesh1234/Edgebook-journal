@@ -1,0 +1,77 @@
+# Edgebook Concept Engine — Phased Implementation Plan
+
+Branch: `feature/concept-engine` (branched from `backtest-engine-v1-stable`).
+Feature Flag: `conceptEngineEnabled` (keeps v1 backtesting 100% intact and reachable at all times).
+
+## Phase 0: Protect Current Version
+- [x] Inspect git status and recent commits
+- [x] Commit v1 checkpoint (`6e7548c`)
+- [x] Create `backtest-engine-v1-stable` tag and `backup/backtest-engine-v1` branch
+- [x] Push `main`, backup branch, and tag to origin
+- [x] Create local zip backup excluding `node_modules`
+- [x] Verify live production backtesting engine in Safari
+- [x] Create and switch to `feature/concept-engine` branch
+
+## Phase 1: Read & Understand (No Code Yet)
+- [x] Map existing backtesting engine architecture (loader, clock, aggregator, order-engine, primitives, store, UI)
+- [x] Read all 124 mentor `.md` lecture files across all 14 courses in full
+- [x] Write `docs/concept-engine/CONCEPT_CATALOG.md`
+- [x] Write `docs/concept-engine/SETUP_MODELS.md`
+- [x] Write `docs/concept-engine/DETECTION_SPEC.md`
+- [x] Write `docs/concept-engine/OPEN_QUESTIONS.md`
+- [x] Write `docs/concept-engine/PLAN.md`
+- [ ] **GATE**: User reviews Phase 1 plan, approves build order, and answers `OPEN_QUESTIONS.md`
+
+## Phase 2: The Concept Engine (`src/lib/concept-engine/`)
+*Pure, deterministic, strictly zero-lookahead TypeScript library — zero React/DOM dependencies.*
+
+### Milestone 2.1: Core Types, Fixture Harness & No-Lookahead Invariant Suite
+- [ ] Create `src/lib/concept-engine/types.ts` (`ConceptObject`, `ReactionEvent`, `ConceptFilter`, `EngineSnapshot`)
+- [ ] Build unit-test harness with hand-crafted OHLCV fixtures
+- [ ] Implement Prefix Equivalence Property Test verifying zero lookahead across every detector
+
+### Milestone 2.2: Tier 1 — High-Value Price-Only Detectors
+- [ ] Swing High/Low (STH/STL/ITH/ITL) + Displacement + MSS detector
+- [ ] Dealing Range (`50%` EQ, Premium/Discount, `62–79%` OTE)
+- [ ] Liquidity Pools: BSL/SSL, Equal Highs/Lows (EQH/EQL), PDH/PDL, PWH/PWL, Session H/L, NY H/L, Midnight Open, RTH ORG Gap, PDC (per confirmed answers)
+- [ ] Fair Value Gaps (BISI/SIBI) + Consequent Encroachment (`50%`) + Inversion FVG (`IFVG`) + FPFVG / Reflected FPFVG (per confirmed answers)
+- [ ] Order Blocks (1D/4H/1H/15m/5m/1m) + Mean Threshold (`50%` body)
+- [ ] Breaker Blocks & Mitigation Blocks (with 7-tier precedence)
+- [ ] Carry-forward manager with dynamic trading-day age labels (`"Mon FPFVG · 3d"`)
+
+### Milestone 2.3: Tier 2 — Extended PD Arrays & Time/Session Clocks
+- [ ] Rejection Blocks, Propulsion Blocks, Vacuum Blocks, Liquidity Voids, Volume Imbalances, Suspension Blocks (per confirmed answers)
+- [ ] Index Futures session clocks (NY `09:30` open, settle window `09:30–09:34`, OR `09:30–10:30`, AM/Lunch/PM) + FX Killzones / CBDR / IPDA 20-40-60d ranges
+- [ ] Multi-timeframe orchestrator reusing `candle-aggregator.ts` (`1W`, `1D`, `4h`, `1h`, `15m`, `5m`, `1m`) with incremental per-tick caching
+
+### Milestone 2.4: Tier 3 — Dual-Instrument ES vs. NQ SMT & Reaction Synthesizer
+- [ ] Dual-instrument `ES`/`MES` vs `NQ`/`MNQ` SMT divergence detector (HTF `4H`/`1H` + `1m` wick slope lines + `A++` confluence grading)
+- [ ] Exact-moment `ReactionEvent` synthesizer (tap, CE/MT respect, liquidity sweep rejection, SMT confirmation, invalidation)
+- [ ] All Phase 2 unit tests green (including zero-lookahead tests)
+
+## Phase 3: The Teaching Layer (`src/components/backtesting/concept-engine/`)
+*Calm Apple-style Liquid Glass UI using Edgebook tokens; Safari-verified after every milestone.*
+
+### Milestone 3.1: Chart Overlay Primitive & Toggle Panel
+- [ ] Build `ConceptOverlayPrimitive` (`ISeriesPrimitive<Time>`) layered below `DrawingsPrimitive`
+- [ ] Implement label collision avoidance + smooth fade-in transitions as concepts confirm during replay
+- [ ] Add clean, unobtrusive Concept Toggle Panel (by category + timeframe + `conceptEngineEnabled` flag)
+- [ ] **Safari Verification**: Replay 1 week of `MNQ` + `MES`; confirm smooth rendering, zero lookahead, and v1 parity when toggled OFF
+
+### Milestone 3.2: Reaction Notes & Click-to-Explain
+- [ ] Chart-anchored Reaction Notes appearing at the exact moment of reaction (no spoilers)
+- [ ] Clickable concept hit-testing → Liquid Glass explanation popover with mentor lecture/month citation + `"Show me another example"` jumper
+- [ ] **Safari Verification**: Click concepts, verify citations and example jump, test desktop + narrow/mobile viewport
+
+### Milestone 3.3: Guided Live Checklist (NY Open Model) & Learn / Practice / Test Modes
+- [ ] Build Guided Setup Checklist sidebar/drawer for Model 1 (NY 9:30 Open → 9:34 settle → HTF SMT `A++` vs Manipulation into Key Level → Entry/Stop/Target)
+- [ ] Implement Learn, Practice, and Test modes
+- [ ] **Safari Verification**: Walk through full NY Open session in Learn, Practice, and Test modes
+
+### Milestone 3.4: Trade Management Coaching, Post-Trade Review & Progress Tracking
+- [ ] Hook into `order-engine.ts` for live Trade Management Coaching (stop placement vs wick/MT, premature BE warning, partial scaling reminders, 4 abort triggers)
+- [ ] Post-Trade Review card grading entry alignment against active HTF bias, PD arrays, SMT, and R:R
+- [ ] Per-user Concept Mastery & Progress tracker (isolated from existing journal persistence contracts)
+- [ ] Write `docs/concept-engine/RECOMMENDED_PLAN.md` (optimal trading plan for NY session `NQ`/`MNQ` futures on small prop accounts)
+- [ ] **Final Safari Verification**: Full end-to-end replay, simulated trade + review, mobile/desktop check, zero console errors
+- [ ] **GATE**: Present full demo & results to user before any merge to `main`
