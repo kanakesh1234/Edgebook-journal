@@ -1,4 +1,8 @@
+"use client";
+
 import type { CSSProperties } from "react";
+import type { Transition } from "motion/react";
+
 export {
   GLASS_HUES,
   CONCEPT_CARD_HUES,
@@ -13,8 +17,9 @@ export const APPLE_FONT_STYLE: CSSProperties = {
     '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter Variable", Inter, sans-serif',
 };
 
-export const APPLE_NUMERIC_STYLE: CSSProperties = {
-  ...APPLE_FONT_STYLE,
+export const TABULAR_NUMS_CLASS = "tabular-nums tracking-[-0.02em]";
+
+export const TABULAR_NUMS_STYLE: CSSProperties = {
   fontVariantNumeric: "tabular-nums",
 };
 
@@ -27,11 +32,6 @@ export const WEBKIT_BLUR_MD: CSSProperties = {
 export const WEBKIT_BLUR_XL: CSSProperties = {
   backdropFilter: "blur(24px)",
   WebkitBackdropFilter: "blur(24px)",
-};
-
-export const WEBKIT_BLUR_POPOVER: CSSProperties = {
-  backdropFilter: "blur(40px) saturate(180%)",
-  WebkitBackdropFilter: "blur(40px) saturate(180%)",
 };
 
 export const SPRING_SEGMENT = {
@@ -67,10 +67,10 @@ export const SPRING_CHECK = {
   damping: 22,
 };
 
-export const APPLE_RADII = {
-  card: "rounded-[19px]",
-  group: "rounded-[16px]",
-  control: "rounded-[12px]",
-  thumb: "rounded-[10px]",
-  badge: "rounded-[11px]",
-} as const;
+export function motionTransition(
+  reduceMotion: boolean | null,
+  spring: Transition,
+  reducedDuration = 0.12,
+): Transition {
+  return reduceMotion ? { duration: reducedDuration } : spring;
+}

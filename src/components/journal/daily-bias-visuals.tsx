@@ -5,54 +5,16 @@ import type { DailyBiasAccentId, DailyBiasIconId } from "@/lib/daily-bias";
 import { cn } from "@/lib/utils";
 export { GLASS_HUES, CONCEPT_CARD_HUES, FIELD_HUES, getConceptHue, type GlassHueId, type GlassHueToken } from "./liquid-glass-tokens";
 
-export const DAILY_BIAS_FONT_STYLE: CSSProperties = {
-  fontFamily:
-    '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter Variable", Inter, sans-serif',
-};
-
-/** Safari-safe glass blur styles (explicit -webkit-backdrop-filter alongside backdrop-filter). */
-export const WEBKIT_BLUR_MD: CSSProperties = {
-  backdropFilter: "blur(12px)",
-  WebkitBackdropFilter: "blur(12px)",
-};
-
-export const WEBKIT_BLUR_XL: CSSProperties = {
-  backdropFilter: "blur(24px)",
-  WebkitBackdropFilter: "blur(24px)",
-};
-
-export const SPRING_SEGMENT = {
-  type: "spring" as const,
-  stiffness: 400,
-  damping: 30,
-};
-
-export const SPRING_PANEL = {
-  type: "spring" as const,
-  stiffness: 360,
-  damping: 32,
-  mass: 0.9,
-};
-
-export const SPRING_SHEET = {
-  type: "spring" as const,
-  stiffness: 380,
-  damping: 34,
-  mass: 0.85,
-};
-
-export const SPRING_PRESS = {
-  type: "spring" as const,
-  stiffness: 480,
-  damping: 32,
-  mass: 0.7,
-};
-
-export const SPRING_CHECK = {
-  type: "spring" as const,
-  stiffness: 520,
-  damping: 22,
-};
+export {
+  APPLE_FONT_STYLE as DAILY_BIAS_FONT_STYLE,
+  WEBKIT_BLUR_MD,
+  WEBKIT_BLUR_XL,
+  SPRING_SEGMENT,
+  SPRING_PANEL,
+  SPRING_SHEET,
+  SPRING_PRESS,
+  SPRING_CHECK,
+} from "@/components/ui/apple/tokens";
 
 export interface AccentSpec {
   id: DailyBiasAccentId;

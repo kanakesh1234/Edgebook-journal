@@ -3,7 +3,6 @@
 import type { ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
-import { APPLE_FONT_STYLE } from "./tokens";
 
 export interface InsetGroupProps {
   title?: string;
@@ -34,7 +33,6 @@ export function InsetGroup({
           : { duration: 0.22, delay: index * 0.03, ease: [0.22, 1, 0.36, 1] }
       }
       className={cn("space-y-1.5", className)}
-      style={APPLE_FONT_STYLE}
     >
       {(title || badge) && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -50,57 +48,36 @@ export function InsetGroup({
 }
 
 export interface InsetRowProps {
-  label?: ReactNode;
-  subtitle?: ReactNode;
+  label: string;
+  hint?: string;
   leading?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
   className?: string;
-  htmlFor?: string;
 }
 
-/**
- * 44px minimum-height row inside InsetGroup with clean left label & right-aligned/flex control.
- */
+/** 44px-minimum row inside an InsetGroup. */
 export function InsetRow({
   label,
-  subtitle,
+  hint,
   leading,
   children,
   className,
-  htmlFor,
 }: InsetRowProps) {
   return (
     <div
       className={cn(
-        "flex min-h-[44px] items-center justify-between gap-3 px-3.5 py-2 transition-colors focus-within:bg-ink/[0.02] dark:focus-within:bg-white/[0.025]",
+        "flex min-h-[44px] items-center justify-between gap-3 px-3.5 py-2.5",
         className,
       )}
     >
-      {(leading || label || subtitle) && (
-        <div className="flex min-w-0 shrink-0 items-center gap-2.5">
-          {leading}
-          <div className="min-w-0">
-            {label && (
-              htmlFor ? (
-                <label
-                  htmlFor={htmlFor}
-                  className="block truncate text-[13.5px] font-medium text-ink"
-                >
-                  {label}
-                </label>
-              ) : (
-                <span className="block truncate text-[13.5px] font-medium text-ink">
-                  {label}
-                </span>
-              )
-            )}
-            {subtitle && (
-              <span className="block truncate text-[11.5px] text-muted">{subtitle}</span>
-            )}
-          </div>
+      <div className="flex min-w-0 items-center gap-2.5">
+        {leading}
+        <div className="min-w-0">
+          <p className="text-[14px] font-medium text-ink">{label}</p>
+          {hint && <p className="text-[12px] text-muted">{hint}</p>}
         </div>
-      )}
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-2">{children}</div>
+      </div>
+      {children && <div className="shrink-0">{children}</div>}
     </div>
   );
 }

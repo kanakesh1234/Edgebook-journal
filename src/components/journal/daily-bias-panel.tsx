@@ -70,6 +70,7 @@ import {
 } from "@/lib/daily-bias";
 import { PLAN_EMOTIONS } from "@/lib/types";
 import { TextBlock } from "./flow-ui";
+import { InsetGroup } from "@/components/ui/apple";
 import { DailyBiasCustomizer } from "./daily-bias-customizer";
 import {
   DAILY_BIAS_ACCENT_LIST,
@@ -1943,41 +1944,6 @@ function SummaryCategoryCard({
           {expanded ? "less" : "more"}
         </button>
       )}
-    </motion.div>
-  );
-}
-
-/**
- * iOS Settings-style Inset Grouped List container with hairline dividers & staggered row entry.
- */
-function InsetGroup({
-  title,
-  badge,
-  children,
-  index = 0,
-}: {
-  title?: string;
-  badge?: React.ReactNode;
-  children: React.ReactNode;
-  index?: number;
-}) {
-  const reduce = useReducedMotion();
-  return (
-    <motion.div
-      initial={reduce ? { opacity: 0 } : { opacity: 0, y: 6 }}
-      animate={reduce ? { opacity: 1 } : { opacity: 1, y: 0 }}
-      transition={reduce ? { duration: 0.12 } : { duration: 0.22, delay: index * 0.03, ease: [0.22, 1, 0.36, 1] }}
-      className="space-y-1.5"
-    >
-      {(title || badge) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-          {title && <p className="text-[13px] font-medium text-muted">{title}</p>}
-          {badge}
-        </div>
-      )}
-      <div className="divide-y divide-line-soft/75 overflow-hidden rounded-[16px] border border-line/75 bg-surface/80 dark:border-white/[0.07] dark:bg-white/[0.028]">
-        {children}
-      </div>
     </motion.div>
   );
 }
