@@ -74,6 +74,7 @@ import { toast } from "@/components/ui/toast";
 import { ImageUploader, type UploadItem } from "./image-uploader";
 import { useAutopsy, type ReviewFieldKey } from "./autopsy";
 import { LogTradeStep } from "./log-review/LogTradeStep";
+import { SegmentedControl } from "@/components/ui/apple";
 import { ReviewStep } from "./log-review/ReviewStep";
 import { LrActionButton } from "./log-review/LrActionButton";
 import { RiskMeter } from "./risk-meter";
@@ -415,6 +416,7 @@ export function PlanTradeFlow({
   const [profitLeftReason, setProfitLeftReason] = useState("");
   const [quantity, setQuantity] = useState("1");
   const pnlEditedManuallyRef = useRef(false);
+  const pnlSignManuallySetRef = useRef(false);
   const manualFieldEditsRef = useRef<{
     instrument?: boolean;
     direction?: boolean;
@@ -1299,6 +1301,7 @@ export function PlanTradeFlow({
   const setPnlSign = (neg: boolean) => {
     haptic.selection();
     pnlEditedManuallyRef.current = true;
+    pnlSignManuallySetRef.current = true;
     setPnl((prev) => {
       const t = prev.trim();
       const unsigned = t.replace(/^-/, "");
@@ -1329,6 +1332,16 @@ export function PlanTradeFlow({
   const riskPts = entryN !== null && riskStopN !== null ? Math.abs(entryN - riskStopN) : null;
   const rewardPts = entryN !== null && targetN !== null ? Math.abs(targetN - entryN) : null;
   const movePts = direction && entryN !== null && exitN !== null ? (isLong ? exitN - entryN : entryN - exitN) : null;
+  useEffect(() => {
+    if (pnlSignManuallySetRef.current || movePts === null || movePts === 0) return;
+    const shouldBeNeg = movePts < 0;
+    setPnl((prev) => {
+      const t = prev.trim();
+      const unsigned = t.replace(/^-/, "");
+      if (!unsigned) return shouldBeNeg ? "-" : "";
+      return shouldBeNeg ? `-${unsigned}` : unsigned;
+    });
+  }, [movePts]);
   const directionPnlMismatch = (() => {
     if (!direction || movePts === null || !Number.isFinite(pnlValue) || pnlValue === 0 || movePts === 0) return null;
     if (movePts > 0 && pnlValue < 0) {
@@ -1946,9 +1959,9 @@ export function PlanTradeFlow({
 
   const tradeModeControl =
     step === "trade" && !createdId && !inlineLock ? (
-      <Segmented
+      <SegmentedControl
         layoutId="trade-mode-seg"
-        compact
+        size="slim"
         label="Entry mode"
         value={mode}
         onChange={(m) => {

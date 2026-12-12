@@ -395,24 +395,21 @@ export function LogTradeStep(props: LogTradeStepProps) {
       data-lr-palette={palette}
       data-lr-gray={grayscale ? "1" : undefined}
     >
-      {/* 1. Header row: Title + Date/Instrument + Broker Sync */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* 1. Header row: Title + Quiet Context Caption + Broker Sync */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-[24px] font-semibold tracking-[-0.025em] leading-tight" style={{ color: "var(--lr-text-primary)" }}>
-              Log trade
-            </h2>
-            <span
-              className="rounded-full px-2.5 py-0.5 text-[12px] font-medium tabular-nums"
-              style={{
-                background: "var(--lr-bg-elevated)",
-                border: "1px solid var(--lr-border)",
-                color: "var(--lr-text-secondary)",
-              }}
-            >
-              {props.finalInstrument} · {formatDateMedium(props.tradeDate)}
-            </span>
-          </div>
+          <h2 className="text-[24px] font-semibold tracking-[-0.025em] leading-tight" style={{ color: "var(--lr-text-primary)" }}>
+            Log trade
+          </h2>
+          <p className="mt-0.5 text-[13px] font-medium tabular-nums" style={{ color: "var(--lr-text-muted)" }}>
+            {[
+              props.finalInstrument,
+              formatDateMedium(props.tradeDate),
+              props.direction ? (props.direction === "long" ? "Long" : "Short") : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -976,21 +973,15 @@ export function LogTradeStep(props: LogTradeStepProps) {
                   )}
                 </div>
 
-                {/* SL & TP inputs */}
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="space-y-1">
-                    <div className="flex items-baseline justify-between">
-                      <label htmlFor="flow-sl" className="lr-field-label">
-                        Stop loss
-                      </label>
-                      {props.riskPts !== null && (
-                        <span className="text-[11px] tabular-nums" style={{ color: "var(--lr-loss)" }}>
-                          {fmtPts(props.riskPts)} pts
-                        </span>
-                      )}
-                    </div>
+                {/* SL & TP InsetGroup rows */}
+                <InsetGroup>
+                  <InsetRow
+                    label="Stop loss"
+                    hint={props.riskPts !== null ? `${fmtPts(props.riskPts)} pts risk` : undefined}
+                  >
                     <input
                       id="flow-sl"
+                      aria-label="Stop loss price"
                       inputMode="decimal"
                       autoComplete="off"
                       value={props.stopLoss}
@@ -1005,23 +996,16 @@ export function LogTradeStep(props: LogTradeStepProps) {
                             (isLong ? stopN >= entryN : stopN <= entryN),
                         ) || undefined
                       }
-                      className="lr-input w-full px-3 py-2 text-[15px] font-semibold tabular-nums"
+                      className="lr-input w-28 px-2.5 py-1.5 text-right text-[14.5px] font-semibold tabular-nums"
                     />
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex items-baseline justify-between">
-                      <label htmlFor="flow-tp" className="lr-field-label">
-                        Take profit
-                      </label>
-                      {props.rewardPts !== null && (
-                        <span className="text-[11px] tabular-nums" style={{ color: "var(--lr-profit)" }}>
-                          {fmtPts(props.rewardPts)} pts
-                        </span>
-                      )}
-                    </div>
+                  </InsetRow>
+                  <InsetRow
+                    label="Take profit"
+                    hint={props.rewardPts !== null ? `${fmtPts(props.rewardPts)} pts target` : undefined}
+                  >
                     <input
                       id="flow-tp"
+                      aria-label="Take profit price"
                       inputMode="decimal"
                       autoComplete="off"
                       value={props.takeProfit}
@@ -1036,10 +1020,10 @@ export function LogTradeStep(props: LogTradeStepProps) {
                             (isLong ? targetN <= entryN : targetN >= entryN),
                         ) || undefined
                       }
-                      className="lr-input w-full px-3 py-2 text-[15px] font-semibold tabular-nums"
+                      className="lr-input w-28 px-2.5 py-1.5 text-right text-[14.5px] font-semibold tabular-nums"
                     />
-                  </div>
-                </div>
+                  </InsetRow>
+                </InsetGroup>
 
                 {props.levelNote && (
                   <p role="status" className="text-[12px] font-medium" style={{ color: "var(--lr-loss)" }}>
@@ -1401,50 +1385,50 @@ export function LogTradeStep(props: LogTradeStepProps) {
                       className="overflow-hidden"
                     >
                       <div className="mt-3.5 space-y-3.5 border-t pt-3.5" style={{ borderColor: "var(--lr-border)" }}>
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <label className="space-y-1">
-                            <span className="lr-field-label block">MFE ({props.sym})</span>
+                        <InsetGroup>
+                          <InsetRow label={`MFE (${props.sym})`}>
                             <input
+                              aria-label="Maximum favorable excursion"
                               inputMode="decimal"
                               value={props.maxProfit}
                               onChange={(e) => props.onMaxProfitChange(e.target.value.replace(/[^\d.]/g, ""))}
                               placeholder="0.00"
-                              className="lr-input w-full px-2.5 py-1.5 text-[14px] font-semibold tabular-nums"
+                              className="lr-input w-28 px-2.5 py-1.5 text-right text-[14px] font-semibold tabular-nums"
                               style={{ color: props.maxProfit ? "var(--lr-profit)" : undefined }}
                             />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="lr-field-label block">Peak price</span>
+                          </InsetRow>
+                          <InsetRow label="Peak price">
                             <input
+                              aria-label="Peak price"
                               inputMode="decimal"
                               value={props.maxProfitPrice}
                               onChange={(e) => props.onMaxProfitPriceChange(e.target.value.replace(/[^\d.]/g, ""))}
                               placeholder="—"
-                              className="lr-input w-full px-2.5 py-1.5 text-[14px] font-semibold tabular-nums"
+                              className="lr-input w-28 px-2.5 py-1.5 text-right text-[14px] font-semibold tabular-nums"
                             />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="lr-field-label block">MAE ({props.sym})</span>
+                          </InsetRow>
+                          <InsetRow label={`MAE (${props.sym})`}>
                             <input
+                              aria-label="Maximum adverse excursion"
                               inputMode="decimal"
                               value={props.maxLoss}
                               onChange={(e) => props.onMaxLossChange(e.target.value.replace(/[^\d.]/g, ""))}
                               placeholder="0.00"
-                              className="lr-input w-full px-2.5 py-1.5 text-[14px] font-semibold tabular-nums"
+                              className="lr-input w-28 px-2.5 py-1.5 text-right text-[14px] font-semibold tabular-nums"
                               style={{ color: props.maxLoss ? "var(--lr-loss)" : undefined }}
                             />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="lr-field-label block">Worst price</span>
+                          </InsetRow>
+                          <InsetRow label="Worst price">
                             <input
+                              aria-label="Worst price"
                               inputMode="decimal"
                               value={props.maxLossPrice}
                               onChange={(e) => props.onMaxLossPriceChange(e.target.value.replace(/[^\d.]/g, ""))}
                               placeholder="—"
-                              className="lr-input w-full px-2.5 py-1.5 text-[14px] font-semibold tabular-nums"
+                              className="lr-input w-28 px-2.5 py-1.5 text-right text-[14px] font-semibold tabular-nums"
                             />
-                          </label>
-                        </div>
+                          </InsetRow>
+                        </InsetGroup>
 
                         {/* Exit Reason */}
                         <div className="space-y-2">
@@ -1453,11 +1437,11 @@ export function LogTradeStep(props: LogTradeStepProps) {
                           </span>
                           <div className="flex flex-wrap gap-1.5">
                             {EXIT_REASON_OPTIONS.map((o) => (
-                              <button
+                              <Pill
                                 key={o.key}
-                                type="button"
-                                data-selected={props.exitReason === o.key}
-                                data-tone={o.key === "tp" || o.key === "trailed-sl" ? "profit" : undefined}
+                                size="xs"
+                                selected={props.exitReason === o.key}
+                                tone={o.key === "tp" || o.key === "trailed-sl" ? "profit" : o.key === "sl" ? "loss" : "gold"}
                                 onClick={() => {
                                   haptic.selection();
                                   const next = props.exitReason === o.key ? null : o.key;
@@ -1467,10 +1451,9 @@ export function LogTradeStep(props: LogTradeStepProps) {
                                     props.onExitLinkedStopIdChange(slSteps[slSteps.length - 1]!.id);
                                   }
                                 }}
-                                className="lr-pill rounded-full px-2.5 py-1 text-[11.5px] font-medium"
                               >
                                 {o.label}
-                              </button>
+                              </Pill>
                             ))}
                           </div>
 
