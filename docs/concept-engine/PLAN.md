@@ -63,7 +63,7 @@ Feature Flag: `conceptEngineEnabled` (keeps v1 backtesting 100% intact and reach
 - [x] Chart-anchored plain-language Reaction Notes appearing strictly at the reaction moment (zero lookahead)
 - [x] Clickable concept hit-testing → Liquid Glass explanation popover with mentor lecture/month citation + `"Show me another example"` past-instance jumper
 - [x] Category layer toggles (`Liquidity & Levels`, `FVG / Imbalance`, `Order & Suspension Blocks`, `Structure & MSS`, `Time & Sessions`) + `Learn` / `Practice` mode switch (`Reveal & Compare`)
-- [ ] **Safari Verification**: Replay 2 real days (before/during/after NY 9:30 reaction), click concepts + example jump, Practice mode, and `390px` narrow viewport
+- [x] **Safari Verification**: Replayed 2 real days (`Dec 1` & `Dec 2, 2026` MNQ/MES), verified zero-lookahead before/during/after NY 9:30 reaction notes, Click-to-Learn + `"Show me another example"` jump, Practice Mode (`Reveal & Compare`), Density presets, and `390px` narrow viewport
 
 ### Milestone 3.3: Guided Live Checklist (NY Open Model) & Learn / Practice / Test Modes
 - [ ] Build Guided Setup Checklist sidebar/drawer for Model 1 (NY 9:30 Open → 9:34 settle → HTF SMT `A++` vs Manipulation into Key Level → Entry/Stop/Target)
