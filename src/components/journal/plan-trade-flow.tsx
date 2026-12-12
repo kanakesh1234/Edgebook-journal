@@ -70,6 +70,7 @@ import {
   summarizeStopTrail,
   type TradingViewSnapshot,
 } from "@/lib/stop-trail";
+import { computePartialsNetPnl } from "@/lib/partial-exits";
 import { toast } from "@/components/ui/toast";
 import { ImageUploader, type UploadItem } from "./image-uploader";
 import { useAutopsy, type ReviewFieldKey } from "./autopsy";
@@ -415,6 +416,7 @@ export function PlanTradeFlow({
   const [profitLeftReasonKey, setProfitLeftReasonKey] = useState<ProfitLeftReason | null>(null);
   const [profitLeftReason, setProfitLeftReason] = useState("");
   const [quantity, setQuantity] = useState("1");
+  const [pnlManualOverride, setPnlManualOverride] = useState(false);
   const pnlEditedManuallyRef = useRef(false);
   const pnlSignManuallySetRef = useRef(false);
   const manualFieldEditsRef = useRef<{
@@ -652,6 +654,7 @@ export function PlanTradeFlow({
     setRealizedPnl(null);
     setUnrealizedPnl(null);
     setQuantity("1");
+    setPnlManualOverride(false);
     pnlEditedManuallyRef.current = false;
     manualFieldEditsRef.current = {};
     activeTvTradeKeyRef.current = null;
@@ -797,6 +800,7 @@ export function PlanTradeFlow({
       setEntryAt(null);
       setClosedAt(null);
       setPartialExits([]);
+      setPnlManualOverride(false);
       setLinkedHedges([]);
       setRealizedPnl(null);
       setUnrealizedPnl(null);
@@ -1302,6 +1306,7 @@ export function PlanTradeFlow({
     haptic.selection();
     pnlEditedManuallyRef.current = true;
     pnlSignManuallySetRef.current = true;
+    setPnlManualOverride(true);
     setPnl((prev) => {
       const t = prev.trim();
       const unsigned = t.replace(/^-/, "");
@@ -1332,7 +1337,25 @@ export function PlanTradeFlow({
   const riskPts = entryN !== null && riskStopN !== null ? Math.abs(entryN - riskStopN) : null;
   const rewardPts = entryN !== null && targetN !== null ? Math.abs(targetN - entryN) : null;
   const movePts = direction && entryN !== null && exitN !== null ? (isLong ? exitN - entryN : entryN - exitN) : null;
+  const partialsBreakdown = useMemo(
+    () =>
+      computePartialsNetPnl({
+        direction,
+        entryPrice: entryN,
+        finalExitPrice: exitN,
+        totalQty: Number.isFinite(quantityValue) ? quantityValue : 1,
+        symbol: finalInstrument,
+        partialExits,
+      }),
+    [direction, entryN, exitN, quantityValue, finalInstrument, partialExits],
+  );
   useEffect(() => {
+    if (partialExits.length === 0 || pnlManualOverride) return;
+    if (partialsBreakdown.totalNetPnl === null) return;
+    setPnl(String(partialsBreakdown.totalNetPnl));
+  }, [partialExits.length, partialsBreakdown.totalNetPnl, pnlManualOverride]);
+  useEffect(() => {
+    if (partialExits.length > 0 && !pnlManualOverride) return;
     if (pnlSignManuallySetRef.current || movePts === null || movePts === 0) return;
     const shouldBeNeg = movePts < 0;
     setPnl((prev) => {
@@ -1341,7 +1364,7 @@ export function PlanTradeFlow({
       if (!unsigned) return shouldBeNeg ? "-" : "";
       return shouldBeNeg ? `-${unsigned}` : unsigned;
     });
-  }, [movePts]);
+  }, [movePts, partialExits.length, pnlManualOverride]);
   const directionPnlMismatch = (() => {
     if (!direction || movePts === null || !Number.isFinite(pnlValue) || pnlValue === 0 || movePts === 0) return null;
     if (movePts > 0 && pnlValue < 0) {
@@ -2310,10 +2333,21 @@ export function PlanTradeFlow({
               pnlPulseSeq={pnlPulseSeq}
               onPnlChange={(nextPnl) => {
                 pnlEditedManuallyRef.current = true;
+                setPnlManualOverride(true);
                 setPnl(nextPnl);
               }}
               onTogglePnlSign={togglePnlSign}
               onSetPnlSign={setPnlSign}
+              pnlManualOverride={pnlManualOverride}
+              partialsBreakdown={partialsBreakdown}
+              onRecalculatePnlFromPartials={() => {
+                setPnlManualOverride(false);
+                pnlEditedManuallyRef.current = false;
+                pnlSignManuallySetRef.current = false;
+                if (partialsBreakdown.totalNetPnl !== null) {
+                  setPnl(String(partialsBreakdown.totalNetPnl));
+                }
+              }}
               direction={direction}
               dirPulseSeq={dirPulseSeq}
               onDirectionChange={(v) => {
@@ -2409,12 +2443,8 @@ export function PlanTradeFlow({
               }}
               maxProfit={maxProfit}
               onMaxProfitChange={setMaxProfit}
-              maxProfitPrice={maxProfitPrice}
-              onMaxProfitPriceChange={setMaxProfitPrice}
               maxLoss={maxLoss}
               onMaxLossChange={setMaxLoss}
-              maxLossPrice={maxLossPrice}
-              onMaxLossPriceChange={setMaxLossPrice}
               exitReason={exitReason}
               onExitReasonChange={(r) => {
                 manualFieldEditsRef.current.exitReason = true;
@@ -2439,6 +2469,12 @@ export function PlanTradeFlow({
               brokerFees={brokerFees}
               tvSnapshot={tvSnapshot}
               partialExits={partialExits}
+              onPartialExitsChange={(nextPartials) => {
+                setPnlManualOverride(false);
+                pnlEditedManuallyRef.current = false;
+                pnlSignManuallySetRef.current = false;
+                setPartialExits(nextPartials);
+              }}
               linkedHedges={linkedHedges}
               onSyncBroker={() => {
                 haptic.selection();
@@ -2493,6 +2529,7 @@ export function PlanTradeFlow({
               embedded={embedded}
               highlightField={reviewHighlight.field}
               highlightSeq={reviewHighlight.seq}
+              onAddChart={() => go("chart")}
             />
           )}
 

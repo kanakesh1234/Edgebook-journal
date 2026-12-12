@@ -192,12 +192,9 @@
   background-image: var(--lr-ambient);
 }
 
-/* Wide modal breakout on desktop without editing shared SheetFrame */
-@media (min-width: 1024px) {
-  .lr-wide {
-    width: 704px;
-    margin-left: -72px;
-  }
+/* Keep exact Plan & Record sheet width so Log trade and Review feel native */
+.lr-wide {
+  width: 100%;
 }
 
 .lr-card {
