@@ -26,7 +26,8 @@ import {
   saveAddTradeDraftCache,
   subscribeSyncState,
 } from "@/lib/services/storage";
-import { AutopsyBody, useAutopsy } from "./autopsy";
+import { useAutopsy } from "./autopsy";
+import { ReviewStep } from "./log-review/ReviewStep";
 import { RiskMeter } from "./risk-meter";
 import { WinOddsRing } from "./win-odds-ring";
 import { ruleStats, statFor } from "@/lib/rule-stats";
@@ -1703,7 +1704,7 @@ function EntryFormModalInner({
           )}
 
           {/* Step 5: Autopsy — copied directly from Step 6 of plan-trade-flow */}
-          {step === "autopsy" && <AutopsyBody a={autopsy} onAddChart={() => go("chart")} />}
+          {step === "autopsy" && <ReviewStep a={autopsy} onAddChart={() => go("chart")} />}
 
           {/* Step 6: Done — copied directly from Step 7 of plan-trade-flow */}
           {step === "done" && (
