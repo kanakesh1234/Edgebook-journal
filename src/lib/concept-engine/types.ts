@@ -63,6 +63,13 @@ export type ConceptType =
   | "suspension_block"
   | "liquidity_void"
   | "volume_imbalance"
+  // Tier 2 Index Futures Session Clocks
+  | "ny_open_930"
+  | "settle_window"
+  | "opening_range"
+  | "session_am"
+  | "session_lunch"
+  | "session_pm"
   // Tier 3 Intermarket
   | "smt_divergence";
 
@@ -75,6 +82,11 @@ export interface ConceptAnchor {
   corrP1?: number;
   corrT2?: number;
   corrP2?: number;
+}
+
+export interface SuspensionVoidBounds {
+  upper: { high: number; low: number };
+  lower: { high: number; low: number };
 }
 
 export interface ConceptObject {
@@ -99,10 +111,12 @@ export interface ConceptObject {
   /** Price bounds (for lines, high === low). */
   high: number;
   low: number;
-  /** Consequent Encroachment (50% of FVG/ORG) or Mean Threshold (50% of OB body). */
+  /** Consequent Encroachment (50% of FVG/ORG/Suspension) or Mean Threshold (50% of OB body). */
   midpoint?: number;
   /** For Dealing Range / OTE or SMT slope lines. */
   anchors?: ConceptAnchor;
+  /** Connected upper and lower void bounds for Suspension Blocks. */
+  suspensionVoids?: SuspensionVoidBounds;
   /** Optional extra levels (e.g. OTE 62%, 70.5%, 79%). */
   levels?: Array<{ label: string; price: number }>;
 

@@ -51,7 +51,8 @@ import DrawingToolbar from "./drawing-toolbar";
 import { IndicatorLayer, IndicatorLegend } from "./indicators-layer";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
 import { ConceptOverlayPrimitive } from "./concept-engine/overlay-primitive";
-import type { ConceptObject } from "@/lib/concept-engine/types";
+import type { DensityMode } from "@/lib/concept-engine/config";
+import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
 
 /* New York wall-clock: lightweight-charts prints UTC unless told otherwise,
    and the whole app speaks America/New_York. */
@@ -132,7 +133,12 @@ interface ChartProps {
   anchorTime: number;
   tickSize?: number;
   concepts?: ConceptObject[];
+  reactions?: ReactionEvent[];
   conceptsEnabled?: boolean;
+  conceptDensity?: DensityMode;
+  showReactionNotes?: boolean;
+  selectedConceptId?: string | null;
+  onSelectConcept?: (concept: ConceptObject | null, pos?: { x: number; y: number }) => void;
   replayTime?: number;
   onLoadMoreHistory?: () => void;
   onUpdatePositionRisk?: (positionOrderId: string, updates: { stopLoss?: number | null; takeProfit?: number | null }) => void;
@@ -324,7 +330,12 @@ export default function BacktestChart({
   anchorTime,
   tickSize = 0.25,
   concepts,
+  reactions,
   conceptsEnabled = false,
+  conceptDensity = "normal",
+  showReactionNotes = true,
+  selectedConceptId = null,
+  onSelectConcept,
   replayTime = 0,
   onLoadMoreHistory,
   onUpdatePositionRisk,
@@ -886,10 +897,14 @@ export default function BacktestChart({
   useEffect(() => {
     conceptPrimitiveRef.current?.set({
       concepts: concepts ?? [],
+      reactions: reactions ?? [],
       replayTime,
       enabled: conceptsEnabled,
+      density: conceptDensity,
+      showReactionNotes,
+      selectedConceptId,
     });
-  }, [concepts, replayTime, conceptsEnabled, epoch]);
+  }, [concepts, reactions, replayTime, conceptsEnabled, conceptDensity, showReactionNotes, selectedConceptId, epoch]);
 
   /* ---------------- drawings → primitive ---------------- */
   useEffect(() => {

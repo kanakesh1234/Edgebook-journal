@@ -1,5 +1,5 @@
 /* ------------------------------------------------------------------ */
-/*  Concept Engine — Main Multi-Timeframe Orchestrator (Tier 1)        */
+/*  Concept Engine — Main Multi-Timeframe Orchestrator (Tier 1 + 2)    */
 /*  Strictly deterministic, strictly zero-lookahead.                   */
 /* ------------------------------------------------------------------ */
 
@@ -7,7 +7,9 @@ import type { CandleData } from "@/lib/backtesting/data/types";
 import { DEFAULT_CONCEPT_ENGINE_CONFIG, type ConceptEngineConfig } from "./config";
 import { detectBlocks } from "./detectors/blocks";
 import { detectFvgs } from "./detectors/fvg";
+import { detectImbalancesAndSuspensionBlocks } from "./detectors/imbalances";
 import { detectSessionAndReferenceLevels, detectSwingLiquidity } from "./detectors/liquidity";
+import { detectIndexSessionClocks } from "./detectors/sessions";
 import { detectSwingsAndStructure, type SwingPoint } from "./detectors/swings";
 import type {
   ConceptEngineInput,
@@ -79,10 +81,26 @@ export function evaluateConceptEngine(
     allConcepts.push(...blocks.concepts);
     allReactions.push(...blocks.reactions);
 
-    // 5. Session & Reference Levels (PDH/PDL, PWH/PWL, PDC, RTH ORG Gap, NY/Asia/London H/L, Midnight Open)
+    // 5. Tier 2: Volume Imbalances, Liquidity Voids & Suspension Blocks
+    const imbalances = detectImbalancesAndSuspensionBlocks(
+      symbol,
+      tf,
+      candles,
+      replayTime,
+      tickSize,
+      struct.atrSeries,
+      config,
+    );
+    allConcepts.push(...imbalances.concepts);
+    allReactions.push(...imbalances.reactions);
+
+    // 6. Session & Reference Levels + Index Futures Session Clocks (1m base)
     if (tf === "1m") {
       const refLevels = detectSessionAndReferenceLevels(symbol, candles, replayTime, tickSize, config);
       allConcepts.push(...refLevels);
+
+      const clocks = detectIndexSessionClocks(symbol, candles, replayTime, config);
+      allConcepts.push(...clocks);
     }
   }
 

@@ -1,19 +1,35 @@
 "use client";
 
 import { create } from "zustand";
+import type { DensityMode } from "./config";
 import type { ConceptCategory, ConceptTimeframe } from "./types";
 
-const STORAGE_KEY = "edgebook:concept-engine:ui:v1";
+const STORAGE_KEY = "edgebook:concept-engine:ui:v2";
+
+export type TeachingMode = "learn" | "practice";
 
 export interface ConceptUiState {
   /** Master feature flag — OFF keeps v1 backtesting 100% untouched. */
   enabled: boolean;
+  /** Learn (concepts + notes visible) vs Practice (hidden until Reveal & Compare). */
+  mode: TeachingMode;
+  /** In Practice mode, true when trader clicks "Reveal & Compare". */
+  practiceRevealed: boolean;
+  /** Overlay density preset driving config-backed caps & pruning. */
+  density: DensityMode;
+  /** Show chart-anchored plain-language reaction notes. */
+  showReactionNotes: boolean;
   categories: Record<ConceptCategory, boolean>;
   timeframes: Record<ConceptTimeframe, boolean>;
   showSwept: boolean;
   showUnqualifiedFpfvg: boolean;
   setEnabled: (enabled: boolean) => void;
   toggleEnabled: () => void;
+  setMode: (mode: TeachingMode) => void;
+  setPracticeRevealed: (revealed: boolean) => void;
+  togglePracticeRevealed: () => void;
+  setDensity: (density: DensityMode) => void;
+  setShowReactionNotes: (show: boolean) => void;
   toggleCategory: (cat: ConceptCategory) => void;
   toggleTimeframe: (tf: ConceptTimeframe) => void;
   setShowSwept: (show: boolean) => void;
@@ -39,7 +55,15 @@ const DEFAULT_TIMEFRAMES: Record<ConceptTimeframe, boolean> = {
   "1W": true,
 };
 
-function loadInitial(): Partial<Pick<ConceptUiState, "enabled" | "categories" | "timeframes" | "showSwept" | "showUnqualifiedFpfvg">> {
+function isDensity(v: unknown): v is DensityMode {
+  return v === "minimal" || v === "normal" || v === "full";
+}
+
+function isMode(v: unknown): v is TeachingMode {
+  return v === "learn" || v === "practice";
+}
+
+function loadInitial(): Partial<ConceptUiState> {
   if (typeof window === "undefined") return {};
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -47,6 +71,10 @@ function loadInitial(): Partial<Pick<ConceptUiState, "enabled" | "categories" | 
     const parsed = JSON.parse(raw);
     return {
       enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
+      mode: isMode(parsed.mode) ? parsed.mode : "learn",
+      density: isDensity(parsed.density) ? parsed.density : "normal",
+      showReactionNotes:
+        typeof parsed.showReactionNotes === "boolean" ? parsed.showReactionNotes : true,
       categories: { ...DEFAULT_CATEGORIES, ...(parsed.categories ?? {}) },
       timeframes: { ...DEFAULT_TIMEFRAMES, ...(parsed.timeframes ?? {}) },
       showSwept: typeof parsed.showSwept === "boolean" ? parsed.showSwept : false,
@@ -65,6 +93,9 @@ function persist(s: ConceptUiState) {
       STORAGE_KEY,
       JSON.stringify({
         enabled: s.enabled,
+        mode: s.mode,
+        density: s.density,
+        showReactionNotes: s.showReactionNotes,
         categories: s.categories,
         timeframes: s.timeframes,
         showSwept: s.showSwept,
@@ -80,6 +111,10 @@ const init = loadInitial();
 
 export const useConceptEngineUI = create<ConceptUiState>((set) => ({
   enabled: init.enabled ?? true,
+  mode: init.mode ?? "learn",
+  practiceRevealed: false,
+  density: init.density ?? "normal",
+  showReactionNotes: init.showReactionNotes ?? true,
   categories: init.categories ?? DEFAULT_CATEGORIES,
   timeframes: init.timeframes ?? DEFAULT_TIMEFRAMES,
   showSwept: init.showSwept ?? false,
@@ -93,6 +128,26 @@ export const useConceptEngineUI = create<ConceptUiState>((set) => ({
   toggleEnabled: () =>
     set((s) => {
       const next = { ...s, enabled: !s.enabled };
+      persist(next);
+      return next;
+    }),
+  setMode: (mode) =>
+    set((s) => {
+      const next = { ...s, mode, practiceRevealed: false };
+      persist(next);
+      return next;
+    }),
+  setPracticeRevealed: (practiceRevealed) => set({ practiceRevealed }),
+  togglePracticeRevealed: () => set((s) => ({ practiceRevealed: !s.practiceRevealed })),
+  setDensity: (density) =>
+    set((s) => {
+      const next = { ...s, density };
+      persist(next);
+      return next;
+    }),
+  setShowReactionNotes: (showReactionNotes) =>
+    set((s) => {
+      const next = { ...s, showReactionNotes };
       persist(next);
       return next;
     }),

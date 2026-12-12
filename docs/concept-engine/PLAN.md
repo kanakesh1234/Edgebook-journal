@@ -39,10 +39,11 @@ Feature Flag: `conceptEngineEnabled` (keeps v1 backtesting 100% intact and reach
 - [x] Breaker Blocks & Mitigation Blocks (with 7-tier precedence)
 - [x] Carry-forward manager with dynamic trading-day age labels (`"Mon FPFVG, 3d old"`)
 
-### Milestone 2.3: Tier 2 — Extended PD Arrays & Time/Session Clocks
-- [ ] Rejection Blocks, Propulsion Blocks, Vacuum Blocks, Liquidity Voids, Volume Imbalances, Suspension Blocks (per confirmed answers)
-- [ ] Index Futures session clocks (NY `09:30` open, settle window `09:30–09:34`, OR `09:30–10:30`, AM/Lunch/PM) + FX Killzones / CBDR / IPDA 20-40-60d ranges
-- [ ] Multi-timeframe orchestrator reusing `candle-aggregator.ts` (`1W`, `1D`, `4h`, `1h`, `15m`, `5m`, `1m`) with incremental per-tick caching
+### Milestone 2.3: Trimmed Tier 2 — Imbalances, Suspension Blocks, Session Clocks & Config Density
+- [x] Config-driven Density presets (`Minimal` / `Normal` / `Full`) in `config.ts` and exposed in Concepts menu (zero hardcoded clutter caps)
+- [x] Volume Imbalances, Liquidity Voids, and Suspension Blocks (candle/cluster between lower void & upper void, 50% reaction logging, body-close invalidation)
+- [x] Index Futures session clocks (NY `09:30` open, `09:30–09:33` settle window, `09:30–10:30` opening range, `AM` / `Lunch` / `PM` ET)
+- [ ] Deferred for later: Rejection / Propulsion / Vacuum blocks, FX Killzones / CBDR, and IPDA 20/40/60d ranges
 
 ### Milestone 2.4: Tier 3 — Dual-Instrument ES vs. NQ SMT & Reaction Synthesizer
 - [ ] Dual-instrument `ES`/`MES` vs `NQ`/`MNQ` SMT divergence detector (HTF `4H`/`1H` + `1m` wick slope lines + `A++` confluence grading)

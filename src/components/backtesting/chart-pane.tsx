@@ -11,13 +11,37 @@ import {
   sliceProjectedCandles,
   timeframeToSeconds,
 } from "@/lib/backtesting/engine/candle-aggregator";
+import { DEFAULT_CONCEPT_ENGINE_CONFIG } from "@/lib/concept-engine/config";
 import { evaluateConceptEngine } from "@/lib/concept-engine/engine";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
-import type { ConceptObject, ConceptTimeframe } from "@/lib/concept-engine/types";
+import type { ConceptObject, ConceptTimeframe, ReactionEvent } from "@/lib/concept-engine/types";
 import BacktestChart from "./chart";
 
 const EMPTY_CANDLES: CandleData[] = [];
 const EMPTY_CONCEPTS: ConceptObject[] = [];
+const EMPTY_REACTIONS: ReactionEvent[] = [];
+
+const ALWAYS_KEEP_TYPES = new Set([
+  "fpfvg",
+  "rth_org_gap",
+  "suspension_block",
+  "pdh",
+  "pdl",
+  "pwh",
+  "pwl",
+  "pdc",
+  "ny_high",
+  "ny_low",
+  "session_high",
+  "session_low",
+  "midnight_open",
+  "ny_open_930",
+  "settle_window",
+  "opening_range",
+  "session_am",
+  "session_lunch",
+  "session_pm",
+]);
 
 interface Props {
   pane: ChartPaneConfig;
@@ -43,10 +67,17 @@ export default function ChartPane({
   const symbolLoading = useBacktest((s) => s.symbolLoading);
 
   const conceptEnabled = useConceptEngineUI((s) => s.enabled);
+  const conceptMode = useConceptEngineUI((s) => s.mode);
+  const practiceRevealed = useConceptEngineUI((s) => s.practiceRevealed);
+  const conceptDensity = useConceptEngineUI((s) => s.density);
+  const showReactionNotes = useConceptEngineUI((s) => s.showReactionNotes);
   const conceptCategories = useConceptEngineUI((s) => s.categories);
   const conceptTimeframes = useConceptEngineUI((s) => s.timeframes);
   const showSwept = useConceptEngineUI((s) => s.showSwept);
   const showUnqualifiedFpfvg = useConceptEngineUI((s) => s.showUnqualifiedFpfvg);
+
+  // In Practice mode, hide overlays until trader clicks "Reveal & Compare"
+  const overlayVisible = conceptEnabled && (conceptMode === "learn" || practiceRevealed);
 
   const setActivePane = useBacktest((s) => s.setActivePane);
   const toggleExpandPane = useBacktest((s) => s.toggleExpandPane);
@@ -103,8 +134,10 @@ export default function ChartPane({
   const anchorTime = isSubMinute ? (subBars[0]?.time ?? 0) : (base1m[0]?.time ?? 0);
   const tickSize = useMemo(() => resolveInstrumentSpec(pane.symbol).tickSize, [pane.symbol]);
 
-  const visibleConcepts = useMemo(() => {
-    if (!conceptEnabled || currentTime <= 0) return EMPTY_CONCEPTS;
+  const { visibleConcepts, visibleReactions } = useMemo(() => {
+    if (!overlayVisible || currentTime <= 0) {
+      return { visibleConcepts: EMPTY_CONCEPTS, visibleReactions: EMPTY_REACTIONS };
+    }
     const candlesByTimeframe: Partial<Record<ConceptTimeframe, readonly CandleData[]>> = {};
     if (ceBase1m) candlesByTimeframe["1m"] = sliceProjectedCandles(ceBase1m, currentTime).slice(-1600);
     if (ceBase15m) candlesByTimeframe["15m"] = sliceProjectedCandles(ceBase15m, currentTime).slice(-300);
@@ -131,31 +164,35 @@ export default function ChartPane({
       return true;
     });
 
-    // Keep chart calm: cap repetitive 1m/15m blocks & FVGs to the most recent 2 per (type, tf, direction)
-    // while always preserving high-priority reference levels (FPFVG, RTH ORG, PDH/PDL/PWH/PWL/PDC/NY/Sessions).
-    const ALWAYS_KEEP = new Set([
-      "fpfvg", "rth_org_gap", "pdh", "pdl", "pwh", "pwl", "pdc",
-      "ny_high", "ny_low", "session_high", "session_low", "midnight_open",
-    ]);
+    const preset = DEFAULT_CONCEPT_ENGINE_CONFIG.density[conceptDensity];
     const bucketCounts = new Map<string, number>();
     const byRecency = [...filtered].sort((a, b) => b.startTime - a.startTime);
     const pruned: ConceptObject[] = [];
     for (const c of byRecency) {
-      if (ALWAYS_KEEP.has(c.type)) {
+      if (ALWAYS_KEEP_TYPES.has(c.type)) {
         pruned.push(c);
         continue;
       }
       const key = `${c.timeframe}:${c.type}:${c.direction}`;
-      const limit = c.type === "mss" ? 2 : c.timeframe === "1m" ? 2 : 3;
+      const limit =
+        c.type === "mss"
+          ? preset.bucketLimitMss
+          : c.timeframe === "1m"
+            ? preset.bucketLimit1m
+            : preset.bucketLimitHtf;
       const cur = bucketCounts.get(key) ?? 0;
       if (cur < limit) {
         bucketCounts.set(key, cur + 1);
         pruned.push(c);
       }
     }
-    return pruned;
+
+    const visibleIds = new Set(pruned.map((c) => c.id));
+    const filteredReactions = snap.reactions.filter((r) => visibleIds.has(r.conceptId));
+
+    return { visibleConcepts: pruned, visibleReactions: filteredReactions };
   }, [
-    conceptEnabled,
+    overlayVisible,
     currentTime,
     ceBase1m,
     ceBase15m,
@@ -166,6 +203,7 @@ export default function ChartPane({
     tickSize,
     conceptCategories,
     conceptTimeframes,
+    conceptDensity,
     showSwept,
     showUnqualifiedFpfvg,
   ]);
@@ -210,7 +248,10 @@ export default function ChartPane({
         anchorTime={anchorTime}
         tickSize={tickSize}
         concepts={visibleConcepts}
-        conceptsEnabled={conceptEnabled}
+        reactions={visibleReactions}
+        conceptsEnabled={overlayVisible}
+        conceptDensity={conceptDensity}
+        showReactionNotes={showReactionNotes}
         replayTime={currentTime}
         onLoadMoreHistory={handleLoadMoreHistory}
         onUpdatePositionRisk={handleUpdatePositionRisk}

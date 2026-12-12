@@ -1,7 +1,8 @@
 /* ------------------------------------------------------------------ */
 /*  ConceptOverlayPrimitive — lightweight-charts v5 series primitive   */
-/*  Apple-calm, outline-forward rendering with smart clutter caps and  */
-/*  vertical label collision avoidance so candlesticks always pop.     */
+/*  Config-driven Density (Minimal / Normal / Full), Tier 1 + Tier 2   */
+/*  overlays (Suspension Block w/ connected voids, VI, Liquidity Void, */
+/*  Index Futures Session Clocks), Reaction Notes, and hit-testing.    */
 /* ------------------------------------------------------------------ */
 
 import type {
@@ -12,7 +13,11 @@ import type {
   SeriesAttachedParameter,
   Time,
 } from "lightweight-charts";
-import type { ConceptObject } from "@/lib/concept-engine/types";
+import {
+  DEFAULT_CONCEPT_ENGINE_CONFIG,
+  type DensityMode,
+} from "@/lib/concept-engine/config";
+import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
 import type { Projector } from "../drawings/projector";
 
 interface MediaTarget {
@@ -36,10 +41,24 @@ interface Palette {
   goldFill: string;
   goldStroke: string;
   goldText: string;
+  violetFill: string;
+  violetStroke: string;
+  violetText: string;
+  cyanFill: string;
+  cyanStroke: string;
+  cyanText: string;
+  sessionBand: string;
+  settleBand: string;
+  lunchBand: string;
+  sessionLine: string;
+  sessionText: string;
   neutralStroke: string;
   neutralText: string;
   pillBg: string;
   pillBorder: string;
+  noteBg: string;
+  noteBorder: string;
+  noteText: string;
 }
 
 function getPalette(dark: boolean): Palette {
@@ -54,10 +73,24 @@ function getPalette(dark: boolean): Palette {
         goldFill: "rgba(245, 158, 11, 0.075)",
         goldStroke: "rgba(251, 191, 36, 0.62)",
         goldText: "#FCD34D",
+        violetFill: "rgba(167, 139, 250, 0.09)",
+        violetStroke: "rgba(196, 181, 253, 0.72)",
+        violetText: "#DDD6FE",
+        cyanFill: "rgba(56, 189, 248, 0.05)",
+        cyanStroke: "rgba(56, 189, 248, 0.42)",
+        cyanText: "#7DD3FC",
+        sessionBand: "rgba(99, 102, 241, 0.04)",
+        settleBand: "rgba(245, 158, 11, 0.07)",
+        lunchBand: "rgba(148, 163, 184, 0.04)",
+        sessionLine: "rgba(148, 163, 184, 0.28)",
+        sessionText: "#94A3B8",
         neutralStroke: "rgba(148, 163, 184, 0.45)",
         neutralText: "#CBD5E1",
         pillBg: "rgba(15, 19, 28, 0.88)",
         pillBorder: "rgba(255, 255, 255, 0.11)",
+        noteBg: "rgba(18, 24, 38, 0.94)",
+        noteBorder: "rgba(251, 191, 36, 0.42)",
+        noteText: "#F8FAFC",
       }
     : {
         bullFill: "rgba(5, 150, 105, 0.05)",
@@ -69,10 +102,24 @@ function getPalette(dark: boolean): Palette {
         goldFill: "rgba(217, 119, 6, 0.07)",
         goldStroke: "rgba(217, 119, 6, 0.55)",
         goldText: "#B45309",
+        violetFill: "rgba(124, 58, 237, 0.08)",
+        violetStroke: "rgba(124, 58, 237, 0.62)",
+        violetText: "#6D28D9",
+        cyanFill: "rgba(2, 132, 199, 0.05)",
+        cyanStroke: "rgba(2, 132, 199, 0.42)",
+        cyanText: "#0369A1",
+        sessionBand: "rgba(79, 70, 229, 0.035)",
+        settleBand: "rgba(217, 119, 6, 0.065)",
+        lunchBand: "rgba(100, 116, 139, 0.04)",
+        sessionLine: "rgba(100, 116, 139, 0.25)",
+        sessionText: "#475569",
         neutralStroke: "rgba(71, 85, 105, 0.40)",
         neutralText: "#334155",
         pillBg: "rgba(255, 255, 255, 0.92)",
         pillBorder: "rgba(15, 23, 42, 0.12)",
+        noteBg: "rgba(255, 255, 255, 0.96)",
+        noteBorder: "rgba(217, 119, 6, 0.45)",
+        noteText: "#0F172A",
       };
 }
 
@@ -106,6 +153,9 @@ const BOX_TYPES = new Set([
   "breaker_block",
   "mitigation_block",
   "rth_org_gap",
+  "volume_imbalance",
+  "liquidity_void",
+  "suspension_block",
 ]);
 
 const LINE_TYPES = new Set([
@@ -128,11 +178,34 @@ const LINE_TYPES = new Set([
   "mss",
 ]);
 
+const SESSION_BAND_TYPES = new Set([
+  "ny_open_930",
+  "settle_window",
+  "opening_range",
+  "session_am",
+  "session_lunch",
+  "session_pm",
+]);
+
+interface HitTarget {
+  concept: ConceptObject;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  priority: number;
+}
+
 export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
   private param: SeriesAttachedParameter<Time> | null = null;
+  private hitTargets: HitTarget[] = [];
   concepts: ConceptObject[] = [];
+  reactions: ReactionEvent[] = [];
   replayTime = 0;
   enabled = false;
+  density: DensityMode = "normal";
+  showReactionNotes = true;
+  selectedConceptId: string | null = null;
 
   constructor(private opts: ConceptPrimitiveOptions) {}
 
@@ -141,9 +214,17 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
   }
   detached() {
     this.param = null;
+    this.hitTargets = [];
   }
 
-  set(state: Partial<Pick<ConceptOverlayPrimitive, "concepts" | "replayTime" | "enabled">>) {
+  set(
+    state: Partial<
+      Pick<
+        ConceptOverlayPrimitive,
+        "concepts" | "reactions" | "replayTime" | "enabled" | "density" | "showReactionNotes" | "selectedConceptId"
+      >
+    >,
+  ) {
     Object.assign(this, state);
     this.param?.requestUpdate();
   }
@@ -152,11 +233,24 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
     this.param?.requestUpdate();
   }
 
+  /** Hit-test media coordinates (x, y) against rendered concept pills & boxes (highest priority first). */
+  hitTestConcept(x: number, y: number): ConceptObject | null {
+    if (!this.enabled || this.hitTargets.length === 0) return null;
+    let best: HitTarget | null = null;
+    for (const t of this.hitTargets) {
+      if (x >= t.x1 && x <= t.x2 && y >= t.y1 && y <= t.y2) {
+        if (!best || t.priority > best.priority) best = t;
+      }
+    }
+    return best ? best.concept : null;
+  }
+
   private view: IPrimitivePaneView = {
     zOrder: (): PrimitivePaneViewZOrder => "normal",
     renderer: (): IPrimitivePaneRenderer => ({
       draw: (target) => {
-        if (!this.enabled || this.concepts.length === 0) return;
+        this.hitTargets = [];
+        if (!this.enabled || (this.concepts.length === 0 && this.reactions.length === 0)) return;
         const proj = this.opts.getProjector();
         if (!proj) return;
 
@@ -167,11 +261,132 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
 
           const dark = this.opts.isDark();
           const pal = getPalette(dark);
+          const preset = DEFAULT_CONCEPT_ENGINE_CONFIG.density[this.density];
+          const isNarrow = w < 520;
           const rightEdgeX = w - 6;
           const replayX = proj.toX(this.replayTime);
-          const boxRightLimit = replayX !== null ? Math.min(rightEdgeX, replayX + 86) : rightEdgeX;
+          const boxRightLimit =
+            replayX !== null ? Math.min(rightEdgeX, replayX + preset.boxRightExtensionPx) : rightEdgeX;
 
-          // Collect label pills to render in a collision-avoided pass at the end
+          const maxBoxes = isNarrow ? preset.maxBoxesMobile : preset.maxBoxesDesktop;
+          const maxLines = isNarrow ? preset.maxLinesMobile : preset.maxLinesDesktop;
+          const maxLabels = isNarrow ? preset.maxLabelsMobile : preset.maxLabelsDesktop;
+          const maxNotes = isNarrow ? preset.maxReactionNotesMobile : preset.maxReactionNotesDesktop;
+
+          /* ------------------------------------------------------------ */
+          /*  Pass 1: Index Futures Session Clocks (light vertical bands) */
+          /* ------------------------------------------------------------ */
+          const sessionTopLabels: Array<{ x: number; text: string; concept: ConceptObject }> = [];
+          for (const c of this.concepts) {
+            if (!SESSION_BAND_TYPES.has(c.type)) continue;
+            const x1Raw = proj.toX(c.startTime);
+            const x2Raw = proj.toX(c.endTime ?? this.replayTime);
+            if (x1Raw === null && x2Raw === null) continue;
+
+            if (c.type === "ny_open_930") {
+              const x = x1Raw;
+              if (x === null || x < 0 || x > w) continue;
+              ctx.save();
+              ctx.beginPath();
+              ctx.strokeStyle = pal.goldStroke;
+              ctx.globalAlpha = 0.45;
+              ctx.lineWidth = 1;
+              ctx.setLineDash([3, 4]);
+              ctx.moveTo(x, 26);
+              ctx.lineTo(x, h);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.restore();
+              sessionTopLabels.push({ x, text: c.label, concept: c });
+              continue;
+            }
+
+            const sx1 = Math.max(0, x1Raw ?? 0);
+            const sx2 = Math.min(w, x2Raw ?? rightEdgeX);
+            if (sx2 < 0 || sx1 > w || sx2 - sx1 < 2) continue;
+
+            ctx.save();
+            if (c.type === "settle_window") {
+              ctx.fillStyle = pal.settleBand;
+              ctx.fillRect(sx1, 26, sx2 - sx1, h - 26);
+              if (sx2 - sx1 >= 18) sessionTopLabels.push({ x: sx1 + 2, text: "Settle", concept: c });
+            } else if (c.type === "opening_range") {
+              ctx.fillStyle = pal.sessionBand;
+              ctx.fillRect(sx1, 26, sx2 - sx1, h - 26);
+              // Light OR high/low hairlines
+              const yHi = proj.toY(c.high);
+              const yLo = proj.toY(c.low);
+              ctx.strokeStyle = pal.sessionLine;
+              ctx.lineWidth = 0.8;
+              ctx.setLineDash([2, 3]);
+              if (yHi !== null && yHi >= 0 && yHi <= h) {
+                ctx.beginPath();
+                ctx.moveTo(sx1, yHi);
+                ctx.lineTo(sx2, yHi);
+                ctx.stroke();
+              }
+              if (yLo !== null && yLo >= 0 && yLo <= h) {
+                ctx.beginPath();
+                ctx.moveTo(sx1, yLo);
+                ctx.lineTo(sx2, yLo);
+                ctx.stroke();
+              }
+              ctx.setLineDash([]);
+              if (sx2 - sx1 >= 44) sessionTopLabels.push({ x: (sx1 + sx2) / 2, text: "NY OR", concept: c });
+            } else if (c.type === "session_lunch") {
+              ctx.fillStyle = pal.lunchBand;
+              ctx.fillRect(sx1, 26, sx2 - sx1, h - 26);
+              if (sx2 - sx1 >= 38) sessionTopLabels.push({ x: sx1 + 4, text: "Lunch", concept: c });
+            } else {
+              // AM / PM subtle vertical boundary hairline + top caption
+              ctx.beginPath();
+              ctx.strokeStyle = pal.sessionLine;
+              ctx.lineWidth = 0.75;
+              ctx.setLineDash([2, 4]);
+              ctx.moveTo(sx1, 26);
+              ctx.lineTo(sx1, h);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              if (sx2 - sx1 >= 48) {
+                sessionTopLabels.push({ x: sx1 + 4, text: c.label, concept: c });
+              }
+            }
+            ctx.restore();
+          }
+
+          // Render subtle session captions along bottom-right/top-cleared strip (y = h - 14) so they never touch OHLC legend
+          if (sessionTopLabels.length > 0) {
+            ctx.save();
+            ctx.font = "500 9.5px 'JetBrains Mono', -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.textBaseline = "middle";
+            let lastX = -999;
+            sessionTopLabels.sort((a, b) => a.x - b.x);
+            for (const sl of sessionTopLabels) {
+              const tw = ctx.measureText(sl.text).width + 8;
+              const px = Math.max(4, Math.min(w - tw - 4, sl.x));
+              if (px < lastX + 6) continue;
+              lastX = px + tw;
+              const py = h - 12;
+              ctx.fillStyle = pal.pillBg;
+              drawRoundedRect(ctx, px, py - 7, tw, 14, 3);
+              ctx.fill();
+              ctx.fillStyle = sl.concept.type === "ny_open_930" ? pal.goldText : pal.sessionText;
+              ctx.fillText(sl.text, px + 4, py + 0.5);
+              this.hitTargets.push({
+                concept: sl.concept,
+                x1: px,
+                y1: py - 8,
+                x2: px + tw,
+                y2: py + 8,
+                priority: sl.concept.priority + 10,
+              });
+            }
+            ctx.restore();
+          }
+
+          /* ------------------------------------------------------------ */
+          /*  Pass 2: Prioritize & Cap Boxes and Lines from Density Config*/
+          /* ------------------------------------------------------------ */
           const pendingLabels: Array<{
             x: number;
             y: number;
@@ -180,21 +395,17 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             priority: number;
             faded: boolean;
             alignRight: boolean;
+            concept: ConceptObject;
           }> = [];
 
-          // Cap visible boxes so stacked fills never wash out candlesticks:
-          // Sort highest priority + newest first, pick up to 10 visible boxes + 12 lines
           const visibleBoxes: ConceptObject[] = [];
           const visibleLines: ConceptObject[] = [];
           const prioritized = [...this.concepts].sort(
             (a, b) => b.priority - a.priority || b.startTime - a.startTime,
           );
 
-          const maxBoxes = w < 520 ? 5 : 9;
-          const maxLines = w < 520 ? 6 : 12;
-
           for (const c of prioritized) {
-            if (c.type === "dealing_range") continue;
+            if (c.type === "dealing_range" || SESSION_BAND_TYPES.has(c.type)) continue;
             const yHigh = proj.toY(c.high);
             const yLow = proj.toY(c.low);
             if (yHigh === null || yLow === null) continue;
@@ -203,17 +414,15 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             if (botY < 0 || topY > h) continue;
 
             if (BOX_TYPES.has(c.type)) {
-              // Skip giant zoomed-in non-anchor boxes (>55% viewport height) so candles stay clean;
-              // always keep RTH ORG Gap and FPFVG anchors (drawn outline-only if tall).
-              const isAnchorBox = c.type === "rth_org_gap" || c.type === "fpfvg";
-              if (!isAnchorBox && botY - topY > h * 0.55) continue;
+              const isAnchorBox =
+                c.type === "rth_org_gap" || c.type === "fpfvg" || c.type === "suspension_block";
+              if (!isAnchorBox && botY - topY > h * preset.maxBoxViewportHeightRatio) continue;
               if (visibleBoxes.length < maxBoxes || isAnchorBox) visibleBoxes.push(c);
             } else if (LINE_TYPES.has(c.type)) {
               if (visibleLines.length < maxLines) visibleLines.push(c);
             }
           }
 
-          // Draw lower priority first so high-priority arrays (FPFVG, ORG, Breaker, PDH/PDL) stay crisp on top
           const toDraw = [...visibleBoxes, ...visibleLines].sort((a, b) => a.priority - b.priority);
 
           for (const c of toDraw) {
@@ -233,48 +442,104 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               : Math.min(rightEdgeX, c.endTime === null ? rightEdgeX : (x2Raw ?? rightEdgeX));
             if (x2 < 0 || x1 > w || x2 - x1 < 2) continue;
 
+            const isSelected = this.selectedConceptId === c.id;
             const isUnqual = c.qualified === false;
             const isSwept = c.status === "swept" || c.status === "mitigated" || c.status === "inverted";
             const faded = isUnqual || isSwept;
 
             const isGold = c.type === "fpfvg" || c.type === "rth_org_gap" || c.type === "breaker_block";
-            const stroke = isGold
-              ? pal.goldStroke
-              : c.direction === "bullish"
-                ? pal.bullStroke
-                : c.direction === "bearish"
-                  ? pal.bearStroke
-                  : pal.neutralStroke;
-            const fill = isGold
-              ? pal.goldFill
-              : c.direction === "bullish"
-                ? pal.bullFill
-                : pal.bearFill;
-            const textColor = isGold
-              ? pal.goldText
-              : c.direction === "bullish"
-                ? pal.bullText
-                : c.direction === "bearish"
-                  ? pal.bearText
-                  : pal.neutralText;
+            const isSuspension = c.type === "suspension_block";
+            const isCyan = c.type === "volume_imbalance" || c.type === "liquidity_void";
+
+            const stroke = isSuspension
+              ? pal.violetStroke
+              : isGold
+                ? pal.goldStroke
+                : isCyan
+                  ? pal.cyanStroke
+                  : c.direction === "bullish"
+                    ? pal.bullStroke
+                    : c.direction === "bearish"
+                      ? pal.bearStroke
+                      : pal.neutralStroke;
+            const fill = isSuspension
+              ? pal.violetFill
+              : isGold
+                ? pal.goldFill
+                : isCyan
+                  ? pal.cyanFill
+                  : c.direction === "bullish"
+                    ? pal.bullFill
+                    : pal.bearFill;
+            const textColor = isSuspension
+              ? pal.violetText
+              : isGold
+                ? pal.goldText
+                : isCyan
+                  ? pal.cyanText
+                  : c.direction === "bullish"
+                    ? pal.bullText
+                    : c.direction === "bearish"
+                      ? pal.bearText
+                      : pal.neutralText;
 
             ctx.save();
-            if (faded) ctx.globalAlpha = isUnqual ? 0.35 : 0.42;
+            if (faded && !isSelected) ctx.globalAlpha = isUnqual ? 0.35 : 0.42;
 
             if (isBox) {
               const boxH = Math.max(2, botY - topY);
-              // Outline-only if a tall anchor box (e.g., RTH ORG Gap) spans >45% of viewport height
-              if (boxH <= h * 0.45) {
+              if (boxH <= h * preset.maxBoxFillViewportHeightRatio) {
                 ctx.fillStyle = fill;
                 ctx.fillRect(x1, topY, x2 - x1, boxH);
               }
 
-              // Subtle top & bottom borders + crisp left accent edge (cleaner than heavy 4-sided grid)
               ctx.strokeStyle = stroke;
-              ctx.lineWidth = c.type === "fpfvg" || c.type === "rth_org_gap" || c.type === "breaker_block" ? 1.15 : 0.8;
-              if (isUnqual || c.type === "ifvg") ctx.setLineDash([4, 3]);
+              ctx.lineWidth = isSelected
+                ? 1.8
+                : isSuspension || c.type === "fpfvg" || c.type === "rth_org_gap" || c.type === "breaker_block"
+                  ? 1.15
+                  : 0.8;
+              if (isUnqual || c.type === "ifvg" || c.type === "liquidity_void") ctx.setLineDash([4, 3]);
               ctx.strokeRect(x1, topY, x2 - x1, boxH);
               ctx.setLineDash([]);
+
+              // Suspension Block: draw connected upper & lower void pockets + vertical bridge ticks
+              if (isSuspension && c.suspensionVoids) {
+                const { upper, lower } = c.suspensionVoids;
+                const uTop = proj.toY(upper.high);
+                const uBot = proj.toY(upper.low);
+                const lTop = proj.toY(lower.high);
+                const lBot = proj.toY(lower.low);
+                const bridgeX = Math.min(x1 + 10, (x1 + x2) / 2);
+
+                ctx.save();
+                ctx.fillStyle = pal.cyanFill;
+                ctx.strokeStyle = pal.violetStroke;
+                ctx.lineWidth = 0.9;
+                ctx.setLineDash([2, 2]);
+                if (uTop !== null && uBot !== null) {
+                  const uh = Math.max(2, Math.abs(uBot - uTop));
+                  const uy = Math.min(uTop, uBot);
+                  ctx.fillRect(x1, uy, Math.min(36, x2 - x1), uh);
+                  ctx.strokeRect(x1, uy, Math.min(36, x2 - x1), uh);
+                  ctx.beginPath();
+                  ctx.moveTo(bridgeX, topY);
+                  ctx.lineTo(bridgeX, uy + uh);
+                  ctx.stroke();
+                }
+                if (lTop !== null && lBot !== null) {
+                  const lh = Math.max(2, Math.abs(lBot - lTop));
+                  const ly = Math.min(lTop, lBot);
+                  ctx.fillRect(x1, ly, Math.min(36, x2 - x1), lh);
+                  ctx.strokeRect(x1, ly, Math.min(36, x2 - x1), lh);
+                  ctx.beginPath();
+                  ctx.moveTo(bridgeX, botY);
+                  ctx.lineTo(bridgeX, ly);
+                  ctx.stroke();
+                }
+                ctx.setLineDash([]);
+                ctx.restore();
+              }
 
               // Dotted CE / Mean Threshold midpoint line
               if (c.midpoint !== undefined && boxH >= 10) {
@@ -291,6 +556,16 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                 }
               }
 
+              // Register box as clickable hit target
+              this.hitTargets.push({
+                concept: c,
+                x1,
+                y1: topY,
+                x2,
+                y2: botY,
+                priority: c.priority,
+              });
+
               pendingLabels.push({
                 x: Math.min(x2 - 4, rightEdgeX - 4),
                 y: topY + Math.min(boxH / 2, 11),
@@ -299,13 +574,14 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                 priority: c.priority,
                 faded,
                 alignRight: true,
+                concept: c,
               });
             } else {
               const y = yHigh;
               if (y >= 0 && y <= h) {
                 ctx.beginPath();
                 ctx.strokeStyle = stroke;
-                ctx.lineWidth = c.priority >= 8 ? 1.1 : 0.8;
+                ctx.lineWidth = isSelected ? 1.8 : c.priority >= 8 ? 1.1 : 0.8;
                 if (c.type === "mss" || c.type === "midnight_open" || c.type === "pdc") {
                   ctx.setLineDash([4, 3]);
                 } else if (c.type === "bsl" || c.type === "ssl") {
@@ -316,6 +592,15 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                 ctx.stroke();
                 ctx.setLineDash([]);
 
+                this.hitTargets.push({
+                  concept: c,
+                  x1,
+                  y1: y - 5,
+                  x2,
+                  y2: y + 5,
+                  priority: c.priority,
+                });
+
                 pendingLabels.push({
                   x: c.type === "mss" ? Math.min(x2 - 2, rightEdgeX - 4) : rightEdgeX - 4,
                   y,
@@ -324,6 +609,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                   priority: c.priority,
                   faded,
                   alignRight: true,
+                  concept: c,
                 });
               }
             }
@@ -331,49 +617,47 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             ctx.restore();
           }
 
-          // Label pass with greedy vertical collision avoidance (18px slots)
+          /* ------------------------------------------------------------ */
+          /*  Pass 3: Collision-Avoided Concept Pill Labels               */
+          /* ------------------------------------------------------------ */
           const PILL_H = 16;
           const PILL_GAP = 4;
-          const MAX_LABELS = w < 520 ? 7 : 12;
           const placedSlots: Array<{ y: number; x1: number; x2: number }> = [];
 
           ctx.save();
           ctx.font = "500 10.5px 'JetBrains Mono', -apple-system, BlinkMacSystemFont, sans-serif";
           ctx.textBaseline = "middle";
 
-          // Sort highest priority first so FPFVG / RTH ORG / PDH / PDL / Breakers win placement
           pendingLabels.sort((a, b) => b.priority - a.priority);
+
+          const hitsLegend = (cy: number, px: number) => cy < 30 || (cy < 76 && px < 240);
+          const collides = (cy: number, px: number, px2: number) =>
+            hitsLegend(cy, px) ||
+            cy > h - 22 ||
+            placedSlots.some(
+              (s) => Math.abs(s.y - cy) < PILL_H + PILL_GAP && !(px2 < s.x1 - 4 || px > s.x2 + 4),
+            );
 
           let drawnCount = 0;
           for (const lbl of pendingLabels) {
-            if (drawnCount >= MAX_LABELS) break;
+            if (drawnCount >= maxLabels) break;
             const tw = ctx.measureText(lbl.text).width;
             const pw = tw + 10;
             const px = lbl.alignRight ? Math.max(4, lbl.x - pw) : lbl.x;
             const px2 = px + pw;
 
-            // Keep top OHLC legend bar (y < 30) and top-left Buy/Sell pills (y < 76, x < 240) clear
-            let targetY = Math.max(32, Math.min(h - PILL_H / 2 - 6, lbl.y));
-            const hitsLegend = (cy: number) => cy < 30 || (cy < 76 && px < 240);
-            const collides = (cy: number) =>
-              hitsLegend(cy) ||
-              placedSlots.some(
-                (s) =>
-                  Math.abs(s.y - cy) < PILL_H + PILL_GAP &&
-                  !(px2 < s.x1 - 4 || px > s.x2 + 4),
-              );
-
-            if (collides(targetY)) {
+            let targetY = Math.max(32, Math.min(h - 26, lbl.y));
+            if (collides(targetY, px, px2)) {
               let found = false;
               for (let step = 1; step <= 4; step++) {
                 const up = targetY - step * (PILL_H + PILL_GAP);
                 const dn = targetY + step * (PILL_H + PILL_GAP);
-                if (up >= PILL_H / 2 + 6 && !collides(up)) {
+                if (up >= 32 && !collides(up, px, px2)) {
                   targetY = up;
                   found = true;
                   break;
                 }
-                if (dn <= h - PILL_H / 2 - 6 && !collides(dn)) {
+                if (dn <= h - 26 && !collides(dn, px, px2)) {
                   targetY = dn;
                   found = true;
                   break;
@@ -385,11 +669,12 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             placedSlots.push({ y: targetY, x1: px, x2: px2 });
             drawnCount++;
 
+            const isSelected = this.selectedConceptId === lbl.concept.id;
             ctx.save();
-            if (lbl.faded) ctx.globalAlpha = 0.55;
+            if (lbl.faded && !isSelected) ctx.globalAlpha = 0.55;
             ctx.fillStyle = pal.pillBg;
-            ctx.strokeStyle = pal.pillBorder;
-            ctx.lineWidth = 0.75;
+            ctx.strokeStyle = isSelected ? lbl.color : pal.pillBorder;
+            ctx.lineWidth = isSelected ? 1.25 : 0.75;
             drawRoundedRect(ctx, px, targetY - PILL_H / 2, pw, PILL_H, 4);
             ctx.fill();
             ctx.stroke();
@@ -397,6 +682,103 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             ctx.fillStyle = lbl.color;
             ctx.fillText(lbl.text, px + 5, targetY + 0.5);
             ctx.restore();
+
+            // Pills have highest hit priority so clicking any label opens its Click-to-Learn card
+            this.hitTargets.push({
+              concept: lbl.concept,
+              x1: px - 2,
+              y1: targetY - PILL_H / 2 - 2,
+              x2: px2 + 2,
+              y2: targetY + PILL_H / 2 + 2,
+              priority: lbl.priority + 20,
+            });
+          }
+
+          /* ------------------------------------------------------------ */
+          /*  Pass 4: Chart-Anchored Reaction Notes (zero-lookahead)      */
+          /* ------------------------------------------------------------ */
+          if (this.showReactionNotes && this.reactions.length > 0 && maxNotes > 0) {
+            const recentNotes = [...this.reactions]
+              .filter((r) => r.time <= this.replayTime)
+              .sort((a, b) => b.time - a.time);
+
+            ctx.font = "500 10.5px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif";
+            const NOTE_H = 20;
+            let notesDrawn = 0;
+
+            for (const r of recentNotes) {
+              if (notesDrawn >= maxNotes) break;
+              const rx = proj.toX(r.time);
+              const ry = proj.toY(r.price);
+              if (rx === null || ry === null || rx < 8 || rx > w - 8 || ry < 28 || ry > h - 24) {
+                continue;
+              }
+
+              const text = isNarrow && r.headline.length > 34 ? `${r.headline.slice(0, 33)}…` : r.headline;
+              const tw = ctx.measureText(text).width;
+              const pw = tw + 18;
+              // Offset note slightly left or right of the reaction bar so it never covers the candle body
+              const placeRight = rx + 14 + pw < rightEdgeX;
+              const px = placeRight ? rx + 12 : Math.max(6, rx - 12 - pw);
+              const px2 = px + pw;
+
+              // Find collision-free vertical slot near ry (preferring slightly above/below candle)
+              let noteY = Math.max(36, Math.min(h - 32, ry - 18));
+              const offsets = [-18, 18, -38, 38, -58, 58];
+              let placed = false;
+              for (const off of offsets) {
+                const cand = Math.max(36, Math.min(h - 32, ry + off));
+                if (!collides(cand, px, px2)) {
+                  noteY = cand;
+                  placed = true;
+                  break;
+                }
+              }
+              if (!placed) continue;
+
+              placedSlots.push({ y: noteY, x1: px, x2: px2 });
+              notesDrawn++;
+
+              const accent =
+                r.kind === "sweep_reject" || r.kind === "ce_respect" || r.kind === "mt_respect"
+                  ? pal.goldText
+                  : r.kind === "inversion" || r.kind === "invalidation"
+                    ? pal.bearText
+                    : pal.bullText;
+
+              ctx.save();
+              // Hairline leader from exact reaction bar/price to note pill
+              ctx.beginPath();
+              ctx.strokeStyle = pal.noteBorder;
+              ctx.lineWidth = 0.9;
+              ctx.moveTo(rx, ry);
+              ctx.lineTo(placeRight ? px : px2, noteY);
+              ctx.stroke();
+
+              // Anchor dot at exact reaction moment
+              ctx.beginPath();
+              ctx.fillStyle = accent;
+              ctx.arc(rx, ry, 3, 0, Math.PI * 2);
+              ctx.fill();
+
+              // Note pill
+              ctx.fillStyle = pal.noteBg;
+              ctx.strokeStyle = pal.noteBorder;
+              ctx.lineWidth = 0.85;
+              drawRoundedRect(ctx, px, noteY - NOTE_H / 2, pw, NOTE_H, 6);
+              ctx.fill();
+              ctx.stroke();
+
+              // Accent dot inside pill + crisp headline text
+              ctx.beginPath();
+              ctx.fillStyle = accent;
+              ctx.arc(px + 7.5, noteY, 2.5, 0, Math.PI * 2);
+              ctx.fill();
+
+              ctx.fillStyle = pal.noteText;
+              ctx.fillText(text, px + 14, noteY + 0.5);
+              ctx.restore();
+            }
           }
 
           ctx.restore();

@@ -1,27 +1,45 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
+import type { DensityMode } from "@/lib/concept-engine/config";
+import { useConceptEngineUI, type TeachingMode } from "@/lib/concept-engine/ui-store";
 import type { ConceptCategory, ConceptTimeframe } from "@/lib/concept-engine/types";
 import { focusFirstItem, onMenuKeyDown, useOutside } from "../tv-ui";
 import MobileSheet, { useMobileUI } from "../mobile-sheet";
 
 const CATEGORIES: Array<{ id: ConceptCategory; label: string; hint: string }> = [
-  { id: "liquidity", label: "Liquidity & Levels", hint: "PDH/PDL, RTH ORG, EQH/EQL, Sessions" },
-  { id: "fvg", label: "FVGs & FPFVG", hint: "BISI/SIBI, CE, IFVG, 09:30 FPFVG" },
-  { id: "blocks", label: "Order & Breaker Blocks", hint: "OB + MT, Breaker, Mitigation" },
+  { id: "liquidity", label: "Liquidity & Levels", hint: "PDH/PDL, RTH ORG, EQH/EQL, BSL/SSL" },
+  { id: "fvg", label: "FVG / Imbalance", hint: "BISI/SIBI, IFVG, FPFVG, VI, Voids" },
+  { id: "blocks", label: "Order & Suspension Blocks", hint: "OB + MT, Breaker, Mitigation, Suspension" },
   { id: "structure", label: "Structure & MSS", hint: "MSS, ITH/ITL" },
+  { id: "sessions", label: "Time & Sessions", hint: "09:30 Open, Settle, NY OR, AM/Lunch/PM" },
 ];
 
 const TIMEFRAMES: ConceptTimeframe[] = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
+const DENSITIES: Array<{ id: DensityMode; label: string }> = [
+  { id: "minimal", label: "Minimal" },
+  { id: "normal", label: "Normal" },
+  { id: "full", label: "Full" },
+];
+const MODES: Array<{ id: TeachingMode; label: string }> = [
+  { id: "learn", label: "Learn" },
+  { id: "practice", label: "Practice" },
+];
 
 export default function ConceptsMenu() {
   const enabled = useConceptEngineUI((s) => s.enabled);
+  const mode = useConceptEngineUI((s) => s.mode);
+  const density = useConceptEngineUI((s) => s.density);
+  const showReactionNotes = useConceptEngineUI((s) => s.showReactionNotes);
   const categories = useConceptEngineUI((s) => s.categories);
   const timeframes = useConceptEngineUI((s) => s.timeframes);
   const showSwept = useConceptEngineUI((s) => s.showSwept);
   const showUnqualifiedFpfvg = useConceptEngineUI((s) => s.showUnqualifiedFpfvg);
+
   const toggleEnabled = useConceptEngineUI((s) => s.toggleEnabled);
+  const setMode = useConceptEngineUI((s) => s.setMode);
+  const setDensity = useConceptEngineUI((s) => s.setDensity);
+  const setShowReactionNotes = useConceptEngineUI((s) => s.setShowReactionNotes);
   const toggleCategory = useConceptEngineUI((s) => s.toggleCategory);
   const toggleTimeframe = useConceptEngineUI((s) => s.toggleTimeframe);
   const setShowSwept = useConceptEngineUI((s) => s.setShowSwept);
@@ -39,7 +57,7 @@ export default function ConceptsMenu() {
   }, [open, mobile]);
 
   const content = (
-    <div style={{ padding: "8px 10px", minWidth: mobile ? undefined : 256 }}>
+    <div style={{ padding: "8px 10px", minWidth: mobile ? undefined : 272 }}>
       {/* Master Feature Flag */}
       <div
         style={{
@@ -77,8 +95,72 @@ export default function ConceptsMenu() {
         </button>
       </div>
 
-      {/* Category toggles */}
       <div style={{ opacity: enabled ? 1 : 0.45, pointerEvents: enabled ? "auto" : "none" }}>
+        {/* Teaching Mode: Learn vs Practice */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "2px 4px 8px", gap: 8 }}>
+          <span style={{ fontSize: 11, color: "var(--tv-muted)", fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase" }}>
+            Mode
+          </span>
+          <div style={{ display: "inline-flex", borderRadius: 8, border: "1px solid var(--tv-hair)", padding: 2, gap: 2 }}>
+            {MODES.map((m) => {
+              const active = mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setMode(m.id)}
+                  style={{
+                    padding: "3px 9px",
+                    borderRadius: 6,
+                    fontSize: 11,
+                    fontWeight: active ? 600 : 500,
+                    border: "none",
+                    background: active ? "rgba(41, 98, 255, 0.22)" : "transparent",
+                    color: active ? "var(--tv-ink, currentColor)" : "var(--tv-muted)",
+                    cursor: "pointer",
+                  }}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Density: Minimal / Normal / Full */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 4px 10px", gap: 8, borderBottom: "1px solid var(--tv-hair)", marginBottom: 6 }}>
+          <span style={{ fontSize: 11, color: "var(--tv-muted)", fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase" }}>
+            Density
+          </span>
+          <div style={{ display: "inline-flex", borderRadius: 8, border: "1px solid var(--tv-hair)", padding: 2, gap: 2 }}>
+            {DENSITIES.map((d) => {
+              const active = density === d.id;
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setDensity(d.id)}
+                  style={{
+                    padding: "3px 8px",
+                    borderRadius: 6,
+                    fontSize: 11,
+                    fontWeight: active ? 600 : 500,
+                    border: "none",
+                    background: active ? "rgba(41, 98, 255, 0.22)" : "transparent",
+                    color: active ? "var(--tv-ink, currentColor)" : "var(--tv-muted)",
+                    cursor: "pointer",
+                  }}
+                >
+                  {d.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Category toggles */}
         <div className="tv-menu-head" style={{ paddingLeft: 4 }}>Layers</div>
         {CATEGORIES.map((cat) => {
           const on = categories[cat.id];
@@ -89,7 +171,7 @@ export default function ConceptsMenu() {
               role="menuitemcheckbox"
               aria-checked={on}
               className={`tv-menu-item${on ? " is-active" : ""}`}
-              style={{ width: "100%", justifyContent: "space-between", padding: "6px 8px" }}
+              style={{ width: "100%", justifyContent: "space-between", padding: "5px 8px" }}
               onClick={() => toggleCategory(cat.id)}
             >
               <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 1 }}>
@@ -133,6 +215,17 @@ export default function ConceptsMenu() {
 
         {/* Display options */}
         <div style={{ borderTop: "1px solid var(--tv-hair)", paddingTop: 6, display: "flex", flexDirection: "column", gap: 2 }}>
+          <button
+            type="button"
+            className="tv-menu-item"
+            style={{ width: "100%", justifyContent: "space-between", padding: "5px 8px", fontSize: 11.5 }}
+            onClick={() => setShowReactionNotes(!showReactionNotes)}
+          >
+            <span>Reaction notes</span>
+            <span style={{ color: showReactionNotes ? "#10B981" : "var(--tv-muted)" }}>
+              {showReactionNotes ? "ON" : "OFF"}
+            </span>
+          </button>
           <button
             type="button"
             className="tv-menu-item"

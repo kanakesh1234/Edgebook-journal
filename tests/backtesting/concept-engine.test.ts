@@ -266,4 +266,118 @@ function etSec(year: number, month: number, day: number, hour: number, minute: n
   }
 }
 
-console.log("concept-engine Tier 1 tests passed");
+// ---------------------------------------------------------------------------
+// 7. Tier 2: Volume Imbalance, Liquidity Void & Suspension Block (zero lookahead)
+// ---------------------------------------------------------------------------
+{
+  const t0 = etSec(2026, 12, 3, 10, 0);
+  const candles: CandleData[] = [
+    bar(t0 + 0, 20000, 20004, 19998, 20002),   // bar 0: body [20000, 20002]
+    // bar 1: body [20006, 20009] -> lower VI [20002, 20006] below bar 1!
+    bar(t0 + 60, 20006, 20010, 20005, 20009),
+    // bar 2: body [20014, 20019] -> upper VI [20009, 20014] above bar 1!
+    // => bar 1 is a bullish Suspension Block [20005, 20010], midpoint = 20007.5, confirmed at t0 + 120!
+    bar(t0 + 120, 20014, 20020, 20013, 20019),
+    // bar 3: returns and taps 50% midpoint (20007.5) and holds above low (20005)
+    bar(t0 + 180, 20019, 20019, 20007, 20015),
+    // bar 4: body closes fully below low (20005) -> invalidates Suspension Block
+    bar(t0 + 240, 20015, 20015, 20001, 20003),
+  ];
+
+  // Before bar 2 closes (t0 + 60): Suspension Block must NOT exist yet (zero lookahead)
+  const before = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": candles.slice(0, 2) },
+    replayTime: t0 + 60,
+    tickSize: 0.25,
+  });
+  assert.equal(before.concepts.filter((c) => c.type === "suspension_block").length, 0, "Suspension Block must not appear before upper void forms");
+  assert.equal(before.concepts.filter((c) => c.type === "volume_imbalance").length, 1, "Lower Volume Imbalance detected");
+
+  // At t0 + 180 (after bar 3 taps 50% midpoint): active/touched + reaction logged, NOT invalidated yet
+  const tapped = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": candles.slice(0, 4) },
+    replayTime: t0 + 180,
+    tickSize: 0.25,
+  });
+  const sb = tapped.concepts.find((c) => c.type === "suspension_block");
+  assert.ok(sb, "Suspension Block detected once suspended between lower and upper voids");
+  assert.equal(sb.high, 20010);
+  assert.equal(sb.low, 20005);
+  assert.equal(sb.midpoint, 20007.5);
+  assert.ok(sb.suspensionVoids?.lower && sb.suspensionVoids?.upper, "Connected lower and upper void bounds recorded");
+  assert.equal(sb.status, "touched");
+  assert.ok(
+    tapped.reactions.some((r) => r.conceptId === sb.id && r.kind === "ce_respect" && r.time === t0 + 180),
+    "Suspension Block 50% reaction logged at exact tap bar",
+  );
+
+  // At t0 + 240 (bar 4 body closes below 20005): invalidated
+  const invalidated = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": candles },
+    replayTime: t0 + 240,
+    tickSize: 0.25,
+  });
+  const sbInv = invalidated.concepts.find((c) => c.type === "suspension_block");
+  assert.equal(sbInv?.status, "mitigated", "Suspension Block invalidated when body closes fully through");
+  assert.ok(
+    invalidated.reactions.some((r) => r.conceptId === sb.id && r.kind === "invalidation" && r.time === t0 + 240),
+    "Suspension Block invalidation reaction logged",
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 8. Tier 2: Index Futures Session Clocks (09:30 Open, Settle, OR, AM/Lunch/PM)
+// ---------------------------------------------------------------------------
+{
+  const candles: CandleData[] = [
+    bar(etSec(2026, 12, 4, 9, 29), 21000, 21002, 20998, 21001),
+    bar(etSec(2026, 12, 4, 9, 30), 21001, 21015, 20999, 21012), // 09:30 Open + Settle + OR start
+    bar(etSec(2026, 12, 4, 9, 33), 21012, 21020, 21008, 21018), // Settle end
+    bar(etSec(2026, 12, 4, 10, 15), 21018, 21055, 21010, 21048), // OR expands to 21055
+    bar(etSec(2026, 12, 4, 12, 5), 21048, 21050, 21035, 21040),  // NY Lunch
+    bar(etSec(2026, 12, 4, 13, 45), 21040, 21065, 21038, 21060), // NY PM
+  ];
+
+  // At 09:33 ET: OR high must only reflect bars <= 09:33 (21020), NOT 10:15 (21055) — zero lookahead!
+  const at933 = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": candles },
+    replayTime: etSec(2026, 12, 4, 9, 33),
+    tickSize: 0.25,
+  });
+  assert.ok(at933.concepts.some((c) => c.type === "ny_open_930"), "09:30 Open marker present");
+  assert.ok(at933.concepts.some((c) => c.type === "settle_window"), "09:30-09:33 Settle window present");
+  const or933 = at933.concepts.find((c) => c.type === "opening_range");
+  assert.equal(or933?.high, 21020, "Opening Range high must not leak future 10:15 high");
+  assert.equal(at933.concepts.filter((c) => c.type === "session_lunch" || c.type === "session_pm").length, 0, "Lunch/PM must not appear at 09:33");
+
+  // At 13:45 ET: OR high = 21055, Lunch & PM present
+  const at1345 = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": candles },
+    replayTime: etSec(2026, 12, 4, 13, 45),
+    tickSize: 0.25,
+  });
+  assert.equal(at1345.concepts.find((c) => c.type === "opening_range")?.high, 21055);
+  assert.ok(at1345.concepts.some((c) => c.type === "session_lunch"), "NY Lunch band present");
+  assert.ok(at1345.concepts.some((c) => c.type === "session_pm"), "NY PM band present");
+}
+
+// ---------------------------------------------------------------------------
+// 9. Config-driven Density Presets (Minimal < Normal < Full)
+// ---------------------------------------------------------------------------
+{
+  const { DEFAULT_CONCEPT_ENGINE_CONFIG } = await import("../../src/lib/concept-engine/config.ts");
+  const { minimal, normal, full } = DEFAULT_CONCEPT_ENGINE_CONFIG.density;
+  assert.ok(minimal.maxBoxesDesktop < normal.maxBoxesDesktop && normal.maxBoxesDesktop < full.maxBoxesDesktop, "Desktop box caps scale Minimal < Normal < Full");
+  assert.ok(minimal.maxBoxesMobile < normal.maxBoxesMobile && normal.maxBoxesMobile < full.maxBoxesMobile, "Mobile box caps scale Minimal < Normal < Full");
+  assert.ok(minimal.bucketLimit1m <= normal.bucketLimit1m && normal.bucketLimit1m < full.bucketLimit1m, "1m bucket caps scale Minimal <= Normal < Full");
+  assert.equal(normal.maxBoxesDesktop, 9, "Normal default matches approved 9 desktop cap");
+  assert.equal(normal.maxBoxesMobile, 5, "Normal default matches approved 5 mobile cap");
+  assert.equal(normal.bucketLimit1m, 2, "Normal default matches approved 2 recent 1m buckets");
+}
+
+console.log("concept-engine Tier 1 + Trimmed Tier 2 tests passed");
