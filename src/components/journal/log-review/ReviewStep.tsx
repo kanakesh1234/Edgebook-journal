@@ -4,9 +4,10 @@ import "./tokens.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import type { SetupQuality } from "@/lib/types";
+import type { EntryImage, SetupQuality } from "@/lib/types";
 import { formatSignedMoney } from "@/lib/format";
 import { useApp } from "@/lib/store";
+import { dataStore } from "@/lib/services/storage";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { FEELINGS, type FeelingKey } from "@/lib/feelings";
@@ -14,16 +15,23 @@ import { MISTAKE_CATEGORIES, categoryOf } from "@/lib/mistakes";
 import { auditLabel } from "@/lib/audit";
 import { computePeakCapture, summarizeStopTrail } from "@/lib/stop-trail";
 import { detectKillZoneFromTime, resolveTradePlan } from "@/lib/trade-timing";
+import { resolveImageUrl } from "@/lib/images";
 import type { AutopsyState, ReviewFieldKey } from "../autopsy";
 import { TagPanel } from "../tag-panel";
 import { RiskMeter } from "../risk-meter";
 import { IconCheckMark, IconChevron, IconTrail } from "./icons";
 import { usePaletteOverride } from "./usePaletteOverride";
+import { GlassCard, InsetGroup, InsetRow, Pill, SegmentedControl, SPRING_PRESS } from "@/components/ui/apple";
 
 const INLINE_FEELINGS = FEELINGS.slice(0, 6);
 const OVERFLOW_FEELINGS = FEELINGS.slice(6);
 
-const GRADES: SetupQuality[] = ["A+", "A", "B", "C"];
+const GRADES: { id: SetupQuality; label: string }[] = [
+  { id: "A+", label: "A+" },
+  { id: "A", label: "A" },
+  { id: "B", label: "B" },
+  { id: "C", label: "C" },
+];
 
 const MISTAKES: { key: string; label: string }[] = [
   { key: "none", label: "No mistake" },
@@ -113,7 +121,7 @@ function MoreFeelingsPopover({
           if (!open) updatePos();
           setOpen((v) => !v);
         }}
-        className="lr-pill inline-flex h-9 items-center gap-1 rounded-full px-3.5 text-[13.5px] font-medium"
+        className="lr-pill inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12.5px] font-medium"
         data-selected={open}
       >
         <span>More</span>
@@ -140,29 +148,247 @@ function MoreFeelingsPopover({
               animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
               exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -2 }}
               transition={{ duration: 0.16 }}
-              className="lr-card p-3"
-              style={{ backdropFilter: "blur(24px)" }}
+              className="lr-card p-3 shadow-2xl"
+              style={{
+                background: "var(--lr-bg-elevated)",
+                backdropFilter: "blur(24px)",
+                WebkitBackdropFilter: "blur(24px)",
+              }}
             >
               <p className="lr-section-label mb-2.5 px-1">More feelings</p>
               <div className="flex flex-wrap gap-1.5">
                 {OVERFLOW_FEELINGS.map((f) => (
-                  <button
+                  <Pill
                     key={f.key}
-                    type="button"
-                    data-selected={selected === f.key}
+                    size="xs"
+                    selected={selected === f.key}
+                    tone="gold"
                     onClick={() => {
                       haptic.selection();
                       onSelect(f.key);
                       setOpen(false);
                     }}
-                    className="lr-pill h-8 rounded-full px-3 text-[13px] font-medium"
                   >
                     {f.label}
-                  </button>
+                  </Pill>
                 ))}
               </div>
             </motion.div>
           </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+/** Clean Charts Island Card with lazy resolved thumbnails + full-screen Liquid Glass lightbox viewer. */
+function ReviewChartsIsland({
+  images,
+  onAddChart,
+}: {
+  images: EntryImage[];
+  onAddChart?: () => void;
+}) {
+  const reduce = useReducedMotion();
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    for (const img of images) {
+      if (urls[img.id]) continue;
+      void resolveImageUrl(img.id, (id) => dataStore.getImage(id)).then((u) => {
+        if (active && u) {
+          setUrls((prev) => (prev[img.id] ? prev : { ...prev, [img.id]: u }));
+        }
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [images, urls]);
+
+  useEffect(() => {
+    if (lightboxIdx === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setLightboxIdx(null);
+      } else if (e.key === "ArrowRight" && images.length > 1) {
+        setLightboxIdx((i) => (i === null ? null : (i + 1) % images.length));
+      } else if (e.key === "ArrowLeft" && images.length > 1) {
+        setLightboxIdx((i) => (i === null ? null : (i - 1 + images.length) % images.length));
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [lightboxIdx, images.length]);
+
+  const activeImg = lightboxIdx !== null ? images[lightboxIdx] : null;
+  const activeUrl = activeImg ? urls[activeImg.id] : null;
+
+  if (images.length === 0) {
+    return (
+      <GlassCard padding="sm">
+        <div className="flex items-center justify-between gap-3 px-1 py-0.5">
+          <div className="min-w-0">
+            <span className="lr-section-label block">Charts</span>
+            <p className="mt-0.5 text-[12.5px]" style={{ color: "var(--lr-text-muted)" }}>
+              No chart attached yet
+            </p>
+          </div>
+          {onAddChart && (
+            <motion.button
+              type="button"
+              whileTap={reduce ? undefined : { scale: 0.96 }}
+              transition={SPRING_PRESS}
+              onClick={() => {
+                haptic.selection();
+                onAddChart();
+              }}
+              className="lr-pill shrink-0 rounded-full px-3 py-1.5 text-[12px] font-semibold"
+            >
+              Add chart
+            </motion.button>
+          )}
+        </div>
+      </GlassCard>
+    );
+  }
+
+  return (
+    <>
+      <GlassCard padding="md" className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="lr-section-label">Charts</span>
+            <span className="text-[11.5px] font-medium tabular-nums" style={{ color: "var(--lr-text-muted)" }}>
+              {images.length}
+            </span>
+          </div>
+          {onAddChart && (
+            <button
+              type="button"
+              onClick={() => {
+                haptic.selection();
+                onAddChart();
+              }}
+              className="text-[12px] font-medium transition-colors hover:underline"
+              style={{ color: "var(--lr-accent-bright)" }}
+            >
+              Manage
+            </button>
+          )}
+        </div>
+
+        <div className={cn("grid gap-2.5", images.length > 1 ? "grid-cols-2" : "grid-cols-1")}>
+          {images.map((img, i) => {
+            const src = urls[img.id];
+            return (
+              <motion.button
+                key={img.id}
+                type="button"
+                whileTap={reduce ? undefined : { scale: 0.985 }}
+                transition={SPRING_PRESS}
+                aria-label={`Open chart ${i + 1} full screen`}
+                onClick={() => {
+                  haptic.selection();
+                  setLightboxIdx(i);
+                }}
+                className="group relative aspect-[16/10] w-full overflow-hidden rounded-[14px] border text-left transition-colors"
+                style={{
+                  borderColor: "var(--lr-border)",
+                  background: "var(--lr-bg-elevated)",
+                }}
+              >
+                {src ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={src}
+                    alt={img.name || `Chart ${i + 1}`}
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                  />
+                ) : (
+                  <div className="grid h-full w-full place-items-center text-[12px]" style={{ color: "var(--lr-text-muted)" }}>
+                    Loading…
+                  </div>
+                )}
+                <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/65 to-transparent px-2.5 py-1.5 text-[11px] font-medium text-white/90 opacity-0 transition-opacity group-hover:opacity-100">
+                  Tap to expand
+                </span>
+              </motion.button>
+            );
+          })}
+        </div>
+      </GlassCard>
+
+      {lightboxIdx !== null &&
+        activeImg &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            <motion.div
+              key="review-chart-lightbox"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Chart full screen viewer"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => setLightboxIdx(null)}
+              className="fixed inset-0 z-[200] flex items-center justify-center bg-black/85 p-4 sm:p-8"
+              style={{ backdropFilter: "blur(24px)", WebkitBackdropFilter: "blur(24px)" }}
+            >
+              <button
+                type="button"
+                aria-label="Close chart viewer"
+                onClick={() => setLightboxIdx(null)}
+                className="absolute right-5 top-5 grid h-10 w-10 place-items-center rounded-full border border-white/15 bg-white/10 text-[18px] text-white transition-colors hover:bg-white/20"
+              >
+                ×
+              </button>
+              {images.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Previous chart"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      haptic.selection();
+                      setLightboxIdx((i) => (i === null ? null : (i - 1 + images.length) % images.length));
+                    }}
+                    className="absolute left-4 sm:left-6 grid h-10 w-10 place-items-center rounded-full border border-white/15 bg-white/10 text-white hover:bg-white/20"
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next chart"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      haptic.selection();
+                      setLightboxIdx((i) => (i === null ? null : (i + 1) % images.length));
+                    }}
+                    className="absolute right-4 sm:right-6 grid h-10 w-10 place-items-center rounded-full border border-white/15 bg-white/10 text-white hover:bg-white/20"
+                  >
+                    ›
+                  </button>
+                </>
+              )}
+              <div onClick={(e) => e.stopPropagation()} className="max-h-[86vh] max-w-[92vw]">
+                {activeUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={activeUrl}
+                    alt={activeImg.name || "Trade chart"}
+                    className="max-h-[84vh] max-w-[90vw] rounded-2xl border border-white/10 object-contain shadow-2xl"
+                  />
+                )}
+              </div>
+            </motion.div>
+          </AnimatePresence>,
           document.body,
         )}
     </>
@@ -174,11 +400,13 @@ export function ReviewStep({
   embedded = false,
   highlightField,
   highlightSeq = 0,
+  onAddChart,
 }: {
   a: AutopsyState;
   embedded?: boolean;
   highlightField?: ReviewFieldKey | null;
   highlightSeq?: number;
+  onAddChart?: () => void;
 }) {
   const { palette, grayscale } = usePaletteOverride();
   const plans = useApp((s) => s.plans);
@@ -270,25 +498,32 @@ export function ReviewStep({
 
   return (
     <div
-      className={cn("lr-scope lr-ambient-layer space-y-5 pb-6", !embedded && "lr-wide")}
+      className={cn("lr-scope lr-ambient-layer space-y-4 pb-6", !embedded && "lr-wide")}
       data-lr-palette={palette}
       data-lr-gray={grayscale ? "1" : undefined}
     >
-      {/* 1. Compact Trade Facts Header */}
-      <div className="lr-card p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+      {/* 1. Calm Header */}
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2
+            className="text-[28px] sm:text-[32px] font-semibold tracking-[-0.03em] leading-tight"
+            style={{ color: "var(--lr-text-primary)" }}
+          >
+            Review
+          </h2>
+          {contextMeta && (
+            <p className="mt-0.5 text-[13px] font-medium" style={{ color: "var(--lr-text-muted)" }}>
+              {contextMeta}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* 2. Trade Summary Card */}
+      <GlassCard padding="md" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-[22px] font-semibold tracking-[-0.025em]" style={{ color: "var(--lr-text-primary)" }}>
-                Review
-              </h2>
-              {contextMeta && (
-                <span className="text-[12.5px]" style={{ color: "var(--lr-text-muted)" }}>
-                  {contextMeta}
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13.5px] tabular-nums" style={{ color: "var(--lr-text-secondary)" }}>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] font-medium tabular-nums">
               {entry.direction && (
                 <span
                   className="font-semibold"
@@ -297,122 +532,114 @@ export function ReviewStep({
                   {entry.direction === "long" ? "Long" : "Short"}
                 </span>
               )}
-              {entry.instrument && <span>{entry.instrument}</span>}
-              {priceMeta && <span style={{ color: "var(--lr-text-muted)" }}>· {priceMeta}</span>}
-              {holdMeta && <span style={{ color: "var(--lr-text-muted)" }}>· {holdMeta}</span>}
+              {entry.instrument && <span style={{ color: "var(--lr-text-primary)" }}>{entry.instrument}</span>}
+              {entry.quantity != null && entry.quantity > 1 && (
+                <span style={{ color: "var(--lr-text-muted)" }}>× {entry.quantity}</span>
+              )}
             </div>
-          </div>
-
-          <div className="text-right">
-            <p
-              className="text-[36px] sm:text-[42px] font-semibold leading-none tracking-[-0.035em] tabular-nums"
-              style={{
-                color:
-                  entry.pnl > 0
-                    ? "var(--lr-profit)"
-                    : entry.pnl < 0
-                      ? "var(--lr-loss)"
-                      : "var(--lr-text-primary)",
-              }}
-            >
-              {formatSignedMoney(entry.pnl, a.currency)}
-            </p>
-            {(excursionTotal > 0 || trail.movedCount > 0) && (
-              <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2 text-[11.5px] tabular-nums" style={{ color: "var(--lr-text-muted)" }}>
-                {excursionTotal > 0 && (
-                  <span>
-                    MAE {maeVal > 0 ? formatSignedMoney(-maeVal, a.currency) : "—"} · MFE{" "}
-                    {mfeVal > 0 ? formatSignedMoney(mfeVal, a.currency) : "—"}
-                    {capture?.capturePct != null ? ` · ${capture.capturePct}% kept` : ""}
-                  </span>
-                )}
-                {trail.movedCount > 0 && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium"
-                    style={{ background: "var(--lr-bg-elevated)", color: "var(--lr-text-secondary)" }}
-                  >
-                    <IconTrail className="h-3 w-3" />
-                    SL {trail.movedCount}×
-                  </span>
-                )}
-              </div>
+            {(priceMeta || holdMeta) && (
+              <p className="text-[12.5px] tabular-nums" style={{ color: "var(--lr-text-muted)" }}>
+                {[priceMeta, holdMeta].filter(Boolean).join(" · ")}
+              </p>
             )}
           </div>
+
+          <p
+            className="text-[34px] sm:text-[38px] font-semibold leading-none tracking-[-0.035em] tabular-nums"
+            style={{
+              color:
+                entry.pnl > 0
+                  ? "var(--lr-profit)"
+                  : entry.pnl < 0
+                    ? "var(--lr-loss)"
+                    : "var(--lr-text-primary)",
+            }}
+          >
+            {formatSignedMoney(entry.pnl, a.currency)}
+          </p>
         </div>
-      </div>
+
+        {(excursionTotal > 0 || trail.movedCount > 0 || (entry.partialExits?.length ?? 0) > 0) && (
+          <div
+            className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t pt-2.5 text-[12px] tabular-nums"
+            style={{ borderColor: "var(--lr-border)", color: "var(--lr-text-muted)" }}
+          >
+            {excursionTotal > 0 && (
+              <span>
+                MFE <strong style={{ color: "var(--lr-profit)" }}>{mfeVal > 0 ? formatSignedMoney(mfeVal, a.currency) : "—"}</strong>
+                {" · "}
+                MAE <strong style={{ color: "var(--lr-loss)" }}>{maeVal > 0 ? formatSignedMoney(-maeVal, a.currency) : "—"}</strong>
+                {capture?.capturePct != null ? ` · ${capture.capturePct}% kept` : ""}
+              </span>
+            )}
+            {trail.movedCount > 0 && (
+              <span className="inline-flex items-center gap-1" style={{ color: "var(--lr-text-secondary)" }}>
+                <IconTrail className="h-3 w-3" style={{ color: "var(--lr-accent-bright)" }} />
+                SL trailed {trail.movedCount}×
+              </span>
+            )}
+            {entry.partialExits && entry.partialExits.length > 0 && (
+              <span style={{ color: "var(--lr-text-secondary)" }}>
+                {entry.partialExits.length} {entry.partialExits.length === 1 ? "partial" : "partials"}
+              </span>
+            )}
+          </div>
+        )}
+      </GlassCard>
 
       {a.risk && <RiskMeter risk={a.risk} currency={a.currency} compact />}
 
-      {/* 2. Core 3 Judgment Controls — tailored per input type */}
-      <div className="lr-card p-5 space-y-5">
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-12">
-          {/* Setup Quality: 4 crisp architectural grade tiles */}
+      {/* 3. Charts Island Card */}
+      <ReviewChartsIsland images={entry.images ?? []} onAddChart={onAddChart} />
+
+      {/* 4. Core Judgment Card — Setup quality, Followed plan?, Feeling */}
+      <GlassCard padding="md" className="space-y-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+          {/* Setup quality */}
           <div
             ref={(el) => {
               fieldRefs.current.setupQuality = el;
             }}
             style={hlStyle("setupQuality")}
-            className="space-y-2.5 sm:col-span-7 p-0.5"
+            className="space-y-2 sm:col-span-7 p-0.5"
           >
             <span className="lr-section-label block">Setup quality</span>
-            <div role="radiogroup" aria-label="Setup quality" className="grid grid-cols-4 gap-2">
-              {GRADES.map((g) => {
-                const active = effectiveQuality === g;
-                return (
-                  <button
-                    key={g}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    data-selected={active}
-                    onClick={() => {
-                      haptic.selection();
-                      a.setSetupQuality(g);
-                    }}
-                    className="lr-pill flex h-11 items-center justify-center rounded-xl text-[15px] font-semibold tracking-[-0.01em] active:scale-[0.97]"
-                  >
-                    {g}
-                  </button>
-                );
-              })}
-            </div>
+            <SegmentedControl
+              value={effectiveQuality}
+              label="Setup quality"
+              layoutId="review-quality-thumb"
+              size="md"
+              fullWidth
+              onChange={(g) => a.setSetupQuality(g)}
+              options={GRADES}
+            />
           </div>
 
-          {/* Followed Plan: compact binary decision */}
+          {/* Followed plan? */}
           <div
             ref={(el) => {
               fieldRefs.current.followedPlan = el;
             }}
             style={hlStyle("followedPlan")}
-            className="space-y-2.5 sm:col-span-5 p-0.5"
+            className="space-y-2 sm:col-span-5 p-0.5"
           >
             <span className="lr-section-label block">Followed plan?</span>
-            <div role="radiogroup" aria-label="Followed plan" className="grid grid-cols-2 gap-2">
-              {([true, false] as const).map((val) => {
-                const active = a.followedPlan === val;
-                return (
-                  <button
-                    key={String(val)}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    data-selected={active}
-                    data-tone={val ? "profit" : "loss"}
-                    onClick={() => {
-                      haptic.selection();
-                      a.setFollowedPlan(val);
-                    }}
-                    className="lr-pill flex h-11 items-center justify-center rounded-xl text-[14px] font-semibold active:scale-[0.97]"
-                  >
-                    {val ? "Yes" : "No"}
-                  </button>
-                );
-              })}
-            </div>
+            <SegmentedControl
+              value={a.followedPlan === null ? null : a.followedPlan ? "yes" : "no"}
+              label="Followed plan"
+              layoutId="review-plan-thumb"
+              size="md"
+              fullWidth
+              onChange={(v) => a.setFollowedPlan(v === "yes")}
+              options={[
+                { id: "yes", label: "Yes", tone: "profit" },
+                { id: "no", label: "No", tone: "loss" },
+              ]}
+            />
           </div>
         </div>
 
-        {/* Feeling: clean horizontal pill cloud + More popover */}
+        {/* Feeling */}
         <div
           ref={(el) => {
             fieldRefs.current.emotion = el;
@@ -421,35 +648,33 @@ export function ReviewStep({
           className="space-y-2.5 border-t pt-4 p-0.5"
         >
           <span className="lr-section-label block">Feeling</span>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {INLINE_FEELINGS.map((f) => (
-              <button
+              <Pill
                 key={f.key}
-                type="button"
-                aria-pressed={a.emotion === f.key}
-                data-selected={a.emotion === f.key}
+                size="sm"
+                selected={a.emotion === f.key}
+                tone="gold"
                 onClick={() => {
                   haptic.selection();
                   a.setEmotion(a.emotion === f.key ? "" : f.key);
                 }}
-                className="lr-pill h-9 rounded-full px-3.5 text-[13.5px] font-medium active:scale-[0.97]"
               >
                 {f.label}
-              </button>
+              </Pill>
             ))}
             {selectedOverflowFeeling && (
-              <button
-                type="button"
-                aria-pressed
-                data-selected="true"
+              <Pill
+                size="sm"
+                selected
+                tone="gold"
                 onClick={() => {
                   haptic.selection();
                   a.setEmotion("");
                 }}
-                className="lr-pill h-9 rounded-full px-3.5 text-[13.5px] font-medium active:scale-[0.97]"
               >
                 {selectedOverflowFeeling.label}
-              </button>
+              </Pill>
             )}
             <MoreFeelingsPopover
               selected={a.emotion}
@@ -459,9 +684,9 @@ export function ReviewStep({
             />
           </div>
         </div>
-      </div>
+      </GlassCard>
 
-      {/* 3. Progressive Autopsy Follow-ups */}
+      {/* 5. Progressive Autopsy Follow-ups */}
       <AnimatePresence initial={false}>
         {a.emotion !== "" && (
           <motion.div
@@ -470,306 +695,292 @@ export function ReviewStep({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={EXPAND}
-            className="lr-card p-5 space-y-5"
           >
-            {/* Good Process */}
-            <div
-              ref={(el) => {
-                fieldRefs.current.goodProcess = el;
-              }}
-              style={hlStyle("goodProcess")}
-              className="flex flex-wrap items-center justify-between gap-3 p-0.5"
-            >
-              <span className="lr-section-label">Good process?</span>
-              <div role="radiogroup" aria-label="Good process" className="inline-flex gap-2">
-                {([
-                  { val: true, label: "Yes", tone: "profit" as const },
-                  { val: false, label: "Not really", tone: "loss" as const },
-                ] as const).map((opt) => {
-                  const active = a.goodProcess === opt.val;
-                  return (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      data-selected={active}
-                      data-tone={opt.tone}
-                      onClick={() => {
-                        haptic.selection();
-                        a.setGoodProcess(opt.val);
-                      }}
-                      className="lr-pill h-9 rounded-xl px-4 text-[13.5px] font-semibold active:scale-[0.97]"
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Compact Answered Summary Strip (when mistake/blunder already chosen) */}
-            {(askNote || askLesson) && mObj && (
-              <div
-                className="flex flex-wrap items-center gap-2 border-t pt-4"
-                style={{ borderColor: "var(--lr-border)" }}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptic.selection();
-                    a.setEditing("mistake");
-                  }}
-                  className="lr-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium"
-                  data-selected="true"
-                  data-tone={a.mistake === "none" ? "profit" : undefined}
-                >
-                  {a.mistake === "none" && <IconCheckMark className="h-3 w-3" />}
-                  <span>Mistake: {mLabel}</span>
-                  <IconChevron className="h-3 w-3 opacity-60" />
-                </button>
-
-                {a.mistake !== "none" && (a.category || a.sorting) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptic.selection();
-                      a.setEditing("category");
-                    }}
-                    className="lr-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium"
-                  >
-                    <span>Category: {a.sorting && !a.category ? "Sorting…" : categoryOf(a.category?.key)?.label ?? "—"}</span>
-                    <IconChevron className="h-3 w-3 opacity-60" />
-                  </button>
-                )}
-
-                {bObj && a.mistake !== "none" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptic.selection();
-                      a.setEditing("blunder");
-                    }}
-                    className="lr-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium"
-                    data-selected="true"
-                    data-tone={a.blunder && a.blunder >= 2 ? "loss" : undefined}
-                  >
-                    <span>Severity: {bObj.label}</span>
-                    <IconChevron className="h-3 w-3 opacity-60" />
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Mistake Picker + AI Audit Banner */}
-            {askMistake && (
+            <GlassCard padding="md" className="space-y-4">
+              {/* Good Process */}
               <div
                 ref={(el) => {
-                  fieldRefs.current.mistake = el;
+                  fieldRefs.current.goodProcess = el;
                 }}
-                style={hlStyle("mistake", { borderColor: "var(--lr-border)" })}
-                className="space-y-3 border-t pt-4 p-0.5"
+                style={hlStyle("goodProcess")}
+                className="flex flex-wrap items-center justify-between gap-3 p-0.5"
               >
-                {a.audit && a.audit.key !== "none" && !a.auditDismissed && (a.mistake === "" || a.mistake === "none") && (
-                  <div
-                    className="flex items-start justify-between gap-3 rounded-xl p-3"
-                    style={{
-                      background: "var(--lr-accent-bg)",
-                      border: "1px solid var(--lr-accent-border)",
-                    }}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-semibold" style={{ color: "var(--lr-text-primary)" }}>
-                        {auditLabel(a.audit)}
-                      </p>
-                      <p className="mt-0.5 text-[12.5px]" style={{ color: "var(--lr-text-secondary)" }}>
-                        {a.audit.reason}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2 text-[12.5px] font-semibold">
-                      <button type="button" onClick={a.acceptAudit} style={{ color: "var(--lr-accent-bright)" }}>
-                        Use
-                      </button>
-                      <button type="button" onClick={a.dismissAudit} style={{ color: "var(--lr-text-muted)" }}>
-                        Dismiss
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <span className="lr-section-label block">Mistake</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {MISTAKES.map((m) => (
-                    <button
-                      key={m.key}
-                      type="button"
-                      data-selected={shownMistake === m.key}
-                      data-tone={m.key === "none" ? "profit" : undefined}
-                      onClick={() => a.chooseMistake(m.key)}
-                      className="lr-pill h-9 rounded-full px-3.5 text-[13px] font-medium active:scale-[0.97]"
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-
-                {a.mistake === "other" && (
-                  <div className="flex items-center gap-2 pt-1">
-                    <input
-                      id="autopsy-other"
-                      maxLength={60}
-                      value={a.mistakeOther}
-                      onChange={(e) => a.setMistakeOther(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          a.confirmOther();
-                        }
-                      }}
-                      placeholder="Name the mistake (e.g. Ignored news)"
-                      className="lr-input min-w-0 flex-1 px-3 py-2 text-[13.5px]"
-                    />
-                    <button
-                      type="button"
-                      disabled={a.mistakeOther.trim().length === 0}
-                      onClick={a.confirmOther}
-                      className="h-9 rounded-xl px-4 text-[13px] font-semibold disabled:opacity-40"
-                      style={{ background: "var(--lr-accent)", color: "var(--lr-accent-on)" }}
-                    >
-                      Continue
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Category Picker */}
-            {a.editing === "category" && (
-              <div className="space-y-2.5 border-t pt-4" style={{ borderColor: "var(--lr-border)" }}>
-                <span className="lr-section-label block">Category</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {MISTAKE_CATEGORIES.filter((c) => c.key !== "other")
-                    .concat(MISTAKE_CATEGORIES.filter((c) => c.key === "other"))
-                    .map((c) => (
-                      <button
-                        key={c.key}
-                        type="button"
-                        data-selected={a.category?.key === c.key}
-                        onClick={() => a.chooseCategory(c.key)}
-                        className="lr-pill h-8 rounded-full px-3 text-[12.5px] font-medium"
-                      >
-                        {c.label}
-                      </button>
-                    ))}
-                </div>
-                {categoryOf(a.category?.key)?.hint && (
-                  <p className="text-[12.5px]" style={{ color: "var(--lr-text-muted)" }}>
-                    {categoryOf(a.category?.key)?.hint}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Severity / Blunder Level */}
-            {askBlunder && (
-              <div
-                ref={(el) => {
-                  fieldRefs.current.blunder = el;
-                }}
-                style={hlStyle("blunder", { borderColor: "var(--lr-border)" })}
-                className="space-y-2.5 border-t pt-4 p-0.5"
-              >
-                <span className="lr-section-label block">Severity</span>
-                <div role="radiogroup" aria-label="Severity" className="grid grid-cols-3 gap-2">
-                  {BLUNDER_LEVELS.map((l) => {
-                    const active = shownBlunder === String(l.level);
-                    return (
-                      <button
-                        key={l.level}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        data-selected={active}
-                        data-tone={l.level >= 2 ? "loss" : undefined}
-                        onClick={() => a.chooseBlunder(l.level as Blunder)}
-                        className="lr-pill flex h-10 items-center justify-center rounded-xl text-[13.5px] font-semibold"
-                      >
-                        {l.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                {shownBlunder && (
-                  <p className="text-[12.5px]" style={{ color: "var(--lr-text-secondary)" }}>
-                    {BLUNDER_LEVELS[Number(shownBlunder) - 1]!.caption}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Notes: What happened & Lesson */}
-            {(askNote || askLesson) && (
-              <div className={cn("grid grid-cols-1 gap-4", askNote && askLesson && "sm:grid-cols-2")}>
-                {askNote && (
-                  <div
-                    ref={(el) => {
-                      fieldRefs.current.mistakeNote = el;
-                    }}
-                    style={hlStyle("mistakeNote")}
-                    className="space-y-1.5 p-0.5"
-                  >
-                    <label htmlFor="autopsy-note" className="lr-field-label block">
-                      What happened
-                    </label>
-                    <textarea
-                      id="autopsy-note"
-                      rows={3}
-                      maxLength={400}
-                      value={a.mistakeNote}
-                      onChange={(e) => a.setMistakeNote(e.target.value)}
-                      placeholder={`What led to this ${noun}…`}
-                      className="lr-input w-full resize-none px-3 py-2.5 text-[13.5px] leading-relaxed"
-                    />
-                  </div>
-                )}
-
-                {askLesson && (
-                  <div
-                    ref={(el) => {
-                      fieldRefs.current.lesson = el;
-                    }}
-                    style={hlStyle("lesson")}
-                    className="space-y-1.5 p-0.5"
-                  >
-                    <label htmlFor="autopsy-lesson" className="lr-field-label block">
-                      Lesson to carry forward
-                    </label>
-                    <textarea
-                      id="autopsy-lesson"
-                      rows={3}
-                      maxLength={280}
-                      value={a.lesson}
-                      onChange={(e) => a.setLesson(e.target.value)}
-                      placeholder="One concrete line for next time…"
-                      className="lr-input w-full resize-none px-3 py-2.5 text-[13.5px] leading-relaxed"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* AI Tagging Panel */}
-            {!noMistake && a.mistake !== "" && (a.tagging || a.tagBusy) && (
-              <div className="pt-1">
-                <TagPanel
-                  view={a.tagging}
-                  busy={a.tagBusy}
-                  onPick={a.pickTag}
-                  onDismiss={a.dismissTags}
-                  onOpenPicker={() => a.setEditing("category")}
+                <span className="lr-section-label">Good process?</span>
+                <SegmentedControl
+                  value={a.goodProcess === null ? null : a.goodProcess ? "yes" : "no"}
+                  label="Good process"
+                  layoutId="review-process-thumb"
+                  size="slim"
+                  onChange={(v) => a.setGoodProcess(v === "yes")}
+                  options={[
+                    { id: "yes", label: "Yes", tone: "profit" },
+                    { id: "no", label: "Not really", tone: "loss" },
+                  ]}
                 />
               </div>
-            )}
+
+              {/* Clean Answered Summary InsetGroup (zero cluttered chips) */}
+              {(askNote || askLesson) && mObj && (
+                <div className="border-t pt-4" style={{ borderColor: "var(--lr-border)" }}>
+                  <InsetGroup>
+                    <InsetRow label="Mistake">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic.selection();
+                          a.setEditing("mistake");
+                        }}
+                        className="inline-flex items-center gap-1.5 text-[13.5px] font-medium transition-opacity hover:opacity-80"
+                        style={{ color: a.mistake === "none" ? "var(--lr-profit)" : "var(--lr-text-primary)" }}
+                      >
+                        {a.mistake === "none" && <IconCheckMark className="h-3.5 w-3.5" />}
+                        <span>{mLabel}</span>
+                        <IconChevron className="h-3.5 w-3.5 opacity-55" />
+                      </button>
+                    </InsetRow>
+
+                    {a.mistake !== "none" && (a.category || a.sorting) && (
+                      <InsetRow label="Category">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic.selection();
+                            a.setEditing("category");
+                          }}
+                          className="inline-flex items-center gap-1.5 text-[13.5px] font-medium transition-opacity hover:opacity-80"
+                          style={{ color: "var(--lr-text-primary)" }}
+                        >
+                          <span>
+                            {a.sorting && !a.category ? "Sorting…" : categoryOf(a.category?.key)?.label ?? "—"}
+                          </span>
+                          <IconChevron className="h-3.5 w-3.5 opacity-55" />
+                        </button>
+                      </InsetRow>
+                    )}
+
+                    {bObj && a.mistake !== "none" && (
+                      <InsetRow label="Severity">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic.selection();
+                            a.setEditing("blunder");
+                          }}
+                          className="inline-flex items-center gap-1.5 text-[13.5px] font-medium transition-opacity hover:opacity-80"
+                          style={{ color: a.blunder && a.blunder >= 2 ? "var(--lr-loss)" : "var(--lr-accent-bright)" }}
+                        >
+                          <span>{bObj.label}</span>
+                          <IconChevron className="h-3.5 w-3.5 opacity-55" />
+                        </button>
+                      </InsetRow>
+                    )}
+                  </InsetGroup>
+                </div>
+              )}
+
+              {/* Mistake Picker + AI Audit Banner */}
+              {askMistake && (
+                <div
+                  ref={(el) => {
+                    fieldRefs.current.mistake = el;
+                  }}
+                  style={hlStyle("mistake", { borderColor: "var(--lr-border)" })}
+                  className="space-y-3 border-t pt-4 p-0.5"
+                >
+                  {a.audit && a.audit.key !== "none" && !a.auditDismissed && (a.mistake === "" || a.mistake === "none") && (
+                    <div
+                      className="flex items-start justify-between gap-3 rounded-[14px] p-3"
+                      style={{
+                        background: "var(--lr-accent-bg)",
+                        border: "1px solid var(--lr-accent-border)",
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-semibold" style={{ color: "var(--lr-text-primary)" }}>
+                          {auditLabel(a.audit)}
+                        </p>
+                        <p className="mt-0.5 text-[12.5px]" style={{ color: "var(--lr-text-secondary)" }}>
+                          {a.audit.reason}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2 text-[12.5px] font-semibold">
+                        <button type="button" onClick={a.acceptAudit} style={{ color: "var(--lr-accent-bright)" }}>
+                          Use
+                        </button>
+                        <button type="button" onClick={a.dismissAudit} style={{ color: "var(--lr-text-muted)" }}>
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <span className="lr-section-label block">Mistake</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {MISTAKES.map((m) => (
+                      <Pill
+                        key={m.key}
+                        size="sm"
+                        selected={shownMistake === m.key}
+                        tone={m.key === "none" ? "profit" : "gold"}
+                        onClick={() => a.chooseMistake(m.key)}
+                      >
+                        {m.label}
+                      </Pill>
+                    ))}
+                  </div>
+
+                  {a.mistake === "other" && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        id="autopsy-other"
+                        maxLength={60}
+                        value={a.mistakeOther}
+                        onChange={(e) => a.setMistakeOther(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            a.confirmOther();
+                          }
+                        }}
+                        placeholder="Name the mistake (e.g. Ignored news)"
+                        className="lr-input min-w-0 flex-1 px-3 py-2 text-[13.5px]"
+                      />
+                      <button
+                        type="button"
+                        disabled={a.mistakeOther.trim().length === 0}
+                        onClick={a.confirmOther}
+                        className="h-9 rounded-xl px-4 text-[13px] font-semibold disabled:opacity-40"
+                        style={{ background: "var(--lr-accent)", color: "var(--lr-accent-on)" }}
+                      >
+                        Continue
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Category Picker */}
+              {a.editing === "category" && (
+                <div className="space-y-2.5 border-t pt-4" style={{ borderColor: "var(--lr-border)" }}>
+                  <span className="lr-section-label block">Category</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {MISTAKE_CATEGORIES.filter((c) => c.key !== "other")
+                      .concat(MISTAKE_CATEGORIES.filter((c) => c.key === "other"))
+                      .map((c) => (
+                        <Pill
+                          key={c.key}
+                          size="xs"
+                          selected={a.category?.key === c.key}
+                          tone="gold"
+                          onClick={() => a.chooseCategory(c.key)}
+                        >
+                          {c.label}
+                        </Pill>
+                      ))}
+                  </div>
+                  {categoryOf(a.category?.key)?.hint && (
+                    <p className="text-[12.5px]" style={{ color: "var(--lr-text-muted)" }}>
+                      {categoryOf(a.category?.key)?.hint}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Severity / Blunder Level */}
+              {askBlunder && (
+                <div
+                  ref={(el) => {
+                    fieldRefs.current.blunder = el;
+                  }}
+                  style={hlStyle("blunder", { borderColor: "var(--lr-border)" })}
+                  className="space-y-2.5 border-t pt-4 p-0.5"
+                >
+                  <span className="lr-section-label block">Severity</span>
+                  <SegmentedControl
+                    value={shownBlunder || null}
+                    label="Severity"
+                    layoutId="review-severity-thumb"
+                    size="md"
+                    fullWidth
+                    onChange={(v) => a.chooseBlunder(Number(v) as Blunder)}
+                    options={BLUNDER_LEVELS.map((l) => ({
+                      id: String(l.level),
+                      label: l.label,
+                      tone: l.level >= 2 ? "loss" : "gold",
+                    }))}
+                  />
+                  {shownBlunder && (
+                    <p className="text-[12.5px]" style={{ color: "var(--lr-text-secondary)" }}>
+                      {BLUNDER_LEVELS[Number(shownBlunder) - 1]!.caption}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Notes: What happened & Lesson */}
+              {(askNote || askLesson) && (
+                <div className={cn("grid grid-cols-1 gap-3.5 pt-1", askNote && askLesson && "sm:grid-cols-2")}>
+                  {askNote && (
+                    <div
+                      ref={(el) => {
+                        fieldRefs.current.mistakeNote = el;
+                      }}
+                      style={hlStyle("mistakeNote")}
+                      className="space-y-1.5 p-0.5"
+                    >
+                      <label htmlFor="autopsy-note" className="lr-field-label block">
+                        What happened
+                      </label>
+                      <textarea
+                        id="autopsy-note"
+                        rows={3}
+                        maxLength={400}
+                        value={a.mistakeNote}
+                        onChange={(e) => a.setMistakeNote(e.target.value)}
+                        placeholder={`What led to this ${noun}…`}
+                        className="lr-input w-full resize-none px-3 py-2.5 text-[13.5px] leading-relaxed"
+                      />
+                    </div>
+                  )}
+
+                  {askLesson && (
+                    <div
+                      ref={(el) => {
+                        fieldRefs.current.lesson = el;
+                      }}
+                      style={hlStyle("lesson")}
+                      className="space-y-1.5 p-0.5"
+                    >
+                      <label htmlFor="autopsy-lesson" className="lr-field-label block">
+                        Lesson to carry forward
+                      </label>
+                      <textarea
+                        id="autopsy-lesson"
+                        rows={3}
+                        maxLength={280}
+                        value={a.lesson}
+                        onChange={(e) => a.setLesson(e.target.value)}
+                        placeholder="One concrete line for next time…"
+                        className="lr-input w-full resize-none px-3 py-2.5 text-[13.5px] leading-relaxed"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* AI Tagging Panel */}
+              {!noMistake && a.mistake !== "" && (a.tagging || a.tagBusy) && (
+                <div className="pt-1">
+                  <TagPanel
+                    view={a.tagging}
+                    busy={a.tagBusy}
+                    onPick={a.pickTag}
+                    onDismiss={a.dismissTags}
+                    onOpenPicker={() => a.setEditing("category")}
+                  />
+                </div>
+              )}
+            </GlassCard>
           </motion.div>
         )}
       </AnimatePresence>

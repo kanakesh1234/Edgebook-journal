@@ -170,8 +170,9 @@ function useIsMac() {
 export type RailStep = { id: string; label: string };
 export type Rail = { /** Small heading above the steps. Defaults to "Plan & record". */ title?: string; steps: RailStep[]; /** Id of the active step; an id that is not in `steps` (e.g. "done") marks them all complete. */ current: string; /** Quiet context pinned to the bottom of the rail. */ aside?: React.ReactNode };
 
-/** Desktop-only Apple HIG sidebar stepper: small dots, neutral 0.5px hairline, gold ONLY on current step. */
+/** Desktop-only Apple HIG sidebar stepper: animated checkmark draw-in on done steps, champagne gold on current. */
 function StepRail({ rail }: { rail: Rail }) {
+  const reduce = useReducedMotion();
   const idx = rail.steps.findIndex((s) => s.id === rail.current);
   const finished = idx === -1;
 
@@ -186,7 +187,7 @@ function StepRail({ rail }: { rail: Rail }) {
           {rail.steps.length > 1 && (
             <span
               aria-hidden
-              className="pointer-events-none absolute left-[4.5px] top-[10px] bottom-[10px] w-[0.5px] bg-black/[0.12] dark:bg-white/[0.14]"
+              className="pointer-events-none absolute left-[7.5px] top-[12px] bottom-[12px] w-[0.5px] bg-black/[0.12] dark:bg-white/[0.14]"
             />
           )}
           {rail.steps.map((s, i) => {
@@ -195,19 +196,38 @@ function StepRail({ rail }: { rail: Rail }) {
               <li key={s.id} aria-current={state === "current" ? "step" : undefined} className="relative flex items-center gap-3 pb-6 last:pb-0">
                 <span
                   className={cn(
-                    "relative z-10 h-[9px] w-[9px] shrink-0 rounded-full transition-colors duration-200",
-                    state === "current" && "bg-[#D8B36A]",
-                    state === "done" && "bg-black/45 dark:bg-white/55",
-                    state === "todo" && "bg-black/15 dark:bg-white/20",
+                    "relative z-10 grid h-4 w-4 shrink-0 place-items-center rounded-full transition-colors duration-200",
+                    state === "current" && "bg-[#D8B36A]/20",
+                    state === "done" && "bg-[#D8B36A]/18 text-[#B28D45] dark:bg-[#D8B36A]/22 dark:text-[#E4C584]",
+                    state === "todo" && "bg-transparent",
                   )}
-                />
+                >
+                  {state === "done" ? (
+                    <svg viewBox="0 0 16 16" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <motion.path
+                        d="M3.5 8.5 6.5 11.5 12.5 5"
+                        initial={reduce ? { pathLength: 1 } : { pathLength: 0 }}
+                        animate={{ pathLength: 1 }}
+                        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                      />
+                    </svg>
+                  ) : (
+                    <span
+                      className={cn(
+                        "h-[8px] w-[8px] rounded-full transition-colors duration-200",
+                        state === "current" && "bg-[#D8B36A] shadow-[0_0_8px_rgba(216,179,106,0.65)]",
+                        state === "todo" && "bg-black/18 dark:bg-white/22",
+                      )}
+                    />
+                  )}
+                </span>
                 <span
                   className={cn(
                     "text-[14px] leading-5 tracking-[-0.01em] transition-colors duration-200",
                     state === "current"
                       ? "font-semibold text-black dark:text-white"
                       : state === "done"
-                        ? "font-normal text-black/60 dark:text-white/60"
+                        ? "font-normal text-black/65 dark:text-white/65"
                         : "font-normal text-black/30 dark:text-white/30",
                   )}
                 >
