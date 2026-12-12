@@ -1,10 +1,11 @@
 /* ------------------------------------------------------------------ */
 /*  Tier 2 Detectors: Volume Imbalance, Liquidity Void &               */
-/*  Suspension Block (strictly zero-lookahead, any timeframe)          */
+/*  Daily-Only Suspension Block (strictly zero-lookahead)              */
 /* ------------------------------------------------------------------ */
 
 import type { CandleData } from "@/lib/backtesting/data/types";
 import { DEFAULT_CONCEPT_ENGINE_CONFIG, type ConceptEngineConfig } from "../config";
+import { tradingDaysBetween } from "../timezone";
 import type {
   ConceptObject,
   ConceptStatus,
@@ -67,7 +68,8 @@ function detectAdjacentGap(prev: CandleData, next: CandleData, minGap: number): 
 }
 
 /**
- * Detect Volume Imbalances, Liquidity Voids, and Suspension Blocks on any timeframe.
+ * Detect Volume Imbalances and Liquidity Voids on any timeframe, and
+ * Suspension Blocks strictly on the Daily (1D) timeframe only.
  * Zero lookahead: every object is confirmed only after the bar completing its pattern
  * has closed (`confirmedAt <= replayTime`), and lifecycle scans never exceed `candles.length`.
  */
@@ -218,159 +220,173 @@ export function detectImbalancesAndSuspensionBlocks(
   }
 
   /* ---------------------------------------------------------------- */
-  /*  3. Suspension Blocks (user mentor rule)                          */
-  /*     Candle (or 1-2 candle cluster) sitting between a void/gap     */
-  /*     BELOW it and a void/gap ABOVE it. Log reactions at high, low  */
-  /*     and 50%; invalidated when a candle body closes fully through. */
+  /*  3. Suspension Blocks (Daily-ONLY user mentor rule)               */
+  /*     Daily candle (or 1-2 day cluster) sitting between a void/gap  */
+  /*     BELOW it and a void/gap ABOVE it. Strict zero lookahead:      */
+  /*     appears only after the completing Daily candle has closed.    */
+  /*     Carried forward onto lower timeframes with dynamic age label. */
   /* ---------------------------------------------------------------- */
-  const maxCluster = Math.max(1, config.suspensionClusterMaxCandles);
-  const usedClusterEnd = new Set<number>();
+  if (timeframe === "1D") {
+    const DAY_SEC = 86_400;
+    const maxCluster = Math.max(1, config.suspensionClusterMaxCandles);
+    const usedClusterEnd = new Set<number>();
 
-  for (let s = 1; s < candles.length - 1; s++) {
-    const leftGap = adjacentGaps[s];
-    if (!leftGap) continue;
+    for (let s = 1; s < candles.length - 1; s++) {
+      const leftGap = adjacentGaps[s];
+      if (!leftGap) continue;
 
-    for (let len = 1; len <= maxCluster; len++) {
-      const e = s + len - 1;
-      if (e + 1 >= candles.length) break;
-      if (usedClusterEnd.has(e)) continue;
+      for (let len = 1; len <= maxCluster; len++) {
+        const e = s + len - 1;
+        if (e + 1 >= candles.length) break;
+        if (usedClusterEnd.has(e)) continue;
 
-      const rightGap = adjacentGaps[e + 1];
-      if (!rightGap) continue;
+        const rightGap = adjacentGaps[e + 1];
+        if (!rightGap) continue;
 
-      // Cluster bounds
-      let cHigh = -Infinity;
-      let cLow = Infinity;
-      for (let k = s; k <= e; k++) {
-        if (candles[k].high > cHigh) cHigh = candles[k].high;
-        if (candles[k].low < cLow) cLow = candles[k].low;
-      }
-      const cMid = (cHigh + cLow) / 2;
+        // Cluster bounds
+        let cHigh = -Infinity;
+        let cLow = Infinity;
+        for (let k = s; k <= e; k++) {
+          if (candles[k].high > cHigh) cHigh = candles[k].high;
+          if (candles[k].low < cLow) cLow = candles[k].low;
+        }
+        const cMid = (cHigh + cLow) / 2;
 
-      // Verify one void sits BELOW the cluster midpoint and the other sits ABOVE it
-      // (both directional continuation up: lower gap on left + upper gap on right,
-      //  or down: upper gap on left + lower gap on right).
-      const leftMid = (leftGap.high + leftGap.low) / 2;
-      const rightMid = (rightGap.high + rightGap.low) / 2;
-      const isBullishSuspended = leftGap.direction === "bullish" && rightGap.direction === "bullish" && leftMid < cMid && rightMid > cMid;
-      const isBearishSuspended = leftGap.direction === "bearish" && rightGap.direction === "bearish" && leftMid > cMid && rightMid < cMid;
+        // Verify one void sits BELOW the cluster midpoint and the other sits ABOVE it
+        const leftMid = (leftGap.high + leftGap.low) / 2;
+        const rightMid = (rightGap.high + rightGap.low) / 2;
+        const isBullishSuspended =
+          leftGap.direction === "bullish" && rightGap.direction === "bullish" && leftMid < cMid && rightMid > cMid;
+        const isBearishSuspended =
+          leftGap.direction === "bearish" && rightGap.direction === "bearish" && leftMid > cMid && rightMid < cMid;
 
-      if (!isBullishSuspended && !isBearishSuspended) continue;
+        if (!isBullishSuspended && !isBearishSuspended) continue;
 
-      const direction = isBullishSuspended ? "bullish" : "bearish";
-      const upperVoid = isBullishSuspended
-        ? { high: rightGap.high, low: rightGap.low }
-        : { high: leftGap.high, low: leftGap.low };
-      const lowerVoid = isBullishSuspended
-        ? { high: leftGap.high, low: leftGap.low }
-        : { high: rightGap.high, low: rightGap.low };
-      const suspensionVoids: SuspensionVoidBounds = { upper: upperVoid, lower: lowerVoid };
+        const direction = isBullishSuspended ? "bullish" : "bearish";
+        const upperVoid = isBullishSuspended
+          ? { high: rightGap.high, low: rightGap.low }
+          : { high: leftGap.high, low: leftGap.low };
+        const lowerVoid = isBullishSuspended
+          ? { high: leftGap.high, low: leftGap.low }
+          : { high: rightGap.high, low: rightGap.low };
+        const suspensionVoids: SuspensionVoidBounds = { upper: upperVoid, lower: lowerVoid };
 
-      const id = `${symbol}:${timeframe}:suspension_block:${candles[s].time}`;
-      const confirmedAt = candles[e + 1].time;
+        const id = `${symbol}:1D:suspension_block:${candles[s].time}`;
+        // Zero lookahead: completing Daily candle (e + 1) must be closed
+        const confirmedAt =
+          e + 2 < candles.length ? candles[e + 2].time : candles[e + 1].time + DAY_SEC;
+        if (confirmedAt > replayTime) continue;
 
-      let status: ConceptStatus = "active";
-      let endTime: number | null = null;
-      let mitigatedAt: number | undefined;
-      let hitHigh = false;
-      let hitLow = false;
-      let hitMid = false;
+        let status: ConceptStatus = "active";
+        let endTime: number | null = null;
+        let mitigatedAt: number | undefined;
+        let hitHigh = false;
+        let hitLow = false;
+        let hitMid = false;
 
-      for (let j = e + 2; j < candles.length; j++) {
-        const c = candles[j];
-        if (c.time > replayTime) break;
+        for (let j = e + 2; j < candles.length; j++) {
+          const c = candles[j];
+          if (c.time > replayTime) break;
 
-        // Invalidation: candle body closes fully through the block
-        const bodyClosedThrough =
-          direction === "bullish" ? c.close < cLow : c.close > cHigh;
-        if (bodyClosedThrough) {
-          status = "mitigated";
-          endTime = c.time;
-          mitigatedAt = c.time;
-          reactions.push({
-            id: `${id}:inv:${c.time}`,
-            conceptId: id,
-            symbol,
-            time: c.time,
-            price: c.close,
-            kind: "invalidation",
-            headline: `${tfTag(timeframe)} Suspension Block invalidated`,
-            detail: `Candle body closed through the ${tfTag(timeframe)} Suspension Block (${direction === "bullish" ? "below" : "above"} ${direction === "bullish" ? cLow.toFixed(2) : cHigh.toFixed(2)}).`,
-            confluenceIds: [id],
-          });
-          break;
+          const barCloseTime = j + 1 < candles.length ? candles[j + 1].time : c.time + DAY_SEC;
+          const barClosed = barCloseTime <= replayTime;
+
+          // Invalidation: completed Daily candle body closes fully through the block
+          const bodyClosedThrough =
+            direction === "bullish" ? c.close < cLow : c.close > cHigh;
+          if (barClosed && bodyClosedThrough) {
+            status = "mitigated";
+            endTime = barCloseTime;
+            mitigatedAt = barCloseTime;
+            reactions.push({
+              id: `${id}:inv:${barCloseTime}`,
+              conceptId: id,
+              symbol,
+              time: barCloseTime,
+              price: c.close,
+              kind: "invalidation",
+              headline: `Daily Suspension Block invalidated`,
+              detail: `A completed Daily candle body closed through the Daily Suspension Block (${direction === "bullish" ? "below" : "above"} ${direction === "bullish" ? cLow.toFixed(2) : cHigh.toFixed(2)}).`,
+              confluenceIds: [id],
+            });
+            break;
+          }
+
+          // Log reactions at high, low, and 50% midpoint on later return
+          if (!hitMid && c.low <= cMid && c.high >= cMid) {
+            hitMid = true;
+            if (status === "active") status = "touched";
+            reactions.push({
+              id: `${id}:mid:${c.time}`,
+              conceptId: id,
+              symbol,
+              time: c.time,
+              price: cMid,
+              kind: "ce_respect",
+              headline: `Price tapped Daily Suspension Block 50%`,
+              detail: `Price returned into the Daily Suspension Block and reacted at its 50% midpoint (${cMid.toFixed(2)}).`,
+              confluenceIds: [id],
+            });
+          } else if (!hitHigh && direction === "bullish" && c.low <= cHigh && c.high >= cHigh && c.close >= cMid) {
+            hitHigh = true;
+            if (status === "active") status = "touched";
+            reactions.push({
+              id: `${id}:high:${c.time}`,
+              conceptId: id,
+              symbol,
+              time: c.time,
+              price: cHigh,
+              kind: "tap",
+              headline: `Price tested Daily Suspension Block high`,
+              detail: `Price returned to the upper edge of the Daily Suspension Block (${cHigh.toFixed(2)}) and held.`,
+              confluenceIds: [id],
+            });
+          } else if (!hitLow && direction === "bearish" && c.high >= cLow && c.low <= cLow && c.close <= cMid) {
+            hitLow = true;
+            if (status === "active") status = "touched";
+            reactions.push({
+              id: `${id}:low:${c.time}`,
+              conceptId: id,
+              symbol,
+              time: c.time,
+              price: cLow,
+              kind: "tap",
+              headline: `Price tested Daily Suspension Block low`,
+              detail: `Price returned to the lower edge of the Daily Suspension Block (${cLow.toFixed(2)}) and held.`,
+              confluenceIds: [id],
+            });
+          }
         }
 
-        // Log reactions at high, low, and 50% midpoint on later return
-        if (!hitMid && c.low <= cMid && c.high >= cMid) {
-          hitMid = true;
-          if (status === "active") status = "touched";
-          reactions.push({
-            id: `${id}:mid:${c.time}`,
-            conceptId: id,
-            symbol,
-            time: c.time,
-            price: cMid,
-            kind: "ce_respect",
-            headline: `Price tapped ${tfTag(timeframe)} Suspension Block 50%`,
-            detail: `Price returned into the ${tfTag(timeframe)} Suspension Block and reacted at its 50% midpoint (${cMid.toFixed(2)}).`,
-            confluenceIds: [id],
-          });
-        } else if (!hitHigh && direction === "bullish" && c.low <= cHigh && c.high >= cHigh && c.close >= cMid) {
-          hitHigh = true;
-          if (status === "active") status = "touched";
-          reactions.push({
-            id: `${id}:high:${c.time}`,
-            conceptId: id,
-            symbol,
-            time: c.time,
-            price: cHigh,
-            kind: "tap",
-            headline: `Price tested ${tfTag(timeframe)} Suspension Block high`,
-            detail: `Price returned to the upper edge of the ${tfTag(timeframe)} Suspension Block (${cHigh.toFixed(2)}) and held.`,
-            confluenceIds: [id],
-          });
-        } else if (!hitLow && direction === "bearish" && c.high >= cLow && c.low <= cLow && c.close <= cMid) {
-          hitLow = true;
-          if (status === "active") status = "touched";
-          reactions.push({
-            id: `${id}:low:${c.time}`,
-            conceptId: id,
-            symbol,
-            time: c.time,
-            price: cLow,
-            kind: "tap",
-            headline: `Price tested ${tfTag(timeframe)} Suspension Block low`,
-            detail: `Price returned to the lower edge of the ${tfTag(timeframe)} Suspension Block (${cLow.toFixed(2)}) and held.`,
-            confluenceIds: [id],
-          });
-        }
+        const ageDays = tradingDaysBetween(candles[s].time, replayTime);
+        const label = ageDays > 0 ? `Daily Suspension Block, ${ageDays}d old` : "Daily Suspension Block";
+
+        concepts.push({
+          id,
+          symbol,
+          type: "suspension_block",
+          category: "blocks",
+          timeframe: "1D",
+          direction,
+          status,
+          startTime: candles[s].time,
+          endTime,
+          confirmedAt,
+          mitigatedAt,
+          high: cHigh,
+          low: cLow,
+          midpoint: cMid,
+          ageTradingDays: ageDays,
+          suspensionVoids,
+          label,
+          reason: `${len}-day ${direction} Daily cluster suspended between a void below (${lowerVoid.low.toFixed(2)}–${lowerVoid.high.toFixed(2)}) and a void above (${upperVoid.low.toFixed(2)}–${upperVoid.high.toFixed(2)})`,
+          lectureRef: "Mentor Rule — Daily Suspension Block (Void-Bounded Daily Candle)",
+          priority: 9,
+        });
+
+        usedClusterEnd.add(e);
+        break;
       }
-
-      concepts.push({
-        id,
-        symbol,
-        type: "suspension_block",
-        category: "blocks",
-        timeframe,
-        direction,
-        status,
-        startTime: candles[s].time,
-        endTime,
-        confirmedAt,
-        mitigatedAt,
-        high: cHigh,
-        low: cLow,
-        midpoint: cMid,
-        suspensionVoids,
-        label: `${tfTag(timeframe)} Suspension Block`,
-        reason: `${len}-candle ${direction} cluster suspended between a void below (${lowerVoid.low.toFixed(2)}–${lowerVoid.high.toFixed(2)}) and a void above (${upperVoid.low.toFixed(2)}–${upperVoid.high.toFixed(2)})`,
-        lectureRef: "Mentor Rule — Suspension Block (Void-Bounded Candle)",
-        priority: isLtf ? 7 : 9,
-      });
-
-      usedClusterEnd.add(e);
-      break;
     }
   }
 

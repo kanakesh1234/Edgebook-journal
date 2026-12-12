@@ -177,9 +177,10 @@ export interface ReactionEvent {
   - **Qualification**: Displacement candle (Candle 2) must sweep nearby `1m` liquidity (any recent `1m` swing high/low or `EQH`/`EQL` within lookback). If no liquidity was swept, set `qualified: false` (drawn faded, excluded from model key-level triggers).
   - **Carry-Forward**: Remains active until a candle **body closes** through its distal edge, then flips to `IFVG` with trading-day age label (e.g., `"Mon FPFVG, 3d old"`).
   - **Reflected FPFVG**: Undefined in mentor notes — skipped.
-- **Suspension Block (`suspension_block`, Tier 2)**:
-  - Candle (or tight cluster) bounded by a price gap / volume imbalance / liquidity void **below AND above** it on any timeframe.
-  - Draw candle range box connected to both adjacent voids, labeled `"Suspension Block"`. Log reactions at high, low, and `50%`. Invalidated when a candle body closes fully through the block.
+- **Suspension Block (`suspension_block`, Daily-Only, Tier 2)**:
+  - **Daily (`1D`) timeframe ONLY** (removed from `1m`/`5m`/`15m`/`1h`/`4h`). A Daily candle (or 1–2 day cluster) bounded by a price gap / volume imbalance / liquidity void **below AND above** it.
+  - **Zero Lookahead**: Appears only after the completing Daily candle has closed (`confirmedAt <= replayTime`).
+  - **Carry-Forward**: Projected onto lower timeframes with dynamic trading-day age label (e.g., `"Daily Suspension Block, 3d old"`). Log reactions at high, low, and `50%` midpoint. Invalidated only when a completed Daily candle body closes fully through the block.
 - **RTH ORG Gap (`rth_org_gap`) & Previous Day Close (`pdc`)**:
   - `pdc`: Prior trading day's `16:00` ET RTH close.
   - `rth_org_gap`: Zone `[min(pdc, 09:30 open), max(pdc, 09:30 open)]` with `50%` CE midpoint.

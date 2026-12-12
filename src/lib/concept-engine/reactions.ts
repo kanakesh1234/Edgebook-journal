@@ -190,6 +190,30 @@ export function synthesizeReactionNotes(
       continue;
     }
 
+    // 2c-bis. Carried-forward Daily Suspension Block intraday 50% midpoint tap
+    if (c.type === "suspension_block" && c.timeframe === "1D" && c.midpoint !== undefined) {
+      const mid = c.midpoint;
+      const start = firstBarAfter(c.confirmedAt);
+      for (let i = start; i < bars.length; i++) {
+        const b = bars[i];
+        if (b.low <= mid && b.high >= mid) {
+          pushUnique({
+            id: `${c.id}:ce_respect:${b.time}`,
+            conceptId: c.id,
+            symbol,
+            time: b.time,
+            price: mid,
+            kind: "ce_respect",
+            headline: `Price returned to ${c.label}, tapped its 50% and reacted.`,
+            detail: `Intraday price tapped the 50% midpoint (${mid.toFixed(2)}) of the carried-forward ${c.label}.`,
+            confluenceIds: [c.id],
+          });
+          break;
+        }
+      }
+      continue;
+    }
+
     // 2d. IFVG inversion moment
     if (c.type === "ifvg" && c.confirmedAt <= replayTime) {
       const flipDir = c.direction === "bullish" ? "support" : "resistance";

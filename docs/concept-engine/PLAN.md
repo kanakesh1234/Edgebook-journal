@@ -41,9 +41,15 @@ Feature Flag: `conceptEngineEnabled` (keeps v1 backtesting 100% intact and reach
 
 ### Milestone 2.3: Trimmed Tier 2 — Imbalances, Suspension Blocks, Session Clocks & Config Density
 - [x] Config-driven Density presets (`Minimal` / `Normal` / `Full`) in `config.ts` and exposed in Concepts menu (zero hardcoded clutter caps)
-- [x] Volume Imbalances, Liquidity Voids, and Suspension Blocks (candle/cluster between lower void & upper void, 50% reaction logging, body-close invalidation)
+- [x] Volume Imbalances, Liquidity Voids, and **Daily-only** Suspension Blocks (Daily candle/1–2 day cluster between lower void & upper void, zero lookahead after Daily close, carried forward onto LTFs with dynamic age label `"Daily Suspension Block, Nd old"`, 50% reaction logging, Daily body-close invalidation)
 - [x] Index Futures session clocks (NY `09:30` open, `09:30–09:33` settle window, `09:30–10:30` opening range, `AM` / `Lunch` / `PM` ET)
 - [ ] Deferred for later: Rejection / Propulsion / Vacuum blocks, FX Killzones / CBDR, and IPDA 20/40/60d ranges
+
+### Milestone 2.3b: Correction & Trader-Eye Review Loop (Before Tier 3)
+- [x] Restrict Suspension Block detection to Daily (`1D`) only + carry-forward age labels + tests + docs
+- [ ] Replay >= 4 real days in Safari (`MNQ + MES`, including trend day, range day, clear NY 9:30 reaction day, and `390px` mobile check) and log every finding in `docs/concept-engine/REVIEW_LOG.md`
+- [ ] Apply small, tested visual/detector refinements until a full replay day has no findings; log unclear mentor rules in `docs/concept-engine/OPEN_QUESTIONS.md`
+- [ ] **GATE**: Stop and present `REVIEW_LOG.md` summary before starting Tier 3 (SMT & Guided NY 9:30 Checklist)
 
 ### Milestone 2.4: Tier 3 — Dual-Instrument ES vs. NQ SMT & Reaction Synthesizer
 - [ ] Dual-instrument `ES`/`MES` vs `NQ`/`MNQ` SMT divergence detector (HTF `4H`/`1H` + `1m` wick slope lines + `A++` confluence grading)

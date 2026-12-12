@@ -170,11 +170,11 @@ This catalog documents every ICT concept extracted from all 14 mentor course fol
   - **Carry-Forward & Inversion**: Stays active on the chart until a candle **body closes** through the distal edge, at which point it flips to an **`IFVG`**, labeled with its trading-day age (e.g., `"Mon FPFVG, 3d old"`).
 - **Reflected FPFVG**: Absent from all 124 mentor `.md` files — flagged as undefined and skipped until defined.
 
-### 3.5 Suspension Block (Tier 2)
-- **Source**: Confirmed User Rule.
-- **Definition**: A candle (or small cluster) sitting **suspended between two voids** — a price gap/volume imbalance/liquidity void below it **AND** a price gap/void above it.
-- **Chart Identification**: Detectable on any timeframe; draw the candle's range as a box connected to the voids above and below, labeled `"Suspension Block"`.
-- **Reactions & Invalidation**: Log reactions on later returns at its **high**, **low**, and **`50%` midpoint**. Invalidated when a candle **body closes fully through** the block.
+### 3.5 Suspension Block (Daily-Only, Tier 2)
+- **Source**: Confirmed User Rule (Daily-only correction).
+- **Definition**: A **Daily (`1D`)** candle (or 1–2 day cluster) sitting **suspended between two voids** — a price gap/volume imbalance/liquidity void below it **AND** a price gap/void above it. Never detected on intraday timeframes (`1m`/`5m`/`15m`/`1h`/`4h`).
+- **Chart Identification**: Detected strictly on `1D` only after the completing Daily candle closes (zero lookahead), and projected/carried forward onto lower timeframes with a dynamic age label (e.g., `"Daily Suspension Block, 3d old"`). Draw the Daily candle's range as a box connected to the voids above and below.
+- **Reactions & Invalidation**: Log reactions on later returns at its **high**, **low**, and **`50%` midpoint** (including intraday `1m` taps on carried-forward levels). Invalidated only when a completed **Daily** candle body closes fully through the block.
 
 ### 3.6 BISI / SIBI (Formerly dictated as "BC / CB")
 - **Source**: Core SMC Lecture, Confirmed User Rule.

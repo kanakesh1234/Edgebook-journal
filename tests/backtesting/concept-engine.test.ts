@@ -267,64 +267,101 @@ function etSec(year: number, month: number, day: number, hour: number, minute: n
 }
 
 // ---------------------------------------------------------------------------
-// 7. Tier 2: Volume Imbalance, Liquidity Void & Suspension Block (zero lookahead)
+// 7. Tier 2: Volume Imbalance, Liquidity Void & Daily-ONLY Suspension Block
 // ---------------------------------------------------------------------------
 {
-  const t0 = etSec(2026, 12, 3, 10, 0);
-  const candles: CandleData[] = [
-    bar(t0 + 0, 20000, 20004, 19998, 20002),   // bar 0: body [20000, 20002]
-    // bar 1: body [20006, 20009] -> lower VI [20002, 20006] below bar 1!
-    bar(t0 + 60, 20006, 20010, 20005, 20009),
-    // bar 2: body [20014, 20019] -> upper VI [20009, 20014] above bar 1!
-    // => bar 1 is a bullish Suspension Block [20005, 20010], midpoint = 20007.5, confirmed at t0 + 120!
-    bar(t0 + 120, 20014, 20020, 20013, 20019),
-    // bar 3: returns and taps 50% midpoint (20007.5) and holds above low (20005)
-    bar(t0 + 180, 20019, 20019, 20007, 20015),
-    // bar 4: body closes fully below low (20005) -> invalidates Suspension Block
-    bar(t0 + 240, 20015, 20015, 20001, 20003),
+  // 7a. Verify intraday timeframes (1m, 5m, 15m, 1h, 4h) NEVER emit Suspension Blocks
+  const tIntraday = etSec(2026, 12, 3, 10, 0);
+  const ltfCandles: CandleData[] = [
+    bar(tIntraday + 0, 20000, 20004, 19998, 20002),
+    bar(tIntraday + 60, 20006, 20010, 20005, 20009),
+    bar(tIntraday + 120, 20014, 20020, 20013, 20019),
+    bar(tIntraday + 180, 20019, 20022, 20015, 20020),
+  ];
+  for (const tf of ["1m", "5m", "15m", "1h", "4h"] as const) {
+    const snap = evaluateConceptEngine({
+      symbol: "MNQ",
+      candlesByTimeframe: { [tf]: ltfCandles },
+      replayTime: tIntraday + 600,
+      tickSize: 0.25,
+    });
+    assert.equal(
+      snap.concepts.filter((c) => c.type === "suspension_block").length,
+      0,
+      `${tf} must NEVER emit Suspension Blocks (Daily only)`,
+    );
+  }
+  const viSnap = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": ltfCandles.slice(0, 2) },
+    replayTime: tIntraday + 60,
+    tickSize: 0.25,
+  });
+  assert.equal(viSnap.concepts.filter((c) => c.type === "volume_imbalance").length, 1, "1m Volume Imbalance still detected");
+
+  // 7b. Daily Suspension Block: zero lookahead + carry-forward age label + 50% reaction + Daily body-close invalidation
+  const d0 = etSec(2026, 11, 30, 0, 0); // Mon Nov 30
+  const d1 = etSec(2026, 12, 1, 0, 0);  // Tue Dec 1 (suspended Daily candle!)
+  const d2 = etSec(2026, 12, 2, 0, 0);  // Wed Dec 2 (completes upper void -> closes at d3)
+  const d3 = etSec(2026, 12, 3, 0, 0);  // Thu Dec 3 (taps 50% midpoint)
+  const d4 = etSec(2026, 12, 4, 0, 0);  // Fri Dec 4 (body closes below low -> invalidates once closed)
+  const d5 = etSec(2026, 12, 7, 0, 0);  // Mon Dec 7
+
+  const dailyCandles: CandleData[] = [
+    bar(d0, 20000, 20040, 19980, 20020),   // Mon: body [20000, 20020]
+    bar(d1, 20060, 20100, 20050, 20090),   // Tue: lower void [20020, 20060], range [20050, 20100], mid = 20075
+    bar(d2, 20140, 20200, 20130, 20190),   // Wed: upper void [20090, 20140] -> completes Tue Daily Suspension Block once Wed closes
+    bar(d3, 20190, 20195, 20070, 20150),   // Thu: taps 50% (20075) and holds above low (20050)
+    bar(d4, 20150, 20155, 20010, 20030),   // Fri: body closes below 20050 -> invalidates once Fri closes
+    bar(d5, 20030, 20060, 20010, 20040),
   ];
 
-  // Before bar 2 closes (t0 + 60): Suspension Block must NOT exist yet (zero lookahead)
-  const before = evaluateConceptEngine({
+  // Mid-day Wed (d2 + 12h): Wed Daily candle has NOT closed yet -> Suspension Block must NOT appear (zero lookahead!)
+  const midWed = evaluateConceptEngine({
     symbol: "MNQ",
-    candlesByTimeframe: { "1m": candles.slice(0, 2) },
-    replayTime: t0 + 60,
+    candlesByTimeframe: { "1D": dailyCandles.slice(0, 3) },
+    replayTime: d2 + 12 * 3600,
     tickSize: 0.25,
   });
-  assert.equal(before.concepts.filter((c) => c.type === "suspension_block").length, 0, "Suspension Block must not appear before upper void forms");
-  assert.equal(before.concepts.filter((c) => c.type === "volume_imbalance").length, 1, "Lower Volume Imbalance detected");
+  assert.equal(
+    midWed.concepts.filter((c) => c.type === "suspension_block").length,
+    0,
+    "Daily Suspension Block must not appear before completing Daily candle closes",
+  );
 
-  // At t0 + 180 (after bar 3 taps 50% midpoint): active/touched + reaction logged, NOT invalidated yet
-  const tapped = evaluateConceptEngine({
+  // Thu midday (d3 + 10h, 2 trading days after Tue): active/touched, age label "Daily Suspension Block, 2d old", NOT invalidated yet
+  const thuSnap = evaluateConceptEngine({
     symbol: "MNQ",
-    candlesByTimeframe: { "1m": candles.slice(0, 4) },
-    replayTime: t0 + 180,
+    candlesByTimeframe: { "1D": dailyCandles.slice(0, 4) },
+    replayTime: d3 + 10 * 3600,
     tickSize: 0.25,
   });
-  const sb = tapped.concepts.find((c) => c.type === "suspension_block");
-  assert.ok(sb, "Suspension Block detected once suspended between lower and upper voids");
-  assert.equal(sb.high, 20010);
-  assert.equal(sb.low, 20005);
-  assert.equal(sb.midpoint, 20007.5);
+  const sb = thuSnap.concepts.find((c) => c.type === "suspension_block");
+  assert.ok(sb, "Daily Suspension Block detected once Wed Daily candle closes");
+  assert.equal(sb.timeframe, "1D");
+  assert.equal(sb.high, 20100);
+  assert.equal(sb.low, 20050);
+  assert.equal(sb.midpoint, 20075);
+  assert.equal(sb.label, "Daily Suspension Block, 2d old");
   assert.ok(sb.suspensionVoids?.lower && sb.suspensionVoids?.upper, "Connected lower and upper void bounds recorded");
   assert.equal(sb.status, "touched");
   assert.ok(
-    tapped.reactions.some((r) => r.conceptId === sb.id && r.kind === "ce_respect" && r.time === t0 + 180),
-    "Suspension Block 50% reaction logged at exact tap bar",
+    thuSnap.reactions.some((r) => r.conceptId === sb.id && r.kind === "ce_respect"),
+    "Daily Suspension Block 50% reaction logged",
   );
 
-  // At t0 + 240 (bar 4 body closes below 20005): invalidated
-  const invalidated = evaluateConceptEngine({
+  // Mon (after Fri closed below 20050): invalidated
+  const monSnap = evaluateConceptEngine({
     symbol: "MNQ",
-    candlesByTimeframe: { "1m": candles },
-    replayTime: t0 + 240,
+    candlesByTimeframe: { "1D": dailyCandles },
+    replayTime: d5 + 3600,
     tickSize: 0.25,
   });
-  const sbInv = invalidated.concepts.find((c) => c.type === "suspension_block");
-  assert.equal(sbInv?.status, "mitigated", "Suspension Block invalidated when body closes fully through");
+  const sbInv = monSnap.concepts.find((c) => c.type === "suspension_block");
+  assert.equal(sbInv?.status, "mitigated", "Daily Suspension Block invalidated after completed Daily body closes through");
   assert.ok(
-    invalidated.reactions.some((r) => r.conceptId === sb.id && r.kind === "invalidation" && r.time === t0 + 240),
-    "Suspension Block invalidation reaction logged",
+    monSnap.reactions.some((r) => r.conceptId === sb.id && r.kind === "invalidation"),
+    "Daily Suspension Block invalidation reaction logged",
   );
 }
 

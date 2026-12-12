@@ -70,12 +70,12 @@ const LESSONS: Partial<Record<ConceptType, ConceptLesson>> = {
     lectureRef: "Core Content Month 4 · Mitigation Blocks",
   },
   suspension_block: {
-    title: "Suspension Block",
+    title: "Daily Suspension Block",
     summary:
-      "A candle (or 1–2 candle cluster) suspended between a price gap/void below it and a price gap/void above it.",
+      "A Daily candle (or small Daily cluster) suspended between a price gap/void below it and a price gap/void above it, carried forward onto lower timeframes.",
     howToRead:
-      "Watch reactions at the block's high, low, and 50% midpoint. Invalidated only when a candle body closes fully through the block.",
-    lectureRef: "Mentor Rule · Suspension Block (Void-Bounded Candle)",
+      "Detected on the Daily chart only (intraday void-candle-void patterns are filtered out as noise). Watch intraday reactions at its high, low, and 50% midpoint; invalidated when a completed Daily candle body closes fully through.",
+    lectureRef: "Mentor Rule · Daily Suspension Block (Void-Bounded Candle)",
   },
   volume_imbalance: {
     title: "Volume Imbalance (VI)",
