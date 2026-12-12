@@ -42,6 +42,7 @@ export interface NyOpenTradePlan {
   stopLoss: number;
   targetPrice: number;
   plannedRR: number;
+  limitedRoom: boolean;
   partials: SuggestedPartial[];
   confirmingTime: number;
 }
@@ -396,8 +397,14 @@ export function evaluateNyOpenChecklist(
   let grade: "A++" | "A" | "NONE" = "NONE";
   let chosenSmt: ConceptObject | null = null;
 
+  const conflictsWithHtfBias =
+    active1mSmt !== null &&
+    htfBias !== "unclear" &&
+    htfBias !== active1mSmt.direction;
+
   const htfBackedMatch =
-    active1mSmt &&
+    active1mSmt !== null &&
+    !conflictsWithHtfBias &&
     smtSuite.dominantHtfDirection === active1mSmt.direction &&
     smtSuite.alignedHtfScore >= config.smt.aPlusPlusMinScore;
 
@@ -435,8 +442,10 @@ export function evaluateNyOpenChecklist(
   } else if (active1mSmt) {
     const whyNoHtf =
       smtSuite.dominantHtfDirection && smtSuite.dominantHtfDirection !== active1mSmt.direction
-        ? `HTF SMT is ${smtSuite.dominantHtfDirection} (conflicts with 1m ${active1mSmt.direction} SMT)`
-        : "No recent aligned HTF SMT backing";
+        ? `Winning HTF SMT is ${smtSuite.dominantHtfDirection} (conflicts with 1m ${active1mSmt.direction} SMT — cannot grade A++)`
+        : conflictsWithHtfBias
+          ? `HTF bias is ${htfBias} (conflicts with 1m ${active1mSmt.direction} SMT — cannot grade A++)`
+          : "No recent aligned HTF SMT backing";
     step3 = {
       number: 3,
       title: "1m SMT + HTF Backing (A++)",
@@ -580,13 +589,13 @@ export function evaluateNyOpenChecklist(
       ? { label: limitConcept.label, low: Number(limitConcept.low.toFixed(2)), high: Number(limitConcept.high.toFixed(2)) }
       : null;
 
-    // Opposing external liquidity target (nearest realistic pool >= 5R and <= 15R, else 5R projection)
+    // Opposing external liquidity target (config-driven intraday cap, or uncapped when null)
     const minTarget =
       dir === "bullish"
         ? entryPrice + risk * config.nyOpen.minRiskReward
         : entryPrice - risk * config.nyOpen.minRiskReward;
 
-    const maxReasonableRR = 15;
+    const maxTargetRR = config.nyOpen.maxIntradayTargetRR;
     const opposingRRs = planConcepts
       .filter(
         (c) =>
@@ -608,7 +617,7 @@ export function evaluateNyOpenChecklist(
         const rr = (dir === "bullish" ? price - entryPrice : entryPrice - price) / risk;
         return { price, rr };
       })
-      .filter((item) => item.rr > 0.5 && item.rr <= maxReasonableRR)
+      .filter((item) => item.rr > 0.5 && (maxTargetRR === null || item.rr <= maxTargetRR))
       .sort((a, b) => a.rr - b.rr);
 
     const qualifyingTarget = opposingRRs.find((item) => item.rr >= config.nyOpen.minRiskReward);
@@ -618,15 +627,19 @@ export function evaluateNyOpenChecklist(
       targetPrice = Number(qualifyingTarget.price.toFixed(2));
       plannedRR = Number(qualifyingTarget.rr.toFixed(1));
     } else if (opposingRRs.length > 0) {
-      // Nearest realistic opposing liquidity exists, but all pools within 15R are below minRiskReward
+      // Nearest realistic opposing liquidity exists, but all pools within cap are below minRiskReward
       const farthest = opposingRRs[opposingRRs.length - 1];
       targetPrice = Number(farthest.price.toFixed(2));
       plannedRR = Number(farthest.rr.toFixed(1));
     } else {
-      // Open air beyond 15R — project the model minimum 5R target
+      // Open air beyond cap — project the model minimum 5R target
       targetPrice = Number(minTarget.toFixed(2));
       plannedRR = config.nyOpen.minRiskReward;
     }
+
+    const limitedRoom =
+      plannedRR < config.nyOpen.minRiskReward &&
+      plannedRR >= config.nyOpen.limitedRoomMinRR;
 
     const partials = findSuggestedPartials(
       planConcepts,
@@ -645,6 +658,7 @@ export function evaluateNyOpenChecklist(
       stopLoss,
       targetPrice,
       plannedRR,
+      limitedRoom,
       partials,
       confirmingTime: confirmBarTime,
     };
@@ -664,8 +678,16 @@ export function evaluateNyOpenChecklist(
         reason: `Stop ${stopLoss.toFixed(2)} · Target ${targetPrice.toFixed(2)} (${plannedRR.toFixed(1)}R) · ${partials.length} suggested partial${partials.length === 1 ? "" : "s"}.`,
         details: partials.map((p) => `${p.label} @ ${p.price.toFixed(2)} (${p.rr.toFixed(1)}R)`),
       };
+    } else if (limitedRoom) {
+      step6 = {
+        number: 6,
+        title: `Stop, Partials & ≥${config.nyOpen.minRiskReward}R Target`,
+        status: "met",
+        reason: `Met with limited room (${plannedRR.toFixed(1)}R) — Stop ${stopLoss.toFixed(2)} · Target ${targetPrice.toFixed(2)}, scale partials at nearer liquidity (Month 02 Lec 03).`,
+        details: partials.map((p) => `${p.label} @ ${p.price.toFixed(2)} (${p.rr.toFixed(1)}R)`),
+      };
     } else {
-      rrFailedReason = `Planned R:R to opposing liquidity is ${plannedRR.toFixed(1)}R, below the ${config.nyOpen.minRiskReward}R model minimum.`;
+      rrFailedReason = `Planned R:R to opposing liquidity is ${plannedRR.toFixed(1)}R, below the ${config.nyOpen.limitedRoomMinRR}R minimum room threshold.`;
       step6 = {
         number: 6,
         title: `Stop, Partials & ≥${config.nyOpen.minRiskReward}R Target`,

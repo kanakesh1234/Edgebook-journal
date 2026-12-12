@@ -75,8 +75,12 @@ export interface NyOpenModelConfig {
   firstEntryMinuteET: number;
   /** End of NY AM window for the 9:30 Open Model in minutes from midnight ET (11:30 ET). */
   windowEndMinuteET: number;
-  /** Minimum planned Risk:Reward ratio required by the model. */
+  /** Minimum planned Risk:Reward ratio for a full-room target (5:1 benchmark). */
   minRiskReward: number;
+  /** Minimum R:R for 'Met with limited room' partial-taking setup (Month 02 Lec 03/04). */
+  limitedRoomMinRR: number;
+  /** Maximum intraday opposing-liquidity target R:R cap (null = no cap). */
+  maxIntradayTargetRR: number | null;
   /** Stop buffer beyond diverging wick in ticks. */
   stopBufferTicks: number;
   /** ATR multiplier tolerance to consider price "at / tapped" a key level. */
@@ -285,6 +289,8 @@ export const DEFAULT_CONCEPT_ENGINE_CONFIG: ConceptEngineConfig = {
     firstEntryMinuteET: 9 * 60 + 34,
     windowEndMinuteET: 11 * 60 + 30,
     minRiskReward: 5,
+    limitedRoomMinRR: 1.5,
+    maxIntradayTargetRR: 15,
     stopBufferTicks: 2,
     keyLevelTouchAtrTolerance: 0.6,
     keyLevelRegistry: NY_OPEN_KEY_LEVEL_REGISTRY,

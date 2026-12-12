@@ -210,12 +210,12 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
     return evaluateLiveTradeCoaching(activePos, px || activePos.entryPrice, checklist);
   }, [activePos, checklist, peerSymbol, curPeerPrice, curPrimaryPrice]);
 
-  // Step E: Short review for the most recently closed trade
+  // Step E: Short review for the most recently closed trade (aggregates partial-exit legs)
   const lastClosed = closedTrades.length > 0 ? closedTrades[closedTrades.length - 1] : null;
   const closedReview = useMemo(() => {
     if (!lastClosed || lastClosed.id === dismissedTradeId || !checklist) return null;
-    return evaluateClosedTradeReview(lastClosed, checklist);
-  }, [lastClosed, dismissedTradeId, checklist]);
+    return evaluateClosedTradeReview(lastClosed, checklist, undefined, closedTrades);
+  }, [lastClosed, closedTrades, dismissedTradeId, checklist]);
 
   if (!conceptEnabled || !checklist) return null;
 

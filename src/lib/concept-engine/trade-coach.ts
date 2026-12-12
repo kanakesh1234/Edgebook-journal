@@ -121,15 +121,32 @@ export function evaluateLiveTradeCoaching(
   };
 }
 
-/** Short mentor review card when a simulated trade closes. */
+/** Short mentor review card when a simulated trade closes (supports multi-leg partial exits). */
 export function evaluateClosedTradeReview(
   trade: SimTrade,
   checklist: NyOpenChecklistState | null,
   config: ConceptEngineConfig = DEFAULT_CONCEPT_ENGINE_CONFIG,
+  siblingLegs?: readonly SimTrade[],
 ): ClosedTradeReview {
   const plan = checklist?.tradePlan ?? null;
   const isLong = trade.side === "buy";
-  const exitPrice = trade.exitPrice ?? trade.entryPrice;
+
+  // Gather all closed legs belonging to the same position (partial exits share orderId)
+  const legs =
+    siblingLegs && siblingLegs.length > 0
+      ? siblingLegs.filter((t) => t.orderId === trade.orderId && t.symbol === trade.symbol)
+      : [trade];
+  const effectiveLegs = legs.length > 0 ? legs : [trade];
+  const totalQty = effectiveLegs.reduce((sum, l) => sum + Math.max(1, l.quantity), 0);
+  const weightedExitPrice =
+    effectiveLegs.reduce(
+      (sum, l) => sum + (l.exitPrice ?? l.entryPrice) * Math.max(1, l.quantity),
+      0,
+    ) / Math.max(1, totalQty);
+  const farthestExitPrice = isLong
+    ? Math.max(...effectiveLegs.map((l) => l.exitPrice ?? l.entryPrice))
+    : Math.min(...effectiveLegs.map((l) => l.exitPrice ?? l.entryPrice));
+  const hasPartialExits = effectiveLegs.length > 1;
 
   // 1. Entry vs recommended zone
   let entryScore = 1;
@@ -178,29 +195,37 @@ export function evaluateClosedTradeReview(
     stopScore = 0;
   }
 
-  // 3. R:R achieved
+  // 3. R:R achieved (blended across partial exits when multiple legs closed)
   const riskRef =
     trade.stopLoss !== null
       ? Math.abs(trade.entryPrice - trade.stopLoss)
       : sameSymbolPlan
         ? Math.abs(sameSymbolPlan.entryPrice - sameSymbolPlan.stopLoss)
         : 0;
-  const pnlPoints = isLong ? exitPrice - trade.entryPrice : trade.entryPrice - exitPrice;
+  const pnlPoints = isLong ? weightedExitPrice - trade.entryPrice : trade.entryPrice - weightedExitPrice;
   const rrAchieved = riskRef > 0 ? Number((pnlPoints / riskRef).toFixed(2)) : null;
 
   // 4. Partials taken vs suggested
   const suggestedCount = sameSymbolPlan?.partials.length ?? 0;
   const reachedPartials = (sameSymbolPlan?.partials ?? []).filter((p) =>
-    isLong ? exitPrice >= p.price : exitPrice <= p.price,
+    isLong ? farthestExitPrice >= p.price : farthestExitPrice <= p.price,
   );
   const partialsVerdict =
     !sameSymbolPlan && plan
-      ? `Partials tracked on ${plan.recommendedSymbol} (non-sweeping model side).`
+      ? hasPartialExits
+        ? `Scaled out across ${effectiveLegs.length} exits (avg ${weightedExitPrice.toFixed(2)}); model partials tracked on ${plan.recommendedSymbol}.`
+        : `Partials tracked on ${plan.recommendedSymbol} (non-sweeping model side).`
       : suggestedCount === 0
-        ? "No nearby PD-array partials queued on this move."
+        ? hasPartialExits
+          ? `Scaled out across ${effectiveLegs.length} exits (blended avg ${weightedExitPrice.toFixed(2)}).`
+          : "No nearby PD-array partials queued on this move."
         : reachedPartials.length > 0
-          ? `Exit cleared ${reachedPartials.length}/${suggestedCount} suggested PD-array partials (${reachedPartials[reachedPartials.length - 1].label}).`
-          : `Exited before first suggested partial (${sameSymbolPlan!.partials[0].label} @ ${sameSymbolPlan!.partials[0].price.toFixed(2)}).`;
+          ? hasPartialExits
+            ? `Scaled across ${effectiveLegs.length} exits and cleared ${reachedPartials.length}/${suggestedCount} suggested partials (${reachedPartials[reachedPartials.length - 1].label}).`
+            : `Exit cleared ${reachedPartials.length}/${suggestedCount} suggested PD-array partials (${reachedPartials[reachedPartials.length - 1].label}).`
+          : hasPartialExits
+            ? `Scaled across ${effectiveLegs.length} exits before first suggested partial (${sameSymbolPlan!.partials[0].label} @ ${sameSymbolPlan!.partials[0].price.toFixed(2)}).`
+            : `Exited before first suggested partial (${sameSymbolPlan!.partials[0].label} @ ${sameSymbolPlan!.partials[0].price.toFixed(2)}).`;
 
   // 5. Overall plan adherence
   const totalScore = entryScore + stopScore;
@@ -210,7 +235,7 @@ export function evaluateClosedTradeReview(
   const rrStr = rrAchieved !== null ? `${rrAchieved >= 0 ? "+" : ""}${rrAchieved.toFixed(2)}R` : "N/A";
   const summary =
     planFollowed === "Followed"
-      ? `Plan followed (${rrStr}). ${rrAchieved !== null && rrAchieved >= config.nyOpen.minRiskReward ? "Hit ≥5R target." : "Clean execution discipline."}`
+      ? `Plan followed (${rrStr}${hasPartialExits ? ` blended across ${effectiveLegs.length} exits` : ""}). ${rrAchieved !== null && rrAchieved >= config.nyOpen.minRiskReward ? "Hit ≥5R target." : "Clean execution discipline."}`
       : planFollowed === "Partial"
         ? `Partially followed (${rrStr}) — tighten entry side or stop placement next rep.`
         : `Off-plan (${rrStr}) — wait for confirmed NY 9:30 criteria and protect with a wick stop.`;

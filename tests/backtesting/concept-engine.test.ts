@@ -857,4 +857,219 @@ function etSec(year: number, month: number, day: number, hour: number, minute: n
   assert.ok(review.rrAchieved !== null && review.rrAchieved >= 5);
 }
 
-console.log("concept-engine Tier 1 + Trimmed Tier 2 + Teaching Layer + Tier 3 (C + D + E) tests passed");
+// ---------------------------------------------------------------------------
+// 15. Pre-Merge Hardening Regression & Edge-Case Tests
+// ---------------------------------------------------------------------------
+{
+  const { DEFAULT_CONCEPT_ENGINE_CONFIG } = await import("../../src/lib/concept-engine/config.ts");
+  const { evaluateSmtSuite } = await import("../../src/lib/concept-engine/detectors/smt.ts");
+  const { evaluateNyOpenChecklist } = await import("../../src/lib/concept-engine/ny-open-checklist.ts");
+  const { evaluateClosedTradeReview } = await import("../../src/lib/concept-engine/trade-coach.ts");
+
+  // 15a. Day 4 Regression: 1D Bearish overrides 4H Bullish -> Bullish 1m SMT CANNOT be A++
+  const d0 = etSec(2026, 11, 25, 0, 0);
+  const day = 86400;
+  const mnq1D: CandleData[] = [
+    bar(d0 + 0 * day, 21000, 21100, 20900, 21050),
+    bar(d0 + 1 * day, 21050, 21300, 21000, 21200), // STH1 = 21300
+    bar(d0 + 2 * day, 21200, 21220, 21020, 21050),
+    bar(d0 + 3 * day, 21050, 21180, 21010, 21150),
+    bar(d0 + 4 * day, 21150, 21360, 21100, 21120), // sweeps 21300 -> 1D Bearish SMT!
+    bar(d0 + 5 * day, 21120, 21140, 20950, 20980),
+  ];
+  const mes1D: CandleData[] = [
+    bar(d0 + 0 * day, 7000, 7030, 6970, 7015),
+    bar(d0 + 1 * day, 7015, 7090, 7000, 7060),     // STH1 = 7090
+    bar(d0 + 2 * day, 7060, 7065, 7005, 7015),
+    bar(d0 + 3 * day, 7015, 7050, 7000, 7045),
+    bar(d0 + 4 * day, 7045, 7080, 7020, 7025),     // lower high 7080 -> 1D Bearish SMT!
+    bar(d0 + 5 * day, 7025, 7030, 6980, 6990),
+  ];
+  const h4Start = d0 + 4 * day;
+  const h4 = 4 * 3600;
+  const mnq4h: CandleData[] = [
+    bar(h4Start + 0 * h4, 21000, 21020, 20950, 20980),
+    bar(h4Start + 1 * h4, 20980, 20990, 20900, 20940), // STL1 = 20900
+    bar(h4Start + 2 * h4, 20940, 21010, 20930, 21000),
+    bar(h4Start + 3 * h4, 21000, 21020, 20960, 20970),
+    bar(h4Start + 4 * h4, 20970, 20990, 20880, 20980), // sweeps 20900 -> 4H Bullish SMT!
+    bar(h4Start + 5 * h4, 20980, 21040, 20970, 21030),
+  ];
+  const mes4h: CandleData[] = [
+    bar(h4Start + 0 * h4, 6990, 7000, 6975, 6985),
+    bar(h4Start + 1 * h4, 6985, 6990, 6960, 6972),     // STL1 = 6960
+    bar(h4Start + 2 * h4, 6972, 6995, 6970, 6990),
+    bar(h4Start + 3 * h4, 6990, 6998, 6978, 6980),
+    bar(h4Start + 4 * h4, 6980, 6992, 6968, 6988),     // higher low 6968 -> 4H Bullish SMT!
+    bar(h4Start + 5 * h4, 6988, 7010, 6985, 7005),
+  ];
+
+  // 1m BULLISH SMT at 09:34 ET (conflicts with winning 1D Bearish SMT!)
+  const tOpen = etSec(2026, 12, 4, 9, 30);
+  const mnq1mBull: CandleData[] = [
+    bar(tOpen + 0, 21000, 21005, 20995, 20998),
+    bar(tOpen + 60, 20998, 21002, 20980, 20990),  // STL1 = 20980
+    bar(tOpen + 120, 20990, 21004, 20988, 21000),
+    bar(tOpen + 180, 21000, 21002, 20986, 20988),
+    bar(tOpen + 240, 20988, 20996, 20972, 20994), // 09:34 sweeps 20980 -> 1m Bullish SMT!
+    bar(tOpen + 300, 20994, 21010, 20992, 21008),
+  ];
+  const mes1mBull: CandleData[] = [
+    bar(tOpen + 0, 7000, 7002, 6998, 6999),
+    bar(tOpen + 60, 6999, 7001, 6990, 6995),      // STL1 = 6990
+    bar(tOpen + 120, 6995, 7002, 6994, 7000),
+    bar(tOpen + 180, 7000, 7001, 6994, 6995),
+    bar(tOpen + 240, 6995, 6999, 6992, 6998),     // higher low 6992 -> 1m Bullish SMT!
+    bar(tOpen + 300, 6998, 7006, 6997, 7005),
+  ];
+
+  const t935 = etSec(2026, 12, 4, 9, 35);
+  const smtConflict = evaluateSmtSuite(
+    "MNQ", "MES",
+    { "1m": mnq1mBull, "4h": mnq4h, "1D": mnq1D },
+    { "1m": mes1mBull, "4h": mes4h, "1D": mes1D },
+    t935,
+  );
+  assert.equal(smtConflict.dominantHtfDirection, "bearish", "1D Bearish must override 4H Bullish");
+  const snapConflict = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": mnq1mBull, "4h": mnq4h, "1D": mnq1D },
+    replayTime: t935,
+    tickSize: 0.25,
+  });
+  const clConflict = evaluateNyOpenChecklist({
+    primarySymbol: "MNQ", peerSymbol: "MES", primarySnapshot: snapConflict, peerSnapshot: null,
+    smtSuite: smtConflict, primary1mCandles: mnq1mBull, peer1mCandles: mes1mBull,
+    replayTime: t935, tickSize: 0.25,
+  });
+  assert.notEqual(clConflict.grade, "A++", "Bullish 1m SMT conflicting with winning 1D Bearish HTF MUST NEVER be A++");
+  assert.equal(clConflict.steps[2].status, "failed", "Step 3 must fail when 1m SMT conflicts with winning HTF");
+
+  // 15b. Config maxIntradayTargetRR (default 15R vs null no-cap) & Step 6 "Met with limited room (X.XR)"
+  assert.equal(DEFAULT_CONCEPT_ENGINE_CONFIG.nyOpen.maxIntradayTargetRR, 15, "Default cap is 15R");
+  assert.equal(DEFAULT_CONCEPT_ENGINE_CONFIG.nyOpen.limitedRoomMinRR, 1.5, "Limited room floor is 1.5R");
+
+  // Build a bearish setup where entry = 7003, stop = 7010.5 (risk = 7.5), and nearest PDL = 6980 (~3.1R < 5R)
+  const prevDayLimited = bar(etSec(2026, 12, 3, 14, 0), 7000, 7015, 6980, 7005); // PDL = 6980 -> 3.1R from 7003
+  const mes1mBear: CandleData[] = [
+    prevDayLimited,
+    bar(tOpen + 0, 7000, 7004, 6998, 7003),
+    bar(tOpen + 60, 7003, 7012, 7002, 7008),
+    bar(tOpen + 120, 7008, 7009, 7000, 7002),
+    bar(tOpen + 180, 7002, 7007, 7001, 7006),
+    bar(tOpen + 240, 7006, 7010, 7002, 7003),
+    bar(tOpen + 300, 7003, 7004, 6990, 6992),
+  ];
+  const mnq1mBear: CandleData[] = [
+    bar(tOpen + 0, 21000, 21010, 20995, 21008),
+    bar(tOpen + 60, 21008, 21030, 21005, 21020),
+    bar(tOpen + 120, 21020, 21022, 21002, 21005),
+    bar(tOpen + 180, 21005, 21018, 21000, 21015),
+    bar(tOpen + 240, 21015, 21038, 21010, 21012),
+    bar(tOpen + 300, 21012, 21014, 20980, 20982),
+  ];
+  const smtBear = evaluateSmtSuite(
+    "MNQ", "MES",
+    { "1m": mnq1mBear, "1D": mnq1D },
+    { "1m": mes1mBear, "1D": mes1D },
+    t935,
+  );
+  const snapP = evaluateConceptEngine({ symbol: "MNQ", candlesByTimeframe: { "1m": mnq1mBear, "1D": mnq1D }, replayTime: t935, tickSize: 0.25 });
+  const snapC = evaluateConceptEngine({ symbol: "MES", candlesByTimeframe: { "1m": mes1mBear, "1D": mes1D }, replayTime: t935, tickSize: 0.25 });
+  const clLimited = evaluateNyOpenChecklist({
+    primarySymbol: "MNQ", peerSymbol: "MES", primarySnapshot: snapP, peerSnapshot: snapC,
+    smtSuite: smtBear, primary1mCandles: mnq1mBear, peer1mCandles: mes1mBear,
+    replayTime: t935, tickSize: 0.25,
+  });
+  assert.equal(clLimited.steps[5].status, "met", "Step 6 meets with limited room when nearest liquidity is ~3R (Month 02 Lec 03)");
+  assert.ok(clLimited.steps[5].reason.includes("Met with limited room"), "Step 6 reason explicitly says Met with limited room");
+  assert.equal(clLimited.tradePlan?.limitedRoom, true, "tradePlan.limitedRoom flagged true");
+
+  // Verify maxIntradayTargetRR: null ("no cap") allows a 20R target while default 15R caps it
+  const prevDayFar = bar(etSec(2026, 12, 3, 14, 0), 7000, 7015, 6850, 7005); // PDL = 6850 -> ~20.4R from 7003
+  const mes1mFar = [prevDayFar, ...mes1mBear.slice(1)];
+  const snapCFar = evaluateConceptEngine({ symbol: "MES", candlesByTimeframe: { "1m": mes1mFar, "1D": mes1D }, replayTime: t935, tickSize: 0.25 });
+  const clCapped = evaluateNyOpenChecklist({
+    primarySymbol: "MNQ", peerSymbol: "MES", primarySnapshot: snapP, peerSnapshot: snapCFar,
+    smtSuite: smtBear, primary1mCandles: mnq1mBear, peer1mCandles: mes1mFar,
+    replayTime: t935, tickSize: 0.25,
+  }, DEFAULT_CONCEPT_ENGINE_CONFIG);
+  const clUncapped = evaluateNyOpenChecklist({
+    primarySymbol: "MNQ", peerSymbol: "MES", primarySnapshot: snapP, peerSnapshot: snapCFar,
+    smtSuite: smtBear, primary1mCandles: mnq1mBear, peer1mCandles: mes1mFar,
+    replayTime: t935, tickSize: 0.25,
+  }, { ...DEFAULT_CONCEPT_ENGINE_CONFIG, nyOpen: { ...DEFAULT_CONCEPT_ENGINE_CONFIG.nyOpen, maxIntradayTargetRR: null } });
+  assert.equal(clCapped.tradePlan?.plannedRR, 5, "Default 15R cap projects 5R instead of 20R pool");
+  assert.ok((clUncapped.tradePlan?.plannedRR ?? 0) > 15, "maxIntradayTargetRR: null allows uncapped >15R target");
+
+  // 15c. Edge Cases: Missing candles / data gaps & Half-session day
+  const emptySnap = evaluateConceptEngine({ symbol: "MNQ", candlesByTimeframe: { "1m": [] }, replayTime: t935, tickSize: 0.25 });
+  const emptySmt = evaluateSmtSuite("MNQ", "MES", { "1m": [] }, { "1m": [] }, t935);
+  const emptyCl = evaluateNyOpenChecklist({
+    primarySymbol: "MNQ", peerSymbol: "MES", primarySnapshot: emptySnap, peerSnapshot: null,
+    smtSuite: emptySmt, primary1mCandles: [], peer1mCandles: [], replayTime: t935, tickSize: 0.25,
+  });
+  assert.equal(emptyCl.overallStatus, "scanning");
+  assert.equal(emptyCl.steps.length, 6);
+
+  // Data gap + Half-session day (bars stop at 13:00 ET)
+  const halfDayBars: CandleData[] = [
+    bar(etSec(2026, 11, 27, 9, 30), 21000, 21010, 20995, 21005),
+    // 45-minute data gap
+    bar(etSec(2026, 11, 27, 10, 15), 21020, 21035, 21015, 21030),
+    bar(etSec(2026, 11, 27, 13, 0), 21040, 21045, 21030, 21035),
+  ];
+  const halfSnap = evaluateConceptEngine({
+    symbol: "MNQ", candlesByTimeframe: { "1m": halfDayBars },
+    replayTime: etSec(2026, 11, 27, 13, 0), tickSize: 0.25,
+  });
+  assert.ok(halfSnap.concepts.every((c) => Number.isFinite(c.high) && Number.isFinite(c.low)), "No NaN on data gaps / half-session day");
+
+  // 15d. Edge Case: Switching instruments mid-replay (MES primary <-> MNQ peer) & Jump Back/Forward Determinism
+  const smtSwapped = evaluateSmtSuite(
+    "MES", "MNQ",
+    { "1m": mes1mBear, "1D": mes1D },
+    { "1m": mnq1mBear, "1D": mnq1D },
+    t935,
+  );
+  const clSwapped = evaluateNyOpenChecklist({
+    primarySymbol: "MES", peerSymbol: "MNQ", primarySnapshot: snapC, peerSnapshot: snapP,
+    smtSuite: smtSwapped, primary1mCandles: mes1mBear, peer1mCandles: mnq1mBear,
+    replayTime: t935, tickSize: 0.25,
+  });
+  assert.equal(clSwapped.grade, clLimited.grade, "Switching primary/peer instruments preserves grade");
+  assert.equal(clSwapped.tradePlan?.recommendedSymbol, "MES", "Recommended non-sweeping symbol stays MES after swap");
+
+  // Jump forward -> backward -> forward produces identical snapshot & checklist
+  const snapBack = evaluateConceptEngine({ symbol: "MNQ", candlesByTimeframe: { "1m": mnq1mBear, "1D": mnq1D }, replayTime: etSec(2026, 12, 4, 9, 32), tickSize: 0.25 });
+  const snapForwardAgain = evaluateConceptEngine({ symbol: "MNQ", candlesByTimeframe: { "1m": mnq1mBear, "1D": mnq1D }, replayTime: t935, tickSize: 0.25 });
+  assert.ok(snapBack.concepts.every((c) => c.confirmedAt <= etSec(2026, 12, 4, 9, 32)), "Jumping backwards hides future concepts");
+  assert.deepEqual(
+    snapForwardAgain.concepts.map((c) => c.id),
+    snapP.concepts.map((c) => c.id),
+    "Jumping backwards then forwards is 100% deterministic",
+  );
+
+  // 15e. Edge Case: Closed trade with partial exits (3 scale-out legs sharing orderId)
+  const leg1 = {
+    id: "trd-p1", orderId: "ord-scale-1", symbol: "MES", side: "sell" as const, quantity: 1,
+    entryTime: t935, entryPrice: 7003, exitTime: t935 + 300, exitPrice: 6995.5, // +1.0R
+    stopLoss: 7010.5, takeProfit: null, grossPnl: 37.5, commission: 1, fees: 0.5, netPnl: 36,
+    ticks: 30, points: 7.5, durationSeconds: 300, mae: -5, mfe: 40,
+  };
+  const leg2 = {
+    ...leg1, id: "trd-p2", quantity: 1, exitTime: t935 + 600, exitPrice: 6988, // +2.0R
+    points: 15, ticks: 60, grossPnl: 75, netPnl: 73.5, durationSeconds: 600,
+  };
+  const leg3 = {
+    ...leg1, id: "trd-p3", quantity: 1, exitTime: t935 + 900, exitPrice: 6980.5, // +3.0R
+    points: 22.5, ticks: 90, grossPnl: 112.5, netPnl: 111, durationSeconds: 900,
+  };
+  const partialReview = evaluateClosedTradeReview(leg3, clLimited, DEFAULT_CONCEPT_ENGINE_CONFIG, [leg1, leg2, leg3]);
+  assert.equal(partialReview.planFollowed, "Followed");
+  assert.equal(partialReview.rrAchieved, 2, "Blended R:R across 1R + 2R + 3R equal legs = +2.0R");
+  assert.ok(partialReview.partialsVerdict.includes("3 exits"), "Partial review acknowledges multi-leg scale-out");
+  assert.ok(partialReview.summary.includes("blended across 3 exits"), "Summary reflects blended multi-leg exit");
+}
+
+console.log("concept-engine Tier 1 + Trimmed Tier 2 + Teaching Layer + Tier 3 (C + D + E) + Hardening tests passed");
