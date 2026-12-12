@@ -19,8 +19,14 @@ All 9 Phase 1 questions have been answered and locked in by the user. One item (
 
 ---
 
-## Review-Loop Open Questions (Logged Without Guessing)
+## Review-Loop Open Questions (Resolved)
 
-1. **`1m` Mitigation Blocks in `Normal` Density**: After filtering `1m` Mitigation Blocks to require displacement, they are much quieter, but on choppy days `1m` Mitigation Blocks can still appear alongside `15m`/`1m` Breakers. Should `1m` Mitigation Blocks remain visible in `Normal` density (lower priority than Breakers) or be shown only in `Full` density?
-2. **`Reflected FPFVG` (Pre-Tier 3 Reminder)**: Still absent from all 124 mentor `.md` files and currently skipped. Before we build the Tier 3 Guided NY 9:30 Checklist (which lists key levels when HTF SMT is absent), please confirm whether to keep `Reflected FPFVG` skipped or supply your rule for it.
+1. **`1m` Mitigation Blocks in `Normal` Density** — **RESOLVED**: Show in **`Full` density only** (hidden in `Minimal` and `Normal`). Implemented via `config.density.*.show1mMitigationBlocks` (`0cf5bab`).
+2. **`Reflected FPFVG`** — **RESOLVED**: Keep skipped for now; `NY_OPEN_KEY_LEVEL_REGISTRY` in `config.ts` is config-driven so adding `Reflected FPFVG` later requires writing one detector and adding one line to the registry without changing checklist logic (`0cf5bab`, `48dd427`).
+
+---
+
+## Tier 3 Open Questions (Logged Without Guessing)
+
+1. **Intraday Max Target Range (`15R` cap vs. distant `PWH`/`PWL`)**: During `Wed Dec 2` replay, an old multi-week high sat `138.6R` away. We capped the Step 6 opposing-liquidity target selector to the nearest opposing liquidity pool within `[5R, 15R]` (projecting `5R` when price is in open air beyond `15R`). Confirm whether you want `maxReasonableRR` (`15R`) exposed in `config.ts` or tuned to a specific cap (e.g. `10R` or `20R`).
 

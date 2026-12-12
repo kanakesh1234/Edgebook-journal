@@ -102,3 +102,48 @@
 ## Automated Verification
 - `npm run typecheck` — **PASS**
 - `tests/backtesting/concept-engine.test.ts` (including Daily-only Suspension Block, Prefix Equivalence Zero-Lookahead suite, and Section 11 regression tests for non-displacement `1m` chop & Breaker tap zero-lookahead) — **PASS**
+
+---
+
+# Tier 3 Safari Check Loop (Steps C, D, E: ES vs NQ SMT, NY 9:30 Checklist & Trade Coach)
+
+**Branch**: `feature/concept-engine`
+**Commits Reviewed**: `0cf5bab` (Step C), `48dd427` (Step D), `82075ad` (Step E), plus fixes `4eef999` and `98e8dbe`
+**Instruments**: `MNQ` + `MES` (dual-pane replay, `Normal` density) + `NQ` single-instrument fallback check
+
+## Summary of Replayed Days (Tier 3)
+
+| Day | Date | Scenario Covered | Checkpoints Reviewed | Findings | Post-Fix Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Day 1** | `Tue Dec 1, 2026` (`MNQ+MES`) | Settle window + `09:34+` scan + `5m SMT` | `09:32`, `09:33`, `09:36`, `09:41 ET` | 2 findings (right dock clipping, `1m SMT` label/note pileup) | **Fixed (`4eef999`) & verified** |
+| **Day 2** | `Wed Dec 2, 2026` (`MNQ+MES`) | **HTF Conflict** (`1D` bearish vs `1H` bullish) + **Key-Level Fallback** (`Grade A`, Step 3 `FAIL`) + **Live Trade Coach & Closed Review** | `09:30`, `09:35`, `09:56`, `09:59 ET` (+ live `MNQ BUY` & close) | 2 findings (stale `138.6R`/`627.7R` distant target, cross-symbol `MNQ` vs `MES` trade coach comparison) | **Fixed (`98e8dbe`) & verified** (`Target 7440.50 (13.5R)`) |
+| **Day 3** | `Thu Dec 3, 2026` (`MNQ+MES`) | **Key-Level Fallback** (`Grade A`, Step 3 `FAIL`, Step 4 `MET` via `Thu RTH ORG`) | `09:30`, `09:33`, `09:47 ET` | **0 findings** | **Clean pass** (`Target 27532.75 (12.2R)`) |
+| **Day 4** | `Fri Dec 4, 2026` (`MNQ+MES`) | **`A++` Model Day** + **HTF Conflict** (`1D` bearish overrides `4H` bullish) + **After the move** + **`390px` narrow viewport** | `09:30`, `09:34`, `09:48`, `10:11 ET` + `390 × 1366` mobile | **0 findings** | **Clean pass** (`A++ Bearish Setup`, `Short MES @ 7365.25`, `Target 7328.00 (6.2R)`) |
+| **Day 5** | `Mon Dec 7, 2026` (`NQ` single) | **No Valid Setup** + single-instrument graceful fallback (`"Load a second instrument to see SMT"`) | `09:30 ET` | **0 findings** | **Clean pass** (`NO SETUP`, Steps 3–6 `FAIL`) |
+
+## Tier 3 Findings & Fixes
+
+### Finding T3-1 — Right-edge clipping in desktop `NY 9:30 Checklist` dock
+- **Date / Time**: `Tue Dec 1, 2026 · 09:32–09:41 ET` (`1m`, Desktop)
+- **What Was Seen**: `NyOpenPanel` used `w-[308px]` inside `.tv-right-dock` (`276px`), clipping the right-aligned `MET`/`WAIT`/`SOON` status pills and `✕` button by ~30px.
+- **Fix (`4eef999`)**: Updated `NyOpenPanel` desktop container to `w-full min-w-0` so it fills the `276px` dock cleanly with zero horizontal clipping.
+
+### Finding T3-2 — Pre-open `1m SMT` label and reaction-note pileup
+- **Date / Time**: `Tue Dec 1, 2026 · 09:33–09:41 ET` (`1m`, Desktop)
+- **What Was Seen**: `"smt_divergence"` was in `ALWAYS_KEEP_TYPES` in `chart-pane.tsx`, causing 5–6 pre-market `1m SMT` lines and 3–4 overlapping SMT reaction note pills to cluster between `09:05` and `09:30`.
+- **Fix (`4eef999`)**: Removed `"smt_divergence"` from unconditional `ALWAYS_KEEP_TYPES`; kept all HTF (`15m+`) SMTs always visible while capping `1m`/`5m` SMTs on the chart via the config-driven density preset (`bucketLimit1m`). `NyOpenPanel` continues evaluating the full uncapped `evaluateSmtSuite`.
+
+### Finding T3-3 — Distant historical liquidity produced unrealistic `138.6R` / `627.7R` targets in Step 6
+- **Date / Time**: `Wed Dec 2, 2026 · 09:56–09:59 ET` (`MNQ+MES`)
+- **What Was Seen**: Step 6 selected `Math.max(...opposingLiquidity)`, pulling a stale multi-week high `+2,700 pts` away (`30224.50`, `138.6R`) on `MNQ` and `7897.75` (`627.7R`) on `MES`.
+- **Fix (`98e8dbe`)**: Updated `ny-open-checklist.ts` to select the nearest opposing major liquidity pool within realistic intraday range (`[minRiskReward, 15R]`), projecting `minRiskReward` (`5R`) only when price is in open air beyond `15R`, and accurately failing Step 6 when nearer liquidity caps room below `5R`. Re-verified on `Wed Dec 2 @ 09:59 ET` (`Target 7440.50 (13.5R)` at visible `1H EQH`), `Thu Dec 3` (`12.2R`), and `Fri Dec 4` (`6.2R` / `5.0R`).
+
+### Finding T3-4 — Cross-symbol price comparison in Step E Trade Coach & Closed Trade Review
+- **Date / Time**: `Wed Dec 2, 2026 · 09:59 ET` (live `MNQ BUY` position while latest `1m SMT` switched model plan to `MES`)
+- **What Was Seen**: `Live Coach` and `Trade Review` compared `MNQ` entry/exit prices (`~27,435`) against `MES` stop/partial prices (`~7,426`), showing bogus `✓` cleared partials and `-125.00R`.
+- **Fix (`98e8dbe`)**: Guarded both `evaluateLiveTradeCoaching` and `evaluateClosedTradeReview` in `trade-coach.ts` with `sameSymbolPlan = plan && plan.recommendedSymbol === position.symbol ? plan : null`, preventing any cross-instrument price, stop, or partial comparison and explicitly noting when the model plan is on the peer instrument.
+
+## Tier 3 Automated Verification
+- `npm run typecheck` — **PASS**
+- `tests/backtesting/concept-engine.test.ts` (Sections 1–14, including SMT zero-lookahead prefix equivalence, HTF conflict weighting, NY 9:30 checklist prefix equivalence, Path A `A++`, Path B key-level registry fallback, `"No valid setup"` failed steps, and Step E live coaching + post-trade review) — **PASS**
+

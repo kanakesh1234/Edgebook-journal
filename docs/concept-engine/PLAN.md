@@ -49,12 +49,12 @@ Feature Flag: `conceptEngineEnabled` (keeps v1 backtesting 100% intact and reach
 - [x] Restrict Suspension Block detection to Daily (`1D`) only + carry-forward age labels + tests + docs (`6df0408`)
 - [x] Replay >= 4 real days in Safari (`MNQ + MES`, including trend day, range day, clear NY 9:30 reaction day, and `390px` mobile check) and log every finding in `docs/concept-engine/REVIEW_LOG.md`
 - [x] Apply small, tested visual/detector refinements (`66c1ce5`, `4fcf6d6`) until a full replay day has no findings (`Mon Dec 7, 2026` — 0 findings); log unclear mentor rules in `docs/concept-engine/OPEN_QUESTIONS.md`
-- [ ] **GATE**: Stop and present `REVIEW_LOG.md` summary before starting Tier 3 (SMT & Guided NY 9:30 Checklist)
+- [x] **GATE**: User approved review loop (`1m` Mitigation Full-only, config-driven NY key-level registry, Reflected FPFVG skipped)
 
 ### Milestone 2.4: Tier 3 — Dual-Instrument ES vs. NQ SMT & Reaction Synthesizer
-- [ ] Dual-instrument `ES`/`MES` vs `NQ`/`MNQ` SMT divergence detector (HTF `4H`/`1H` + `1m` wick slope lines + `A++` confluence grading)
-- [ ] Exact-moment `ReactionEvent` synthesizer (tap, CE/MT respect, liquidity sweep rejection, SMT confirmation, invalidation)
-- [ ] All Phase 2 unit tests green (including zero-lookahead tests)
+- [x] Dual-instrument `ES`/`MES` vs `NQ`/`MNQ` (and `YM`/`RTY`) multi-TF (`1m/5m/15m/1h/4h/1D`) SMT divergence detector with config-driven TF weighting, recency/proximity scoring, HTF conflict resolution, and single-instrument fallback (`0cf5bab`)
+- [x] Exact-moment `ReactionEvent` synthesizer including SMT confirmation notes & Click-to-Learn SMT mentor citation (`0cf5bab`)
+- [x] All Phase 2 + Tier 3 unit tests green (including strict zero-lookahead prefix-equivalence tests)
 
 ## Phase 3: The Teaching Layer (`src/components/backtesting/concept-engine/`)
 *Calm Apple-style Liquid Glass UI using Edgebook tokens; Safari-verified after every milestone.*
@@ -71,15 +71,13 @@ Feature Flag: `conceptEngineEnabled` (keeps v1 backtesting 100% intact and reach
 - [x] Category layer toggles (`Liquidity & Levels`, `FVG / Imbalance`, `Order & Suspension Blocks`, `Structure & MSS`, `Time & Sessions`) + `Learn` / `Practice` mode switch (`Reveal & Compare`)
 - [x] **Safari Verification**: Replayed 2 real days (`Dec 1` & `Dec 2, 2026` MNQ/MES), verified zero-lookahead before/during/after NY 9:30 reaction notes, Click-to-Learn + `"Show me another example"` jump, Practice Mode (`Reveal & Compare`), Density presets, and `390px` narrow viewport
 
-### Milestone 3.3: Guided Live Checklist (NY Open Model) & Learn / Practice / Test Modes
-- [ ] Build Guided Setup Checklist sidebar/drawer for Model 1 (NY 9:30 Open → 9:34 settle → HTF SMT `A++` vs Manipulation into Key Level → Entry/Stop/Target)
-- [ ] Implement Learn, Practice, and Test modes
-- [ ] **Safari Verification**: Walk through full NY Open session in Learn, Practice, and Test modes
+### Milestone 3.3: Guided Live Checklist (NY Open Model)
+- [x] Build Guided Setup Checklist desktop right-dock / compact mobile sheet for Model 1 (HTF bias, `09:30–09:33` settle countdown, `09:34+` `A++` HTF-backed SMT, config-driven Key-Level + SMT fallback, non-sweeper entry + limit option, stop beyond wick + `≥5R` target + suggested PD-array partials, explicit `No valid setup` state) (`48dd427`)
+- [x] **Safari Verification**: Replayed 5 real days (`Dec 1, 2, 3, 4, 7` across `MNQ+MES` and single-instrument `NQ`), fixed dock clipping, `1m SMT` clutter, distant target cap, and cross-symbol coaching (`4eef999`, `98e8dbe`), verified `390px` mobile sheet
+- [ ] Deferred: Dedicated Test mode scoring
 
-### Milestone 3.4: Trade Management Coaching, Post-Trade Review & Progress Tracking
-- [ ] Hook into `order-engine.ts` for live Trade Management Coaching (stop placement vs wick/MT, premature BE warning, partial scaling reminders, 4 abort triggers)
-- [ ] Post-Trade Review card grading entry alignment against active HTF bias, PD arrays, SMT, and R:R
-- [ ] Per-user Concept Mastery & Progress tracker (isolated from existing journal persistence contracts)
-- [ ] Write `docs/concept-engine/RECOMMENDED_PLAN.md` (optimal trading plan for NY session `NQ`/`MNQ` futures on small prop accounts)
-- [ ] **Final Safari Verification**: Full end-to-end replay, simulated trade + review, mobile/desktop check, zero console errors
-- [ ] **GATE**: Present full demo & results to user before any merge to `main`
+### Milestone 3.4: Trade Management Coaching (Light), Post-Trade Review & Remaining Polish
+- [x] Hook into `openPositions` for Light Live Trade Management Coaching (planned wick stop, suggested PD-array partials with reached checkmarks, live R & planned R:R, cross-symbol guard — zero changes to `storage.ts`/`drive.ts`/`store.ts` persistence) (`82075ad`, `98e8dbe`)
+- [x] Post-Trade Short Review card on trade close (entry vs recommended zone, stop placement, partials vs suggested, R:R achieved, plan followed) (`82075ad`, `98e8dbe`)
+- [ ] Remaining for next phase (pending approval): Per-user Concept Mastery tracker, `RECOMMENDED_PLAN.md`, and deferred Tier 2 blocks/FX clocks/IPDA
+- [ ] **GATE**: Present Tier 3 results & `REVIEW_LOG.md` to user — STOP before any production deploy or merge to `main`
