@@ -43,6 +43,7 @@ import {
   IconUpload,
 } from "./icons";
 import { usePaletteOverride } from "./usePaletteOverride";
+import { GlassCard, InsetGroup, InsetRow, Pill, SegmentedControl } from "@/components/ui/apple";
 
 export interface ImportRowPreview {
   date: string;
@@ -612,47 +613,23 @@ export function LogTradeStep(props: LogTradeStepProps) {
                   animate={props.dirPulseSeq > 0 && !props.direction ? { x: [0, -3, 3, 0] } : undefined}
                   transition={{ duration: 0.26 }}
                   id="flow-direction-control"
-                  role="radiogroup"
-                  aria-label="Direction"
-                  className="grid grid-cols-2 gap-2 rounded-xl p-1"
-                  style={{
-                    background: "var(--lr-bg-input)",
-                    border:
-                      props.dirPulseSeq > 0 && !props.direction
-                        ? "1px solid var(--lr-accent-border)"
-                        : "1px solid var(--lr-border)",
-                  }}
+                  className={cn(
+                    "rounded-[12px]",
+                    props.dirPulseSeq > 0 && !props.direction && "ring-2 ring-gold/55",
+                  )}
                 >
-                  {(["long", "short"] as const).map((d) => {
-                    const active = props.direction === d;
-                    return (
-                      <button
-                        key={d}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => {
-                          haptic.selection();
-                          props.onDirectionChange(d);
-                        }}
-                        className="relative h-10 rounded-[9px] text-[14px] font-semibold transition-all duration-150 focus-visible:outline-none active:scale-[0.98]"
-                        style={
-                          active
-                            ? {
-                                background: d === "long" ? "var(--lr-profit-bg)" : "var(--lr-loss-bg)",
-                                border: `1px solid ${d === "long" ? "var(--lr-profit-border)" : "var(--lr-loss-border)"}`,
-                                color: d === "long" ? "var(--lr-profit)" : "var(--lr-loss)",
-                              }
-                            : {
-                                border: "1px solid transparent",
-                                color: "var(--lr-text-secondary)",
-                              }
-                        }
-                      >
-                        {d === "long" ? "Long" : "Short"}
-                      </button>
-                    );
-                  })}
+                  <SegmentedControl
+                    value={props.direction}
+                    label="Direction"
+                    layoutId="lr-direction-thumb"
+                    size="md"
+                    fullWidth
+                    onChange={(d) => props.onDirectionChange(d)}
+                    options={[
+                      { id: "long", label: "Long", tone: "profit" },
+                      { id: "short", label: "Short", tone: "loss" },
+                    ]}
+                  />
                 </motion.div>
 
                 {liveMetrics.length > 0 && (
@@ -705,36 +682,13 @@ export function LogTradeStep(props: LogTradeStepProps) {
             {/* LEFT COLUMN: Execution (When & How) + Position (Instrument, Size, Details) */}
             <div className="space-y-4 lg:col-span-7">
               {/* Execution Card */}
-              <section className="lr-card p-4 space-y-3.5" aria-label="Execution prices and times">
-                <div className="flex items-center justify-between">
-                  <h3 className="lr-section-label">Execution</h3>
-                  <button
-                    type="button"
-                    aria-expanded={holdEditOpen}
-                    onClick={() => {
-                      haptic.selection();
-                      setHoldEditOpen((v) => {
-                        const next = !v;
-                        if (next) requestAnimationFrame(() => document.getElementById("flow-hold-min")?.focus());
-                        return next;
-                      });
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium tabular-nums transition-colors"
-                    style={{
-                      background: "var(--lr-bg-elevated)",
-                      border: "1px solid var(--lr-border)",
-                      color: props.holdDurationLabel ? "var(--lr-text-primary)" : "var(--lr-text-muted)",
-                    }}
-                  >
-                    <IconClock className="h-3.5 w-3.5 opacity-75" />
-                    <span>{props.holdDurationLabel ?? "Hold time"}</span>
-                  </button>
-                </div>
+              <section className="lr-card p-4 space-y-3" aria-label="Execution prices and times">
+                <h3 className="lr-section-label">Execution</h3>
 
-                {/* Entry & Exit side-by-side */}
+                {/* Entry & Exit side-by-side on GlassCard */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {/* Entry */}
-                  <div className="lr-card-subtle p-3 space-y-2">
+                  <GlassCard padding="sm" className="flex flex-col justify-between space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor="flow-entry-price" className="lr-field-label">
                         Entry
@@ -767,10 +721,10 @@ export function LogTradeStep(props: LogTradeStepProps) {
                       placeholder="0.00"
                       className="lr-input w-full px-3 py-2 text-[16px] font-semibold tabular-nums"
                     />
-                  </div>
+                  </GlassCard>
 
                   {/* Exit */}
-                  <div className="lr-card-subtle p-3 space-y-2">
+                  <GlassCard padding="sm" className="flex flex-col justify-between space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor="flow-exit-price" className="lr-field-label">
                         Exit
@@ -803,59 +757,59 @@ export function LogTradeStep(props: LogTradeStepProps) {
                       placeholder="—"
                       className="lr-input w-full px-3 py-2 text-[16px] font-semibold tabular-nums"
                     />
-                  </div>
+                  </GlassCard>
                 </div>
 
-                {/* Inline Hold-Time Override */}
-                <AnimatePresence initial={false}>
-                  {holdEditOpen && (
-                    <motion.div
-                      key="hold-override"
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: "auto" }}
-                      exit={{ opacity: 0, height: 0 }}
-                      transition={EXPAND}
-                      className="overflow-hidden"
-                    >
-                      <div
-                        className="flex items-center justify-between gap-3 rounded-xl px-3 py-2.5"
-                        style={{
-                          background: "var(--lr-bg-elevated)",
-                          border: "1px solid var(--lr-border)",
-                        }}
+                {/* Separate Hold Time Card */}
+                <GlassCard padding="sm" className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <IconClock className="h-4 w-4 shrink-0 text-gold-deep dark:text-gold" />
+                    <div className="min-w-0">
+                      <label htmlFor="flow-hold-min" className="lr-field-label block">
+                        Hold time
+                      </label>
+                      <span className="block text-[11.5px] text-[var(--lr-text-muted)]">
+                        {props.manualHoldMin.trim()
+                          ? "Manual override"
+                          : props.holdDurationLabel
+                            ? `Auto · ${props.holdDurationLabel}`
+                            : "Enter minutes or set entry/exit times"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <div className="relative flex items-center">
+                      <input
+                        id="flow-hold-min"
+                        aria-label="Hold time in minutes"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        value={props.manualHoldMin}
+                        onChange={(e) => props.onManualHoldMinChange(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
+                        placeholder={props.autoHoldMin !== null ? String(props.autoHoldMin) : "—"}
+                        className="lr-input w-20 px-2.5 py-1.5 pr-7 text-right text-[14px] font-semibold tabular-nums"
+                      />
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute right-2.5 text-[11.5px] font-medium text-[var(--lr-text-muted)]"
                       >
-                        <label htmlFor="flow-hold-min" className="text-[12.5px] font-medium" style={{ color: "var(--lr-text-secondary)" }}>
-                          Hold duration (minutes)
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <input
-                            id="flow-hold-min"
-                            aria-label="Override hold time in minutes"
-                            inputMode="numeric"
-                            autoComplete="off"
-                            value={props.manualHoldMin}
-                            onChange={(e) => props.onManualHoldMinChange(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
-                            placeholder={props.autoHoldMin !== null ? String(props.autoHoldMin) : "0"}
-                            className="lr-input w-20 px-2.5 py-1 text-right text-[14px] font-semibold tabular-nums"
-                          />
-                          {props.manualHoldMin.trim() && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                haptic.selection();
-                                props.onManualHoldMinChange("");
-                              }}
-                              className="text-[12px] font-medium hover:underline"
-                              style={{ color: "var(--lr-accent-bright)" }}
-                            >
-                              Reset
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                        m
+                      </span>
+                    </div>
+                    {props.manualHoldMin.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic.selection();
+                          props.onManualHoldMinChange("");
+                        }}
+                        className="text-[12px] font-medium text-[var(--lr-accent-bright)] hover:underline"
+                      >
+                        Auto
+                      </button>
+                    )}
+                  </div>
+                </GlassCard>
               </section>
 
               {/* Position Card — Instrument + Quantity (Restored to visible) + Rare Details */}

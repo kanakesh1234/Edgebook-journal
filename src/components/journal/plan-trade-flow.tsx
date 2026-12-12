@@ -1553,6 +1553,12 @@ export function PlanTradeFlow({
           fees: brokerFeesRef.current,
           holdDuration: holdDurationLabel ?? live?.holdDuration ?? null,
           holdMinutes: effectiveHoldMinutes ?? live?.holdMinutes ?? null,
+          holdTimeSource:
+            manualHoldMin.trim()
+              ? "manual"
+              : effectiveHoldMinutes !== null
+                ? "auto"
+                : live?.holdTimeSource ?? null,
           ...(trail.movedCount > 0 || leftCombinedReason
             ? {
                 review: {

@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { Spinner } from "@/components/ui/button";
 import { haptic } from "@/lib/haptics";
 import { GLASS_HUES, HIG_FONT_FAMILY, HIG_SPRING, HIG_SURFACE, SETTINGS_TILE_BG, type GlassHueId, type SettingsTileHue } from "./liquid-glass-tokens";
+import { AnalogClockIcon, TimeWheel } from "@/components/ui/apple";
 
 /** Formats a numeric string with thousands separators while preserving partial decimals and leading sign. */
 export function formatThousandsLive(raw: string): string {
@@ -1525,8 +1526,8 @@ export function TimeField({
     const el = triggerRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const popW = Math.max(248, Math.min(272, r.width + 48));
-    const popH = 156;
+    const popW = Math.max(256, Math.min(280, r.width + 56));
+    const popH = 296;
     const spaceBelow = window.innerHeight - r.bottom;
     const top = spaceBelow >= popH + 12 ? r.bottom + 8 : Math.max(12, r.top - popH - 8);
     const left = Math.max(12, Math.min(window.innerWidth - popW - 12, r.left));
@@ -1633,8 +1634,9 @@ export function TimeField({
             e.stopPropagation();
             openPopover();
           }}
-          className="inline-flex items-center gap-1 rounded-[6px] py-0.5 text-[13px] leading-[18px] tabular-nums text-black/55 transition-colors hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B36A]/60 dark:text-white/55 dark:hover:text-white"
+          className="inline-flex items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 text-[12.5px] font-medium leading-[18px] tabular-nums text-black/60 transition-colors hover:bg-black/[0.04] hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B36A]/60 dark:text-white/60 dark:hover:bg-white/[0.06] dark:hover:text-white"
         >
+          <AnalogClockIcon hhmm={value} className={value ? "text-gold-deep dark:text-gold" : "opacity-65"} />
           <span>{value ? `${value} NY` : "Add time"}</span>
         </button>
       ) : (
@@ -1692,8 +1694,16 @@ export function TimeField({
             animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
             exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -2 }}
             transition={reduce ? { duration: 0.08 } : HIG_SPRING}
-            style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.width, zIndex: 100 }}
-            className="rounded-[20px] bg-surface/95 p-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-[40px] backdrop-saturate-[180%] dark:bg-[#2C2C2E]/95"
+            style={{
+              position: "fixed",
+              top: pos.top,
+              left: pos.left,
+              width: pos.width,
+              zIndex: 100,
+              backdropFilter: "blur(40px) saturate(180%)",
+              WebkitBackdropFilter: "blur(40px) saturate(180%)",
+            }}
+            className="rounded-[20px] border border-line/80 bg-surface/95 p-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.1)] dark:border-white/[0.1] dark:bg-[#1C1C21]/95"
           >
             <div className="flex items-center justify-between gap-2 pb-2.5">
               <span className="truncate text-[13px] font-medium text-black/60 dark:text-white/60">
@@ -1753,7 +1763,20 @@ export function TimeField({
               </button>
             </motion.div>
 
-            <div className="mt-2.5 flex items-center justify-between gap-2">
+            <TimeWheel
+              hhmm={draft || value}
+              onChange={(nextHhMm) => {
+                setDraft(nextHhMm);
+                if (!validateTime || validateTime(nextHhMm)) {
+                  onChange(nextHhMm);
+                } else {
+                  haptic.error();
+                  setShakeSeq((n) => n + 1);
+                }
+              }}
+            />
+
+            <div className="mt-2 flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => {

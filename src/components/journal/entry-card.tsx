@@ -9,6 +9,7 @@ import { useUi } from "@/lib/ui-store";
 import { formatVideoDuration } from "@/lib/videos";
 import { useImageUrls } from "@/lib/hooks";
 import { formatGapShort } from "@/lib/trade-timing";
+import { formatHold, holdMinutes } from "@/lib/holdtime";
 import { CheckIcon, ImageIcon, TrendingDownIcon, TrendingUpIcon } from "@/components/ui/icons";
 import { FirmBadge } from "@/components/ui/firm-badge";
 import { cn } from "@/lib/utils";
@@ -63,6 +64,8 @@ export function EntryCard({
   const tone = entry.pnl > 0 ? "text-profit" : entry.pnl < 0 ? "text-loss" : "text-muted";
   const Dir = entry.direction === "short" ? TrendingDownIcon : TrendingUpIcon;
   const gapLabel = formatGapShort(entry.gapFromPreviousMs);
+  const computedHoldMin = holdMinutes(entry);
+  const holdLabel = entry.holdDuration || (computedHoldMin !== null ? formatHold(computedHoldMin) : null);
   const isIncomplete = Boolean(entry.incomplete || (entry.reviewStatus ?? reviewStatusOf(entry)) === "incomplete");
   const title = [entry.instrument !== "—" ? entry.instrument : null, entry.direction, entry.tradeNumber ? `Trade ${entry.tradeNumber}` : null]
     .filter(Boolean)
@@ -139,6 +142,11 @@ export function EntryCard({
           {gapLabel && (
             <span className="num shrink-0 rounded-full border border-white/[0.07] bg-ink/[0.04] px-2 py-px text-[11px] font-medium text-faint dark:bg-white/[0.04]">
               {gapLabel}
+            </span>
+          )}
+          {holdLabel && (
+            <span className="num shrink-0 rounded-full border border-white/[0.07] bg-ink/[0.04] px-2 py-px text-[11px] font-medium text-faint dark:bg-white/[0.04]">
+              {holdLabel}
             </span>
           )}
           {entry.setupQuality ? (

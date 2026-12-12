@@ -80,6 +80,7 @@ export interface EntryDraft {
   unrealizedPnl?: number | null;
   holdDuration?: string | null;
   holdMinutes?: number | null;
+  holdTimeSource?: "auto" | "manual" | null;
   checklist?: JournalEntry["checklist"];
   /** Canonical pre-trade execution checklist — captured before recording. */
   preTradeChecklist?: JournalEntry["preTradeChecklist"];
