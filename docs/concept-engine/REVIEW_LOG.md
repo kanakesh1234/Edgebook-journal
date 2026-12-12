@@ -1,0 +1,182 @@
+# Trader-Eye Review Log (Pre-Tier 3 Gate)
+
+**Branch**: `feature/concept-engine`
+**Instruments**: `MNQ` + `MES` (dual-pane replay, Learn mode, Density = `Normal`)
+**Scope**: No new concepts, no rewrites. Only detector filters, HTF→LTF visibility hierarchy, label wording, density/deduplication, and mobile layout refinements justified by live Safari chart observations.
+**Prerequisite Completed**: Daily-only Suspension Block correction (`6df0408`) — restricted Suspension Blocks strictly to `1D` candles, carried forward onto LTFs with dynamic `"Daily Suspension Block, Nd old"` age labels, zero-lookahead tests, updated `CONCEPT_CATALOG.md`, `DETECTION_SPEC.md`, `mentor-knowledge.ts`, and `reactions.ts`.
+
+---
+
+## Summary of Replayed Days
+
+| Day | Date | Market Character | Views Checked | Round 1 Findings | Post-Fix Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Day 1** | `Tue Dec 1, 2026` | Pre-open + NY Open (`09:40 ET`) | `1D`, `4h`, `1m`, Concepts menu, Practice bar | 5 findings (z-index, HTF leakage, `x=0` stubs, `1M` chop, truncated notes) | Fixed (`66c1ce5`, `4fcf6d6`) |
+| **Day 2** | `Wed Dec 2, 2026` | Clear NY 9:30 Reaction (`09:30–09:46 ET`) | `1m` dual-pane (`MNQ` + `MES`) | 3 findings (stacked boxes, invisible-OB note, truncated IFVG note) | Fixed (`66c1ce5`, `4fcf6d6`) |
+| **Day 3** | `Thu Dec 3, 2026` | Bullish Trend Day (+260 pts, `09:35 ET`) | `1m` dual-pane (`MNQ` + `MES`) | 3 findings (truncated FPFVG note, stacked boxes on RTH ORG, bottom `09:30 Open` clipped) | Fixed (`66c1ce5`, `4fcf6d6`) |
+| **Day 4** | `Fri Dec 4, 2026` | Choppy Range / Seek & Destroy (`09:35–09:59 ET`) | `1D`, `4h`, `1m`, **`390px` narrow viewport** | 4 findings (whipsaw `1M` boxes, IFVG spam, mobile BUY/SELL overlap, culled-OB note) | **Re-verified clean** (`66c1ce5` + `4fcf6d6`) |
+| **Day 5** | `Mon Dec 7, 2026` | Sharp NY 9:30 Flush & FPFVG Reaction (`09:30–09:40 ET`) | `4h`, `1m` dual-pane (`MNQ` + `MES`) | **0 findings** (full clean replay day) | **Clean pass** |
+
+---
+
+## Round 1 Findings (Baseline Safari Replay)
+
+### Finding 1 — `PracticeBar` overlapped the `Concepts` popover
+- **Date / Time**: `Tue Dec 1, 2026 · 09:40 ET` (`1m`, Desktop)
+- **Screenshot Ref**: Round 1 / Day 1 — `Concepts` menu open
+- **What Was Seen**: The floating `PracticeBar` (`z-30`) rendered on top of the `Concepts` dropdown menu.
+- **Mentor / UX Expectation**: Controls and menus must never collide with chart toolbars.
+- **Fix (`66c1ce5`)**: Lowered `PracticeBar` from `z-30` to `z-10` in `src/components/backtesting/concept-engine/practice-bar.tsx`.
+
+### Finding 2 — LTF concepts (`1M`/`5M`/`15M`, `RTH ORG`, `09:30 Open`) leaked upward onto `4h` and `1D` charts
+- **Date / Time**: `Tue Dec 1, 2026 · 09:40 ET` (`4h` and `1D` views on `MNQ`)
+- **Screenshot Ref**: Round 1 / Day 1 — `4h` & `1D` charts
+- **What Was Seen**: `1M` Breakers, `1M` Mitigation Blocks, `Tue RTH ORG`, and intraday session clock bands appeared on `4h` and `1D` charts, clamping into unreadable slivers at `x=0`, evicting `1D` BISI/SIBI boxes from the density cap, and colliding with the `TV` watermark.
+- **Mentor / UX Expectation**: Top-down analysis projects HTF PD arrays *downward* onto LTF charts; LTF intraday structures and session bands must never pollute `4h` or `1D` views.
+- **Fix (`66c1ce5`)**: Added `chartTimeframe` prop (`chart.tsx` → `overlay-primitive.ts`) and `isConceptEligibleForChartTf()` enforcing strict HTF→LTF downward projection (`timeframeRank(concept) >= timeframeRank(chartTf)`, hiding intraday `rth_org` / `session_clock` on `>= 1h` charts).
+
+### Finding 3 — Pre-open `1m` chop generated `1M MSS` ping-pong arrows and stacked `1M` Mitigation / Breaker boxes
+- **Date / Time**: `Tue Dec 1` (`09:40 ET`), `Wed Dec 2` (`09:46 ET`), `Thu Dec 3` (`09:35 ET`), `Fri Dec 4` (`09:35–09:59 ET`)
+- **Screenshot Ref**: Round 1 / Days 1–4 — `1m` dual-pane
+- **What Was Seen**: Non-displacement 1m candle wicks/bodies flipping back and forth in tight ranges emitted rapid `1M MSS` arrows and 4–9 stacked `1M`/`15M` Mitigation and Breaker boxes on top of `RTH ORG` and each other.
+- **Mentor / UX Expectation**: On `1m`/`5m`, only displacement-backed breaks count as meaningful MSS / Breakers / Mitigation Blocks; overlapping same-direction boxes at nearly identical price levels should not stack into mud.
+- **Fix (`66c1ce5`)**:
+  - `detectors/swings.ts`: Required `isDisplacement` for `1m`/`5m` visual `mss` markers.
+  - `detectors/blocks.ts`: Required `mss.isDisplacement` for `1m`/`5m` Breaker and Mitigation Blocks; scaled priority (`15m+` Breaker `10`, `1m` Breaker `9`; `15m+` Mitigation `8`, `1m` Mitigation `6`).
+  - `overlay-primitive.ts`: Added `>65%` vertical overlap deduplication for same-direction `blocks` boxes so the higher-priority/HTF box wins cleanly.
+
+### Finding 4 — Reaction notes truncated, spammed `1M IFVG` inversions, and missed Breaker taps
+- **Date / Time**: `Wed Dec 2` (`09:46 ET`), `Thu Dec 3` (`09:35 ET`), `Fri Dec 4` (`09:59 ET`)
+- **Screenshot Ref**: Round 1 / Days 2–4 — `1m` dual-pane
+- **What Was Seen**:
+  - Long headlines like `"Price returned to Thu FPFVG, tapped its CE and ..."` truncated right before `"reversed"`.
+  - Choppy 1m sessions spammed multiple regular `1M IFVG` inversion notes.
+  - Textbook `15M Bull Breaker` bounce on `Wed Dec 2` (`27,300` exact bottom tick) had no Breaker reaction note.
+- **Mentor / UX Expectation**: Short, crisp, full-sentence reaction notes at key PD array reactions (including Breaker Block taps/holds), zero truncation, and no 1m non-FPFVG inversion noise.
+- **Fix (`66c1ce5`)**:
+  - `reactions.ts`: Shortened headlines (e.g., `"Thu FPFVG CE tap — price reversed"`, `"Swept 4H SSL — reversed higher"`), added zero-lookahead Breaker Block tap & hold reactions (`"Tapped <label> — held"`), and suppressed regular `1m` non-FPFVG `ifvg` inversion notes (retaining `FPFVG` IFVGs and `5m+` HTF IFVGs).
+  - `overlay-primitive.ts`: Capped `inversion` reaction notes to max 1 per pane.
+
+### Finding 5 — Session clock labels (`09:30 Open`, `NY OR`) clipped behind the bottom Replay bar
+- **Date / Time**: `Thu Dec 3, 2026 · 09:35 ET` (`1m`, Desktop)
+- **Screenshot Ref**: Round 1 / Day 3 — `1m` dual-pane
+- **What Was Seen**: Session clock captions drawn at the bottom of the pane collided with the floating Replay toolbar and `TV` watermark.
+- **Mentor / UX Expectation**: Session markers should remain unobstructed throughout replay.
+- **Fix (`66c1ce5`)**: Moved session clock captions to the top of each band, below the OHLC header and completely clear of the Replay bar.
+
+### Finding 6 — `390px` narrow viewport reaction notes overlapped the BUY/SELL pills
+- **Date / Time**: `Fri Dec 4, 2026 · 09:59 ET` (`1m`, `390 × 1366` Responsive Design Mode)
+- **Screenshot Ref**: Round 1 / Day 4 — `390px` mobile view
+- **What Was Seen**: Reaction note callouts placed near the top-left overlapped the BUY/SELL quick-order buttons on `390px` screens.
+- **Mentor / UX Expectation**: Mobile charts must stay legible with zero overlap on order controls.
+- **Fix (`66c1ce5`)**: Expanded top-left BUY/SELL clearance (`cy < 96 && px < 250`) and capped narrow-viewport reaction notes to 2 per pane.
+
+---
+
+## Round 2 Findings & Polish
+
+### Finding 7 — Reaction notes occasionally pointed to culled / invisible `1M` Order Blocks
+- **Date / Time**: `Fri Dec 4, 2026 · 09:59 ET` (`1m`, Desktop, post-`66c1ce5`)
+- **Screenshot Ref**: Round 2 / Day 4 — `1m` dual-pane before `4fcf6d6`
+- **What Was Seen**: After `66c1ce5`, `"Tapped 1M Bear OB MT — rejected"` appeared on both panes even though the underlying `1M Bear OB` box had been culled by the density cap / overlap deduplicator, leaving the dot pointing at empty space.
+- **Mentor / UX Expectation**: Every chart-anchored reaction note must correspond to a concept visibly drawn on the current chart.
+- **Fix (`4fcf6d6`)**: Filtered `recentNotes` in `overlay-primitive.ts` strictly to `drawnConceptIds.has(r.conceptId)`.
+
+---
+
+## Round 2 Final Verification (Post-`4fcf6d6`)
+
+1. **Day 4 Re-Check (`Fri Dec 4, 2026 · 09:59 ET`)**:
+   - **`1m` dual-pane**: Zero invisible-concept notes, zero truncated headlines, `09:30 Open` & `NY OR` cleanly at top, `"Tapped 15M Bear Breaker — held"`, `"Tapped 15M Bull Breaker — held"`, and `"Tapped 1M Bull Breaker — held"` anchored directly to their visible boxes.
+   - **`4h` (`MNQ`)**: Zero `1M`/`5M`/`15M` leakage, zero `x=0` stubs, clean `1D SIBI`, `1D BISI`, `4H EQH`, `PDH`, `PDC`, `4H MSS ↑`, `4H EQL`, `1D EQL`.
+   - **`1D` (`MNQ`)**: Zero intraday leakage, clean `1D EQH`, `1D ITH`, `PDH`, `PDC`, `1D MSS ↓`, `1D BISI`, `1D SIBI`, `1D EQL`, `1D ITL`, and two crisp CE reaction notes.
+   - **`390px` narrow viewport**: Clean dual-pane vertical stack, zero BUY/SELL overlap, 1 crisp untruncated note (`"Tapped 1M Bull Breaker — held"`).
+2. **Day 5 Full Clean Replay (`Mon Dec 7, 2026 · 09:30 → 09:40 ET`, `4h` + `1m`)**:
+   - **`09:30:00 ET`**: Zero lookahead confirmed (`Mon FPFVG` not yet drawn on candle 1); `"Swept 4H SSL — reversed higher"` and Breaker tap notes cleanly anchored to visible boxes.
+   - **`09:40:00 ET`**: `Mon FPFVG` formed cleanly after `09:30` Open on both `MNQ` and `MES`; `MNQ` logged `"Mon FPFVG CE tap — price reversed"` at the exact `09:36` candle; `MES` logged `"Mon FPFVG CE tap — price reversed"` and then flipped cleanly to `"Mon FPFVG IFVG"` on body close above distal edge; `4H Bull OB` + `1H Bull OB` framed the `7,245–7,248` bounce.
+   - **`4h` (`MNQ`)**: Spotless HTF view (`1D EQH`, `4H ITH`, `PWH`, `PDH`, `4H MSS ↑`, `4H EQL`, `4H ITL`, `1D EQL`, `1D SIBI`, `1D BISI`).
+   - **Findings on Day 5**: **0**.
+
+---
+
+## Automated Verification
+- `npm run typecheck` — **PASS**
+- `tests/backtesting/concept-engine.test.ts` (including Daily-only Suspension Block, Prefix Equivalence Zero-Lookahead suite, and Section 11 regression tests for non-displacement `1m` chop & Breaker tap zero-lookahead) — **PASS**
+
+---
+
+# Tier 3 Safari Check Loop (Steps C, D, E: ES vs NQ SMT, NY 9:30 Checklist & Trade Coach)
+
+**Branch**: `feature/concept-engine`
+**Commits Reviewed**: `0cf5bab` (Step C), `48dd427` (Step D), `82075ad` (Step E), plus fixes `4eef999` and `98e8dbe`
+**Instruments**: `MNQ` + `MES` (dual-pane replay, `Normal` density) + `NQ` single-instrument fallback check
+
+## Summary of Replayed Days (Tier 3)
+
+| Day | Date | Scenario Covered | Checkpoints Reviewed | Findings | Post-Fix Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Day 1** | `Tue Dec 1, 2026` (`MNQ+MES`) | Settle window + `09:34+` scan + `5m SMT` | `09:32`, `09:33`, `09:36`, `09:41 ET` | 2 findings (right dock clipping, `1m SMT` label/note pileup) | **Fixed (`4eef999`) & verified** |
+| **Day 2** | `Wed Dec 2, 2026` (`MNQ+MES`) | **HTF Conflict** (`1D` bearish vs `1H` bullish) + **Key-Level Fallback** (`Grade A`, Step 3 `FAIL`) + **Live Trade Coach & Closed Review** | `09:30`, `09:35`, `09:56`, `09:59 ET` (+ live `MNQ BUY` & close) | 2 findings (stale `138.6R`/`627.7R` distant target, cross-symbol `MNQ` vs `MES` trade coach comparison) | **Fixed (`98e8dbe`) & verified** (`Target 7440.50 (13.5R)`) |
+| **Day 3** | `Thu Dec 3, 2026` (`MNQ+MES`) | **Key-Level Fallback** (`Grade A`, Step 3 `FAIL`, Step 4 `MET` via `Thu RTH ORG`) | `09:30`, `09:33`, `09:47 ET` | **0 findings** | **Clean pass** (`Target 27532.75 (12.2R)`) |
+| **Day 4** | `Fri Dec 4, 2026` (`MNQ+MES`) | **`A++` Model Day** + **HTF Conflict** (`1D` bearish overrides `4H` bullish) + **After the move** + **`390px` narrow viewport** | `09:30`, `09:34`, `09:48`, `10:11 ET` + `390 × 1366` mobile | **0 findings** | **Clean pass** (`A++ Bearish Setup`, `Short MES @ 7365.25`, `Target 7328.00 (6.2R)`) |
+| **Day 5** | `Mon Dec 7, 2026` (`NQ` single) | **No Valid Setup** + single-instrument graceful fallback (`"Load a second instrument to see SMT"`) | `09:30 ET` | **0 findings** | **Clean pass** (`NO SETUP`, Steps 3–6 `FAIL`) |
+
+## Tier 3 Findings & Fixes
+
+### Finding T3-1 — Right-edge clipping in desktop `NY 9:30 Checklist` dock
+- **Date / Time**: `Tue Dec 1, 2026 · 09:32–09:41 ET` (`1m`, Desktop)
+- **What Was Seen**: `NyOpenPanel` used `w-[308px]` inside `.tv-right-dock` (`276px`), clipping the right-aligned `MET`/`WAIT`/`SOON` status pills and `✕` button by ~30px.
+- **Fix (`4eef999`)**: Updated `NyOpenPanel` desktop container to `w-full min-w-0` so it fills the `276px` dock cleanly with zero horizontal clipping.
+
+### Finding T3-2 — Pre-open `1m SMT` label and reaction-note pileup
+- **Date / Time**: `Tue Dec 1, 2026 · 09:33–09:41 ET` (`1m`, Desktop)
+- **What Was Seen**: `"smt_divergence"` was in `ALWAYS_KEEP_TYPES` in `chart-pane.tsx`, causing 5–6 pre-market `1m SMT` lines and 3–4 overlapping SMT reaction note pills to cluster between `09:05` and `09:30`.
+- **Fix (`4eef999`)**: Removed `"smt_divergence"` from unconditional `ALWAYS_KEEP_TYPES`; kept all HTF (`15m+`) SMTs always visible while capping `1m`/`5m` SMTs on the chart via the config-driven density preset (`bucketLimit1m`). `NyOpenPanel` continues evaluating the full uncapped `evaluateSmtSuite`.
+
+### Finding T3-3 — Distant historical liquidity produced unrealistic `138.6R` / `627.7R` targets in Step 6
+- **Date / Time**: `Wed Dec 2, 2026 · 09:56–09:59 ET` (`MNQ+MES`)
+- **What Was Seen**: Step 6 selected `Math.max(...opposingLiquidity)`, pulling a stale multi-week high `+2,700 pts` away (`30224.50`, `138.6R`) on `MNQ` and `7897.75` (`627.7R`) on `MES`.
+- **Fix (`98e8dbe`)**: Updated `ny-open-checklist.ts` to select the nearest opposing major liquidity pool within realistic intraday range (`[minRiskReward, 15R]`), projecting `minRiskReward` (`5R`) only when price is in open air beyond `15R`, and accurately failing Step 6 when nearer liquidity caps room below `5R`. Re-verified on `Wed Dec 2 @ 09:59 ET` (`Target 7440.50 (13.5R)` at visible `1H EQH`), `Thu Dec 3` (`12.2R`), and `Fri Dec 4` (`6.2R` / `5.0R`).
+
+### Finding T3-4 — Cross-symbol price comparison in Step E Trade Coach & Closed Trade Review
+- **Date / Time**: `Wed Dec 2, 2026 · 09:59 ET` (live `MNQ BUY` position while latest `1m SMT` switched model plan to `MES`)
+- **What Was Seen**: `Live Coach` and `Trade Review` compared `MNQ` entry/exit prices (`~27,435`) against `MES` stop/partial prices (`~7,426`), showing bogus `✓` cleared partials and `-125.00R`.
+- **Fix (`98e8dbe`)**: Guarded both `evaluateLiveTradeCoaching` and `evaluateClosedTradeReview` in `trade-coach.ts` with `sameSymbolPlan = plan && plan.recommendedSymbol === position.symbol ? plan : null`, preventing any cross-instrument price, stop, or partial comparison and explicitly noting when the model plan is on the peer instrument.
+
+## Tier 3 Automated Verification
+- `npm run typecheck` — **PASS**
+- `tests/backtesting/concept-engine.test.ts` (Sections 1–14, including SMT zero-lookahead prefix equivalence, HTF conflict weighting, NY 9:30 checklist prefix equivalence, Path A `A++`, Path B key-level registry fallback, `"No valid setup"` failed steps, and Step E live coaching + post-trade review) — **PASS**
+
+---
+
+# Pre-Merge Hardening Pass Review Log
+
+**Branch**: `feature/concept-engine`
+**Hardening Commits**: `e2399af` (logic, config cap, Step 6 mentor rule, partial-exit review, regression & edge-case tests), `cfcb19d` (caching, per-TF HTF memoization, rAF overlay coalescing)
+
+## 1. Day 4 Confirmation (`Fri Dec 4, 2026`, `MNQ + MES`)
+- **Screenshots Reviewed**: `09:30:00 ET` (settle), `09:44:00 ET` (at divergence), `09:48:00 ET` (at entry / follow-through), `09:54:00 ET` (`Full` density high-speed replay), `15m` timeframe switch while checklist open, `Concepts` OFF V1 parity (`09:55:00 ET`), and `390 × 1366` mobile sheet.
+- **Confirmed**: At `09:44:00 ET`, the checklist shows **`A++ Bearish Setup (MES)`** with **`HTF SMT Conflict: 1D bearish SMT overrides 4H bullish SMT (higher TF wins)`**, `Short MES (did not sweep) @ 7365.25`, `Stop 7371.25`, `Target 7328.00 (6.2R)`, and 4 suggested partials. By `09:48–09:50 ET`, MES dropped to `7328.00` (hitting the exact `6.2R` target).
+- **Hardening Guard (`e2399af`)**: Added explicit `!conflictsWithHtfBias` guard in `ny-open-checklist.ts` (Step 3) so a `1m` SMT conflicting with either the winning HTF SMT direction OR Step 1 `htfBias` can **never** be graded `A++`. Added regression test (Section 15a).
+
+## 2. Mentor-Rule Check on Step 6 (Partials When Nearer Liquidity < 5R)
+- **Mentor Notes Verified**:
+  - **2016 ICT Core Content — Month 02, Lecture 03 (`How To Make 10% Per Month`)** (`[01:58–03:33]`, `[08:46–09:02]`, `[12:28–13:02]`): Explicitly teaches taking setups and scaling partials ("Pay the Trader") at nearer liquidity pools (e.g., `3:1` just below `5m` buy stops to eliminate binary risk) while leaving a runner for HTF liquidity (`9R`/`15R`).
+  - **2016 ICT Core Content — Month 02, Lecture 04 (`No Fear Of Losing`)** (`[01:51–02:04]`, `[04:57–07:23]`): `3:1` R:R provides a profitable initial foundation, while `5:1` is the optimal benchmark.
+- **Change (`e2399af`)**: Exposed `maxIntradayTargetRR: 15` (`number | null`, `null` = no cap) and `limitedRoomMinRR: 1.5` in `config.ts`. Step 6 now marks **`Met with limited room (X.XR)`** (citing Month 02 Lec 03) when nearest opposing liquidity sits in `[1.5R, 5R)`, and fails only when room is `< 1.5R`.
+
+## 3. Performance (Before vs. After)
+- **Benchmark Workload**: 60 consecutive 1m replay ticks simulating `2x ChartPane (MNQ + MES) + NyOpenPanel` across full MTF stack (`1,600 1m + 400 5m + 300 15m + 240 1h + 120 4h + 60 1D` bars).
+- **Before (`BEFORE_UNCACHED_3X`)**: `avg 42.47 ms/tick` cold / `25.22 ms/tick` warm (`p95 45.40 ms` cold / `27.07 ms` warm; `max 112.22 ms` cold / `51.13 ms` warm) — exceeded the `16.67 ms` 60fps frame budget by `1.5x–6.7x`.
+- **Optimizations (`cfcb19d`)**:
+  1. `src/lib/concept-engine/eval-cache.ts`: Bounded LRU snapshot cache (`evaluateConceptEngineCached`) + pair-symmetric SMT cache (`evaluateSmtSuiteCached`) eliminating 2x–3x redundant evaluations across dual panes and `NyOpenPanel`.
+  2. `src/lib/concept-engine/engine.ts`: Lossless per-TF HTF memoization (`5m..1W`) keyed by exact bar fingerprint + completed bar count + replay day.
+  3. `src/components/backtesting/concept-engine/overlay-primitive.ts`: `requestAnimationFrame` redraw coalescing during fast replay.
+- **After (`AFTER_CACHED_PLUS_HTF_MEMO`)**: **`avg 9.93 ms/tick`**, **`p95 11.71 ms`**, **`max 31.43 ms`** (initial warm-up tick) — **2.5x–4.3x faster** and comfortably inside the `16.67 ms` 60fps budget.
+- **Live Safari Check**: Replayed `Fri Dec 4` in **`Full` density** at high speed with zero visible stutter.
+
+## 4. V1 Parity, Safety & Edge Cases
+- **Persistence Contract Diff**: `git diff backtest-engine-v1-stable..HEAD --stat -- src/lib/storage.ts src/lib/drive.ts src/lib/backtesting/store.ts src/lib/backtesting/persistence.ts` → **0 files changed**.
+- **Live Safari V1 Parity (`Concepts` OFF)**: Zero concept overlays, zero SMT lines, `NY 9:30` hidden, classic dual-pane replay + order controls + Drive sync (`PUT /api/drive/backtests 200`, `PUT /api/drive/data 200 readBackConfirmed=true`) verified.
+- **Automated Verification**: `npm run typecheck` **PASS**; all **13/13** test files in `tests/backtesting/*.test.ts` **PASS** (including Section 15 hardening tests for HTF-conflict `A++` guard, config `maxIntradayTargetRR` `15R` vs `null`, Step 6 `"Met with limited room"`, data gaps, half-session day, instrument/TF switching, backward/forward replay jumps, and multi-leg partial-exit closed trade review).
+

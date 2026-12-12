@@ -6,6 +6,8 @@ import { useBacktest } from "@/lib/backtesting/store";
 import { loadSymbolCandles, resolveClock } from "@/lib/backtesting/data/loader";
 import { useTheme } from "@/lib/theme";
 import ChartPane from "@/components/backtesting/chart-pane";
+import NyOpenPanel from "@/components/backtesting/concept-engine/ny-open-panel";
+import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
 import IntervalPrompt from "@/components/backtesting/interval-prompt";
 import TopToolbar from "@/components/backtesting/top-toolbar";
 import LeftToolbar from "@/components/backtesting/left-toolbar";
@@ -78,6 +80,9 @@ function BacktestWorkspaceInner() {
   const speed = useBacktest((s) => s.speed);
   const compactDock = useCompactDock();
   const favVisible = useUiPrefs((p) => p.fav.visible);
+  const conceptEnabled = useConceptEngineUI((s) => s.enabled);
+  const checklistOpen = useConceptEngineUI((s) => s.checklistOpen);
+  const setChecklistOpen = useConceptEngineUI((s) => s.setChecklistOpen);
 
   const [retryNonce, setRetryNonce] = useState(0);
   const [intervalSeed, setIntervalSeed] = useState<string | null>(null);
@@ -644,6 +649,9 @@ function BacktestWorkspaceInner() {
             {compactDock && favVisible && !panelsHidden && <FavoritesBar />}
             {replayOpen && <ReplayToolbar shifted={!!selectedDrawingId} onClose={() => setReplayOpen(false)} />}
             {ticketOpen && compactDock && <OrderTicket onClose={() => setTicketOpen(false)} />}
+            {conceptEnabled && checklistOpen && compactDock && !panelsHidden && (
+              <NyOpenPanel compact onClose={() => setChecklistOpen(false)} />
+            )}
 
             {dataLoading && (
               <div className="tv-cover" role="status" aria-live="polite" aria-label="Loading market data">
@@ -688,6 +696,13 @@ function BacktestWorkspaceInner() {
           {!panelsHidden && <RangeBar />}
           {!panelsHidden && <PaperPanel />}
         </div>
+
+        {/* Desktop Guided NY 9:30 Open Checklist + Trade Coach Dock */}
+        {!panelsHidden && !compactDock && conceptEnabled && checklistOpen && (
+          <aside className="tv-right-dock" aria-label="Guided NY 9:30 Open Checklist">
+            <NyOpenPanel onClose={() => setChecklistOpen(false)} />
+          </aside>
+        )}
 
         {/* Desktop Order Ticket Dock */}
         {!panelsHidden && !compactDock && ticketOpen && (

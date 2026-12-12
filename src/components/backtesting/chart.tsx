@@ -50,6 +50,9 @@ import ChartContextMenu, { type ContextTarget } from "./context-menu";
 import DrawingToolbar from "./drawing-toolbar";
 import { IndicatorLayer, IndicatorLegend } from "./indicators-layer";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
+import { ConceptOverlayPrimitive } from "./concept-engine/overlay-primitive";
+import type { DensityMode } from "@/lib/concept-engine/config";
+import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
 
 /* New York wall-clock: lightweight-charts prints UTC unless told otherwise,
    and the whole app speaks America/New_York. */
@@ -129,6 +132,14 @@ interface ChartProps {
   /** First bar of the replay window — the chart re-frames when it changes. */
   anchorTime: number;
   tickSize?: number;
+  concepts?: ConceptObject[];
+  reactions?: ReactionEvent[];
+  conceptsEnabled?: boolean;
+  conceptDensity?: DensityMode;
+  showReactionNotes?: boolean;
+  selectedConceptId?: string | null;
+  onSelectConcept?: (concept: ConceptObject | null, pos?: { x: number; y: number }) => void;
+  replayTime?: number;
   onLoadMoreHistory?: () => void;
   onUpdatePositionRisk?: (positionOrderId: string, updates: { stopLoss?: number | null; takeProfit?: number | null }) => void;
   onUpdatePendingOrderPrice?: (orderId: string, price: number) => void;
@@ -318,6 +329,14 @@ export default function BacktestChart({
   symbol,
   anchorTime,
   tickSize = 0.25,
+  concepts,
+  reactions,
+  conceptsEnabled = false,
+  conceptDensity = "normal",
+  showReactionNotes = true,
+  selectedConceptId = null,
+  onSelectConcept,
+  replayTime = 0,
   onLoadMoreHistory,
   onUpdatePositionRisk,
   onUpdatePendingOrderPrice,
@@ -360,6 +379,7 @@ export default function BacktestChart({
   const seriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
   const timeGridSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const lastTimeGridRef = useRef<number[] | null>(null);
+  const conceptPrimitiveRef = useRef<ConceptOverlayPrimitive | null>(null);
   const primitiveRef = useRef<DrawingsPrimitive | null>(null);
   const projRef = useRef<Projector | null>(null);
   const markersRef = useRef<{ setMarkers: (m: SeriesMarker<Time>[]) => void } | null>(null);
@@ -504,6 +524,12 @@ export default function BacktestChart({
       getBarSec: () => barSecRef.current,
       getCandles: () => candlesRef.current,
     });
+    const conceptPrimitive = new ConceptOverlayPrimitive({
+      getProjector: () => proj,
+      isDark: () => darkRef.current,
+    });
+    series.attachPrimitive(conceptPrimitive);
+
     const primitive = new DrawingsPrimitive({
       getProjector: () => proj,
       getTick: () => tickRef.current,
@@ -635,6 +661,7 @@ export default function BacktestChart({
 
     chartRef.current = chart;
     seriesRef.current = series;
+    conceptPrimitiveRef.current = conceptPrimitive;
     primitiveRef.current = primitive;
     projRef.current = proj;
     controllerRef.current = controller;
@@ -663,6 +690,7 @@ export default function BacktestChart({
       seriesRef.current = null;
       timeGridSeriesRef.current = null;
       lastTimeGridRef.current = null;
+      conceptPrimitiveRef.current = null;
       primitiveRef.current = null;
       projRef.current = null;
       controllerRef.current = null;
@@ -865,13 +893,76 @@ export default function BacktestChart({
     }
   }, [playing, symbol]);
 
+  /* ---------------- concepts → primitive ---------------- */
+  const selectConceptCbRef = useRef(onSelectConcept);
+  selectConceptCbRef.current = onSelectConcept;
+
+  useEffect(() => {
+    conceptPrimitiveRef.current?.set({
+      concepts: concepts ?? [],
+      reactions: reactions ?? [],
+      replayTime,
+      chartTimeframe: timeframe,
+      enabled: conceptsEnabled,
+      density: conceptDensity,
+      showReactionNotes,
+      selectedConceptId,
+    });
+  }, [concepts, reactions, replayTime, timeframe, conceptsEnabled, conceptDensity, showReactionNotes, selectedConceptId, epoch]);
+
+  /* ---------------- click-to-learn concept hit-test ---------------- */
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !conceptsEnabled) return;
+    let downX = 0;
+    let downY = 0;
+    let active = false;
+
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0 || dragRef.current) return;
+      const st = useBacktest.getState();
+      if (st.selectingBar) return;
+      const t = st.activeDrawingTool;
+      if (t !== "cursor" && t !== "crosshair" && t !== "dot" && t !== "pointer") return;
+      downX = e.clientX;
+      downY = e.clientY;
+      active = true;
+    };
+
+    const onUp = (e: PointerEvent) => {
+      if (!active) return;
+      active = false;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
+      if (dragRef.current) return;
+      const r = el.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      const y = e.clientY - r.top;
+      const paneW = projRef.current?.paneSize().w ?? r.width;
+      if (x < 0 || y < 0 || x >= paneW) return;
+      // Never hijack clicks on user drawings
+      if (controllerRef.current?.hitAt({ x, y })) return;
+      const hit = conceptPrimitiveRef.current?.hitTestConcept(x, y) ?? null;
+      selectConceptCbRef.current?.(hit, hit ? { x, y } : undefined);
+    };
+
+    el.addEventListener("pointerdown", onDown, { passive: true });
+    el.addEventListener("pointerup", onUp, { passive: true });
+    return () => {
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("pointerup", onUp);
+    };
+  }, [conceptsEnabled, epoch]);
+
   /* ---------------- drawings → primitive ---------------- */
   useEffect(() => {
     primitiveRef.current?.set({ drawings, selectedId: isActive ? selectedId : null, hidden: drawingsHidden });
   }, [drawings, selectedId, drawingsHidden, isActive, epoch]);
 
   // Repaint when bars (and therefore x-positions / autoscale) change.
-  useEffect(() => { primitiveRef.current?.repaint(); }, [candles, allTimes, epoch]);
+  useEffect(() => {
+    conceptPrimitiveRef.current?.repaint();
+    primitiveRef.current?.repaint();
+  }, [candles, allTimes, epoch]);
 
   /* ---------------- order / position / alert lines ---------------- */
   useEffect(() => {
