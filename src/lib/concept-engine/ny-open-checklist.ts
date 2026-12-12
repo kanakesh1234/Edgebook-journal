@@ -562,7 +562,7 @@ export function evaluateNyOpenChecklist(
         ? Number((Math.min(wickExtreme, confirmBar?.low ?? wickExtreme) - buffer).toFixed(2))
         : Number((Math.max(wickExtreme, confirmBar?.high ?? wickExtreme) + buffer).toFixed(2));
 
-    const risk = Math.max(planTick * 2, Math.abs(entryPrice - stopLoss));
+    const risk = Math.max(planTick * 4, Math.abs(entryPrice - stopLoss));
 
     // Look for a 1m FVG or OB formed around the divergence as a limit entry option
     const limitConcept = planConcepts
@@ -580,14 +580,14 @@ export function evaluateNyOpenChecklist(
       ? { label: limitConcept.label, low: Number(limitConcept.low.toFixed(2)), high: Number(limitConcept.high.toFixed(2)) }
       : null;
 
-    // Opposing external liquidity target or 5R projection
+    // Opposing external liquidity target (nearest realistic pool >= 5R and <= 15R, else 5R projection)
     const minTarget =
       dir === "bullish"
         ? entryPrice + risk * config.nyOpen.minRiskReward
         : entryPrice - risk * config.nyOpen.minRiskReward;
 
-    // Find farthest active opposing major liquidity pool to judge whether >= 5R room exists
-    const opposingLiquidity = planConcepts
+    const maxReasonableRR = 15;
+    const opposingRRs = planConcepts
       .filter(
         (c) =>
           c.status !== "swept" &&
@@ -603,25 +603,30 @@ export function evaluateNyOpenChecklist(
             c.type === "eqh" ||
             c.type === "eql"),
       )
-      .map((c) => (dir === "bullish" ? c.high : c.low))
-      .filter((p) => (dir === "bullish" ? p > entryPrice : p < entryPrice));
+      .map((c) => {
+        const price = dir === "bullish" ? c.high : c.low;
+        const rr = (dir === "bullish" ? price - entryPrice : entryPrice - price) / risk;
+        return { price, rr };
+      })
+      .filter((item) => item.rr > 0.5 && item.rr <= maxReasonableRR)
+      .sort((a, b) => a.rr - b.rr);
 
-    const maxOpposing =
-      opposingLiquidity.length > 0
-        ? dir === "bullish"
-          ? Math.max(...opposingLiquidity)
-          : Math.min(...opposingLiquidity)
-        : minTarget;
-
-    const availableRR = Math.abs(maxOpposing - entryPrice) / risk;
-    const targetPrice = Number(
-      (availableRR >= config.nyOpen.minRiskReward ? maxOpposing : minTarget).toFixed(2),
-    );
-    const plannedRR = Number(
-      (
-        (opposingLiquidity.length > 0 ? availableRR : config.nyOpen.minRiskReward)
-      ).toFixed(1),
-    );
+    const qualifyingTarget = opposingRRs.find((item) => item.rr >= config.nyOpen.minRiskReward);
+    let targetPrice: number;
+    let plannedRR: number;
+    if (qualifyingTarget) {
+      targetPrice = Number(qualifyingTarget.price.toFixed(2));
+      plannedRR = Number(qualifyingTarget.rr.toFixed(1));
+    } else if (opposingRRs.length > 0) {
+      // Nearest realistic opposing liquidity exists, but all pools within 15R are below minRiskReward
+      const farthest = opposingRRs[opposingRRs.length - 1];
+      targetPrice = Number(farthest.price.toFixed(2));
+      plannedRR = Number(farthest.rr.toFixed(1));
+    } else {
+      // Open air beyond 15R — project the model minimum 5R target
+      targetPrice = Number(minTarget.toFixed(2));
+      plannedRR = config.nyOpen.minRiskReward;
+    }
 
     const partials = findSuggestedPartials(
       planConcepts,

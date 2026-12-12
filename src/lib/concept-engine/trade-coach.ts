@@ -43,9 +43,11 @@ export function evaluateLiveTradeCoaching(
   config: ConceptEngineConfig = DEFAULT_CONCEPT_ENGINE_CONFIG,
 ): LiveTradeCoaching {
   const plan = checklist?.tradePlan ?? null;
+  // Never compare prices across different instruments (e.g. MNQ position vs MES plan)
+  const sameSymbolPlan = plan && plan.recommendedSymbol === position.symbol ? plan : null;
   const isLong = position.side === "buy";
   const actualStop = position.stopLoss;
-  const recommendedStop = plan ? plan.stopLoss : null;
+  const recommendedStop = sameSymbolPlan ? sameSymbolPlan.stopLoss : null;
 
   const directionMatchesPlan = plan
     ? (isLong && plan.direction === "bullish") || (!isLong && plan.direction === "bearish")
@@ -55,13 +57,15 @@ export function evaluateLiveTradeCoaching(
   let stopNote = "Stop loss set.";
   if (actualStop === null) {
     stopStatus = "missing";
-    stopNote = recommendedStop
+    stopNote = recommendedStop !== null
       ? `No stop set — place beyond wick @ ${recommendedStop.toFixed(2)}.`
-      : "No stop loss set — protect beyond the nearby diverging wick.";
-  } else if (recommendedStop !== null && directionMatchesPlan) {
+      : plan && !sameSymbolPlan
+        ? `No stop set (model plan is on ${plan.recommendedSymbol}; protect beyond ${position.symbol} wick).`
+        : "No stop loss set — protect beyond the nearby diverging wick.";
+  } else if (recommendedStop !== null && sameSymbolPlan && directionMatchesPlan) {
     const insideWick = isLong ? actualStop > recommendedStop : actualStop < recommendedStop;
     const actualRisk = Math.abs(position.entryPrice - actualStop);
-    const modelRisk = Math.max(0.25, Math.abs(plan!.entryPrice - recommendedStop));
+    const modelRisk = Math.max(0.25, Math.abs(sameSymbolPlan.entryPrice - recommendedStop));
     if (insideWick) {
       stopStatus = "too_tight";
       stopNote = `Stop (${actualStop.toFixed(2)}) sits inside the model wick stop (${recommendedStop.toFixed(2)}).`;
@@ -79,7 +83,7 @@ export function evaluateLiveTradeCoaching(
 
   let plannedRR: number | null = null;
   if (risk > 0) {
-    const target = position.takeProfit ?? plan?.targetPrice ?? null;
+    const target = position.takeProfit ?? sameSymbolPlan?.targetPrice ?? null;
     if (target !== null) {
       const reward = isLong ? target - position.entryPrice : position.entryPrice - target;
       plannedRR = Number((reward / risk).toFixed(1));
@@ -91,7 +95,7 @@ export function evaluateLiveTradeCoaching(
       ? Number(((isLong ? currentPrice - position.entryPrice : position.entryPrice - currentPrice) / risk).toFixed(2))
       : null;
 
-  const partials = (plan?.partials ?? []).map((p) => ({
+  const partials = (sameSymbolPlan?.partials ?? []).map((p) => ({
     ...p,
     reached: isLong ? currentPrice >= p.price : currentPrice <= p.price,
   }));
@@ -154,15 +158,17 @@ export function evaluateClosedTradeReview(
     entryVerdict = `Entered during a "No valid setup" session (${checklist.noSetupReason ?? "criteria unmet"}).`;
   }
 
+  const sameSymbolPlan = plan && plan.recommendedSymbol === trade.symbol ? plan : null;
+
   // 2. Stop placement
   let stopScore = 1;
   let stopVerdict = "No stop loss recorded on the trade.";
   if (trade.stopLoss !== null) {
-    if (plan) {
-      const insideWick = isLong ? trade.stopLoss > plan.stopLoss : trade.stopLoss < plan.stopLoss;
+    if (sameSymbolPlan) {
+      const insideWick = isLong ? trade.stopLoss > sameSymbolPlan.stopLoss : trade.stopLoss < sameSymbolPlan.stopLoss;
       stopScore = insideWick ? 1 : 2;
       stopVerdict = insideWick
-        ? `Stop @ ${trade.stopLoss.toFixed(2)} sat inside the wick stop (${plan.stopLoss.toFixed(2)}).`
+        ? `Stop @ ${trade.stopLoss.toFixed(2)} sat inside the wick stop (${sameSymbolPlan.stopLoss.toFixed(2)}).`
         : `Stop @ ${trade.stopLoss.toFixed(2)} properly protected beyond the diverging wick.`;
     } else {
       stopScore = 2;
@@ -176,23 +182,25 @@ export function evaluateClosedTradeReview(
   const riskRef =
     trade.stopLoss !== null
       ? Math.abs(trade.entryPrice - trade.stopLoss)
-      : plan
-        ? Math.abs(plan.entryPrice - plan.stopLoss)
+      : sameSymbolPlan
+        ? Math.abs(sameSymbolPlan.entryPrice - sameSymbolPlan.stopLoss)
         : 0;
   const pnlPoints = isLong ? exitPrice - trade.entryPrice : trade.entryPrice - exitPrice;
   const rrAchieved = riskRef > 0 ? Number((pnlPoints / riskRef).toFixed(2)) : null;
 
   // 4. Partials taken vs suggested
-  const suggestedCount = plan?.partials.length ?? 0;
-  const reachedPartials = (plan?.partials ?? []).filter((p) =>
+  const suggestedCount = sameSymbolPlan?.partials.length ?? 0;
+  const reachedPartials = (sameSymbolPlan?.partials ?? []).filter((p) =>
     isLong ? exitPrice >= p.price : exitPrice <= p.price,
   );
   const partialsVerdict =
-    suggestedCount === 0
-      ? "No nearby PD-array partials queued on this move."
-      : reachedPartials.length > 0
-        ? `Exit cleared ${reachedPartials.length}/${suggestedCount} suggested PD-array partials (${reachedPartials[reachedPartials.length - 1].label}).`
-        : `Exited before first suggested partial (${plan!.partials[0].label} @ ${plan!.partials[0].price.toFixed(2)}).`;
+    !sameSymbolPlan && plan
+      ? `Partials tracked on ${plan.recommendedSymbol} (non-sweeping model side).`
+      : suggestedCount === 0
+        ? "No nearby PD-array partials queued on this move."
+        : reachedPartials.length > 0
+          ? `Exit cleared ${reachedPartials.length}/${suggestedCount} suggested PD-array partials (${reachedPartials[reachedPartials.length - 1].label}).`
+          : `Exited before first suggested partial (${sameSymbolPlan!.partials[0].label} @ ${sameSymbolPlan!.partials[0].price.toFixed(2)}).`;
 
   // 5. Overall plan adherence
   const totalScore = entryScore + stopScore;
