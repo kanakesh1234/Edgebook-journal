@@ -227,8 +227,7 @@ export function LogTradeStep(props: LogTradeStepProps) {
       const cur = prevNum + (nextNum - prevNum) * eased;
       const abs = Math.abs(cur);
       const rounded = hasDecimals ? abs.toFixed(2) : String(Math.round(abs));
-      const sign = cur < -1e-6 ? "\u2212" : "";
-      setTweenDisplay(`${sign}${props.sym}${formatThousandsLive(rounded)}`);
+      setTweenDisplay(formatThousandsLive(rounded));
       if (t < 1) raf = requestAnimationFrame(tick);
       else setTweenDisplay(null);
     };
@@ -315,20 +314,8 @@ export function LogTradeStep(props: LogTradeStepProps) {
 
   const unsignedRaw = props.pnl.replace(/^-/, "");
   const formattedUnsigned = formatThousandsLive(unsignedRaw);
-  const prefix = `${props.isPnlNegative ? "\u2212" : ""}${props.sym}`;
-  const fullDisplay = unsignedRaw || props.isPnlNegative ? `${prefix}${formattedUnsigned}` : "";
-  const shownPnl = !pnlFocused && tweenDisplay !== null ? tweenDisplay : fullDisplay;
-
-  const clampCaretToDigits = (el: HTMLInputElement) => {
-    const minPos = prefix.length;
-    if ((el.selectionStart ?? 0) < minPos && el.selectionStart === el.selectionEnd) {
-      try {
-        el.setSelectionRange(minPos, minPos);
-      } catch {
-        // ignore
-      }
-    }
-  };
+  const shownPnl = !pnlFocused && tweenDisplay !== null ? tweenDisplay : formattedUnsigned;
+  const hasAnyPnl = Boolean(unsignedRaw || props.isPnlNegative);
 
   const pnlColor = props.pnlInvalid
     ? "var(--lr-loss)"
@@ -337,6 +324,13 @@ export function LogTradeStep(props: LogTradeStepProps) {
       : props.pnlValue < 0 || props.isPnlNegative
         ? "var(--lr-loss)"
         : "var(--lr-text-primary)";
+
+  const heroGlow =
+    props.pnlValue > 0
+      ? "radial-gradient(60% 90% at 15% 40%, rgba(48, 209, 88, 0.08), transparent 75%)"
+      : props.pnlValue < 0 || props.isPnlNegative
+        ? "radial-gradient(60% 90% at 15% 40%, rgba(255, 69, 58, 0.08), transparent 75%)"
+        : "none";
 
   const rrRatio =
     props.riskPts !== null && props.riskPts > 0 && props.rewardPts !== null
@@ -464,7 +458,10 @@ export function LogTradeStep(props: LogTradeStepProps) {
       {props.mode === "manual" ? (
         <div className="space-y-4">
           {/* 2. Hero Card — Result (P&L) + Direction + Live Summary */}
-          <div className="lr-card p-5">
+          <div
+            className="lr-card p-5 transition-[background-image] duration-300"
+            style={{ backgroundImage: heroGlow }}
+          >
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-center">
               {/* P&L Hero Input */}
               <div className="lg:col-span-7">
@@ -472,41 +469,9 @@ export function LogTradeStep(props: LogTradeStepProps) {
                   <label htmlFor="flow-pnl" className="lr-section-label">
                     Net Result
                   </label>
-                  {/* Loss | Profit sign toggle */}
-                  <div
-                    id="flow-pnl-sign"
-                    role="radiogroup"
-                    aria-label="Outcome sign"
-                    className="inline-flex rounded-lg p-0.5"
-                    style={{
-                      background: "var(--lr-bg-input)",
-                      border: "1px solid var(--lr-border)",
-                    }}
-                  >
-                    {(["loss", "profit"] as const).map((signId) => {
-                      const active = signId === "loss" ? props.isPnlNegative : !props.isPnlNegative;
-                      return (
-                        <button
-                          key={signId}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => props.onSetPnlSign(signId === "loss")}
-                          className="rounded-[6px] px-2.5 py-1 text-[12px] font-semibold transition-all focus-visible:outline-none"
-                          style={
-                            active
-                              ? {
-                                  background: signId === "loss" ? "var(--lr-loss-bg)" : "var(--lr-profit-bg)",
-                                  color: signId === "loss" ? "var(--lr-loss)" : "var(--lr-profit)",
-                                }
-                              : { color: "var(--lr-text-muted)" }
-                          }
-                        >
-                          {signId === "loss" ? "Loss" : "Profit"}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <span className="text-[11px] text-[var(--lr-text-muted)]">
+                    Tap sign or type − to flip
+                  </span>
                 </div>
 
                 <motion.div
@@ -514,13 +479,37 @@ export function LogTradeStep(props: LogTradeStepProps) {
                   animate={props.pnlPulseSeq > 0 ? { x: [0, -4, 4, -2, 0] } : undefined}
                   transition={{ duration: 0.28 }}
                   onClick={() => inputRef.current?.focus()}
-                  className="mt-2 cursor-text rounded-xl px-1 py-1"
+                  className="mt-2 flex cursor-text items-baseline rounded-xl px-1 py-1"
                   style={
                     props.pnlPulseSeq > 0 && (!props.pnl.trim() || props.pnlInvalid)
                       ? { boxShadow: "0 0 0 2px var(--lr-loss-border)" }
                       : undefined
                   }
                 >
+                  <button
+                    type="button"
+                    aria-label={props.isPnlNegative ? "Outcome is negative, click to switch to positive" : "Outcome is positive, click to switch to negative"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      haptic.selection();
+                      props.onTogglePnlSign();
+                      inputRef.current?.focus();
+                    }}
+                    className="inline-flex shrink-0 select-none items-baseline rounded-md px-0.5 text-[44px] sm:text-[50px] font-semibold leading-[1.05] tracking-[-0.035em] transition-colors duration-200 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/55"
+                    style={{
+                      color: hasAnyPnl ? pnlColor : "var(--lr-text-placeholder)",
+                      opacity: props.isPnlNegative ? 1 : 0.45,
+                    }}
+                  >
+                    {props.isPnlNegative ? "\u2212" : "+"}
+                  </button>
+                  <span
+                    aria-hidden
+                    className="shrink-0 select-none pr-0.5 text-[44px] sm:text-[50px] font-semibold leading-[1.05] tracking-[-0.035em] transition-colors duration-200"
+                    style={{ color: hasAnyPnl ? pnlColor : "var(--lr-text-placeholder)" }}
+                  >
+                    {props.sym}
+                  </span>
                   <input
                     ref={inputRef}
                     id="flow-pnl"
@@ -530,49 +519,35 @@ export function LogTradeStep(props: LogTradeStepProps) {
                     autoComplete="off"
                     spellCheck={false}
                     value={shownPnl}
-                    placeholder={`${props.sym}0.00`}
+                    placeholder="0.00"
                     aria-invalid={props.pnlInvalid || undefined}
-                    onFocus={(e) => {
+                    onFocus={() => {
                       setPnlFocused(true);
                       setTweenDisplay(null);
-                      const el = e.currentTarget;
-                      if (el.value) {
-                        requestAnimationFrame(() => {
-                          try {
-                            el.setSelectionRange(el.value.length, el.value.length);
-                          } catch {
-                            // ignore
-                          }
-                        });
-                      }
                     }}
                     onBlur={() => setPnlFocused(false)}
-                    onClick={(e) => {
-                      if (e.currentTarget.value) clampCaretToDigits(e.currentTarget);
-                    }}
                     onKeyDown={(e) => {
                       if (e.key === "-" || e.key === "\u2212") {
                         e.preventDefault();
+                        haptic.selection();
                         props.onTogglePnlSign();
                         return;
                       }
                       if (e.key === "+") {
                         e.preventDefault();
-                        if (props.isPnlNegative) props.onSetPnlSign(false);
+                        if (props.isPnlNegative) {
+                          haptic.selection();
+                          props.onSetPnlSign(false);
+                        }
                         return;
                       }
                       if (e.key === "Backspace") {
                         const el = e.currentTarget;
-                        if (el.selectionStart === el.selectionEnd && (el.selectionStart ?? 0) <= prefix.length) {
-                          if (!unsignedRaw && props.isPnlNegative) {
-                            e.preventDefault();
-                            props.onPnlChange("");
-                            return;
-                          }
-                          if (unsignedRaw) {
-                            e.preventDefault();
-                            return;
-                          }
+                        if (el.selectionStart === 0 && el.selectionEnd === 0 && props.isPnlNegative) {
+                          e.preventDefault();
+                          haptic.selection();
+                          props.onSetPnlSign(false);
+                          return;
                         }
                       }
                       if (e.key === "Enter") {
@@ -600,20 +575,21 @@ export function LogTradeStep(props: LogTradeStepProps) {
                           : "";
                       props.onPnlChange(nextPnl);
                       const formatted = formatThousandsLive(cleanedDigits);
-                      const nextPrefix = cleanedDigits || props.isPnlNegative ? prefix : "";
-                      const nextCaret = nextPrefix.length + mapCaretAfterCommas(formatted, digitsBefore);
-                      requestAnimationFrame(() => {
-                        if (document.activeElement === input) {
-                          try {
-                            input.setSelectionRange(nextCaret, nextCaret);
-                          } catch {
-                            // ignore
+                      const nextCaret = mapCaretAfterCommas(formatted, digitsBefore);
+                      if (formatted !== rawVal || nextCaret !== caret) {
+                        requestAnimationFrame(() => {
+                          if (document.activeElement === input) {
+                            try {
+                              input.setSelectionRange(nextCaret, nextCaret);
+                            } catch {
+                              // ignore
+                            }
                           }
-                        }
-                      });
+                        });
+                      }
                     }}
-                    className="w-full border-0 bg-transparent p-0 text-left text-[44px] sm:text-[50px] font-semibold leading-[1.05] tracking-[-0.035em] tabular-nums transition-colors duration-200 !shadow-none !outline-none !ring-0"
-                    style={{ color: pnlColor, caretColor: "var(--lr-accent-bright)" }}
+                    className="min-w-0 flex-1 border-0 bg-transparent p-0 text-left text-[44px] sm:text-[50px] font-semibold leading-[1.05] tracking-[-0.035em] tabular-nums transition-colors duration-200 placeholder:text-[var(--lr-text-placeholder)] !shadow-none !outline-none !ring-0"
+                    style={{ color: pnlColor, caretColor: "var(--lr-accent)" }}
                   />
                 </motion.div>
                 {props.pnlInvalid && (
