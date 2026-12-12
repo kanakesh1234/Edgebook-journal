@@ -468,4 +468,75 @@ function etSec(year: number, month: number, day: number, hour: number, minute: n
   assert.equal(found?.id, "past-bsl", "Show me another example only jumps to confirmed PAST instances");
 }
 
-console.log("concept-engine Tier 1 + Trimmed Tier 2 + Teaching Layer tests passed");
+// ---------------------------------------------------------------------------
+// 11. Trader-Eye Review Loop Regression Tests
+//     - 1m non-displacement micro-chop does NOT spam MSS or Mitigation/Breaker
+//     - Breaker Block retest & hold emits zero-lookahead reaction note
+// ---------------------------------------------------------------------------
+{
+  // 11a. Tight 1m micro-chop (no displacement): zero visual 1m MSS or 1m Mitigation spam
+  const tChop = etSec(2026, 12, 4, 9, 10);
+  const chopBars: CandleData[] = [
+    bar(tChop + 0, 21000, 21005, 20996, 21003),
+    bar(tChop + 60, 21003, 21008, 21000, 21005),
+    bar(tChop + 120, 21005, 21006, 20999, 21001), // confirms STH 21008
+    bar(tChop + 180, 21001, 21004, 20995, 20998), // STL 20995
+    bar(tChop + 240, 20998, 21005, 20997, 21002), // confirms STL
+    // Weak close barely above 21008 with huge wicks (not displacement)
+    bar(tChop + 300, 21002, 21015, 21000, 21008.5),
+    bar(tChop + 360, 21008.5, 21010, 21003, 21006),
+  ];
+  const chopSnap = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": chopBars },
+    replayTime: tChop + 420,
+    tickSize: 0.25,
+  });
+  assert.equal(
+    chopSnap.concepts.filter((c) => c.type === "mss" && c.timeframe === "1m").length,
+    0,
+    "Non-displacement 1m micro-chop must not spam 1M MSS labels",
+  );
+  assert.equal(
+    chopSnap.concepts.filter((c) => c.type === "mitigation_block" && c.timeframe === "1m").length,
+    0,
+    "Non-displacement 1m micro-chop must not spam 1M Mitigation blocks",
+  );
+
+  // 11b. Breaker Block tap reaction (zero lookahead: only after retest candle)
+  const tBrk = etSec(2026, 12, 2, 10, 0);
+  const brkBars: CandleData[] = [
+    bar(tBrk + 0, 105, 106, 103, 104),
+    bar(tBrk + 60, 104, 105, 100, 103),   // STL1 = 100
+    bar(tBrk + 120, 103, 108, 102, 107), // confirms STL1
+    bar(tBrk + 180, 107, 112, 106, 111), // STH1 = 112 (Bullish Breaker zone [106, 111])
+    bar(tBrk + 240, 111, 111, 104, 105), // confirms STH1
+    bar(tBrk + 300, 105, 106, 96, 98),   // sweeps STL1
+    bar(tBrk + 360, 98, 116, 97, 115),   // Displacement MSS -> confirms Bullish Breaker at tBrk + 420
+    bar(tBrk + 420, 115, 118, 114, 117), // no retest yet
+    bar(tBrk + 480, 117, 117, 109, 115), // dips into Bullish Breaker [106, 111] and holds -> tap reaction!
+  ];
+  const beforeTap = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": brkBars },
+    replayTime: tBrk + 420,
+    tickSize: 0.25,
+  });
+  assert.equal(
+    beforeTap.reactions.filter((r) => r.kind === "tap" && r.conceptId.includes("breaker_block")).length,
+    0,
+    "Breaker tap note must not appear before the retest bar",
+  );
+  const afterTap = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": brkBars },
+    replayTime: tBrk + 480,
+    tickSize: 0.25,
+  });
+  assert.ok(
+    afterTap.reactions.some((r) => r.kind === "tap" && r.headline.includes("Breaker") && r.time === tBrk + 480),
+    "Breaker tap & hold reaction emitted at exact retest bar",
+  );
+}
+
+console.log("concept-engine Tier 1 + Trimmed Tier 2 + Teaching Layer + Review Regression tests passed");

@@ -8,7 +8,7 @@ interface Props {
 export default function PracticeBar({ revealed, onToggleReveal }: Props) {
   return (
     <div
-      className="pointer-events-auto absolute right-[82px] top-[74px] sm:right-[86px] sm:top-9 z-30 flex items-center gap-2 rounded-full border border-white/15 bg-[#0f131c]/90 px-3 py-1.5 text-[11.5px] text-slate-100 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-xl"
+      className="pointer-events-auto absolute right-[82px] top-[74px] sm:right-[86px] sm:top-9 z-10 flex items-center gap-2 rounded-full border border-white/15 bg-[#0f131c]/90 px-3 py-1.5 text-[11.5px] text-slate-100 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-xl"
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
     >

@@ -81,6 +81,7 @@ export function detectBlocks(
   if (candles.length < 5 || mssEvents.length === 0) return { concepts, reactions };
 
   const barSec = tfDurationSec(timeframe);
+  const isLtf = timeframe === "1m" || timeframe === "5m";
   const isClosed = (idx: number) =>
     idx < candles.length - 1 || candles[idx].time + barSec <= replayTime;
 
@@ -158,6 +159,9 @@ export function detectBlocks(
     }
 
     // 2. Breaker Block vs Mitigation Block at the broken intervening swing
+    // On 1m/5m, require displacement so micro-chop swings don't emit stacked Breaker/Mitigation noise.
+    if (isLtf && !mss.isDisplacement) continue;
+
     const broken = mss.brokenSwing;
     // Find prior swings of the opposite kind before `broken` to classify Stop Run (Breaker) vs Failure Swing (Mitigation)
     const oppKind = bullish ? "low" : "high";
@@ -214,7 +218,7 @@ export function detectBlocks(
             label: `${tfShort(timeframe)} ${bullish ? "Bull" : "Bear"} Breaker`,
             reason: `Stop run swept prior ${oppKind} followed by ${tfShort(timeframe)} MSS — Breaker takes highest PD array precedence.`,
             lectureRef: "Month 4 · Lecture 5 / Month 5 · Lecture 7 (Breaker Block)",
-            priority: 9,
+            priority: timeframe === "1m" ? 9 : 10,
           });
         } else {
           concepts.push({
@@ -235,7 +239,7 @@ export function detectBlocks(
             label: `${tfShort(timeframe)} ${bullish ? "Bull" : "Bear"} Mit`,
             reason: `Failure swing (did not sweep prior ${oppKind}) followed by ${tfShort(timeframe)} MSS.`,
             lectureRef: "Month 4 · Lecture 4 (Mitigation Block)",
-            priority: 8,
+            priority: timeframe === "1m" ? 6 : 8,
           });
         }
       }

@@ -33,13 +33,13 @@ function humanizeDetectorReaction(r: ReactionEvent, concept: ConceptObject | und
     if (concept.type === "fpfvg" || concept.type === "bisi" || concept.type === "sibi" || concept.type === "ifvg") {
       return {
         ...r,
-        headline: `Price returned to ${lbl}, tapped its CE and reversed.`,
+        headline: `${lbl} CE tap — price reversed`,
       };
     }
     if (concept.type === "suspension_block") {
       return {
         ...r,
-        headline: `Price tapped ${lbl} 50% and held.`,
+        headline: `Tapped ${lbl} 50% — held`,
       };
     }
   }
@@ -47,7 +47,7 @@ function humanizeDetectorReaction(r: ReactionEvent, concept: ConceptObject | und
   if (r.kind === "mt_respect") {
     return {
       ...r,
-      headline: `Price tapped ${lbl} MT and rejected.`,
+      headline: `Tapped ${lbl} MT — rejected`,
     };
   }
 
@@ -111,7 +111,7 @@ export function synthesizeReactionNotes(
     return lo;
   };
 
-  // 2. Synthesize Liquidity Sweep & Reversal notes + RTH ORG Gap CE taps + IFVG inversions
+  // 2. Synthesize Liquidity Sweep & Reversal notes + Breaker/RTH ORG/Daily Suspension taps + HTF/FPFVG IFVG flips
   for (const c of concepts) {
     if (c.confirmedAt > replayTime) continue;
 
@@ -129,7 +129,7 @@ export function synthesizeReactionNotes(
             time: b.time,
             price: b.high,
             kind: "sweep_reject",
-            headline: `Swept ${c.label} and reversed lower.`,
+            headline: `Swept ${c.label} — reversed lower`,
             detail: `Wick ran buy-side liquidity above ${c.label} (${level.toFixed(2)}) and closed back below (${b.close.toFixed(2)}).`,
             confluenceIds: [c.id],
           });
@@ -155,13 +155,39 @@ export function synthesizeReactionNotes(
             time: b.time,
             price: b.low,
             kind: "sweep_reject",
-            headline: `Swept ${c.label} and reversed higher.`,
+            headline: `Swept ${c.label} — reversed higher`,
             detail: `Wick ran sell-side liquidity below ${c.label} (${level.toFixed(2)}) and closed back above (${b.close.toFixed(2)}).`,
             confluenceIds: [c.id],
           });
           break;
         }
         if (b.close < level) break;
+      }
+      continue;
+    }
+
+    // 2b-bis. Breaker Block retest & hold (highest-precedence PD array reaction)
+    if (c.type === "breaker_block" && c.status !== "mitigated") {
+      const start = firstBarAfter(c.confirmedAt);
+      for (let i = start; i < bars.length; i++) {
+        const b = bars[i];
+        const enters = b.low <= c.high && b.high >= c.low;
+        const holds = c.direction === "bullish" ? b.close >= c.low : b.close <= c.high;
+        if (enters && holds) {
+          pushUnique({
+            id: `${c.id}:tap:${b.time}`,
+            conceptId: c.id,
+            symbol,
+            time: b.time,
+            price: c.direction === "bullish" ? Math.max(b.low, c.low) : Math.min(b.high, c.high),
+            kind: "tap",
+            headline: `Tapped ${c.label} — held`,
+            detail: `Price returned into ${c.label} (${c.low.toFixed(2)}–${c.high.toFixed(2)}) and respected the zone.`,
+            confluenceIds: [c.id],
+          });
+          break;
+        }
+        if (c.direction === "bullish" ? b.close < c.low : b.close > c.high) break;
       }
       continue;
     }
@@ -180,7 +206,7 @@ export function synthesizeReactionNotes(
             time: b.time,
             price: ce,
             kind: "ce_respect",
-            headline: `Price returned to ${c.label} and tapped its 50% CE.`,
+            headline: `Tapped ${c.label} 50% CE`,
             detail: `Price reached the 50% Consequent Encroachment (${ce.toFixed(2)}) of the ${c.label}.`,
             confluenceIds: [c.id],
           });
@@ -204,7 +230,7 @@ export function synthesizeReactionNotes(
             time: b.time,
             price: mid,
             kind: "ce_respect",
-            headline: `Price returned to ${c.label}, tapped its 50% and reacted.`,
+            headline: `Tapped ${c.label} 50% — held`,
             detail: `Intraday price tapped the 50% midpoint (${mid.toFixed(2)}) of the carried-forward ${c.label}.`,
             confluenceIds: [c.id],
           });
@@ -214,8 +240,10 @@ export function synthesizeReactionNotes(
       continue;
     }
 
-    // 2d. IFVG inversion moment
+    // 2d. IFVG inversion moment (skip noisy regular 1m IFVGs; keep FPFVG IFVGs and 5m+ HTF IFVGs)
     if (c.type === "ifvg" && c.confirmedAt <= replayTime) {
+      const isFpfvgFlip = c.label.includes("FPFVG");
+      if (c.timeframe === "1m" && !isFpfvgFlip) continue;
       const flipDir = c.direction === "bullish" ? "support" : "resistance";
       pushUnique({
         id: `${c.id}:inversion:${c.confirmedAt}`,
@@ -224,7 +252,7 @@ export function synthesizeReactionNotes(
         time: c.confirmedAt,
         price: c.midpoint ?? (c.high + c.low) / 2,
         kind: "inversion",
-        headline: `Closed through gap — flipped to ${c.label} (${flipDir}).`,
+        headline: `Closed through — ${c.label} (${flipDir})`,
         detail: `A candle body closed through the distal edge, inverting the FVG into ${c.label}.`,
         confluenceIds: [c.id],
       });

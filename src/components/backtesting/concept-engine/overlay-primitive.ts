@@ -1,8 +1,8 @@
 /* ------------------------------------------------------------------ */
 /*  ConceptOverlayPrimitive — lightweight-charts v5 series primitive   */
-/*  Config-driven Density (Minimal / Normal / Full), Tier 1 + Tier 2   */
-/*  overlays (Suspension Block w/ connected voids, VI, Liquidity Void, */
-/*  Index Futures Session Clocks), Reaction Notes, and hit-testing.    */
+/*  Config-driven Density (Minimal / Normal / Full), HTF-downward TF   */
+/*  hierarchy filtering, Tier 1 + Tier 2 overlays, Reaction Notes,     */
+/*  and Click-to-Learn hit-testing.                                    */
 /* ------------------------------------------------------------------ */
 
 import type {
@@ -17,8 +17,10 @@ import {
   DEFAULT_CONCEPT_ENGINE_CONFIG,
   type DensityMode,
 } from "@/lib/concept-engine/config";
+import { tfDurationSec } from "@/lib/concept-engine/timezone";
 import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
-import type { Projector } from "../drawings/projector";
+import type { Timeframe } from "@/lib/backtesting/types";
+import { timeframeSeconds, type Projector } from "../drawings/projector";
 
 interface MediaTarget {
   useMediaCoordinateSpace<T>(
@@ -187,6 +189,47 @@ const SESSION_BAND_TYPES = new Set([
   "session_pm",
 ]);
 
+const INTRADAY_ONLY_TYPES = new Set([
+  "rth_org_gap",
+  "midnight_open",
+  "ny_high",
+  "ny_low",
+  "session_high",
+  "session_low",
+  "fpfvg",
+  "ny_open_930",
+  "settle_window",
+  "opening_range",
+  "session_am",
+  "session_lunch",
+  "session_pm",
+]);
+
+const DAILY_REF_TYPES = new Set(["pdh", "pdl", "pdc"]);
+const WEEKLY_REF_TYPES = new Set(["pwh", "pwl"]);
+
+/**
+ * Enforce strict HTF -> LTF projection hierarchy:
+ * Higher-timeframe concepts project down onto lower-timeframe charts,
+ * while lower-timeframe noise and intraday session clocks never leak up
+ * onto 4H or Daily charts.
+ */
+function isConceptEligibleForChartTf(c: ConceptObject, chartTf: Timeframe): boolean {
+  const chartSec = timeframeSeconds(chartTf);
+  if (WEEKLY_REF_TYPES.has(c.type)) return true;
+  if (DAILY_REF_TYPES.has(c.type)) return chartSec <= 86_400;
+  if (INTRADAY_ONLY_TYPES.has(c.type)) return chartSec <= 3_600;
+  return tfDurationSec(c.timeframe) >= chartSec;
+}
+
+/** Vertical overlap ratio of two price intervals [a.low, a.high] and [b.low, b.high]. */
+function priceOverlapRatio(a: ConceptObject, b: ConceptObject): number {
+  const inter = Math.min(a.high, b.high) - Math.max(a.low, b.low);
+  if (inter <= 0) return 0;
+  const minSpan = Math.max(1e-6, Math.min(a.high - a.low, b.high - b.low));
+  return inter / minSpan;
+}
+
 interface HitTarget {
   concept: ConceptObject;
   x1: number;
@@ -202,6 +245,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
   concepts: ConceptObject[] = [];
   reactions: ReactionEvent[] = [];
   replayTime = 0;
+  chartTimeframe: Timeframe = "1m";
   enabled = false;
   density: DensityMode = "normal";
   showReactionNotes = true;
@@ -221,7 +265,14 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
     state: Partial<
       Pick<
         ConceptOverlayPrimitive,
-        "concepts" | "reactions" | "replayTime" | "enabled" | "density" | "showReactionNotes" | "selectedConceptId"
+        | "concepts"
+        | "reactions"
+        | "replayTime"
+        | "chartTimeframe"
+        | "enabled"
+        | "density"
+        | "showReactionNotes"
+        | "selectedConceptId"
       >
     >,
   ) {
@@ -271,13 +322,21 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
           const maxBoxes = isNarrow ? preset.maxBoxesMobile : preset.maxBoxesDesktop;
           const maxLines = isNarrow ? preset.maxLinesMobile : preset.maxLinesDesktop;
           const maxLabels = isNarrow ? preset.maxLabelsMobile : preset.maxLabelsDesktop;
-          const maxNotes = isNarrow ? preset.maxReactionNotesMobile : preset.maxReactionNotesDesktop;
+          const maxNotes = isNarrow
+            ? Math.min(2, preset.maxReactionNotesMobile)
+            : preset.maxReactionNotesDesktop;
+
+          const eligibleConcepts = this.concepts.filter((c) =>
+            isConceptEligibleForChartTf(c, this.chartTimeframe),
+          );
+          const eligibleById = new Map<string, ConceptObject>();
+          for (const c of eligibleConcepts) eligibleById.set(c.id, c);
 
           /* ------------------------------------------------------------ */
-          /*  Pass 1: Index Futures Session Clocks (light vertical bands) */
+          /*  Pass 1: Index Futures Session Clocks (intraday <= 1h only)  */
           /* ------------------------------------------------------------ */
           const sessionTopLabels: Array<{ x: number; text: string; concept: ConceptObject }> = [];
-          for (const c of this.concepts) {
+          for (const c of eligibleConcepts) {
             if (!SESSION_BAND_TYPES.has(c.type)) continue;
             const x1Raw = proj.toX(c.startTime);
             const x2Raw = proj.toX(c.endTime ?? this.replayTime);
@@ -313,7 +372,6 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             } else if (c.type === "opening_range") {
               ctx.fillStyle = pal.sessionBand;
               ctx.fillRect(sx1, 26, sx2 - sx1, h - 26);
-              // Light OR high/low hairlines
               const yHi = proj.toY(c.high);
               const yLo = proj.toY(c.low);
               ctx.strokeStyle = pal.sessionLine;
@@ -338,7 +396,6 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               ctx.fillRect(sx1, 26, sx2 - sx1, h - 26);
               if (sx2 - sx1 >= 38) sessionTopLabels.push({ x: sx1 + 4, text: "Lunch", concept: c });
             } else {
-              // AM / PM subtle vertical boundary hairline + top caption
               ctx.beginPath();
               ctx.strokeStyle = pal.sessionLine;
               ctx.lineWidth = 0.75;
@@ -354,7 +411,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             ctx.restore();
           }
 
-          // Render subtle session captions along bottom-right/top-cleared strip (y = h - 14) so they never touch OHLC legend
+          // Render subtle session captions at top of vertical band (clear of OHLC/BUY-SELL legend and bottom Replay bar)
           if (sessionTopLabels.length > 0) {
             ctx.save();
             ctx.font = "500 9.5px 'JetBrains Mono', -apple-system, BlinkMacSystemFont, sans-serif";
@@ -366,7 +423,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               const px = Math.max(4, Math.min(w - tw - 4, sl.x));
               if (px < lastX + 6) continue;
               lastX = px + tw;
-              const py = h - 12;
+              const py = px < 245 ? 84 : 34;
               ctx.fillStyle = pal.pillBg;
               drawRoundedRect(ctx, px, py - 7, tw, 14, 3);
               ctx.fill();
@@ -400,7 +457,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
 
           const visibleBoxes: ConceptObject[] = [];
           const visibleLines: ConceptObject[] = [];
-          const prioritized = [...this.concepts].sort(
+          const prioritized = [...eligibleConcepts].sort(
             (a, b) => b.priority - a.priority || b.startTime - a.startTime,
           );
 
@@ -417,6 +474,19 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               const isAnchorBox =
                 c.type === "rth_org_gap" || c.type === "fpfvg" || c.type === "suspension_block";
               if (!isAnchorBox && botY - topY > h * preset.maxBoxViewportHeightRatio) continue;
+              // Deduplicate stacked same-direction block boxes (e.g. 1M Mit stacked directly inside 15M Breaker)
+              if (
+                !isAnchorBox &&
+                c.category === "blocks" &&
+                visibleBoxes.some(
+                  (v) =>
+                    v.category === "blocks" &&
+                    v.direction === c.direction &&
+                    priceOverlapRatio(v, c) > 0.65,
+                )
+              ) {
+                continue;
+              }
               if (visibleBoxes.length < maxBoxes || isAnchorBox) visibleBoxes.push(c);
             } else if (LINE_TYPES.has(c.type)) {
               if (visibleLines.length < maxLines) visibleLines.push(c);
@@ -424,6 +494,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
           }
 
           const toDraw = [...visibleBoxes, ...visibleLines].sort((a, b) => a.priority - b.priority);
+          const drawnConceptIds = new Set<string>();
 
           for (const c of toDraw) {
             const yHigh = proj.toY(c.high)!;
@@ -441,6 +512,8 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               ? Math.min(rightEdgeX, c.endTime === null ? boxRightLimit : (x2Raw ?? boxRightLimit))
               : Math.min(rightEdgeX, c.endTime === null ? rightEdgeX : (x2Raw ?? rightEdgeX));
             if (x2 < 0 || x1 > w || x2 - x1 < 2) continue;
+
+            drawnConceptIds.add(c.id);
 
             const isSelected = this.selectedConceptId === c.id;
             const isUnqual = c.qualified === false;
@@ -503,7 +576,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               ctx.strokeRect(x1, topY, x2 - x1, boxH);
               ctx.setLineDash([]);
 
-              // Suspension Block: draw connected upper & lower void pockets + vertical bridge ticks
+              // Daily Suspension Block: draw connected upper & lower void pockets + vertical bridge ticks
               if (isSuspension && c.suspensionVoids) {
                 const { upper, lower } = c.suspensionVoids;
                 const uTop = proj.toY(upper.high);
@@ -556,7 +629,6 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                 }
               }
 
-              // Register box as clickable hit target
               this.hitTargets.push({
                 concept: c,
                 x1,
@@ -630,7 +702,8 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
 
           pendingLabels.sort((a, b) => b.priority - a.priority);
 
-          const hitsLegend = (cy: number, px: number) => cy < 30 || (cy < 76 && px < 240);
+          const legendClearY = isNarrow ? 96 : 76;
+          const hitsLegend = (cy: number, px: number) => cy < 44 || (cy < legendClearY && px < 250);
           const collides = (cy: number, px: number, px2: number) =>
             hitsLegend(cy, px) ||
             cy > h - 22 ||
@@ -646,13 +719,13 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             const px = lbl.alignRight ? Math.max(4, lbl.x - pw) : lbl.x;
             const px2 = px + pw;
 
-            let targetY = Math.max(32, Math.min(h - 26, lbl.y));
+            let targetY = Math.max(46, Math.min(h - 26, lbl.y));
             if (collides(targetY, px, px2)) {
               let found = false;
               for (let step = 1; step <= 4; step++) {
                 const up = targetY - step * (PILL_H + PILL_GAP);
                 const dn = targetY + step * (PILL_H + PILL_GAP);
-                if (up >= 32 && !collides(up, px, px2)) {
+                if (up >= 46 && !collides(up, px, px2)) {
                   targetY = up;
                   found = true;
                   break;
@@ -683,7 +756,6 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             ctx.fillText(lbl.text, px + 5, targetY + 0.5);
             ctx.restore();
 
-            // Pills have highest hit priority so clicking any label opens its Click-to-Learn card
             this.hitTargets.push({
               concept: lbl.concept,
               x1: px - 2,
@@ -698,44 +770,52 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
           /*  Pass 4: Chart-Anchored Reaction Notes (zero-lookahead)      */
           /* ------------------------------------------------------------ */
           if (this.showReactionNotes && this.reactions.length > 0 && maxNotes > 0) {
-            const conceptById = new Map<string, ConceptObject>();
-            for (const c of this.concepts) conceptById.set(c.id, c);
-
+            // Only show reactions for concepts eligible on the active chart timeframe,
+            // prioritizing concepts actually drawn on screen so notes never point at invisible levels.
             const recentNotes = [...this.reactions]
-              .filter((r) => r.time <= this.replayTime)
-              .sort((a, b) => b.time - a.time);
+              .filter((r) => r.time <= this.replayTime && eligibleById.has(r.conceptId))
+              .sort((a, b) => {
+                const aDrawn = drawnConceptIds.has(a.conceptId) ? 1 : 0;
+                const bDrawn = drawnConceptIds.has(b.conceptId) ? 1 : 0;
+                if (aDrawn !== bDrawn) return bDrawn - aDrawn;
+                const aPri = eligibleById.get(a.conceptId)?.priority ?? 0;
+                const bPri = eligibleById.get(b.conceptId)?.priority ?? 0;
+                if (aPri !== bPri) return bPri - aPri;
+                return b.time - a.time;
+              });
 
             ctx.font = "500 10.5px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif";
             const NOTE_H = 22;
             let notesDrawn = 0;
+            let inversionNotesDrawn = 0;
             const noteAnchors: Array<{ x: number; y: number }> = [];
 
             for (const r of recentNotes) {
               if (notesDrawn >= maxNotes) break;
+              if (r.kind === "inversion" && inversionNotesDrawn >= 1) continue;
+
               const rx = proj.toX(r.time);
               const ry = proj.toY(r.price);
               if (rx === null || ry === null || rx < 8 || rx > w - 8 || ry < 28 || ry > h - 24) {
                 continue;
               }
-              // Skip overlapping anchors within 26px of an already-placed reaction note
-              if (noteAnchors.some((a) => Math.hypot(a.x - rx, a.y - ry) < 26)) continue;
+              if (noteAnchors.some((a) => Math.hypot(a.x - rx, a.y - ry) < 28)) continue;
 
-              const maxChars = isNarrow ? 30 : 48;
+              const maxChars = isNarrow ? 34 : 56;
               const text = r.headline.length > maxChars ? `${r.headline.slice(0, maxChars - 1)}…` : r.headline;
               const tw = ctx.measureText(text).width;
               const pw = tw + 20;
 
-              // Prefer placing right of the reaction bar or in clear space away from candle bodies
               const preferRight = rx + 20 + pw < rightEdgeX;
               const px = preferRight ? Math.min(rightEdgeX - pw, rx + 20) : Math.max(6, rx - 20 - pw);
               const px2 = px + pw;
 
-              // Collision-free vertical slot well clear of candles & concept pills
-              let noteY = Math.max(38, Math.min(h - 34, ry - 28));
+              const minNoteY = isNarrow ? 104 : 48;
+              let noteY = Math.max(minNoteY, Math.min(h - 34, ry - 28));
               const offsets = [-28, 28, -52, 52, -76, 76, -100, 100];
               let placed = false;
               for (const off of offsets) {
-                const cand = Math.max(38, Math.min(h - 34, ry + off));
+                const cand = Math.max(minNoteY, Math.min(h - 34, ry + off));
                 if (!collides(cand, px, px2)) {
                   noteY = cand;
                   placed = true;
@@ -747,6 +827,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               placedSlots.push({ y: noteY, x1: px, x2: px2 });
               noteAnchors.push({ x: rx, y: ry });
               notesDrawn++;
+              if (r.kind === "inversion") inversionNotesDrawn++;
 
               const accent =
                 r.kind === "sweep_reject" || r.kind === "ce_respect" || r.kind === "mt_respect"
@@ -784,7 +865,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               ctx.fillText(text, px + 15, noteY + 0.5);
               ctx.restore();
 
-              const linkedConcept = conceptById.get(r.conceptId);
+              const linkedConcept = eligibleById.get(r.conceptId);
               if (linkedConcept) {
                 this.hitTargets.push({
                   concept: linkedConcept,

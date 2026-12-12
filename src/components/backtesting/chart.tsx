@@ -902,12 +902,13 @@ export default function BacktestChart({
       concepts: concepts ?? [],
       reactions: reactions ?? [],
       replayTime,
+      chartTimeframe: timeframe,
       enabled: conceptsEnabled,
       density: conceptDensity,
       showReactionNotes,
       selectedConceptId,
     });
-  }, [concepts, reactions, replayTime, conceptsEnabled, conceptDensity, showReactionNotes, selectedConceptId, epoch]);
+  }, [concepts, reactions, replayTime, timeframe, conceptsEnabled, conceptDensity, showReactionNotes, selectedConceptId, epoch]);
 
   /* ---------------- click-to-learn concept hit-test ---------------- */
   useEffect(() => {

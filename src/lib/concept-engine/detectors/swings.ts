@@ -222,6 +222,8 @@ export function detectSwingsAndStructure(
       body / range >= config.displacementBodyRatio;
 
     // 4. Market Structure Shift (MSS): body close beyond last unbroken STH/STL
+    // On 1m/5m, only emit visual MSS markers when backed by displacement to avoid pre-open chop spam.
+    const isLtf = timeframe === "1m" || timeframe === "5m";
     if (lastUnbrokenHigh && lastUnbrokenHigh.confirmedIndex <= i && c.close > lastUnbrokenHigh.price) {
       const mss: MssEvent = {
         index: i,
@@ -233,26 +235,28 @@ export function detectSwingsAndStructure(
         isDisplacement,
       };
       mssEvents.push(mss);
-      concepts.push({
-        id: `${symbol}:${timeframe}:mss:bull:${c.time}`,
-        symbol,
-        type: "mss",
-        category: "structure",
-        timeframe,
-        direction: "bullish",
-        status: "active",
-        startTime: lastUnbrokenHigh.time,
-        endTime: c.time,
-        confirmedAt: barCloseTime,
-        high: lastUnbrokenHigh.price,
-        low: lastUnbrokenHigh.price,
-        label: `${tfShort(timeframe)} MSS ↑`,
-        reason: isDisplacement
-          ? `Bullish displacement candle closed above prior ${tfShort(timeframe)} swing high.`
-          : `Candle body closed above prior ${tfShort(timeframe)} swing high.`,
-        lectureRef: "Month 1 · Lecture 2 / Month 4 · Lecture 3 (Market Structure & Displacement)",
-        priority: isDisplacement ? 7 : 5,
-      });
+      if (!isLtf || isDisplacement) {
+        concepts.push({
+          id: `${symbol}:${timeframe}:mss:bull:${c.time}`,
+          symbol,
+          type: "mss",
+          category: "structure",
+          timeframe,
+          direction: "bullish",
+          status: "active",
+          startTime: lastUnbrokenHigh.time,
+          endTime: c.time,
+          confirmedAt: barCloseTime,
+          high: lastUnbrokenHigh.price,
+          low: lastUnbrokenHigh.price,
+          label: `${tfShort(timeframe)} MSS ↑`,
+          reason: isDisplacement
+            ? `Bullish displacement candle closed above prior ${tfShort(timeframe)} swing high.`
+            : `Candle body closed above prior ${tfShort(timeframe)} swing high.`,
+          lectureRef: "Month 1 · Lecture 2 / Month 4 · Lecture 3 (Market Structure & Displacement)",
+          priority: isDisplacement ? 7 : 5,
+        });
+      }
       lastUnbrokenHigh = null;
     }
 
@@ -267,26 +271,28 @@ export function detectSwingsAndStructure(
         isDisplacement,
       };
       mssEvents.push(mss);
-      concepts.push({
-        id: `${symbol}:${timeframe}:mss:bear:${c.time}`,
-        symbol,
-        type: "mss",
-        category: "structure",
-        timeframe,
-        direction: "bearish",
-        status: "active",
-        startTime: lastUnbrokenLow.time,
-        endTime: c.time,
-        confirmedAt: barCloseTime,
-        high: lastUnbrokenLow.price,
-        low: lastUnbrokenLow.price,
-        label: `${tfShort(timeframe)} MSS ↓`,
-        reason: isDisplacement
-          ? `Bearish displacement candle closed below prior ${tfShort(timeframe)} swing low.`
-          : `Candle body closed below prior ${tfShort(timeframe)} swing low.`,
-        lectureRef: "Month 1 · Lecture 2 / Month 4 · Lecture 3 (Market Structure & Displacement)",
-        priority: isDisplacement ? 7 : 5,
-      });
+      if (!isLtf || isDisplacement) {
+        concepts.push({
+          id: `${symbol}:${timeframe}:mss:bear:${c.time}`,
+          symbol,
+          type: "mss",
+          category: "structure",
+          timeframe,
+          direction: "bearish",
+          status: "active",
+          startTime: lastUnbrokenLow.time,
+          endTime: c.time,
+          confirmedAt: barCloseTime,
+          high: lastUnbrokenLow.price,
+          low: lastUnbrokenLow.price,
+          label: `${tfShort(timeframe)} MSS ↓`,
+          reason: isDisplacement
+            ? `Bearish displacement candle closed below prior ${tfShort(timeframe)} swing low.`
+            : `Candle body closed below prior ${tfShort(timeframe)} swing low.`,
+          lectureRef: "Month 1 · Lecture 2 / Month 4 · Lecture 3 (Market Structure & Displacement)",
+          priority: isDisplacement ? 7 : 5,
+        });
+      }
       lastUnbrokenLow = null;
     }
   }
