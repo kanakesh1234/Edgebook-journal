@@ -1,7 +1,7 @@
 /* ------------------------------------------------------------------ */
 /*  ConceptOverlayPrimitive — lightweight-charts v5 series primitive   */
-/*  Paints auto-detected ICT concepts directly on the chart canvas     */
-/*  (below user DrawingsPrimitive) with collision-avoided pill labels. */
+/*  Apple-calm, outline-forward rendering with smart clutter caps and  */
+/*  vertical label collision avoidance so candlesticks always pop.     */
 /* ------------------------------------------------------------------ */
 
 import type {
@@ -45,33 +45,33 @@ interface Palette {
 function getPalette(dark: boolean): Palette {
   return dark
     ? {
-        bullFill: "rgba(16, 185, 129, 0.12)",
-        bullStroke: "rgba(52, 211, 153, 0.55)",
+        bullFill: "rgba(16, 185, 129, 0.055)",
+        bullStroke: "rgba(52, 211, 153, 0.45)",
         bullText: "#6EE7B7",
-        bearFill: "rgba(244, 63, 94, 0.12)",
-        bearStroke: "rgba(251, 113, 133, 0.55)",
+        bearFill: "rgba(244, 63, 94, 0.055)",
+        bearStroke: "rgba(251, 113, 133, 0.45)",
         bearText: "#FDA4AF",
-        goldFill: "rgba(245, 158, 11, 0.13)",
-        goldStroke: "rgba(251, 191, 36, 0.65)",
+        goldFill: "rgba(245, 158, 11, 0.075)",
+        goldStroke: "rgba(251, 191, 36, 0.62)",
         goldText: "#FCD34D",
-        neutralStroke: "rgba(148, 163, 184, 0.5)",
+        neutralStroke: "rgba(148, 163, 184, 0.45)",
         neutralText: "#CBD5E1",
-        pillBg: "rgba(15, 19, 28, 0.82)",
-        pillBorder: "rgba(255, 255, 255, 0.10)",
+        pillBg: "rgba(15, 19, 28, 0.88)",
+        pillBorder: "rgba(255, 255, 255, 0.11)",
       }
     : {
-        bullFill: "rgba(5, 150, 105, 0.10)",
-        bullStroke: "rgba(5, 150, 105, 0.50)",
+        bullFill: "rgba(5, 150, 105, 0.05)",
+        bullStroke: "rgba(5, 150, 105, 0.42)",
         bullText: "#047857",
-        bearFill: "rgba(225, 29, 72, 0.10)",
-        bearStroke: "rgba(225, 29, 72, 0.48)",
+        bearFill: "rgba(225, 29, 72, 0.05)",
+        bearStroke: "rgba(225, 29, 72, 0.40)",
         bearText: "#BE123C",
-        goldFill: "rgba(217, 119, 6, 0.11)",
+        goldFill: "rgba(217, 119, 6, 0.07)",
         goldStroke: "rgba(217, 119, 6, 0.55)",
         goldText: "#B45309",
-        neutralStroke: "rgba(71, 85, 105, 0.45)",
+        neutralStroke: "rgba(71, 85, 105, 0.40)",
         neutralText: "#334155",
-        pillBg: "rgba(255, 255, 255, 0.88)",
+        pillBg: "rgba(255, 255, 255, 0.92)",
         pillBorder: "rgba(15, 23, 42, 0.12)",
       };
 }
@@ -168,6 +168,8 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
           const dark = this.opts.isDark();
           const pal = getPalette(dark);
           const rightEdgeX = w - 6;
+          const replayX = proj.toX(this.replayTime);
+          const boxRightLimit = replayX !== null ? Math.min(rightEdgeX, replayX + 86) : rightEdgeX;
 
           // Collect label pills to render in a collision-avoided pass at the end
           const pendingLabels: Array<{
@@ -180,27 +182,55 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             alignRight: boolean;
           }> = [];
 
-          // Draw lower priority first so high-priority arrays (Breaker, FPFVG, PDH/PDL) stay crisp on top
-          const ordered = [...this.concepts].sort((a, b) => a.priority - b.priority);
+          // Cap visible boxes so stacked fills never wash out candlesticks:
+          // Sort highest priority + newest first, pick up to 10 visible boxes + 12 lines
+          const visibleBoxes: ConceptObject[] = [];
+          const visibleLines: ConceptObject[] = [];
+          const prioritized = [...this.concepts].sort(
+            (a, b) => b.priority - a.priority || b.startTime - a.startTime,
+          );
 
-          for (const c of ordered) {
-            // Never draw dealing_range as a giant filled box (only its EQ/OTE lines if needed)
+          const maxBoxes = w < 520 ? 5 : 9;
+          const maxLines = w < 520 ? 6 : 12;
+
+          for (const c of prioritized) {
             if (c.type === "dealing_range") continue;
-
             const yHigh = proj.toY(c.high);
             const yLow = proj.toY(c.low);
             if (yHigh === null || yLow === null) continue;
-
             const topY = Math.min(yHigh, yLow);
             const botY = Math.max(yHigh, yLow);
-            if (botY < -40 || topY > h + 40) continue;
+            if (botY < 0 || topY > h) continue;
+
+            if (BOX_TYPES.has(c.type)) {
+              // Skip giant zoomed-in non-anchor boxes (>55% viewport height) so candles stay clean;
+              // always keep RTH ORG Gap and FPFVG anchors (drawn outline-only if tall).
+              const isAnchorBox = c.type === "rth_org_gap" || c.type === "fpfvg";
+              if (!isAnchorBox && botY - topY > h * 0.55) continue;
+              if (visibleBoxes.length < maxBoxes || isAnchorBox) visibleBoxes.push(c);
+            } else if (LINE_TYPES.has(c.type)) {
+              if (visibleLines.length < maxLines) visibleLines.push(c);
+            }
+          }
+
+          // Draw lower priority first so high-priority arrays (FPFVG, ORG, Breaker, PDH/PDL) stay crisp on top
+          const toDraw = [...visibleBoxes, ...visibleLines].sort((a, b) => a.priority - b.priority);
+
+          for (const c of toDraw) {
+            const yHigh = proj.toY(c.high)!;
+            const yLow = proj.toY(c.low)!;
+            const topY = Math.min(yHigh, yLow);
+            const botY = Math.max(yHigh, yLow);
 
             const x1Raw = proj.toX(c.startTime);
             const x2Raw = proj.toX(c.endTime ?? this.replayTime);
             if (x1Raw === null && x2Raw === null) continue;
 
             const x1 = Math.max(0, x1Raw ?? 0);
-            const x2 = Math.min(rightEdgeX, c.endTime === null ? rightEdgeX : (x2Raw ?? rightEdgeX));
+            const isBox = BOX_TYPES.has(c.type);
+            const x2 = isBox
+              ? Math.min(rightEdgeX, c.endTime === null ? boxRightLimit : (x2Raw ?? boxRightLimit))
+              : Math.min(rightEdgeX, c.endTime === null ? rightEdgeX : (x2Raw ?? rightEdgeX));
             if (x2 < 0 || x1 > w || x2 - x1 < 2) continue;
 
             const isUnqual = c.qualified === false;
@@ -229,27 +259,31 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                   : pal.neutralText;
 
             ctx.save();
-            if (faded) ctx.globalAlpha = isUnqual ? 0.36 : 0.42;
+            if (faded) ctx.globalAlpha = isUnqual ? 0.35 : 0.42;
 
-            if (BOX_TYPES.has(c.type)) {
+            if (isBox) {
               const boxH = Math.max(2, botY - topY);
-              ctx.fillStyle = fill;
-              ctx.fillRect(x1, topY, x2 - x1, boxH);
+              // Outline-only if a tall anchor box (e.g., RTH ORG Gap) spans >45% of viewport height
+              if (boxH <= h * 0.45) {
+                ctx.fillStyle = fill;
+                ctx.fillRect(x1, topY, x2 - x1, boxH);
+              }
 
+              // Subtle top & bottom borders + crisp left accent edge (cleaner than heavy 4-sided grid)
               ctx.strokeStyle = stroke;
-              ctx.lineWidth = c.type === "breaker_block" || c.type === "fpfvg" ? 1.25 : 0.85;
+              ctx.lineWidth = c.type === "fpfvg" || c.type === "rth_org_gap" || c.type === "breaker_block" ? 1.15 : 0.8;
               if (isUnqual || c.type === "ifvg") ctx.setLineDash([4, 3]);
               ctx.strokeRect(x1, topY, x2 - x1, boxH);
               ctx.setLineDash([]);
 
               // Dotted CE / Mean Threshold midpoint line
-              if (c.midpoint !== undefined && boxH >= 8) {
+              if (c.midpoint !== undefined && boxH >= 10) {
                 const yMid = proj.toY(c.midpoint);
                 if (yMid !== null && yMid >= 0 && yMid <= h) {
                   ctx.beginPath();
                   ctx.strokeStyle = stroke;
-                  ctx.lineWidth = 0.85;
-                  ctx.setLineDash([2.5, 3]);
+                  ctx.lineWidth = 0.75;
+                  ctx.setLineDash([2.5, 3.5]);
                   ctx.moveTo(x1, yMid);
                   ctx.lineTo(x2, yMid);
                   ctx.stroke();
@@ -266,12 +300,12 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                 faded,
                 alignRight: true,
               });
-            } else if (LINE_TYPES.has(c.type)) {
+            } else {
               const y = yHigh;
               if (y >= 0 && y <= h) {
                 ctx.beginPath();
                 ctx.strokeStyle = stroke;
-                ctx.lineWidth = c.priority >= 8 ? 1.15 : 0.85;
+                ctx.lineWidth = c.priority >= 8 ? 1.1 : 0.8;
                 if (c.type === "mss" || c.type === "midnight_open" || c.type === "pdc") {
                   ctx.setLineDash([4, 3]);
                 } else if (c.type === "bsl" || c.type === "ssl") {
@@ -283,7 +317,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                 ctx.setLineDash([]);
 
                 pendingLabels.push({
-                  x: Math.min(x2 - 4, rightEdgeX - 4),
+                  x: c.type === "mss" ? Math.min(x2 - 2, rightEdgeX - 4) : rightEdgeX - 4,
                   y,
                   text: c.label,
                   color: textColor,
@@ -299,15 +333,15 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
 
           // Label pass with greedy vertical collision avoidance (18px slots)
           const PILL_H = 16;
-          const PILL_GAP = 3;
-          const MAX_LABELS = w < 520 ? 8 : 16;
+          const PILL_GAP = 4;
+          const MAX_LABELS = w < 520 ? 7 : 12;
           const placedSlots: Array<{ y: number; x1: number; x2: number }> = [];
 
           ctx.save();
           ctx.font = "500 10.5px 'JetBrains Mono', -apple-system, BlinkMacSystemFont, sans-serif";
           ctx.textBaseline = "middle";
 
-          // Sort highest priority first so PDH/PDL/FPFVG/Breakers always win prime placement
+          // Sort highest priority first so FPFVG / RTH ORG / PDH / PDL / Breakers win placement
           pendingLabels.sort((a, b) => b.priority - a.priority);
 
           let drawnCount = 0;
@@ -318,9 +352,11 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             const px = lbl.alignRight ? Math.max(4, lbl.x - pw) : lbl.x;
             const px2 = px + pw;
 
-            // Find non-overlapping Y slot near lbl.y
-            let targetY = Math.max(PILL_H / 2 + 4, Math.min(h - PILL_H / 2 - 4, lbl.y));
+            // Keep top OHLC legend bar (y < 30) and top-left Buy/Sell pills (y < 76, x < 240) clear
+            let targetY = Math.max(32, Math.min(h - PILL_H / 2 - 6, lbl.y));
+            const hitsLegend = (cy: number) => cy < 30 || (cy < 76 && px < 240);
             const collides = (cy: number) =>
+              hitsLegend(cy) ||
               placedSlots.some(
                 (s) =>
                   Math.abs(s.y - cy) < PILL_H + PILL_GAP &&
@@ -332,18 +368,18 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               for (let step = 1; step <= 4; step++) {
                 const up = targetY - step * (PILL_H + PILL_GAP);
                 const dn = targetY + step * (PILL_H + PILL_GAP);
-                if (up >= PILL_H / 2 + 4 && !collides(up)) {
+                if (up >= PILL_H / 2 + 6 && !collides(up)) {
                   targetY = up;
                   found = true;
                   break;
                 }
-                if (dn <= h - PILL_H / 2 - 4 && !collides(dn)) {
+                if (dn <= h - PILL_H / 2 - 6 && !collides(dn)) {
                   targetY = dn;
                   found = true;
                   break;
                 }
               }
-              if (!found) continue; // drop low-priority colliding label cleanly
+              if (!found) continue;
             }
 
             placedSlots.push({ y: targetY, x1: px, x2: px2 });

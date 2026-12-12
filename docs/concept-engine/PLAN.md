@@ -20,24 +20,24 @@ Feature Flag: `conceptEngineEnabled` (keeps v1 backtesting 100% intact and reach
 - [x] Write `docs/concept-engine/DETECTION_SPEC.md`
 - [x] Write `docs/concept-engine/OPEN_QUESTIONS.md`
 - [x] Write `docs/concept-engine/PLAN.md`
-- [ ] **GATE**: User reviews Phase 1 plan, approves build order, and answers `OPEN_QUESTIONS.md`
+- [x] **GATE**: User reviews Phase 1 plan, approves build order, and answers `OPEN_QUESTIONS.md`
 
 ## Phase 2: The Concept Engine (`src/lib/concept-engine/`)
 *Pure, deterministic, strictly zero-lookahead TypeScript library — zero React/DOM dependencies.*
 
 ### Milestone 2.1: Core Types, Fixture Harness & No-Lookahead Invariant Suite
-- [ ] Create `src/lib/concept-engine/types.ts` (`ConceptObject`, `ReactionEvent`, `ConceptFilter`, `EngineSnapshot`)
-- [ ] Build unit-test harness with hand-crafted OHLCV fixtures
-- [ ] Implement Prefix Equivalence Property Test verifying zero lookahead across every detector
+- [x] Create `src/lib/concept-engine/types.ts` (`ConceptObject`, `ReactionEvent`, `ConceptFilter`, `EngineSnapshot`)
+- [x] Build unit-test harness with hand-crafted OHLCV fixtures
+- [x] Implement Prefix Equivalence Property Test verifying zero lookahead across every detector
 
 ### Milestone 2.2: Tier 1 — High-Value Price-Only Detectors
-- [ ] Swing High/Low (STH/STL/ITH/ITL) + Displacement + MSS detector
-- [ ] Dealing Range (`50%` EQ, Premium/Discount, `62–79%` OTE)
-- [ ] Liquidity Pools: BSL/SSL, Equal Highs/Lows (EQH/EQL), PDH/PDL, PWH/PWL, Session H/L, NY H/L, Midnight Open, RTH ORG Gap, PDC (per confirmed answers)
-- [ ] Fair Value Gaps (BISI/SIBI) + Consequent Encroachment (`50%`) + Inversion FVG (`IFVG`) + FPFVG / Reflected FPFVG (per confirmed answers)
-- [ ] Order Blocks (1D/4H/1H/15m/5m/1m) + Mean Threshold (`50%` body)
-- [ ] Breaker Blocks & Mitigation Blocks (with 7-tier precedence)
-- [ ] Carry-forward manager with dynamic trading-day age labels (`"Mon FPFVG · 3d"`)
+- [x] Swing High/Low (STH/STL/ITH/ITL) + Displacement + MSS detector
+- [x] Dealing Range (`50%` EQ, Premium/Discount, `62–79%` OTE)
+- [x] Liquidity Pools: BSL/SSL, Equal Highs/Lows (EQH/EQL), PDH/PDL, PWH/PWL, Session H/L, NY H/L, Midnight Open, RTH ORG Gap, PDC (per confirmed answers)
+- [x] Fair Value Gaps (BISI/SIBI) + Consequent Encroachment (`50%`) + Inversion FVG (`IFVG`) + FPFVG (qualified vs faded unqualified; Reflected FPFVG flagged & skipped)
+- [x] Order Blocks (1D/4H/1H/15m/5m/1m) + Mean Threshold (`50%` body)
+- [x] Breaker Blocks & Mitigation Blocks (with 7-tier precedence)
+- [x] Carry-forward manager with dynamic trading-day age labels (`"Mon FPFVG, 3d old"`)
 
 ### Milestone 2.3: Tier 2 — Extended PD Arrays & Time/Session Clocks
 - [ ] Rejection Blocks, Propulsion Blocks, Vacuum Blocks, Liquidity Voids, Volume Imbalances, Suspension Blocks (per confirmed answers)
@@ -53,10 +53,10 @@ Feature Flag: `conceptEngineEnabled` (keeps v1 backtesting 100% intact and reach
 *Calm Apple-style Liquid Glass UI using Edgebook tokens; Safari-verified after every milestone.*
 
 ### Milestone 3.1: Chart Overlay Primitive & Toggle Panel
-- [ ] Build `ConceptOverlayPrimitive` (`ISeriesPrimitive<Time>`) layered below `DrawingsPrimitive`
-- [ ] Implement label collision avoidance + smooth fade-in transitions as concepts confirm during replay
-- [ ] Add clean, unobtrusive Concept Toggle Panel (by category + timeframe + `conceptEngineEnabled` flag)
-- [ ] **Safari Verification**: Replay 1 week of `MNQ` + `MES`; confirm smooth rendering, zero lookahead, and v1 parity when toggled OFF
+- [x] Build `ConceptOverlayPrimitive` (`ISeriesPrimitive<Time>`) layered below `DrawingsPrimitive`
+- [x] Implement label collision avoidance + outline-forward clutter caps + legend clearance
+- [x] Add clean, unobtrusive Concept Toggle Panel (by category + timeframe + `conceptEngineEnabled` flag)
+- [x] **Safari Verification**: Replayed `MNQ` + `MES` live; fixed overlay washout, OHLC legend collision, and IFVG/RTH ORG anchor visibility; verified desktop, Concepts menu, v1 OFF parity, and `390px` narrow viewport
 
 ### Milestone 3.2: Reaction Notes & Click-to-Explain
 - [ ] Chart-anchored Reaction Notes appearing at the exact moment of reaction (no spoilers)

@@ -119,10 +119,10 @@ export default function ChartPane({
       tickSize,
     });
 
-    return snap.concepts.filter((c) => {
+    const filtered = snap.concepts.filter((c) => {
       if (!conceptCategories[c.category]) return false;
       if (!conceptTimeframes[c.timeframe]) return false;
-      if (!showSwept && (c.status === "swept" || c.status === "mitigated" || c.status === "inverted")) {
+      if (!showSwept && (c.status === "swept" || c.status === "mitigated")) {
         return false;
       }
       if (!showUnqualifiedFpfvg && c.type === "fpfvg" && c.qualified === false) {
@@ -130,6 +130,30 @@ export default function ChartPane({
       }
       return true;
     });
+
+    // Keep chart calm: cap repetitive 1m/15m blocks & FVGs to the most recent 2 per (type, tf, direction)
+    // while always preserving high-priority reference levels (FPFVG, RTH ORG, PDH/PDL/PWH/PWL/PDC/NY/Sessions).
+    const ALWAYS_KEEP = new Set([
+      "fpfvg", "rth_org_gap", "pdh", "pdl", "pwh", "pwl", "pdc",
+      "ny_high", "ny_low", "session_high", "session_low", "midnight_open",
+    ]);
+    const bucketCounts = new Map<string, number>();
+    const byRecency = [...filtered].sort((a, b) => b.startTime - a.startTime);
+    const pruned: ConceptObject[] = [];
+    for (const c of byRecency) {
+      if (ALWAYS_KEEP.has(c.type)) {
+        pruned.push(c);
+        continue;
+      }
+      const key = `${c.timeframe}:${c.type}:${c.direction}`;
+      const limit = c.type === "mss" ? 2 : c.timeframe === "1m" ? 2 : 3;
+      const cur = bucketCounts.get(key) ?? 0;
+      if (cur < limit) {
+        bucketCounts.set(key, cur + 1);
+        pruned.push(c);
+      }
+    }
+    return pruned;
   }, [
     conceptEnabled,
     currentTime,
