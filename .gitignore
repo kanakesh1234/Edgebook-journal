@@ -13,3 +13,6 @@ next-env.d.ts
 .edgebook/
 safari-extension/build/
 *.swp
+
+# local data backups (never commit)
+/backups/
