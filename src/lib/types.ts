@@ -102,6 +102,7 @@ export interface PartialExitFill {
   at: number;
   time?: string | null;
   kind?: string | null;
+  reason?: string | null;
 }
 
 export interface LinkedHedgeFill {
