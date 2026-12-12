@@ -21,6 +21,7 @@ import "./backtesting/full-year-and-updates.test.ts";
 import "./backtesting/multi-chart-and-tf.test.ts";
 import "./backtesting/indicators.test.ts";
 import "./backtesting/instrument-selection.test.ts";
+import "./backtesting/concept-engine.test.ts";
 import "./journal/tagging.test.ts";
 import "./journal/outlook.test.ts";
 import "./journal/plan-intervention.test.ts";

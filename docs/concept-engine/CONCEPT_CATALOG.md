@@ -111,14 +111,16 @@ This catalog documents every ICT concept extracted from all 14 mentor course fol
 - **Bias / Entry Role**: Primary intraday ERL pools and Power Three manipulation filters.
 
 ### 2.6 RTH Opening Range Gap (ORG) & Index Opening Range
-- **Source**: Core SMC Lecture (`[55:57–57:04]`), Month 10 L10.
-- **Mentor Notes**:
+- **Source**: Core SMC Lecture (`[55:57–57:04]`), Month 10 L10, Confirmed User Rule.
+- **Chart Identification**:
+  - **RTH ORG Gap**: Gap between prior trading day's `16:00` ET RTH close and today's `09:30` ET RTH open, with its `50%` Consequent Encroachment (CE) drawn.
   - **Index Opening Range** (M10 L10): `09:30–10:30` AM NY (peak institutional volume `09:30–10:00` AM).
-  - **9:30 AM RTH Opening Gap + Fulcrum Point** (Core SMC Lecture): Mentions the gap at the 9:30 AM RTH open and its midpoint/fulcrum acting as magnetic support/resistance.
-- **Status**: `[NEEDS USER DEFINITION — see OPEN_QUESTIONS.md #5]` — Confirm whether RTH ORG Gap is strictly prior day `16:00` (or `16:15`) RTH close to today's `09:30` RTH open with 50% CE, and how many days forward it stays active.
+- **Bias / Entry Role**: High-priority intraday manipulation/rebalancing magnet.
 
-### 2.7 Previous Day Closing Price
-- **Status**: `[NEEDS USER DEFINITION — see OPEN_QUESTIONS.md #6]` — Not defined as a standalone PD array in the 14 courses. Confirm whether this is `16:00` ET RTH cash close or `17:00` ET Globex settlement.
+### 2.7 Previous Day Closing Price (PDC)
+- **Source**: Confirmed User Rule.
+- **Chart Identification**: Prior trading day's `16:00` ET RTH cash close.
+- **Bias / Entry Role**: Anchor level for RTH ORG Gap and NY open mean-reversion.
 
 ---
 
@@ -160,14 +162,23 @@ This catalog documents every ICT concept extracted from all 14 mentor course fol
 - **Timeframes**: Weekly, Daily, 4H, 1H, 15m, 5m, 1m.
 - **Bias / Entry Role**: Primary retracement entry array and magnetic draw on IRL. See `OPEN_QUESTIONS.md #9` for mitigation/invalidation rule confirmation.
 
-### 3.4 First Presented FVG (FPFVG) & First Presented Reflected FVG
-- **Status**: `[NEEDS USER DEFINITION — see OPEN_QUESTIONS.md #1]` — **0 occurrences** across all 124 mentor `.md` files. User prompt notes carrying a Monday FPFVG forward across days (e.g., `"Mon FPFVG, 3 days old"`). Need exact time window, creation rule, Reflected FVG definition, and expiry/invalidation criteria.
+### 3.4 First Presented FVG (FPFVG) & Reflected FPFVG
+- **Source**: Confirmed User Rule.
+- **Chart Identification (FPFVG)**:
+  - The **first Fair Value Gap** (`BISI` or `SIBI`) that forms on the `1m` chart **after the `09:30` ET open**.
+  - **Qualification Rule**: Valid only if the displacement candle creating it took nearby `1m` liquidity (any nearby `1m` swing high/low or equal highs/lows). If no liquidity was taken, mark it **`unqualified`**, draw it faded, and exclude it from key-level model triggers.
+  - **Carry-Forward & Inversion**: Stays active on the chart until a candle **body closes** through the distal edge, at which point it flips to an **`IFVG`**, labeled with its trading-day age (e.g., `"Mon FPFVG, 3d old"`).
+- **Reflected FPFVG**: Absent from all 124 mentor `.md` files — flagged as undefined and skipped until defined.
 
-### 3.5 Suspension Block
-- **Status**: `[NEEDS USER DEFINITION — see OPEN_QUESTIONS.md #2]` — **0 ICT PD-array occurrences** across all 124 mentor `.md` files (only 2 car-suspension metaphors in M2 L5 & M5 L15). Need exact candle pattern and invalidation rules.
+### 3.5 Suspension Block (Tier 2)
+- **Source**: Confirmed User Rule.
+- **Definition**: A candle (or small cluster) sitting **suspended between two voids** — a price gap/volume imbalance/liquidity void below it **AND** a price gap/void above it.
+- **Chart Identification**: Detectable on any timeframe; draw the candle's range as a box connected to the voids above and below, labeled `"Suspension Block"`.
+- **Reactions & Invalidation**: Log reactions on later returns at its **high**, **low**, and **`50%` midpoint**. Invalidated when a candle **body closes fully through** the block.
 
-### 3.6 BC / CB
-- **Status**: `[NEEDS USER DEFINITION — see OPEN_QUESTIONS.md #3]` — **0 occurrences** across all 124 mentor `.md` files. Need confirmation of what BC/CB stands for (e.g., BISI/SIBI, Breaker/Mitigation, Buy/Sell Candle).
+### 3.6 BISI / SIBI (Formerly dictated as "BC / CB")
+- **Source**: Core SMC Lecture, Confirmed User Rule.
+- **Note**: `"BC / CB"` was a speech-to-text transcription of **`BISI`** (Buyside Imbalance Sellside Inefficiency — bullish FVG) and **`SIBI`** (Sellside Imbalance Buyside Inefficiency — bearish FVG). Standardized to `BISI` / `SIBI` everywhere.
 
 ### 3.7 Breaker Block
 - **Source**: Month 4 L5, Month 5 L5–L7, Month 12.
@@ -245,8 +256,11 @@ This catalog documents every ICT concept extracted from all 14 mentor course fol
   - **Bearish SMT**: Asset A makes a **Higher High** (sweeping BSL) while correlated Asset B fails to break its corresponding high (makes a **Lower High**).
   - **Mentor Rule (M10 L11)**: SMT must be **"obvious or absent"** — do not squint to force micro-divergences.
   - **Scheduled Index Windows (M10 L11–L12)**: AM Index SMT (`05:00–09:30` NY) and PM Index SMT (`12:00–15:00` NY).
-- **HTF vs. 1m Wick SMT**: `[NEEDS USER DEFINITION — see OPEN_QUESTIONS.md #4]` — User prompt specifies 1m wick divergence from 9:34 AM backed by 1H/4H wick divergence (`A++` grade). Mentor M10 uses swing-to-swing SMT in AM/PM windows and M12 avoids 1m. Need exact pivot/wick matching window for 1m & 1H/4H SMT.
-- **Bias / Entry Role**: Confirms manipulation/reversal at a key PD array. In M10 L11, strength entry (Buy-on-Stop) favors the stronger asset (higher low), while Turtle Soup weakness entry fades the lone sweeper. User prompt specifies entering on "the sentiment side that has not taken liquidity" — confirm in `OPEN_QUESTIONS.md #4`.
+- **Multi-Timeframe Weighted SMT (Confirmed User Rule + Addendum)**:
+  - Valid whenever it forms (not restricted to present day), scored continuously by **Timeframe Weight** (`Daily > 4H > 1H > 15m > 5m > 1m`, stored in config) combined with **recency and price proximity**.
+  - **Confluence & Conflict**: Multiple aligned HTFs stack; when HTFs conflict, the higher timeframe wins.
+  - **Chart Styling**: Thicker and more opaque slope lines for higher timeframes, fainter for lower timeframes and older divergences, labeled with timeframe (e.g., `"4H SMT"`).
+- **Bias / Entry Role**: Confirms manipulation/reversal. Enter on the **sentiment side that did NOT take liquidity**.
 
 ### 4.2 Interest Rate Triad SMT (ZB / ZN / ZF) & Risk-On/Risk-Off
 - **Source**: Month 4 L1, Month 10 L1–L9.

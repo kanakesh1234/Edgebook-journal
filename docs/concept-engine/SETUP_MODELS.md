@@ -6,34 +6,32 @@ Every complete trade model from the mentor material and the user's NY Open workf
 
 ## Model 1: New York 9:30 Open Model (User's Flagship Guided Flow)
 - **Primary Instruments**: `NQ`/`MNQ` paired with `ES`/`MES`.
-- **Timeframes**: Weekly / Daily / 4H / 1H (HTF Bias & SMT) → `1m` (Execution).
-- **Status**: Core structure from user prompt; exact parameters pending `OPEN_QUESTIONS.md #1, #2, #3, #4, #5`.
+- **Timeframes**: Weekly / Daily / 4H / 1H / 15m (HTF Bias & Weighted SMT) → `1m` (Execution).
+- **Status**: Fully specified and confirmed.
 
 ### Step-by-Step Flow
 1. **HTF Bias & Key Levels (Pre-09:30 NY)**:
-   - Map Weekly / Daily / 4H / 1H Dealing Range, ERL (PDH/PDL, PWH/PWL, Asia/London H/L, EQH/EQL), displacement, and active PD arrays (Order Blocks, FVGs, Weekly FVG, FPFVG / Reflected FVG, RTH ORG Gap, Mitigation/Breaker/Suspension blocks).
-   - Determine directional draw on liquidity (DOL).
+   - Map Weekly / Daily / 4H / 1H / 15m Dealing Range, ERL (`PDH`/`PDL`, `PWH`/`PWL`, `PDC` at `16:00` ET, `NY H/L` `09:30–16:00` ET, Asia/London H/L, EQH/EQL), displacement, and active PD arrays (Order Blocks, `BISI`/`SIBI`, Weekly FVG, qualified `FPFVG`, `RTH ORG Gap` `16:00→09:30` + `50%` CE, Mitigation/Breaker/Suspension blocks).
+   - Score active HTF SMT divergences across `1D > 4H > 1H > 15m > 5m` using configurable timeframe weights × recency × proximity. Stack aligned timeframes; if HTFs conflict, higher timeframe wins and checklist states why.
 2. **09:30 NY Open & Settle Window**:
-   - At `09:30` ET, **do not enter immediately** — wait `3–4 minutes` (`09:30–09:34` ET) for opening volatility spikes to settle. `[OPEN QUESTION #4]`
-3. **Path A — Grade `A++` Immediate Divergence Setup (from `09:34` ET)**:
-   - Check for `1m` wick SMT divergence between `ES`/`MES` and `NQ`/`MNQ`.
-   - Confirm that the `1m` divergence is **backed by HTF (`1H` or `4H`) wick/swing SMT divergence** aligned with bias.
-   - If both align → **Grade `A++`**.
-4. **Path B — Manipulation into Key Level Setup (No HTF SMT Support)**:
-   - Wait for post-open manipulation to drive price into a key PD array or liquidity level:
-     - First Presented FVG (`FPFVG`) or Reflected FVG `[OPEN QUESTION #1]`
-     - `BC`/`CB` `[OPEN QUESTION #3]`
-     - `PDH`/`PDL`, `NY High`/`NY Low`, `RTH ORG Gap` `[OPEN QUESTION #5]`
-     - Mitigation Block, Breaker Block, Suspension Block `[OPEN QUESTION #2]`, or HTF OB/FVG CE
-   - Once price taps/reacts at the key level, wait for `1m` `ES` vs `NQ` SMT divergence.
+   - **`09:30–09:33` ET**: Mandatory settle window — do not enter.
+   - **`09:34` ET**: First eligible candle for `1m` SMT scanning and entries.
+3. **Path A — Grade `A++` (HTF-Backed Immediate Divergence from `09:34` ET)**:
+   - `1m` wick SMT divergence (`ES`/`MES` vs `NQ`/`MNQ`) backed by a nearby, recent HTF SMT divergence (`1D`, `4H`, `1H`, or `15m`; higher TF backing ranks higher, and multi-TF agreement stacks).
+   - Checklist displays the full grade (`A++`), score breakdown (TF weight + recency + proximity), stacked confluences, and any HTF conflict resolution.
+4. **Path B — Key-Level Manipulation + Divergence (Lower Grade when No HTF SMT Backing)**:
+   - Wait for price to tap a key level first: qualified `FPFVG`, `PDH`/`PDL`, `NY H/L`, `RTH ORG Gap` (or CE), Mitigation Block, Breaker Block, or `BISI`/`SIBI`. *(Unqualified FPFVGs without 1m liquidity sweep are drawn faded and excluded; Reflected FPFVG is skipped as undefined in mentor notes.)*
+   - Then wait for `1m` `ES` vs `NQ` wick SMT divergence at that level.
 5. **Entry**:
-   - Execute on the **sentiment side that has NOT taken liquidity** (the stronger asset making a Higher Low in a bullish SMT, or weaker asset making a Lower High in a bearish SMT). `[OPEN QUESTION #4 — confirm exact trigger: market on candle close, limit at FVG/OB, or stop above/below wick]`
+   - Execute on the **sentiment side that did NOT take liquidity**.
+   - **Trigger**: Close of the candle confirming the divergence (with a limit entry allowed at the resulting `1m` FVG/OB).
 6. **Stop Loss**:
-   - Placed just beyond the nearby diverging swing wick.
+   - Placed just beyond the nearby diverging wick.
 7. **Targets & Partials**:
-   - Target opposing ERL (session high/low, PDH/PDL, unmitigated HTF FVG) and/or fixed R:R milestones. `[OPEN QUESTION #4 — confirm exact R:R targets & partial percentages]`
+   - **Minimum R:R**: `5:1` (`5R`).
+   - **Partials**: Not fixed percentages — taken at nearby PD arrays / liquidity pools along the way. Engine displays planned partial levels and lets the trader set partial size.
 8. **Invalidation**:
-   - Price closes beyond the diverging wick / invalidates the SMT leg, or breaks the key PD array's CE/MT with a body close.
+   - Candle body closes beyond the diverging wick / invalidates the SMT leg, or breaks the key PD array's distal edge.
 
 ---
 

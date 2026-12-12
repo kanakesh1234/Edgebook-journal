@@ -171,22 +171,28 @@ export interface ReactionEvent {
 - **Volume Imbalance**: Gap between consecutive bodies (`max(O,C)[i-1] < min(O,C)[i]`) with overlapping wicks.
 - **Liquidity Void**: 1–3 wide-body displacement candles (`>= 2.5 * medBody` cumulative) with zero opposite close; body-to-body `50%` midpoint.
 
-### 3.8 Pending User-Defined Concepts (Scaffolds Ready)
-- **First Presented FVG (`fpfvg`) & Reflected FPFVG (`reflected_fpfvg`)**: Architecture supports tagging the first FVG in a defined NY time window and carrying it forward across `N` trading days with dynamic age label (`"Mon FPFVG · 3d"`). Exact window & Reflected rule awaiting `OPEN_QUESTIONS.md #1`.
-- **Suspension Block (`suspension_block`)**: Awaiting `OPEN_QUESTIONS.md #2`.
-- **BC / CB**: Awaiting `OPEN_QUESTIONS.md #3`.
-- **RTH ORG Gap (`rth_org_gap`) & Previous Day Close (`pdc`)**: Awaiting `OPEN_QUESTIONS.md #5 & #6`.
+### 3.8 Finalized User-Defined Concepts
+- **First Presented FVG (`fpfvg`)**:
+  - First `1m` FVG (`BISI`/`SIBI`) formed after `09:30` ET.
+  - **Qualification**: Displacement candle (Candle 2) must sweep nearby `1m` liquidity (any recent `1m` swing high/low or `EQH`/`EQL` within lookback). If no liquidity was swept, set `qualified: false` (drawn faded, excluded from model key-level triggers).
+  - **Carry-Forward**: Remains active until a candle **body closes** through its distal edge, then flips to `IFVG` with trading-day age label (e.g., `"Mon FPFVG, 3d old"`).
+  - **Reflected FPFVG**: Undefined in mentor notes — skipped.
+- **Suspension Block (`suspension_block`, Tier 2)**:
+  - Candle (or tight cluster) bounded by a price gap / volume imbalance / liquidity void **below AND above** it on any timeframe.
+  - Draw candle range box connected to both adjacent voids, labeled `"Suspension Block"`. Log reactions at high, low, and `50%`. Invalidated when a candle body closes fully through the block.
+- **RTH ORG Gap (`rth_org_gap`) & Previous Day Close (`pdc`)**:
+  - `pdc`: Prior trading day's `16:00` ET RTH close.
+  - `rth_org_gap`: Zone `[min(pdc, 09:30 open), max(pdc, 09:30 open)]` with `50%` CE midpoint.
 
-### 3.9 ES vs. NQ SMT Divergence (HTF & 1m Wick Slope Lines)
-- **Inputs**: Synchronized candle series `primary` (`MNQ`/`NQ`) and `correlated` (`MES`/`ES`) on timeframe `T` (`1m`, `15m`, `1h`, `4h`).
-- **Detection**:
-  1. Match pairs of recent confirmed Swing Highs `(H1, H2)` (or Swing Lows `(L1, L2)`) on `primary` with corresponding swing points `(cH1, cH2)` on `correlated` whose timestamps fall within `± toleranceBars` (e.g., `±2` bars on `1m`, `±1` bar on `1H/4H`).
-  2. **Bearish SMT**: `(H2.high > H1.high && cH2.high < cH1.high)` OR `(H2.high < H1.high && cH2.high > cH1.high)`.
-  3. **Bullish SMT**: `(L2.low < L1.low && cL2.low > cL1.low)` OR `(L2.low > L1.low && cL2.low < cL1.low)`.
-  4. **Obviousness Filter (M10 L11)**: Require minimum relative divergence magnitude (e.g., `>= 0.15 * ATR` on the sweeping leg) to eliminate flat-tick noise.
-  5. Record which symbol swept liquidity (`sweeper`) vs. held (`nonSweeper` / sentiment side).
-  6. `confirmedAt = max(H2.confirmedAt, cH2.confirmedAt)`.
-- **Draws**: Crisp diagonal **SMT slope line** connecting `(t1, p1) → (t2, p2)` directly between the diverging wicks on each chart pane, with a subtle `SMT ↑` / `SMT ↓` badge and HTF-backed `A++` indicator when `1m` SMT aligns with active `1H`/`4H` SMT.
+### 3.9 ES vs. NQ SMT Divergence (Weighted MTF + Recency/Proximity Scoring)
+- **Config File (`src/lib/concept-engine/config.ts`)**: All timeframe weights, recency decay half-lives, and price-proximity scaling parameters live in config (never hardcoded):
+  - Default weights: `1D: 1.00 > 4h: 0.80 > 1h: 0.62 > 15m: 0.45 > 5m: 0.28 > 1m: 0.15`.
+- **Scoring**:
+  - Every detected SMT divergence (valid whenever it forms — no hard day cutoff) receives `score = tfWeight * recencyFactor(age) * proximityFactor(priceDistance / ATR)`.
+  - A recent nearby `1H` SMT can outscore an old, distant `Daily` SMT.
+  - **Confluence & Conflict**: Aligned HTF SMTs stack (`totalScore = sum`, listing every agreeing TF in the checklist). When HTFs conflict (bullish vs. bearish), the **higher timeframe wins** and the checklist explicitly flags the conflict and winner.
+- **Draws**: Diagonal SMT slope line connecting diverging wicks `(t1, p1) → (t2, p2)`, with **stroke width and opacity scaled by timeframe weight & recency** (thickest/most opaque for Daily/4H, fainter for lower TFs and older divergences), labeled with timeframe (e.g., `"4H SMT"`).
+- **Unit Tests**: Dedicated unit tests cover timeframe weighting, recency/proximity override, multi-TF stacking, and HTF conflict resolution.
 
 ---
 
