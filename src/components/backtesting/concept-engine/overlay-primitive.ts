@@ -770,14 +770,11 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
           /*  Pass 4: Chart-Anchored Reaction Notes (zero-lookahead)      */
           /* ------------------------------------------------------------ */
           if (this.showReactionNotes && this.reactions.length > 0 && maxNotes > 0) {
-            // Only show reactions for concepts eligible on the active chart timeframe,
-            // prioritizing concepts actually drawn on screen so notes never point at invisible levels.
+            // Only show reactions for concepts actually drawn on screen (and eligible on this TF)
+            // so a beginner never sees a note pointing at a culled/invisible concept.
             const recentNotes = [...this.reactions]
-              .filter((r) => r.time <= this.replayTime && eligibleById.has(r.conceptId))
+              .filter((r) => r.time <= this.replayTime && drawnConceptIds.has(r.conceptId))
               .sort((a, b) => {
-                const aDrawn = drawnConceptIds.has(a.conceptId) ? 1 : 0;
-                const bDrawn = drawnConceptIds.has(b.conceptId) ? 1 : 0;
-                if (aDrawn !== bDrawn) return bDrawn - aDrawn;
                 const aPri = eligibleById.get(a.conceptId)?.priority ?? 0;
                 const bPri = eligibleById.get(b.conceptId)?.priority ?? 0;
                 if (aPri !== bPri) return bPri - aPri;
