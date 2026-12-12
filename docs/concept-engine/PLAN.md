@@ -46,9 +46,9 @@ Feature Flag: `conceptEngineEnabled` (keeps v1 backtesting 100% intact and reach
 - [ ] Deferred for later: Rejection / Propulsion / Vacuum blocks, FX Killzones / CBDR, and IPDA 20/40/60d ranges
 
 ### Milestone 2.3b: Correction & Trader-Eye Review Loop (Before Tier 3)
-- [x] Restrict Suspension Block detection to Daily (`1D`) only + carry-forward age labels + tests + docs
-- [ ] Replay >= 4 real days in Safari (`MNQ + MES`, including trend day, range day, clear NY 9:30 reaction day, and `390px` mobile check) and log every finding in `docs/concept-engine/REVIEW_LOG.md`
-- [ ] Apply small, tested visual/detector refinements until a full replay day has no findings; log unclear mentor rules in `docs/concept-engine/OPEN_QUESTIONS.md`
+- [x] Restrict Suspension Block detection to Daily (`1D`) only + carry-forward age labels + tests + docs (`6df0408`)
+- [x] Replay >= 4 real days in Safari (`MNQ + MES`, including trend day, range day, clear NY 9:30 reaction day, and `390px` mobile check) and log every finding in `docs/concept-engine/REVIEW_LOG.md`
+- [x] Apply small, tested visual/detector refinements (`66c1ce5`, `4fcf6d6`) until a full replay day has no findings (`Mon Dec 7, 2026` — 0 findings); log unclear mentor rules in `docs/concept-engine/OPEN_QUESTIONS.md`
 - [ ] **GATE**: Stop and present `REVIEW_LOG.md` summary before starting Tier 3 (SMT & Guided NY 9:30 Checklist)
 
 ### Milestone 2.4: Tier 3 — Dual-Instrument ES vs. NQ SMT & Reaction Synthesizer
