@@ -108,9 +108,8 @@ export const glass = {
     "shadow-[inset_0_1px_0_rgb(255_255_255/0.6),0_2px_10px_-3px_rgb(0_0_0/0.12)] " +
     "dark:border-white/[0.08] dark:bg-white/[0.045] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_4px_14px_-4px_rgb(0_0_0/0.5)]",
   card:
-    "relative overflow-hidden rounded-[22px] border border-line/85 bg-raised/90 backdrop-blur-xl backdrop-saturate-150 " +
-    "shadow-[inset_0_1px_0_rgb(255_255_255/0.5),0_12px_32px_-20px_rgb(0_0_0/0.2)] " +
-    "dark:border-white/[0.075] dark:bg-white/[0.038] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_16px_40px_-24px_rgb(0_0_0/0.7)]",
+    "relative overflow-hidden rounded-[22px] border border-line bg-raised shadow-panel " +
+    "dark:backdrop-blur-xl dark:backdrop-saturate-150 dark:border-white/[0.075] dark:bg-white/[0.038] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_16px_40px_-24px_rgb(0_0_0/0.7)]",
 };
 
 /* -------------------------------- icons -------------------------------- */
@@ -179,7 +178,7 @@ function StepRail({ rail }: { rail: Rail }) {
   return (
     <aside
       aria-label="Progress"
-      className="hidden w-[13.5rem] shrink-0 border-r border-line bg-canvas/55 dark:border-white/[0.07] dark:bg-canvas/65 lg:block"
+      className="hidden w-[13.5rem] shrink-0 border-r border-line bg-canvas dark:border-white/[0.07] dark:bg-canvas/65 lg:block"
     >
       <div className="sticky top-0 flex min-h-[36rem] flex-col px-6 py-7">
         <p className="text-[11px] font-medium tracking-[0.04em] text-faint">{rail.title ?? "Plan & Record"}</p>
@@ -266,7 +265,7 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
       <div className={cn("relative flex min-w-0 flex-1 flex-col", embedded && "min-h-0")}>
         <header
           className={cn(
-            "sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/92 backdrop-blur-[40px] backdrop-saturate-[180%] dark:border-white/[0.07] dark:bg-surface/88",
+            "sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface dark:border-white/[0.07] dark:bg-surface/88 dark:backdrop-blur-[40px] dark:backdrop-saturate-[180%]",
             embedded ? "h-11 px-3" : "h-14 px-4",
             rail && !embedded && "lg:h-[56px] lg:px-6",
           )}
@@ -323,7 +322,7 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
         <div
           ref={scrollRef}
           className={cn(
-            "min-w-0 flex-1 overflow-x-clip",
+            "min-w-0 flex-1 overflow-x-clip bg-canvas dark:bg-transparent",
             embedded
               ? "eb-embed-scroll overflow-y-auto px-4 pb-8 pt-4"
               : "px-5 pb-[calc(3rem+var(--safe-bottom))] pt-5 sm:px-8 sm:pb-10",
@@ -336,7 +335,7 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
         </div>
         <footer
           className={cn(
-            "sticky bottom-0 z-30 shrink-0 border-t border-line bg-surface/92 backdrop-blur-[40px] backdrop-saturate-[180%] dark:border-white/[0.07] dark:bg-surface/88",
+            "sticky bottom-0 z-30 shrink-0 border-t border-line bg-surface dark:border-white/[0.07] dark:bg-surface/88 dark:backdrop-blur-[40px] dark:backdrop-saturate-[180%]",
             embedded ? "px-4 py-3" : "px-5 pb-[calc(0.875rem+var(--safe-bottom))] pt-3 sm:px-8 sm:py-4",
             rail && !embedded && "lg:px-10 lg:py-4",
           )}
@@ -1428,11 +1427,11 @@ export function DisclosureRow({
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-[20px] border backdrop-blur-xl backdrop-saturate-150 transition-all duration-200",
-        "bg-raised/85 shadow-[inset_0_1px_0_rgb(255_255_255/0.45),0_8px_22px_-16px_rgb(0_0_0/0.18)] dark:bg-white/[0.036] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_12px_28px_-20px_rgb(0_0_0/0.6)]",
+        "relative overflow-hidden rounded-[20px] border transition-all duration-200 dark:backdrop-blur-xl dark:backdrop-saturate-150",
+        "bg-raised shadow-panel dark:bg-white/[0.036] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_12px_28px_-20px_rgb(0_0_0/0.6)]",
         open || hasValue
-          ? "border-line-strong/80 dark:border-white/[0.13]"
-          : "border-line/80 dark:border-white/[0.075] hover:border-line-strong dark:hover:border-white/[0.13]",
+          ? "border-line-strong dark:border-white/[0.13]"
+          : "border-line hover:border-line-strong dark:border-white/[0.075] dark:hover:border-white/[0.13]",
         className,
       )}
     >
@@ -1891,10 +1890,10 @@ export function TicketCard({
   return (
     <div
       className={cn(
-        "relative flex flex-col overflow-hidden rounded-[22px] border backdrop-blur-xl backdrop-saturate-150 transition-all duration-200 hover:border-white/[0.14]",
-        "bg-raised/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.5),0_10px_28px_-18px_rgb(0_0_0/0.2)] dark:bg-white/[0.04] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_14px_34px_-22px_rgb(0_0_0/0.65)]",
+        "relative flex flex-col overflow-hidden rounded-[22px] border transition-all duration-200 hover:border-line-strong dark:backdrop-blur-xl dark:backdrop-saturate-150 dark:hover:border-white/[0.14]",
+        "bg-raised shadow-panel dark:bg-white/[0.04] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_14px_34px_-22px_rgb(0_0_0/0.65)]",
         focusCls,
-        invalid ? "border-[#FF453A]/60" : "border-line/85 dark:border-white/[0.08]",
+        invalid ? "border-[#FF453A]/60" : "border-line dark:border-white/[0.08]",
       )}
     >
       <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/50 to-transparent dark:via-white/[0.11]" aria-hidden />

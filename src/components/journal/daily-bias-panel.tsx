@@ -322,7 +322,7 @@ function ViewModeSegmented({
         "relative inline-grid grid-cols-2 items-stretch",
         borderless
           ? "rounded-[10px]"
-          : "rounded-[12px] border border-line/80 bg-ink/[0.05] p-0.5 dark:border-white/[0.08] dark:bg-[#111116]/90",
+          : "rounded-[12px] border border-line bg-surface p-0.5 dark:border-white/[0.08] dark:bg-[#111116]/90",
       )}
     >
       {options.map((opt, idx) => {
@@ -362,7 +362,7 @@ function ViewModeSegmented({
               <motion.span
                 layoutId="db-view-mode-thumb"
                 transition={reduce ? { duration: 0.12 } : SPRING_SEGMENT}
-                className="absolute inset-0 -z-10 rounded-[10px] border border-line-strong/80 bg-surface shadow-[0_3px_10px_-4px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.14)] dark:border-white/[0.16] dark:bg-white/[0.11]"
+                className="absolute inset-0 -z-10 rounded-[10px] border border-line bg-raised shadow-panel dark:border-white/[0.16] dark:bg-white/[0.11] dark:shadow-[0_3px_10px_-4px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.14)]"
               />
             )}
             <span>{opt.label}</span>
@@ -419,8 +419,8 @@ function BiasSegmentedControl({
       role="radiogroup"
       aria-label={label}
       className={cn(
-        "relative grid min-h-[52px] w-full items-stretch rounded-[16px] border border-line/85 bg-ink/[0.045] p-1",
-        "shadow-[inset_0_1px_3px_rgba(0,0,0,0.08)] dark:border-white/[0.08] dark:bg-[#111116]/90 dark:shadow-[inset_0_1px_3px_rgba(0,0,0,0.45)]",
+        "relative grid min-h-[52px] w-full items-stretch rounded-[16px] border border-line bg-surface p-1",
+        "dark:border-white/[0.08] dark:bg-[#111116]/90 dark:shadow-[inset_0_1px_3px_rgba(0,0,0,0.45)]",
       )}
       style={{
         ...WEBKIT_BLUR_MD,
@@ -1217,13 +1217,13 @@ function CompactHorizontalTile({
         style={WEBKIT_BLUR_MD}
         className={cn(
           "db-touch-44 relative flex h-full min-h-[62px] w-full items-center gap-2.5 overflow-hidden rounded-[18px] border px-3 py-2.5 text-left outline-none",
-          "before:pointer-events-none before:absolute before:inset-x-3 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-white/[0.12] before:to-transparent",
+          "before:pointer-events-none before:absolute before:inset-x-3 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent dark:before:via-white/[0.12] before:to-transparent",
           "transition-[border-color,background-color,box-shadow,filter] duration-200 focus-visible:ring-2 focus-visible:ring-gold",
           editMode && canEdit
-            ? "cursor-grab border-gold/45 bg-raised/92 active:cursor-grabbing dark:bg-[#191820]/94"
+            ? "cursor-grab border-gold/45 bg-raised active:cursor-grabbing dark:bg-[#191820]/94"
             : filled
               ? hue.cardFilled
-              : "border-line/80 bg-raised/85 shadow-[0_4px_14px_-10px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.06)] hover:border-line-strong hover:bg-raised dark:border-white/[0.075] dark:bg-white/[0.035] dark:hover:border-white/[0.15] dark:hover:bg-white/[0.055]",
+              : "border-line bg-raised shadow-panel hover:border-line-strong hover:bg-raised dark:border-white/[0.075] dark:bg-white/[0.035] dark:shadow-[0_4px_14px_-10px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.06)] dark:hover:border-white/[0.15] dark:hover:bg-white/[0.055]",
         )}
       >
         <motion.span
@@ -4310,7 +4310,7 @@ export function DailyBiasPanel({
             exitFocusMode();
           }
         }}
-        className="relative flex flex-col rounded-[22px] border border-gold/35 bg-raised/96 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.09)] dark:bg-[#16161d]/96"
+        className="relative flex flex-col rounded-[22px] border border-line bg-raised shadow-panel dark:border-gold/35 dark:bg-[#16161d]/96 dark:shadow-[0_18px_44px_-16px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.09)]"
       >
         {/* Sticky Top: Decluttered Focus Header + Category Rail with Bias Chip at right end */}
         <div
@@ -4637,7 +4637,7 @@ export function DailyBiasPanel({
         {/* Hero Card: Large Tinted Bias Chip + Session Badge + Progress Ring */}
         <div
           style={WEBKIT_BLUR_MD}
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-[18px] border border-line/85 bg-raised/94 px-3.5 py-2.5 shadow-[0_6px_20px_-10px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.09)] dark:border-white/[0.1] dark:bg-[#17171f]/95"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-[18px] border border-line bg-raised px-3.5 py-2.5 shadow-panel dark:border-white/[0.1] dark:bg-[#17171f]/95 dark:shadow-[0_6px_20px_-10px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.09)]"
         >
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {currentBias && biasTint ? (
@@ -4753,7 +4753,7 @@ export function DailyBiasPanel({
                   role="status"
                   aria-label={`${formatSessionBadge(session)} · ${session.nyTime} NY`}
                   title={`${formatSessionBadge(session)} · ${session.nyTime} NY`}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line/70 bg-surface/70 dark:border-white/[0.08] dark:bg-white/[0.04]"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line bg-raised dark:border-white/[0.08] dark:bg-white/[0.04]"
                 >
                   <span
                     className={cn(
@@ -4775,7 +4775,7 @@ export function DailyBiasPanel({
                     "inline-flex h-7 w-7 items-center justify-center rounded-full border transition-colors",
                     narrativeUpdated
                       ? "border-[#D8B36A]/35 bg-[#D8B36A]/[0.12] text-[#D8B36A]"
-                      : "border-line/70 bg-surface/70 text-muted dark:border-white/[0.08] dark:bg-white/[0.04]",
+                      : "border-line bg-raised text-muted dark:border-white/[0.08] dark:bg-white/[0.04]",
                   )}
                 >
                   <IconHistory className="h-3.5 w-3.5" />
@@ -4804,7 +4804,7 @@ export function DailyBiasPanel({
               )}
 
               {/* Unified compact glass capsule: Plan | Summary + Edit */}
-              <div className="inline-flex items-center gap-0.5 rounded-[14px] border border-line/80 bg-ink/[0.05] p-0.5 dark:border-white/[0.08] dark:bg-[#111116]/90">
+              <div className="inline-flex items-center gap-0.5 rounded-[14px] border border-line bg-surface p-0.5 dark:border-white/[0.08] dark:bg-[#111116]/90">
                 <ViewModeSegmented
                   borderless
                   value={viewMode}
@@ -4845,7 +4845,7 @@ export function DailyBiasPanel({
                         "db-touch-44 inline-flex min-h-[36px] items-center justify-center rounded-[10px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-gold",
                         overviewEditMode
                           ? "bg-gradient-to-b from-gold-strong to-gold-deep px-3 text-[12.5px] font-semibold text-on-gold shadow-[0_4px_12px_-6px_var(--gold-strong)]"
-                          : "w-9 text-muted hover:bg-white/[0.06] hover:text-ink",
+                          : "w-9 text-muted hover:bg-well-hover hover:text-ink dark:hover:bg-white/[0.06]",
                       )}
                     >
                       {overviewEditMode ? <span>Done</span> : <IconPencil className="h-3.5 w-3.5" />}
@@ -5186,7 +5186,7 @@ export function DailyBiasPanel({
             value={quickRead}
             onChange={(e) => onChangeQuickRead(e.target.value)}
             placeholder="Quick read…"
-            className="min-h-[2.75rem] rounded-[18px] border-white/[0.08] bg-white/[0.038] py-2.5 text-[14.5px] backdrop-blur-xl"
+            className="min-h-[2.75rem] rounded-[18px] border-line bg-raised py-2.5 text-[14.5px] shadow-panel dark:border-white/[0.08] dark:bg-white/[0.038] dark:backdrop-blur-xl dark:shadow-none"
           />
         </div>
       )}

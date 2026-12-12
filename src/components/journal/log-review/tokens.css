@@ -55,19 +55,15 @@
 
 /* ---- Light-mode shadow & accent contrast tuning (matches Edgebook [data-theme="light"]) ---- */
 [data-theme="light"] .lr-scope {
-  --lr-bg-surface: var(--surface);
-  --lr-bg-elevated: var(--raised);
-  --lr-bg-input: color-mix(in srgb, var(--ink) 3.5%, var(--raised));
-  --lr-shadow-card: 0 10px 26px -16px rgba(38, 34, 26, 0.14), var(--lr-edge-top);
+  --lr-bg-surface: var(--raised);
+  --lr-bg-elevated: var(--surface);
+  --lr-bg-input: var(--raised);
+  --lr-shadow-card: var(--shadow-rest);
   --lr-accent: var(--gold-strong);
   --lr-accent-bright: var(--gold-deep);
   --lr-accent-bg: color-mix(in srgb, var(--gold-strong) 14%, transparent);
   --lr-accent-border: color-mix(in srgb, var(--gold-deep) 38%, transparent);
-  --lr-ambient: radial-gradient(
-    80% 55% at 50% -12%,
-    color-mix(in srgb, var(--gold-strong) 7%, transparent) 0%,
-    transparent 75%
-  );
+  --lr-ambient: none;
 }
 
 /* ---- Scoped layout & surface utilities ---- */
