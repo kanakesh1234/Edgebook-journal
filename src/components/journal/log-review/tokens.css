@@ -5,173 +5,67 @@
    (profit / loss) + tinted neutrals (zero dead gray).
    ========================================================================== */
 
-/* ---- Default Palette: Edgebook Obsidian Champagne (matches Plan stage) ---- */
+/* ---- Default Palette: Edgebook Unified Tokens (warm obsidian Dark / warm ivory Light) ---- */
 .lr-scope {
-  /* Warm Obsidian Neutrals */
-  --lr-bg-canvas: #0b0b0e;
-  --lr-bg-surface: rgba(255, 255, 255, 0.032);
-  --lr-bg-elevated: #1b1b21;
-  --lr-bg-input: rgba(255, 255, 255, 0.04);
-  --lr-bg-hover: rgba(255, 255, 255, 0.06);
-  --lr-bg-active: rgba(255, 255, 255, 0.11);
+  /* Surfaces bound directly to Edgebook globals.css tokens */
+  --lr-bg-canvas: var(--canvas);
+  --lr-bg-surface: color-mix(in srgb, var(--surface) 92%, transparent);
+  --lr-bg-elevated: var(--raised);
+  --lr-bg-input: var(--well);
+  --lr-bg-hover: var(--well-hover);
+  --lr-bg-active: color-mix(in srgb, var(--ink) 10%, transparent);
 
-  /* Faint luminous edges (matches GlassCard) */
-  --lr-border: rgba(255, 255, 255, 0.08);
-  --lr-border-strong: rgba(255, 255, 255, 0.16);
-  --lr-edge-top: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --lr-shadow-card: 0 14px 34px -18px rgba(0, 0, 0, 0.65), var(--lr-edge-top);
+  /* Hairlines & specular edge */
+  --lr-border: var(--line);
+  --lr-border-strong: var(--line-strong);
+  --lr-edge-top: inset 0 1px 0 var(--edge-top);
+  --lr-shadow-card: 0 14px 34px -18px rgba(0, 0, 0, 0.55), var(--lr-edge-top);
 
-  /* Text hierarchy via opacity & weight (WCAG AA >= 4.5:1) */
-  --lr-text-primary: #f4f1ea;
-  --lr-text-secondary: rgba(244, 241, 234, 0.72);
-  --lr-text-muted: rgba(244, 241, 234, 0.56);
-  --lr-text-placeholder: rgba(244, 241, 234, 0.32);
+  /* Text hierarchy */
+  --lr-text-primary: var(--ink);
+  --lr-text-secondary: var(--muted);
+  --lr-text-muted: var(--faint);
+  --lr-text-placeholder: color-mix(in srgb, var(--faint) 62%, transparent);
 
-  /* Hue 1 — Signature Accent: Champagne Gold */
-  --lr-accent: #d8b36a;
-  --lr-accent-bright: #e4c584;
-  --lr-accent-bg: rgba(216, 179, 106, 0.15);
-  --lr-accent-border: rgba(216, 179, 106, 0.44);
-  --lr-accent-ring: rgba(216, 179, 106, 0.35);
-  --lr-accent-on: #18130a;
+  /* Hue 1 — Signature Accent: Edgebook Champagne Gold */
+  --lr-accent: var(--gold-strong);
+  --lr-accent-bright: var(--gold);
+  --lr-accent-bg: color-mix(in srgb, var(--gold) 15%, transparent);
+  --lr-accent-border: color-mix(in srgb, var(--gold) 44%, transparent);
+  --lr-accent-ring: color-mix(in srgb, var(--gold) 36%, transparent);
+  --lr-accent-on: var(--on-gold);
 
-  /* Hue 2 — Semantic Profit: Apple Green */
-  --lr-profit: #30d158;
-  --lr-profit-bg: rgba(48, 209, 88, 0.14);
-  --lr-profit-border: rgba(48, 209, 88, 0.36);
+  /* Hue 2 — Semantic Profit (strictly P&L and Long) */
+  --lr-profit: var(--profit);
+  --lr-profit-bg: color-mix(in srgb, var(--profit) 14%, transparent);
+  --lr-profit-border: color-mix(in srgb, var(--profit) 36%, transparent);
 
-  /* Hue 3 — Semantic Loss: Apple Red */
-  --lr-loss: #ff453a;
-  --lr-loss-bg: rgba(255, 69, 58, 0.14);
-  --lr-loss-border: rgba(255, 69, 58, 0.36);
+  /* Hue 3 — Semantic Loss (strictly P&L and Short) */
+  --lr-loss: var(--loss);
+  --lr-loss-bg: color-mix(in srgb, var(--loss) 14%, transparent);
+  --lr-loss-border: color-mix(in srgb, var(--loss) 36%, transparent);
 
-  /* Subtle warm ambient backdrop */
+  /* Subtle warm champagne ambient wash */
   --lr-ambient: radial-gradient(
     80% 55% at 50% -12%,
-    rgba(216, 179, 106, 0.07) 0%,
+    color-mix(in srgb, var(--gold) 7%, transparent) 0%,
     transparent 75%
   );
 }
 
-/* ---- Candidate Palette B: Obsidian Champagne (Warm Undertone) ---- */
-.lr-scope[data-lr-palette="champagne"] {
-  --lr-bg-canvas: #0e0c0a;
-  --lr-bg-surface: #161410;
-  --lr-bg-elevated: #1f1b16;
-  --lr-bg-input: #12100d;
-  --lr-bg-hover: rgba(245, 226, 192, 0.06);
-  --lr-bg-active: rgba(245, 226, 192, 0.11);
-
-  --lr-border: rgba(240, 220, 185, 0.09);
-  --lr-border-strong: rgba(240, 220, 185, 0.18);
-  --lr-edge-top: inset 0 1px 0 rgba(255, 240, 212, 0.08);
-
-  --lr-text-primary: #faf6ef;
-  --lr-text-secondary: rgba(244, 236, 222, 0.72);
-  --lr-text-muted: rgba(226, 214, 195, 0.56);
-  --lr-text-placeholder: rgba(210, 196, 175, 0.34);
-
-  /* Hue 1 — Signature Accent: Refined Champagne */
-  --lr-accent: #d8b36a;
-  --lr-accent-bright: #e8cb8e;
-  --lr-accent-bg: rgba(216, 179, 106, 0.15);
-  --lr-accent-border: rgba(216, 179, 106, 0.44);
-  --lr-accent-ring: rgba(216, 179, 106, 0.35);
-  --lr-accent-on: #18130a;
-
-  /* Hue 2 — Semantic Profit: Sage Jade */
-  --lr-profit: #38c984;
-  --lr-profit-bg: rgba(56, 201, 132, 0.13);
-  --lr-profit-border: rgba(56, 201, 132, 0.34);
-
-  /* Hue 3 — Semantic Loss: Terracotta Rose */
-  --lr-loss: #f06868;
-  --lr-loss-bg: rgba(240, 104, 104, 0.13);
-  --lr-loss-border: rgba(240, 104, 104, 0.34);
-
-  --lr-ambient: radial-gradient(
-    80% 55% at 50% -12%,
-    rgba(216, 179, 106, 0.11) 0%,
-    rgba(216, 179, 106, 0.025) 48%,
-    transparent 78%
-  );
-}
-
-/* ---- Candidate Palette C: Deep Slate Iris (Blue-Violet Undertone) ---- */
-.lr-scope[data-lr-palette="indigo"] {
-  --lr-bg-canvas: #0b0c16;
-  --lr-bg-surface: #131526;
-  --lr-bg-elevated: #1b1e34;
-  --lr-bg-input: #0f1120;
-  --lr-bg-hover: rgba(196, 202, 255, 0.06);
-  --lr-bg-active: rgba(196, 202, 255, 0.11);
-
-  --lr-border: rgba(198, 204, 255, 0.09);
-  --lr-border-strong: rgba(198, 204, 255, 0.18);
-  --lr-edge-top: inset 0 1px 0 rgba(224, 228, 255, 0.08);
-
-  --lr-text-primary: #f5f6fe;
-  --lr-text-secondary: rgba(230, 232, 250, 0.72);
-  --lr-text-muted: rgba(204, 208, 240, 0.56);
-  --lr-text-placeholder: rgba(182, 188, 230, 0.34);
-
-  /* Hue 1 — Signature Accent: Soft Iris */
-  --lr-accent: #818cf8;
-  --lr-accent-bright: #a5b4fc;
-  --lr-accent-bg: rgba(129, 140, 248, 0.16);
-  --lr-accent-border: rgba(129, 140, 248, 0.44);
-  --lr-accent-ring: rgba(129, 140, 248, 0.35);
-  --lr-accent-on: #0e1024;
-
-  /* Hue 2 — Semantic Profit: Mineral Emerald */
-  --lr-profit: #34d399;
-  --lr-profit-bg: rgba(52, 211, 153, 0.13);
-  --lr-profit-border: rgba(52, 211, 153, 0.34);
-
-  /* Hue 3 — Semantic Loss: Rose Coral */
-  --lr-loss: #fb7185;
-  --lr-loss-bg: rgba(251, 113, 133, 0.13);
-  --lr-loss-border: rgba(251, 113, 133, 0.34);
-
-  --lr-ambient: radial-gradient(
-    80% 55% at 50% -12%,
-    rgba(129, 140, 248, 0.12) 0%,
-    rgba(129, 140, 248, 0.03) 48%,
-    transparent 78%
-  );
-}
-
-/* ---- Light-mode support (matches Edgebook [data-theme="light"]) ---- */
+/* ---- Light-mode shadow & accent contrast tuning (matches Edgebook [data-theme="light"]) ---- */
 [data-theme="light"] .lr-scope {
-  --lr-bg-canvas: #faf9f6;
-  --lr-bg-surface: #ffffff;
-  --lr-bg-elevated: #f4f1ea;
-  --lr-bg-input: #f8f6f1;
-  --lr-bg-hover: rgba(24, 19, 10, 0.045);
-  --lr-bg-active: rgba(24, 19, 10, 0.08);
-  --lr-border: rgba(24, 19, 10, 0.09);
-  --lr-border-strong: rgba(24, 19, 10, 0.18);
-  --lr-edge-top: inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --lr-shadow-card: 0 10px 28px -16px rgba(24, 19, 10, 0.14), var(--lr-edge-top);
-  --lr-text-primary: #18130a;
-  --lr-text-secondary: rgba(24, 19, 10, 0.72);
-  --lr-text-muted: rgba(24, 19, 10, 0.56);
-  --lr-text-placeholder: rgba(24, 19, 10, 0.34);
-  --lr-accent: #b28d45;
-  --lr-accent-bright: #cfa556;
-  --lr-accent-bg: rgba(216, 179, 106, 0.16);
-  --lr-accent-border: rgba(178, 141, 69, 0.42);
-  --lr-accent-ring: rgba(216, 179, 106, 0.35);
-  --lr-accent-on: #18130a;
-  --lr-profit: #15803d;
-  --lr-profit-bg: rgba(48, 209, 88, 0.12);
-  --lr-profit-border: rgba(21, 128, 61, 0.28);
-  --lr-loss: #b91c1c;
-  --lr-loss-bg: rgba(255, 69, 58, 0.12);
-  --lr-loss-border: rgba(185, 28, 28, 0.28);
+  --lr-bg-surface: var(--surface);
+  --lr-bg-elevated: var(--raised);
+  --lr-bg-input: color-mix(in srgb, var(--ink) 3.5%, var(--raised));
+  --lr-shadow-card: 0 10px 26px -16px rgba(38, 34, 26, 0.14), var(--lr-edge-top);
+  --lr-accent: var(--gold-strong);
+  --lr-accent-bright: var(--gold-deep);
+  --lr-accent-bg: color-mix(in srgb, var(--gold-strong) 14%, transparent);
+  --lr-accent-border: color-mix(in srgb, var(--gold-deep) 38%, transparent);
   --lr-ambient: radial-gradient(
     80% 55% at 50% -12%,
-    rgba(216, 179, 106, 0.08) 0%,
+    color-mix(in srgb, var(--gold-strong) 7%, transparent) 0%,
     transparent 75%
   );
 }

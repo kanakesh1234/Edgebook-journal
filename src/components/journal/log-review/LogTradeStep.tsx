@@ -454,9 +454,9 @@ export function LogTradeStep(props: LogTradeStepProps) {
 
   const heroGlow =
     props.pnlValue > 0
-      ? "radial-gradient(60% 90% at 15% 40%, rgba(48, 209, 88, 0.08), transparent 75%)"
+      ? "radial-gradient(60% 90% at 15% 40%, color-mix(in srgb, var(--profit) 9%, transparent), transparent 75%)"
       : props.pnlValue < 0 || props.isPnlNegative
-        ? "radial-gradient(60% 90% at 15% 40%, rgba(255, 69, 58, 0.08), transparent 75%)"
+        ? "radial-gradient(60% 90% at 15% 40%, color-mix(in srgb, var(--loss) 9%, transparent), transparent 75%)"
         : "none";
 
   const rrRatio =
@@ -775,7 +775,7 @@ export function LogTradeStep(props: LogTradeStepProps) {
                       props.onTogglePnlSign();
                       inputRef.current?.focus();
                     }}
-                    className="inline-flex shrink-0 select-none items-baseline rounded-md px-0.5 text-[42px] sm:text-[46px] font-semibold leading-[1.15] tracking-[-0.035em] transition-colors duration-200 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/55"
+                    className="inline-flex shrink-0 select-none items-baseline rounded-md px-0.5 text-[42px] sm:text-[46px] font-semibold leading-[1.15] tracking-[-0.035em] transition-colors duration-200 hover:bg-well-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/55"
                     style={{
                       color: hasAnyPnl ? pnlColor : "var(--lr-text-placeholder)",
                       opacity: props.isPnlNegative ? 1 : 0.45,
@@ -1359,7 +1359,7 @@ export function LogTradeStep(props: LogTradeStepProps) {
                               type="button"
                               aria-label={`Remove ${s.label}`}
                               onClick={() => removeSlStep(s.id)}
-                              className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[13px] transition-colors hover:bg-white/[0.08]"
+                              className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[13px] transition-colors hover:bg-well-hover"
                               style={{ color: "var(--lr-text-muted)" }}
                             >
                               ×
@@ -1700,7 +1700,7 @@ export function LogTradeStep(props: LogTradeStepProps) {
                             type="button"
                             aria-label={`Edit partial ${idx + 1}`}
                             onClick={() => openEditPartial(idx)}
-                            className="rounded-md px-1.5 py-0.5 text-[11.5px] font-medium transition-colors hover:bg-white/[0.08]"
+                            className="rounded-md px-1.5 py-0.5 text-[11.5px] font-medium transition-colors hover:bg-well-hover"
                             style={{ color: "var(--lr-text-secondary)" }}
                           >
                             Edit
@@ -1709,7 +1709,7 @@ export function LogTradeStep(props: LogTradeStepProps) {
                             type="button"
                             aria-label={`Remove partial ${idx + 1}`}
                             onClick={() => removePartial(idx)}
-                            className="grid h-6 w-6 place-items-center rounded-full text-[13px] transition-colors hover:bg-white/[0.08]"
+                            className="grid h-6 w-6 place-items-center rounded-full text-[13px] transition-colors hover:bg-well-hover"
                             style={{ color: "var(--lr-text-muted)" }}
                           >
                             ×
