@@ -283,25 +283,25 @@ export const HIG_RADII = {
   tile: 7,
 } as const;
 
-/** Dark system surfaces & hairlines (no coloured glows, no gradient card fills, no nested bordered cards) */
+/** Edgebook unified surfaces & hairlines (warm obsidian Dark / warm ivory Light) */
 export const HIG_SURFACE = {
-  /** Translucent modal material: blur(40px) saturate(180%), ~72% opacity, 1px inner top highlight */
+  /** Translucent modal material: blur(40px) saturate(180%), warm obsidian/ivory surface, 1px inner top highlight */
   modal:
-    "rounded-[28px] bg-surface/88 dark:bg-[#1C1C1E]/[0.72] backdrop-blur-[40px] backdrop-saturate-[180%] " +
-    "shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_32px_90px_-18px_rgba(0,0,0,0.42)] " +
-    "dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_36px_96px_-16px_rgba(0,0,0,0.82)]",
-  /** Grouped inset container: one step lighter, concentric 20px radius, no border clutter */
+    "rounded-[28px] bg-surface/94 dark:bg-surface/92 backdrop-blur-[40px] backdrop-saturate-[180%] " +
+    "border border-line/80 shadow-[inset_0_1px_0_var(--edge-top),0_32px_90px_-18px_rgba(38,34,26,0.28)] " +
+    "dark:border-white/[0.08] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_36px_96px_-16px_rgba(0,0,0,0.82)]",
+  /** Grouped inset container: concentric 20px radius, warm surface well */
   group:
-    "rounded-[20px] bg-ink/[0.04] dark:bg-[#2C2C2E]/[0.58] overflow-hidden",
+    "rounded-[20px] border border-line/80 bg-surface/85 dark:border-white/[0.07] dark:bg-raised/70 overflow-hidden",
   /** 0.5px system hairline divider */
-  hairline: "border-black/[0.08] dark:border-white/[0.08]",
-  hairlineBg: "bg-black/[0.08] dark:bg-white/[0.08]",
+  hairline: "border-line dark:border-white/[0.08]",
+  hairlineBg: "bg-line dark:bg-white/[0.08]",
   /** Neutral segmented control track (36px, 10px radius) */
   segmentTrack:
-    "rounded-[10px] bg-black/[0.07] dark:bg-[#1C1C1E]/90 p-[2px]",
+    "rounded-[10px] border border-line/75 bg-well p-[2px] dark:border-white/[0.08] dark:bg-canvas/80",
   /** Raised neutral segmented thumb */
   segmentThumb:
-    "rounded-[8px] bg-white dark:bg-[#3A3A3C] shadow-[0_1px_3px_rgba(0,0,0,0.14),0_1px_1px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.12)]",
+    "rounded-[8px] bg-raised shadow-[0_1px_3px_rgba(38,34,26,0.14),0_1px_1px_rgba(38,34,26,0.06)] dark:bg-overlay dark:shadow-[0_1px_4px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.1)]",
 } as const;
 
 /** iOS Settings-style solid system-colour tiles (28px, radius 7, white glyph) */

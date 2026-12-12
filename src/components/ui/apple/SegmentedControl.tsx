@@ -34,23 +34,23 @@ export interface SegmentedControlProps<T extends string> {
 
 const THUMB_TONES: Record<SegmentTone, string> = {
   surface:
-    "border-line-strong/80 bg-surface shadow-[0_3px_10px_-4px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.14)] dark:border-white/[0.16] dark:bg-white/[0.11]",
+    "border-line-strong/80 bg-raised shadow-[0_2px_8px_-3px_rgba(38,34,26,0.16),inset_0_1px_0_var(--edge-top)] dark:border-white/[0.14] dark:bg-raised dark:shadow-[0_4px_12px_-4px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.1)]",
   gold:
-    "border-gold/55 bg-gold/[0.16] shadow-sm dark:border-gold/45 dark:bg-gold/[0.18]",
+    "border-gold/50 bg-gold/[0.15] shadow-sm dark:border-gold/45 dark:bg-gold/[0.17]",
   profit:
-    "border-[#30D158]/45 bg-[#30D158]/[0.15] shadow-sm dark:border-[#30D158]/45 dark:bg-[#30D158]/[0.17]",
+    "border-profit/45 bg-profit/[0.14] shadow-sm dark:border-profit/45 dark:bg-profit/[0.16]",
   loss:
-    "border-[#FF453A]/45 bg-[#FF453A]/[0.15] shadow-sm dark:border-[#FF453A]/45 dark:bg-[#FF453A]/[0.17]",
+    "border-loss/45 bg-loss/[0.14] shadow-sm dark:border-loss/45 dark:bg-loss/[0.16]",
   amber:
-    "border-[#FF9F0A]/45 bg-[#FF9F0A]/[0.15] shadow-sm dark:border-[#FF9F0A]/45 dark:bg-[#FF9F0A]/[0.17]",
+    "border-gold/50 bg-gold/[0.15] shadow-sm dark:border-gold/45 dark:bg-gold/[0.17]",
 };
 
 const TEXT_TONES: Record<SegmentTone, string> = {
   surface: "text-ink",
   gold: "text-gold-deep dark:text-gold",
-  profit: "text-[#15803D] dark:text-[#4CD964]",
-  loss: "text-[#B91C1C] dark:text-[#FF6961]",
-  amber: "text-[#B45309] dark:text-[#FFD60A]",
+  profit: "text-profit-deep dark:text-profit",
+  loss: "text-loss-deep dark:text-loss",
+  amber: "text-gold-deep dark:text-gold",
 };
 
 const SIZE_CLS: Record<NonNullable<SegmentedControlProps<string>["size"]>, string> = {
@@ -104,7 +104,7 @@ export function SegmentedControl<T extends string>({
         fullWidth ? "grid w-full" : "inline-grid",
         borderless
           ? "rounded-[10px]"
-          : "rounded-[12px] border border-line/80 bg-ink/[0.05] p-0.5 dark:border-white/[0.08] dark:bg-[#111116]/90",
+          : "rounded-[12px] border border-line/85 bg-well p-0.5 dark:border-white/[0.08] dark:bg-canvas/75",
         className,
       )}
     >

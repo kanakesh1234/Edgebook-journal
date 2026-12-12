@@ -179,15 +179,15 @@ function StepRail({ rail }: { rail: Rail }) {
   return (
     <aside
       aria-label="Progress"
-      className="hidden w-[13.5rem] shrink-0 border-r-[0.5px] border-black/[0.08] bg-black/[0.02] dark:border-white/[0.08] dark:bg-black/20 lg:block"
+      className="hidden w-[13.5rem] shrink-0 border-r border-line bg-canvas/55 dark:border-white/[0.07] dark:bg-canvas/65 lg:block"
     >
       <div className="sticky top-0 flex min-h-[36rem] flex-col px-6 py-7">
-        <p className="text-[11px] font-medium tracking-[0.04em] text-black/45 dark:text-white/40">{rail.title ?? "Plan & Record"}</p>
+        <p className="text-[11px] font-medium tracking-[0.04em] text-faint">{rail.title ?? "Plan & Record"}</p>
         <ol className="relative mt-8">
           {rail.steps.length > 1 && (
             <span
               aria-hidden
-              className="pointer-events-none absolute left-[7.5px] top-[12px] bottom-[12px] w-[0.5px] bg-black/[0.12] dark:bg-white/[0.14]"
+              className="pointer-events-none absolute left-[7.5px] top-[12px] bottom-[12px] w-px bg-line"
             />
           )}
           {rail.steps.map((s, i) => {
@@ -197,8 +197,8 @@ function StepRail({ rail }: { rail: Rail }) {
                 <span
                   className={cn(
                     "relative z-10 grid h-4 w-4 shrink-0 place-items-center rounded-full transition-colors duration-200",
-                    state === "current" && "bg-[#D8B36A]/20",
-                    state === "done" && "bg-[#D8B36A]/18 text-[#B28D45] dark:bg-[#D8B36A]/22 dark:text-[#E4C584]",
+                    state === "current" && "bg-gold/20",
+                    state === "done" && "bg-gold/18 text-gold-deep dark:bg-gold/22 dark:text-gold",
                     state === "todo" && "bg-transparent",
                   )}
                 >
@@ -215,8 +215,8 @@ function StepRail({ rail }: { rail: Rail }) {
                     <span
                       className={cn(
                         "h-[8px] w-[8px] rounded-full transition-colors duration-200",
-                        state === "current" && "bg-[#D8B36A] shadow-[0_0_8px_rgba(216,179,106,0.65)]",
-                        state === "todo" && "bg-black/18 dark:bg-white/22",
+                        state === "current" && "bg-gold shadow-[0_0_8px_color-mix(in_srgb,var(--gold)_65%,transparent)]",
+                        state === "todo" && "bg-line-strong",
                       )}
                     />
                   )}
@@ -225,10 +225,10 @@ function StepRail({ rail }: { rail: Rail }) {
                   className={cn(
                     "text-[14px] leading-5 tracking-[-0.01em] transition-colors duration-200",
                     state === "current"
-                      ? "font-semibold text-black dark:text-white"
+                      ? "font-semibold text-ink"
                       : state === "done"
-                        ? "font-normal text-black/65 dark:text-white/65"
-                        : "font-normal text-black/30 dark:text-white/30",
+                        ? "font-normal text-muted"
+                        : "font-normal text-faint/70",
                   )}
                 >
                   {s.label}
@@ -237,7 +237,7 @@ function StepRail({ rail }: { rail: Rail }) {
             );
           })}
         </ol>
-        {rail.aside && <div className="mt-auto border-t-[0.5px] border-black/[0.08] pt-5 dark:border-white/[0.08]">{rail.aside}</div>}
+        {rail.aside && <div className="mt-auto border-t border-line pt-5 dark:border-white/[0.07]">{rail.aside}</div>}
       </div>
     </aside>
   );
@@ -266,7 +266,7 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
       <div className={cn("relative flex min-w-0 flex-1 flex-col", embedded && "min-h-0")}>
         <header
           className={cn(
-            "sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-black/[0.08] bg-surface/90 backdrop-blur-[40px] backdrop-saturate-[180%] dark:border-white/[0.08] dark:bg-[#1C1C1E]/85",
+            "sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/92 backdrop-blur-[40px] backdrop-saturate-[180%] dark:border-white/[0.07] dark:bg-surface/88",
             embedded ? "h-11 px-3" : "h-14 px-4",
             rail && !embedded && "lg:h-[56px] lg:px-6",
           )}
@@ -280,7 +280,7 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
                       type="button"
                       aria-label="Back"
                       onClick={onBack}
-                      className="inline-flex h-8 items-center gap-1 rounded-full bg-ink/[0.06] px-2.5 text-[13px] font-medium text-ink transition-transform active:scale-[0.97] hover:bg-ink/[0.1]"
+                      className="inline-flex h-8 items-center gap-1 rounded-full bg-well px-2.5 text-[13px] font-medium text-ink transition-transform active:scale-[0.97] hover:bg-well-hover"
                     >
                       <IconBack />
                       <span>Back</span>
@@ -293,7 +293,7 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
                   <button
                     type="button"
                     onClick={onBack}
-                    className="hidden min-h-9 items-center gap-1 rounded-[10px] pl-1.5 pr-3 text-[15px] font-normal text-black/60 transition-colors hover:bg-black/[0.04] hover:text-black active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B36A]/60 dark:text-white/60 dark:hover:bg-white/[0.06] dark:hover:text-white lg:inline-flex"
+                    className="hidden min-h-9 items-center gap-1 rounded-[10px] pl-1.5 pr-3 text-[15px] font-normal text-muted transition-colors hover:bg-well-hover hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60 lg:inline-flex"
                   >
                     <IconBack /> Back
                   </button>
@@ -302,7 +302,7 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
             )}
           </div>
           {rail && idx >= 0 && (
-            <p className={cn("truncate text-[13px] font-medium tabular-nums text-black/45 dark:text-white/45", !embedded && "lg:hidden")}>
+            <p className={cn("truncate text-[13px] font-medium tabular-nums text-faint", !embedded && "lg:hidden")}>
               {idx + 1} / {rail.steps.length} · {rail.steps[idx]?.label}
             </p>
           )}
@@ -313,7 +313,7 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
                 type="button"
                 aria-label="Close"
                 onClick={onClose}
-                className="grid h-9 w-9 place-items-center rounded-full bg-black/[0.06] text-black/60 transition-all duration-150 hover:bg-black/[0.1] hover:text-black active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B36A]/60 dark:bg-white/[0.08] dark:text-white/60 dark:hover:bg-white/[0.14] dark:hover:text-white"
+                className="grid h-9 w-9 place-items-center rounded-full bg-well text-muted transition-all duration-150 hover:bg-well-hover hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60"
               >
                 <IconClose />
               </button>
@@ -336,13 +336,13 @@ export function SheetFrame({ onClose, onBack, hint, headerRight, actions, childr
         </div>
         <footer
           className={cn(
-            "sticky bottom-0 z-30 shrink-0 border-t-[0.5px] border-black/[0.08] bg-surface/90 backdrop-blur-[40px] backdrop-saturate-[180%] dark:border-white/[0.08] dark:bg-[#1C1C1E]/85",
+            "sticky bottom-0 z-30 shrink-0 border-t border-line bg-surface/92 backdrop-blur-[40px] backdrop-saturate-[180%] dark:border-white/[0.07] dark:bg-surface/88",
             embedded ? "px-4 py-3" : "px-5 pb-[calc(0.875rem+var(--safe-bottom))] pt-3 sm:px-8 sm:py-4",
             rail && !embedded && "lg:px-10 lg:py-4",
           )}
         >
           <div className={cn("flex items-center justify-between gap-3", rail && !embedded && "lg:mx-auto lg:max-w-[560px]")}>
-            <div className="min-w-0 flex-1 text-[13px] text-black/45 dark:text-white/45">{hint}</div>
+            <div className="min-w-0 flex-1 text-[13px] text-faint">{hint}</div>
             <div className="flex shrink-0 items-center gap-3">{actions}</div>
           </div>
         </footer>
@@ -740,13 +740,13 @@ export function PrimaryButton({
           onClick?.();
         }}
         className={cn(
-          "relative inline-flex h-10 items-center justify-center whitespace-nowrap rounded-full px-6 text-[15px] font-semibold tracking-[-0.01em] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B36A]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#1C1C1E]",
+          "relative inline-flex h-10 items-center justify-center whitespace-nowrap rounded-full px-6 text-[15px] font-semibold tracking-[-0.01em] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/70 focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
           success
-            ? "bg-[#30D158] text-[#05180A]"
-            : "bg-[#D8B36A] text-[#18130A]",
+            ? "bg-profit text-canvas"
+            : "bg-gold-strong text-on-gold",
           softDisabled
             ? "cursor-not-allowed opacity-40"
-            : "hover:brightness-105 active:scale-[0.97]",
+            : "hover:bg-gold-strong-hover active:scale-[0.97]",
         )}
       >
         {loading && !success && <Spinner className="absolute h-4 w-4" />}
@@ -776,7 +776,7 @@ export function PrimaryButton({
         </AnimatePresence>
       </button>
       {shortcut && !disabled && !success && (
-        <span aria-hidden className="hidden text-[13px] font-medium tabular-nums text-black/45 dark:text-white/40 lg:inline">
+        <span aria-hidden className="hidden text-[13px] font-medium tabular-nums text-faint lg:inline">
           {mac ? "⌘↵" : "Ctrl↵"}
         </span>
       )}
@@ -790,7 +790,7 @@ export function QuietButton({ children, onClick, disabled }: { children: React.R
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="min-h-10 rounded-[10px] px-3 py-2 text-[15px] font-normal text-black/60 transition-colors hover:text-black active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B36A]/60 disabled:opacity-40 dark:text-white/60 dark:hover:text-white"
+      className="min-h-10 rounded-[10px] px-3 py-2 text-[15px] font-normal text-muted transition-colors hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60 disabled:opacity-40"
     >
       {children}
     </button>
@@ -800,8 +800,8 @@ export function QuietButton({ children, onClick, disabled }: { children: React.R
 export function StepTitle({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
     <div>
-      <h2 className="text-[34px] font-semibold leading-[41px] tracking-[-0.4px] text-black dark:text-white">{title}</h2>
-      {subtitle && <p className="mt-1 text-[15px] leading-[20px] text-black/60 dark:text-white/60">{subtitle}</p>}
+      <h2 className="text-[32px] font-semibold leading-[38px] tracking-[-0.03em] text-ink">{title}</h2>
+      {subtitle && <p className="mt-1 text-[14.5px] leading-[20px] text-muted">{subtitle}</p>}
     </div>
   );
 }
@@ -990,10 +990,10 @@ export function CheckRow({ checked, onClick, title, note }: { checked: boolean; 
 export type SegmentTone = "neutral" | "gold" | "profit" | "loss";
 
 const SEGMENT_TEXT_TONE: Record<SegmentTone, string> = {
-  neutral: "text-black dark:text-white",
-  gold: "text-black dark:text-white",
-  profit: "text-[#1E7F3A] dark:text-[#30D158]",
-  loss: "text-[#C42B22] dark:text-[#FF453A]",
+  neutral: "text-ink",
+  gold: "text-gold-deep dark:text-gold",
+  profit: "text-profit-deep dark:text-profit",
+  loss: "text-loss-deep dark:text-loss",
 };
 
 /**
@@ -1069,11 +1069,11 @@ export function SegmentedControl<T extends string>({
               else if (!selected) onChange(o.id);
             }}
             className={cn(
-              "relative z-10 inline-flex h-[32px] items-center justify-center gap-1.5 rounded-[8px] font-medium tracking-[-0.01em] transition-colors duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B36A]/60",
+              "relative z-10 inline-flex h-[32px] items-center justify-center gap-1.5 rounded-[8px] font-medium tracking-[-0.01em] transition-colors duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60",
               compact ? "px-3 text-[13px]" : "px-4 text-[14px]",
               selected
                 ? cn("font-semibold", SEGMENT_TEXT_TONE[tone])
-                : "text-black/55 hover:text-black/80 dark:text-white/60 dark:hover:text-white/85",
+                : "text-muted hover:text-ink",
             )}
           >
             {selected && (
@@ -1273,11 +1273,11 @@ export function InsetGroup({
   return (
     <section className={cn("space-y-2", className)}>
       {title && (
-        <h3 className="px-4 text-[13px] font-medium leading-[18px] text-black/55 dark:text-white/60">
+        <h3 className="px-4 text-[13px] font-medium leading-[18px] text-muted">
           {title}
         </h3>
       )}
-      <div className={cn(HIG_SURFACE.group, "divide-y-[0.5px] divide-black/[0.08] dark:divide-white/[0.08]")}>
+      <div className={cn(HIG_SURFACE.group, "divide-y divide-line-soft dark:divide-white/[0.07]")}>
         {children}
       </div>
     </section>
@@ -1343,28 +1343,28 @@ export function InsetDisclosureRow({
           haptic.selection();
           setOpen((o) => !o);
         }}
-        className="flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-black/[0.025] active:bg-black/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#D8B36A]/60 dark:hover:bg-white/[0.03] dark:active:bg-white/[0.05]"
+        className="flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-well active:bg-well-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gold/60"
       >
         <span className="flex min-w-0 items-center gap-3">
           <span className="flex shrink-0 items-center gap-1.5">{icons}</span>
-          <span className="truncate text-[15px] font-medium leading-[20px] text-black dark:text-white">{title}</span>
+          <span className="truncate text-[15px] font-medium leading-[20px] text-ink">{title}</span>
         </span>
         <span className="flex shrink-0 items-center gap-2">
           <span
             className={cn(
               "max-w-[11rem] truncate text-[14px] tabular-nums sm:max-w-[15rem]",
-              hasValue ? "font-medium text-black/80 dark:text-white/80" : "font-normal text-black/35 dark:text-white/30",
+              hasValue ? "font-medium text-ink/85" : "font-normal text-faint",
             )}
           >
             {summary || "Not set"}
           </span>
-          <IconChevronRight open={open} className="text-black/30 dark:text-white/30" />
+          <IconChevronRight open={open} className="text-faint" />
         </span>
       </button>
       <AnimatePresence initial={false}>
         {open && (
           <Collapse id={id}>
-            <div ref={body} className="border-t-[0.5px] border-black/[0.08] px-4 pb-4 pt-3.5 dark:border-white/[0.08]">
+            <div ref={body} className="border-t border-line-soft px-4 pb-4 pt-3.5 dark:border-white/[0.07]">
               <div className="space-y-4">{children}</div>
             </div>
           </Collapse>
@@ -1656,7 +1656,7 @@ export function TimeField({
             e.stopPropagation();
             openPopover();
           }}
-          className="inline-flex items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 text-[12.5px] font-medium leading-[18px] tabular-nums text-black/60 transition-colors hover:bg-black/[0.04] hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B36A]/60 dark:text-white/60 dark:hover:bg-white/[0.06] dark:hover:text-white"
+          className="inline-flex items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 text-[12.5px] font-medium leading-[18px] tabular-nums text-muted transition-colors hover:bg-well-hover hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60"
         >
           <AnalogClockIcon hhmm={value} className={value ? "text-gold-deep dark:text-gold" : "opacity-65"} />
           <span>{value ? `${value} NY` : "Add time"}</span>
@@ -1670,7 +1670,7 @@ export function TimeField({
           aria-expanded={open}
           onClick={openPopover}
           className={cn(
-            "flex h-11 w-full items-center gap-1.5 px-3 text-left transition-colors hover:bg-ink/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gold/60 dark:hover:bg-white/[0.035] sm:h-10",
+            "flex h-11 w-full items-center gap-1.5 px-3 text-left transition-colors hover:bg-well focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gold/60 sm:h-10",
           )}
         >
           <span className={cn("shrink-0 transition-colors", value ? chipTextCls : cn(chipTextCls, "opacity-70"))}>
@@ -1697,7 +1697,7 @@ export function TimeField({
             onChange("");
             setDraft("");
           }}
-          className="mr-1.5 grid h-7 w-7 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-white/[0.07] hover:text-ink"
+          className="mr-1.5 grid h-7 w-7 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-well-hover hover:text-ink"
         >
           <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden>
             <path d="M2 2l6 6M8 2l-6 6" />
@@ -1725,13 +1725,13 @@ export function TimeField({
               backdropFilter: "blur(40px) saturate(180%)",
               WebkitBackdropFilter: "blur(40px) saturate(180%)",
             }}
-            className="rounded-[20px] border border-line/80 bg-surface/95 p-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.1)] dark:border-white/[0.1] dark:bg-[#1C1C21]/95"
+            className="rounded-[20px] border border-line bg-overlay/96 p-3.5 shadow-[0_24px_60px_-12px_rgba(38,34,26,0.24),inset_0_1px_0_var(--edge-top)] dark:border-white/[0.1] dark:bg-overlay/95 dark:shadow-[0_24px_60px_-12px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)]"
           >
             <div className="flex items-center justify-between gap-2 pb-2.5">
-              <span className="truncate text-[13px] font-medium text-black/65 dark:text-white/65">
+              <span className="truncate text-[13px] font-medium text-muted">
                 {label} · 24h
               </span>
-              <span className="shrink-0 whitespace-nowrap text-[12px] font-medium text-black/45 dark:text-white/45">
+              <span className="shrink-0 whitespace-nowrap text-[12px] font-medium text-faint">
                 {tradingDateLabel ? `${tradingDateLabel} · NY` : "NY"}
               </span>
             </div>
@@ -1746,7 +1746,7 @@ export function TimeField({
                 type="button"
                 aria-label="Subtract 1 minute"
                 onClick={() => stepMinutes(-1)}
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-[12px] border border-white/[0.08] bg-white/[0.04] text-[16px] font-medium text-muted transition-all hover:bg-white/[0.09] hover:text-ink active:scale-95"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-[12px] border border-line bg-well text-[16px] font-medium text-muted transition-all hover:border-line-strong hover:bg-well-hover hover:text-ink active:scale-95"
               >
                 −
               </button>
@@ -1771,15 +1771,15 @@ export function TimeField({
                   }
                 }}
                 className={cn(
-                  "h-9 min-w-0 flex-1 rounded-[12px] border bg-white/[0.05] px-2.5 text-center text-[16px] font-semibold tabular-nums text-ink outline-none transition-colors placeholder:text-faint/45",
-                  shakeSeq > 0 ? "border-[#FF453A]/70 ring-2 ring-[#FF453A]/20" : "border-white/[0.1] focus:border-gold/55",
+                  "h-9 min-w-0 flex-1 rounded-[12px] border bg-raised px-2.5 text-center text-[16px] font-semibold tabular-nums text-ink outline-none transition-colors placeholder:text-faint/60",
+                  shakeSeq > 0 ? "border-loss/70 ring-2 ring-loss/20" : "border-line focus:border-gold/55",
                 )}
               />
               <button
                 type="button"
                 aria-label="Add 1 minute"
                 onClick={() => stepMinutes(1)}
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-[12px] border border-white/[0.08] bg-white/[0.04] text-[16px] font-medium text-muted transition-all hover:bg-white/[0.09] hover:text-ink active:scale-95"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-[12px] border border-line bg-well text-[16px] font-medium text-muted transition-all hover:border-line-strong hover:bg-well-hover hover:text-ink active:scale-95"
               >
                 +
               </button>
@@ -1805,7 +1805,7 @@ export function TimeField({
                   const now = currentNyTimeHHMM();
                   commitTime(now, false);
                 }}
-                className="inline-flex h-8 items-center rounded-full border border-white/[0.09] bg-white/[0.045] px-3 text-[12px] font-semibold text-ink transition-all hover:bg-white/[0.09] active:scale-95"
+                className="inline-flex h-8 items-center rounded-full border border-line bg-well px-3 text-[12px] font-semibold text-ink transition-all hover:border-line-strong hover:bg-well-hover active:scale-95"
               >
                 Now
               </button>
