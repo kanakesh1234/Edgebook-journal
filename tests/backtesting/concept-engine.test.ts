@@ -380,4 +380,55 @@ function etSec(year: number, month: number, day: number, hour: number, minute: n
   assert.equal(normal.bucketLimit1m, 2, "Normal default matches approved 2 recent 1m buckets");
 }
 
-console.log("concept-engine Tier 1 + Trimmed Tier 2 tests passed");
+// ---------------------------------------------------------------------------
+// 10. Step B: Plain-Language Reaction Notes (Zero Lookahead) & Example Jumper
+// ---------------------------------------------------------------------------
+{
+  const { findAnotherExample, getConceptLesson } = await import("../../src/lib/concept-engine/mentor-knowledge.ts");
+
+  // Liquidity sweep & reversal reaction note: must NOT appear before sweep candle closes
+  const t0 = etSec(2026, 12, 5, 9, 40);
+  const candles: CandleData[] = [
+    bar(t0 + 0, 21000, 21005, 20998, 21002),
+    bar(t0 + 60, 21002, 21020, 21001, 21010),  // STH = 21020 (BSL)
+    bar(t0 + 120, 21010, 21012, 21000, 21004), // confirms BSL at t0 + 120
+    bar(t0 + 180, 21004, 21015, 21003, 21012), // still below 21020 -> NO sweep reaction yet
+    bar(t0 + 240, 21012, 21026, 21006, 21008), // wicks above 21020 and closes back below -> sweep_reject!
+  ];
+
+  const beforeSweep = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": candles },
+    replayTime: t0 + 180,
+    tickSize: 0.25,
+  });
+  assert.equal(
+    beforeSweep.reactions.filter((r) => r.kind === "sweep_reject").length,
+    0,
+    "Sweep reaction note must not appear BEFORE the sweep candle",
+  );
+
+  const afterSweep = evaluateConceptEngine({
+    symbol: "MNQ",
+    candlesByTimeframe: { "1m": candles },
+    replayTime: t0 + 240,
+    tickSize: 0.25,
+  });
+  const sweepNote = afterSweep.reactions.find((r) => r.kind === "sweep_reject");
+  assert.ok(sweepNote, "Plain-language sweep_reject reaction note emitted at exact sweep bar");
+  assert.equal(sweepNote.time, t0 + 240);
+  assert.ok(sweepNote.headline.includes("Swept") && sweepNote.headline.includes("reversed"), "Plain-language sweep headline");
+
+  // Mentor lesson + findAnotherExample (strictly past instances only, never leaks future)
+  const bsl = afterSweep.concepts.find((c) => c.type === "bsl");
+  assert.ok(bsl, "BSL concept exists");
+  const lesson = getConceptLesson(bsl);
+  assert.ok(lesson.title.length > 0 && lesson.lectureRef.length > 0, "Mentor lesson and lecture reference present");
+
+  const pastEx = { ...bsl, id: "past-bsl", startTime: t0 - 600, confirmedAt: t0 - 540 };
+  const futureEx = { ...bsl, id: "future-bsl", startTime: t0 + 600, confirmedAt: t0 + 660 };
+  const found = findAnotherExample([bsl, pastEx, futureEx], bsl, t0 + 240);
+  assert.equal(found?.id, "past-bsl", "Show me another example only jumps to confirmed PAST instances");
+}
+
+console.log("concept-engine Tier 1 + Trimmed Tier 2 + Teaching Layer tests passed");

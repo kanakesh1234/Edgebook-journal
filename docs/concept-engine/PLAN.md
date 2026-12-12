@@ -59,10 +59,11 @@ Feature Flag: `conceptEngineEnabled` (keeps v1 backtesting 100% intact and reach
 - [x] Add clean, unobtrusive Concept Toggle Panel (by category + timeframe + `conceptEngineEnabled` flag)
 - [x] **Safari Verification**: Replayed `MNQ` + `MES` live; fixed overlay washout, OHLC legend collision, and IFVG/RTH ORG anchor visibility; verified desktop, Concepts menu, v1 OFF parity, and `390px` narrow viewport
 
-### Milestone 3.2: Reaction Notes & Click-to-Explain
-- [ ] Chart-anchored Reaction Notes appearing at the exact moment of reaction (no spoilers)
-- [ ] Clickable concept hit-testing → Liquid Glass explanation popover with mentor lecture/month citation + `"Show me another example"` jumper
-- [ ] **Safari Verification**: Click concepts, verify citations and example jump, test desktop + narrow/mobile viewport
+### Milestone 3.2: Teaching Layer First Slice — Reaction Notes, Click-to-Learn & Learn/Practice Modes
+- [x] Chart-anchored plain-language Reaction Notes appearing strictly at the reaction moment (zero lookahead)
+- [x] Clickable concept hit-testing → Liquid Glass explanation popover with mentor lecture/month citation + `"Show me another example"` past-instance jumper
+- [x] Category layer toggles (`Liquidity & Levels`, `FVG / Imbalance`, `Order & Suspension Blocks`, `Structure & MSS`, `Time & Sessions`) + `Learn` / `Practice` mode switch (`Reveal & Compare`)
+- [ ] **Safari Verification**: Replay 2 real days (before/during/after NY 9:30 reaction), click concepts + example jump, Practice mode, and `390px` narrow viewport
 
 ### Milestone 3.3: Guided Live Checklist (NY Open Model) & Learn / Practice / Test Modes
 - [ ] Build Guided Setup Checklist sidebar/drawer for Model 1 (NY 9:30 Open → 9:34 settle → HTF SMT `A++` vs Manipulation into Key Level → Entry/Stop/Target)

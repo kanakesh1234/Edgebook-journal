@@ -11,6 +11,7 @@ import { detectImbalancesAndSuspensionBlocks } from "./detectors/imbalances";
 import { detectSessionAndReferenceLevels, detectSwingLiquidity } from "./detectors/liquidity";
 import { detectIndexSessionClocks } from "./detectors/sessions";
 import { detectSwingsAndStructure, type SwingPoint } from "./detectors/swings";
+import { synthesizeReactionNotes } from "./reactions";
 import type {
   ConceptEngineInput,
   ConceptEngineSnapshot,
@@ -38,12 +39,14 @@ export function evaluateConceptEngine(
   const allReactions: ReactionEvent[] = [];
 
   let swings1m: SwingPoint[] | undefined;
+  let candles1m: readonly CandleData[] = [];
 
   for (const tf of TF_ORDER) {
     const raw = candlesByTimeframe[tf];
     if (!raw || raw.length === 0) continue;
     const candles = sliceToReplayTime(raw, replayTime);
     if (candles.length === 0) continue;
+    if (tf === "1m") candles1m = candles;
 
     // 1. Swings, Displacement, MSS, Dealing Range & OTE
     const struct = detectSwingsAndStructure(symbol, tf, candles, replayTime, config);
@@ -106,19 +109,21 @@ export function evaluateConceptEngine(
 
   // Hard zero-lookahead invariant filter: nothing may appear before confirmedAt <= replayTime
   const safeConcepts = allConcepts.filter((c) => c.confirmedAt <= replayTime);
-  const safeReactions = allReactions.filter((r) => r.time <= replayTime);
+  const safeDetectorReactions = allReactions.filter((r) => r.time <= replayTime);
 
   // Deduplicate by deterministic id (last write wins)
   const byId = new Map<string, ConceptObject>();
   for (const c of safeConcepts) byId.set(c.id, c);
 
   const concepts = Array.from(byId.values()).sort((a, b) => b.priority - a.priority || b.startTime - a.startTime);
-  safeReactions.sort((a, b) => a.time - b.time);
+
+  // Synthesize plain-language chart-anchored Reaction Notes (strictly zero-lookahead)
+  const reactions = synthesizeReactionNotes(symbol, concepts, candles1m, replayTime, safeDetectorReactions);
 
   return {
     symbol,
     replayTime,
     concepts,
-    reactions: safeReactions,
+    reactions,
   };
 }

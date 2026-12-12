@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { CandleData } from "@/lib/backtesting/data/types";
 import type { ChartPaneConfig } from "@/lib/backtesting/layouts";
 import { useBacktest } from "@/lib/backtesting/store";
@@ -13,9 +13,13 @@ import {
 } from "@/lib/backtesting/engine/candle-aggregator";
 import { DEFAULT_CONCEPT_ENGINE_CONFIG } from "@/lib/concept-engine/config";
 import { evaluateConceptEngine } from "@/lib/concept-engine/engine";
+import { countPastExamples, findAnotherExample } from "@/lib/concept-engine/mentor-knowledge";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
 import type { ConceptObject, ConceptTimeframe, ReactionEvent } from "@/lib/concept-engine/types";
 import BacktestChart from "./chart";
+import { emitChartCommand } from "./chart-bus";
+import ConceptLearnPopover from "./concept-engine/concept-learn-popover";
+import PracticeBar from "./concept-engine/practice-bar";
 
 const EMPTY_CANDLES: CandleData[] = [];
 const EMPTY_CONCEPTS: ConceptObject[] = [];
@@ -69,6 +73,7 @@ export default function ChartPane({
   const conceptEnabled = useConceptEngineUI((s) => s.enabled);
   const conceptMode = useConceptEngineUI((s) => s.mode);
   const practiceRevealed = useConceptEngineUI((s) => s.practiceRevealed);
+  const setPracticeRevealed = useConceptEngineUI((s) => s.setPracticeRevealed);
   const conceptDensity = useConceptEngineUI((s) => s.density);
   const showReactionNotes = useConceptEngineUI((s) => s.showReactionNotes);
   const conceptCategories = useConceptEngineUI((s) => s.categories);
@@ -78,6 +83,9 @@ export default function ChartPane({
 
   // In Practice mode, hide overlays until trader clicks "Reveal & Compare"
   const overlayVisible = conceptEnabled && (conceptMode === "learn" || practiceRevealed);
+
+  const [selectedConceptId, setSelectedConceptId] = useState<string | null>(null);
+  const [seenExampleIds, setSeenExampleIds] = useState<string[]>([]);
 
   const setActivePane = useBacktest((s) => s.setActivePane);
   const toggleExpandPane = useBacktest((s) => s.toggleExpandPane);
@@ -134,9 +142,14 @@ export default function ChartPane({
   const anchorTime = isSubMinute ? (subBars[0]?.time ?? 0) : (base1m[0]?.time ?? 0);
   const tickSize = useMemo(() => resolveInstrumentSpec(pane.symbol).tickSize, [pane.symbol]);
 
-  const { visibleConcepts, visibleReactions } = useMemo(() => {
+  const { visibleConcepts, visibleReactions, allSnapshotConcepts, allSnapshotReactions } = useMemo(() => {
     if (!overlayVisible || currentTime <= 0) {
-      return { visibleConcepts: EMPTY_CONCEPTS, visibleReactions: EMPTY_REACTIONS };
+      return {
+        visibleConcepts: EMPTY_CONCEPTS,
+        visibleReactions: EMPTY_REACTIONS,
+        allSnapshotConcepts: EMPTY_CONCEPTS,
+        allSnapshotReactions: EMPTY_REACTIONS,
+      };
     }
     const candlesByTimeframe: Partial<Record<ConceptTimeframe, readonly CandleData[]>> = {};
     if (ceBase1m) candlesByTimeframe["1m"] = sliceProjectedCandles(ceBase1m, currentTime).slice(-1600);
@@ -187,10 +200,21 @@ export default function ChartPane({
       }
     }
 
+    // Ensure any currently selected past example stays rendered on chart
+    if (selectedConceptId && !pruned.some((c) => c.id === selectedConceptId)) {
+      const selectedObj = snap.concepts.find((c) => c.id === selectedConceptId);
+      if (selectedObj) pruned.push(selectedObj);
+    }
+
     const visibleIds = new Set(pruned.map((c) => c.id));
     const filteredReactions = snap.reactions.filter((r) => visibleIds.has(r.conceptId));
 
-    return { visibleConcepts: pruned, visibleReactions: filteredReactions };
+    return {
+      visibleConcepts: pruned,
+      visibleReactions: filteredReactions,
+      allSnapshotConcepts: snap.concepts,
+      allSnapshotReactions: snap.reactions,
+    };
   }, [
     overlayVisible,
     currentTime,
@@ -206,7 +230,42 @@ export default function ChartPane({
     conceptDensity,
     showSwept,
     showUnqualifiedFpfvg,
+    selectedConceptId,
   ]);
+
+  const selectedConcept = useMemo(
+    () => (overlayVisible && selectedConceptId ? allSnapshotConcepts.find((c) => c.id === selectedConceptId) ?? null : null),
+    [overlayVisible, selectedConceptId, allSnapshotConcepts],
+  );
+
+  const selectedConceptReactions = useMemo(
+    () => (selectedConcept ? allSnapshotReactions.filter((r) => r.conceptId === selectedConcept.id) : EMPTY_REACTIONS),
+    [selectedConcept, allSnapshotReactions],
+  );
+
+  const pastExampleCount = useMemo(
+    () => (selectedConcept ? countPastExamples(allSnapshotConcepts, selectedConcept, currentTime) : 0),
+    [selectedConcept, allSnapshotConcepts, currentTime],
+  );
+
+  const handleSelectConcept = useCallback((concept: ConceptObject | null) => {
+    setSelectedConceptId(concept ? concept.id : null);
+    setSeenExampleIds(concept ? [concept.id] : []);
+  }, []);
+
+  const handleShowAnotherExample = useCallback(() => {
+    if (!selectedConcept) return;
+    const next = findAnotherExample(
+      allSnapshotConcepts,
+      selectedConcept,
+      currentTime,
+      new Set(seenExampleIds),
+    );
+    if (!next) return;
+    setSelectedConceptId(next.id);
+    setSeenExampleIds((prev) => (prev.includes(next.id) ? [next.id] : [...prev, next.id]));
+    emitChartCommand({ type: "goto", time: next.startTime, paneId: pane.id });
+  }, [selectedConcept, allSnapshotConcepts, currentTime, seenExampleIds, pane.id]);
 
   const handleToggleExpand = useCallback(() => toggleExpandPane(pane.id), [toggleExpandPane, pane.id]);
   const handleFocusPane = useCallback(() => {
@@ -252,11 +311,30 @@ export default function ChartPane({
         conceptsEnabled={overlayVisible}
         conceptDensity={conceptDensity}
         showReactionNotes={showReactionNotes}
+        selectedConceptId={selectedConcept?.id ?? null}
+        onSelectConcept={handleSelectConcept}
         replayTime={currentTime}
         onLoadMoreHistory={handleLoadMoreHistory}
         onUpdatePositionRisk={handleUpdatePositionRisk}
         onUpdatePendingOrderPrice={handleUpdatePendingOrderPrice}
       />
+
+      {conceptEnabled && conceptMode === "practice" && isActive && (
+        <PracticeBar
+          revealed={practiceRevealed}
+          onToggleReveal={() => setPracticeRevealed(!practiceRevealed)}
+        />
+      )}
+
+      {selectedConcept && (
+        <ConceptLearnPopover
+          concept={selectedConcept}
+          reactions={selectedConceptReactions}
+          pastExampleCount={pastExampleCount}
+          onShowAnotherExample={handleShowAnotherExample}
+          onClose={() => setSelectedConceptId(null)}
+        />
+      )}
     </div>
   );
 }

@@ -698,13 +698,17 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
           /*  Pass 4: Chart-Anchored Reaction Notes (zero-lookahead)      */
           /* ------------------------------------------------------------ */
           if (this.showReactionNotes && this.reactions.length > 0 && maxNotes > 0) {
+            const conceptById = new Map<string, ConceptObject>();
+            for (const c of this.concepts) conceptById.set(c.id, c);
+
             const recentNotes = [...this.reactions]
               .filter((r) => r.time <= this.replayTime)
               .sort((a, b) => b.time - a.time);
 
             ctx.font = "500 10.5px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif";
-            const NOTE_H = 20;
+            const NOTE_H = 22;
             let notesDrawn = 0;
+            const noteAnchors: Array<{ x: number; y: number }> = [];
 
             for (const r of recentNotes) {
               if (notesDrawn >= maxNotes) break;
@@ -713,21 +717,25 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               if (rx === null || ry === null || rx < 8 || rx > w - 8 || ry < 28 || ry > h - 24) {
                 continue;
               }
+              // Skip overlapping anchors within 26px of an already-placed reaction note
+              if (noteAnchors.some((a) => Math.hypot(a.x - rx, a.y - ry) < 26)) continue;
 
-              const text = isNarrow && r.headline.length > 34 ? `${r.headline.slice(0, 33)}…` : r.headline;
+              const maxChars = isNarrow ? 30 : 48;
+              const text = r.headline.length > maxChars ? `${r.headline.slice(0, maxChars - 1)}…` : r.headline;
               const tw = ctx.measureText(text).width;
-              const pw = tw + 18;
-              // Offset note slightly left or right of the reaction bar so it never covers the candle body
-              const placeRight = rx + 14 + pw < rightEdgeX;
-              const px = placeRight ? rx + 12 : Math.max(6, rx - 12 - pw);
+              const pw = tw + 20;
+
+              // Prefer placing right of the reaction bar or in clear space away from candle bodies
+              const preferRight = rx + 20 + pw < rightEdgeX;
+              const px = preferRight ? Math.min(rightEdgeX - pw, rx + 20) : Math.max(6, rx - 20 - pw);
               const px2 = px + pw;
 
-              // Find collision-free vertical slot near ry (preferring slightly above/below candle)
-              let noteY = Math.max(36, Math.min(h - 32, ry - 18));
-              const offsets = [-18, 18, -38, 38, -58, 58];
+              // Collision-free vertical slot well clear of candles & concept pills
+              let noteY = Math.max(38, Math.min(h - 34, ry - 28));
+              const offsets = [-28, 28, -52, 52, -76, 76, -100, 100];
               let placed = false;
               for (const off of offsets) {
-                const cand = Math.max(36, Math.min(h - 32, ry + off));
+                const cand = Math.max(38, Math.min(h - 34, ry + off));
                 if (!collides(cand, px, px2)) {
                   noteY = cand;
                   placed = true;
@@ -737,6 +745,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               if (!placed) continue;
 
               placedSlots.push({ y: noteY, x1: px, x2: px2 });
+              noteAnchors.push({ x: rx, y: ry });
               notesDrawn++;
 
               const accent =
@@ -747,21 +756,18 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                     : pal.bullText;
 
               ctx.save();
-              // Hairline leader from exact reaction bar/price to note pill
               ctx.beginPath();
               ctx.strokeStyle = pal.noteBorder;
               ctx.lineWidth = 0.9;
               ctx.moveTo(rx, ry);
-              ctx.lineTo(placeRight ? px : px2, noteY);
+              ctx.lineTo(preferRight ? px : px2, noteY);
               ctx.stroke();
 
-              // Anchor dot at exact reaction moment
               ctx.beginPath();
               ctx.fillStyle = accent;
-              ctx.arc(rx, ry, 3, 0, Math.PI * 2);
+              ctx.arc(rx, ry, 3.2, 0, Math.PI * 2);
               ctx.fill();
 
-              // Note pill
               ctx.fillStyle = pal.noteBg;
               ctx.strokeStyle = pal.noteBorder;
               ctx.lineWidth = 0.85;
@@ -769,15 +775,26 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               ctx.fill();
               ctx.stroke();
 
-              // Accent dot inside pill + crisp headline text
               ctx.beginPath();
               ctx.fillStyle = accent;
-              ctx.arc(px + 7.5, noteY, 2.5, 0, Math.PI * 2);
+              ctx.arc(px + 8, noteY, 2.5, 0, Math.PI * 2);
               ctx.fill();
 
               ctx.fillStyle = pal.noteText;
-              ctx.fillText(text, px + 14, noteY + 0.5);
+              ctx.fillText(text, px + 15, noteY + 0.5);
               ctx.restore();
+
+              const linkedConcept = conceptById.get(r.conceptId);
+              if (linkedConcept) {
+                this.hitTargets.push({
+                  concept: linkedConcept,
+                  x1: px - 2,
+                  y1: noteY - NOTE_H / 2 - 2,
+                  x2: px2 + 2,
+                  y2: noteY + NOTE_H / 2 + 2,
+                  priority: linkedConcept.priority + 30,
+                });
+              }
             }
           }
 

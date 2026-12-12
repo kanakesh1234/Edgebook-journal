@@ -894,6 +894,9 @@ export default function BacktestChart({
   }, [playing, symbol]);
 
   /* ---------------- concepts → primitive ---------------- */
+  const selectConceptCbRef = useRef(onSelectConcept);
+  selectConceptCbRef.current = onSelectConcept;
+
   useEffect(() => {
     conceptPrimitiveRef.current?.set({
       concepts: concepts ?? [],
@@ -905,6 +908,49 @@ export default function BacktestChart({
       selectedConceptId,
     });
   }, [concepts, reactions, replayTime, conceptsEnabled, conceptDensity, showReactionNotes, selectedConceptId, epoch]);
+
+  /* ---------------- click-to-learn concept hit-test ---------------- */
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !conceptsEnabled) return;
+    let downX = 0;
+    let downY = 0;
+    let active = false;
+
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0 || dragRef.current) return;
+      const st = useBacktest.getState();
+      if (st.selectingBar) return;
+      const t = st.activeDrawingTool;
+      if (t !== "cursor" && t !== "crosshair" && t !== "dot" && t !== "pointer") return;
+      downX = e.clientX;
+      downY = e.clientY;
+      active = true;
+    };
+
+    const onUp = (e: PointerEvent) => {
+      if (!active) return;
+      active = false;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
+      if (dragRef.current) return;
+      const r = el.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      const y = e.clientY - r.top;
+      const paneW = projRef.current?.paneSize().w ?? r.width;
+      if (x < 0 || y < 0 || x >= paneW) return;
+      // Never hijack clicks on user drawings
+      if (controllerRef.current?.hitAt({ x, y })) return;
+      const hit = conceptPrimitiveRef.current?.hitTestConcept(x, y) ?? null;
+      selectConceptCbRef.current?.(hit, hit ? { x, y } : undefined);
+    };
+
+    el.addEventListener("pointerdown", onDown, { passive: true });
+    el.addEventListener("pointerup", onUp, { passive: true });
+    return () => {
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("pointerup", onUp);
+    };
+  }, [conceptsEnabled, epoch]);
 
   /* ---------------- drawings → primitive ---------------- */
   useEffect(() => {
