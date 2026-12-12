@@ -1,43 +1,53 @@
-/* Apple-inspired compact styling strictly scoped to `/embed/plan-trade` (~380x560 floating window).
-   Zero impact on normal website pages. */
+/* Compact layout mode strictly scoped to `/embed/plan-trade` (~360–400px floating sheet).
+   Shares 100% of design tokens (colors, typography, radii, chips, buttons, inputs) with Journal Plan & Record;
+   only adjusts layout spacing, numeric hero width scaling, scroll fade masks, and focus/reduced-motion behavior. */
 
 html,
 body {
   overflow: hidden;
   overscroll-behavior: none;
   background: var(--surface);
+  font-variant-numeric: tabular-nums;
 }
 
 .eb-embed-flow {
-  font-size: 13.5px;
   --shadow-rest: 0 1px 2px rgb(0 0 0 / 0.04), inset 0 1px 0 rgb(255 255 255 / 0.04);
   --shadow-lift: 0 10px 26px -12px rgb(0 0 0 / 0.22);
 }
 
-/* Crisp SF-pro inspired heading cadence cleanly scaled for 320–540px widths */
+/* Visible keyboard focus ring in champagne gold across all interactive elements */
+.eb-embed-flow button:focus-visible,
+.eb-embed-flow input:focus-visible,
+.eb-embed-flow textarea:focus-visible,
+.eb-embed-flow select:focus-visible,
+.eb-embed-flow a:focus-visible {
+  outline: 2px solid var(--gold) !important;
+  outline-offset: 2px;
+}
+
+/* Compact heading cadence for 360–400px sheet width (same font family, weight, and tracking as Journal) */
 .eb-embed-flow h2 {
   font-size: 20px !important;
   line-height: 1.18 !important;
-  letter-spacing: -0.022em;
 }
 
 .eb-embed-flow h2 + p {
   margin-top: 3px !important;
-  font-size: 12.5px !important;
+  font-size: 13px !important;
   line-height: 1.38 !important;
 }
 
-/* Compress vertical question padding & section stacks without crowding */
+/* Compact vertical stack spacing only (preserves Journal radii, colors, chip & button tokens) */
 .eb-embed-flow [class*="pt-7"] {
-  padding-top: 15px !important;
+  padding-top: 14px !important;
 }
 
 .eb-embed-flow [class*="pt-6"] {
-  padding-top: 13px !important;
+  padding-top: 12px !important;
 }
 
 .eb-embed-flow [class*="space-y-8"] > :not(:first-child) {
-  margin-top: 15px !important;
+  margin-top: 14px !important;
 }
 
 .eb-embed-flow [class*="space-y-6"] > :not(:first-child) {
@@ -45,67 +55,60 @@ body {
 }
 
 .eb-embed-flow [class*="space-y-5"] > :not(:first-child) {
-  margin-top: 11px !important;
+  margin-top: 10px !important;
 }
 
-/* Refine text inputs & auto-grow textareas with soft champagne focus halo */
+/* Compact textarea min-height for 360–400px sheet (keeps exact Journal border-radius & font tokens) */
 .eb-embed-flow textarea[id^="flow-"] {
   min-height: 68px !important;
-  padding: 10px 12px !important;
-  font-size: 14px !important;
-  line-height: 1.45 !important;
-  border-radius: 13px !important;
 }
 
-.eb-embed-flow input[id^="flow-"]:not(#flow-pnl):not(#flow-qty):not([id^="flow-entry"]):not([id^="flow-exit"]):not([id^="flow-sl"]):not([id^="flow-tp"]) {
-  padding: 8px 12px !important;
-  font-size: 13.5px !important;
-  border-radius: 12px !important;
-}
-
-/* Net P&L hero input */
+/* Scale oversized hero numerals to fit cleanly inside 360–400px width */
 .eb-embed-flow #flow-pnl {
-  font-size: 32px !important;
+  font-size: 30px !important;
+  font-variant-numeric: tabular-nums;
 }
 
 .eb-embed-flow #flow-qty {
   font-size: 20px !important;
+  font-variant-numeric: tabular-nums;
 }
 
-/* Compact chips and toggle pills */
-.eb-embed-flow [role="group"] button,
-.eb-embed-flow [aria-pressed] {
-  min-height: 36px !important;
-  padding-top: 6px !important;
-  padding-bottom: 6px !important;
-  font-size: 13px !important;
-}
-
-/* Keep Execution TicketCards compact two-up at 320–380px */
 .eb-embed-flow [id^="flow-entry"],
 .eb-embed-flow [id^="flow-exit"],
 .eb-embed-flow [id^="flow-sl"],
 .eb-embed-flow [id^="flow-tp"] {
-  font-size: 18.5px !important;
+  font-size: 18px !important;
   margin-top: 8px !important;
-}
-
-/* Refined Apple cards & hairline separation inside Quick Plan */
-.eb-embed-flow .rounded-\[22px\],
-.eb-embed-flow .rounded-\[26px\] {
-  border-radius: 18px !important;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Compact Done screen */
 .eb-embed-flow .min-h-\[20rem\] {
-  min-height: 14.5rem !important;
+  min-height: 14rem !important;
 }
 
-/* Subtle Apple scrollbar inside the floating viewport */
+/* Scroll area with top & bottom alpha fade masks so nothing clips with a hard edge,
+   and generous scroll-padding so focused inputs always clear the sticky blurred footer. */
 .eb-embed-scroll {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--faint) 38%, transparent) transparent;
-  scroll-padding-bottom: 18px;
+  scroll-padding-top: 20px;
+  scroll-padding-bottom: 88px;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 12px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 12px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
 }
 .eb-embed-scroll::-webkit-scrollbar {
   width: 5px;
@@ -116,7 +119,11 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .eb-embed-flow * {
+  .eb-embed-flow *,
+  .eb-embed-flow *::before,
+  .eb-embed-flow *::after {
     scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }

@@ -22,12 +22,19 @@ const DRIVE_MESSAGES: Record<string, { tone: "error" | "info"; text: string }> =
   not_configured: { tone: "error", text: "Google sign-in isn't configured on this server yet." },
   state_mismatch: { tone: "error", text: "The sign-in attempt expired. Please try again." },
   token_exchange_failed: { tone: "error", text: "Google sign-in couldn't be completed. Please try again." },
+  invalid_token: { tone: "error", text: "Google returned an invalid sign-in token. Please try again." },
   folder_setup_failed: { tone: "error", text: "Your Edge Book Drive folder couldn't be prepared. Please try again." },
   no_email: { tone: "error", text: "Your Google account doesn't share an email address. Please try a different account." },
   account_store_unavailable: { tone: "error", text: "The account store is temporarily unavailable. Please try again in a moment." },
   access_denied: { tone: "info", text: "Sign-in was cancelled." },
   connected: { tone: "info", text: "Google Drive connected — welcome back." },
 };
+
+function safeNext(raw: string | null): string {
+  if (!raw || raw.length > 300) return "/dashboard";
+  if (!/^\/(?![/\\])/.test(raw) || /[\u0000-\u001f\u007f]/.test(raw)) return "/dashboard";
+  return raw;
+}
 
 export default function LoginPage() {
   return (
@@ -53,6 +60,7 @@ function LoginView() {
   const [busy, setBusy] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
+  const nextPath = safeNext(params.get("next"));
   const driveParam = params.get("drive");
   const driveMessage = !googleLoading && driveParam
     ? (DRIVE_MESSAGES[driveParam] ?? { tone: "error" as const, text: "Google sign-in encountered an unexpected issue. Please try again." })
@@ -60,11 +68,11 @@ function LoginView() {
 
   useEffect(() => {
     if (driveParam === "connected") {
-      router.replace("/dashboard");
+      router.replace(nextPath);
       return;
     }
-    if (status === "authenticated") router.replace("/dashboard");
-  }, [status, router, driveParam]);
+    if (status === "authenticated") router.replace(nextPath);
+  }, [status, router, driveParam, nextPath]);
 
   const validate = (): boolean => {
     const next: typeof errors = {};
@@ -89,7 +97,7 @@ function LoginView() {
       } else {
         await useApp.getState().signIn(email, password);
       }
-      router.replace("/dashboard");
+      router.replace(nextPath);
     } catch (err) {
       if (err instanceof AuthError) {
         if (err.code === "email_taken") setErrors({ email: err.message });
@@ -244,7 +252,7 @@ function LoginView() {
               onClick={() => {
                 if (googleLoading || busy) return;
                 setGoogleLoading(true);
-                window.location.assign("/api/auth/google/start?next=/dashboard");
+                window.location.assign(`/api/auth/google/start?next=${encodeURIComponent(nextPath)}`);
               }}
               aria-label="Continue with Google"
               className="mt-7 h-12 w-full gap-3 rounded-full bg-raised text-[15.5px] hover:bg-ink/[0.05] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-gold/25"

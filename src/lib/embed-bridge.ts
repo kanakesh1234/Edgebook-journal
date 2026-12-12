@@ -296,6 +296,14 @@ export function bootstrapEmbedBridge(): void {
         : data.snapshot;
       _latestTvSnapshot = snapWithSession;
       _tvHandlers.forEach((fn) => fn(snapWithSession));
+    } else if (data.type === "edgebook:live-draft-remote" && "envelope" in data) {
+      window.dispatchEvent(
+        new CustomEvent("edgebook:live-draft-remote", {
+          detail: { envelope: (data as unknown as { envelope: unknown }).envelope },
+        }),
+      );
+    } else if (data.type === "edgebook:host-ready") {
+      window.dispatchEvent(new CustomEvent("edgebook:host-ready"));
     }
   });
 

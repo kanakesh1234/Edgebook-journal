@@ -65,12 +65,14 @@ export function TradeReviewFlow({ open, entry, onClose }: { open: boolean; entry
     ),
   };
 
+  const hintText = a.error ?? (a.saving ? "Reading your whole review to update the tags…" : a.ready ? null : a.hint);
+
   return (
     <Modal open={open} onClose={onClose} size={desktop ? "xl" : "md"} label="Trade review">
       <SheetFrame
         rail={rail}
         onClose={onClose}
-        hint={step === "done" ? null : a.error ? <Hint text={a.error} tone="warn" /> : null}
+        hint={step === "done" ? null : <Hint text={hintText} tone={a.error ? "warn" : "muted"} />}
         actions={<PrimaryButton shortcut disabled={step === "review" && !a.ready} loading={step === "review" && a.saving} onClick={() => finishRef.current()}>{step === "review" ? "Finish" : "Done"}</PrimaryButton>}
       >
         <StepTransition stepKey={step} dir={1}>

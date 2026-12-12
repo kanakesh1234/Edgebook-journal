@@ -23,17 +23,19 @@ export async function GET(request: Request) {
     );
   }
 
-  const next = safeNextPath(new URL(request.url).searchParams.get("next"));
+  const reqUrl = new URL(request.url);
+  const next = safeNextPath(reqUrl.searchParams.get("next"));
+  const forceConsent = reqUrl.searchParams.get("reconnect") === "1" || reqUrl.searchParams.get("prompt") === "consent";
   const nonce = randomNonce();
   const state = signState(config.tokenSecret, nonce);
 
-  console.log(`[AUTH-TRACE] stage=OAUTH_START_ENTERED origin=${new URL(request.url).origin} next=${next}`);
-  if (!config.redirectUri.startsWith(new URL(request.url).origin)) {
-    console.warn(`[AUTH-TRACE] ORIGIN_MISMATCH appOrigin=${new URL(request.url).origin} redirectUri=${config.redirectUri} → Google will redirect to a DIFFERENT origin than the one serving this page`);
+  console.log(`[AUTH-TRACE] stage=OAUTH_START_ENTERED origin=${reqUrl.origin} next=${next} forceConsent=${forceConsent}`);
+  if (!config.redirectUri.startsWith(reqUrl.origin)) {
+    console.warn(`[AUTH-TRACE] ORIGIN_MISMATCH appOrigin=${reqUrl.origin} redirectUri=${config.redirectUri} → Google will redirect to a DIFFERENT origin than the one serving this page`);
   }
   console.log(`[AUTH-TRACE] stage=OAUTH_PROVIDER_REDIRECT target=accounts.google.com stateCookieSet=true`);
 
-  const res = NextResponse.redirect(googleAuthUrl(config, state));
+  const res = NextResponse.redirect(googleAuthUrl(config, state, { forceConsent }));
   res.cookies.set(
     OAUTH_STATE_COOKIE,
     JSON.stringify({ nonce, next }),

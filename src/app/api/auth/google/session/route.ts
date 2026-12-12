@@ -31,7 +31,15 @@ export async function GET(request: Request) {
   }
 
   console.log(`[BOOTSTRAP] session_check_success email_domain=${session.email.split("@")[1] ?? "?"}`);
-  const { state, reason } = await verifyDriveConnection(session, config!);
+  let state: "connected" | "auth_required" | "not_authorized" | "temporarily_unavailable" = "temporarily_unavailable";
+  let reason = "account_store_unavailable";
+  try {
+    const verified = await verifyDriveConnection(session, config!);
+    state = verified.state;
+    reason = verified.reason;
+  } catch (err) {
+    console.warn(`[BOOTSTRAP] verifyDriveConnection_error message=${err instanceof Error ? err.message : String(err)}`);
+  }
   console.log(`[BOOTSTRAP] drive_state=${state} reason=${reason}`);
 
   return NextResponse.json({

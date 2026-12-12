@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import { useApp } from "@/lib/store";
+import { useUi } from "@/lib/ui-store";
 import type { BacktestSessionSummary } from "@/lib/backtesting/types";
 import type { CurrencyCode } from "@/lib/types";
 import { formatMoney, formatSignedMoney } from "@/lib/format";
@@ -90,6 +91,7 @@ export function Overview({
   const entries = useApp((s) => s.entries);
   const settings = useApp((s) => s.settings);
   const setPrimaryChallenge = useApp((s) => s.setPrimaryChallenge);
+  const hideBalances = useUi((s) => s.hideBalances);
 
   const feeLedger = useMemo(() => settings.feeLedger ?? [], [settings.feeLedger]);
   const currency = settings.currency;
@@ -230,7 +232,7 @@ export function Overview({
                   />
                   <span className="max-w-[160px] truncate">{focusPair.info.challenge.name}</span>
                   <span className="text-[12px] font-medium text-faint tabular">
-                    {formatMoney(focusPair.ev.currentBalance, currency)}
+                    {formatMoney(focusPair.ev.currentBalance, currency, { masked: hideBalances })}
                   </span>
                   <ChevronDownIcon className={cn("h-3.5 w-3.5 text-faint transition-transform", open && "rotate-180")} />
                 </button>
@@ -269,7 +271,7 @@ export function Overview({
                             </span>
                           </span>
                           <span className="shrink-0 text-[12.5px] font-semibold tabular text-muted">
-                            {formatMoney(ev.currentBalance, currency)}
+                            {formatMoney(ev.currentBalance, currency, { masked: hideBalances })}
                           </span>
                         </button>
                       );
@@ -477,7 +479,7 @@ export function Overview({
                   ev.health === "breached"
                     ? "Breached"
                     : ev.challenge.maxDrawdown && ev.challenge.maxDrawdown > 0
-                      ? `${Math.round(ev.drawdown.budgetUsed * 100)}% max loss used (${formatMoney(Math.max(0, Math.floor(ev.roomToFail)), currency, { decimals: 0 })} left)`
+                      ? `${Math.round(ev.drawdown.budgetUsed * 100)}% max loss used (${formatMoney(Math.max(0, Math.floor(ev.roomToFail)), currency, { decimals: 0, masked: hideBalances })} left)`
                       : "Near limit";
                 return (
                   <button
@@ -519,6 +521,7 @@ export function Overview({
                     ev={focusPair.ev}
                     currency={currency}
                     density={density}
+                    masked={hideBalances}
                   />
                 </div>
               );
@@ -583,10 +586,12 @@ export function Overview({
                         propSummary.net !== 0 ? pnlClass(propSummary.net) : "text-ink",
                       )}
                     >
-                      {propSummary.net === 0 ? formatMoney(0, currency, { decimals: 0 }) : formatSignedMoney(propSummary.net, currency)}
+                      {propSummary.net === 0
+                        ? formatMoney(0, currency, { decimals: 0, masked: hideBalances })
+                        : formatSignedMoney(propSummary.net, currency, { masked: hideBalances })}
                     </p>
                     <p className="mt-1.5 text-[12.5px] text-muted tabular">
-                      {formatMoney(propSummary.spent, currency, { decimals: 0 })} spent · {formatMoney(propSummary.paidOut, currency, { decimals: 0 })} paid out
+                      {formatMoney(propSummary.spent, currency, { decimals: 0, masked: hideBalances })} spent · {formatMoney(propSummary.paidOut, currency, { decimals: 0, masked: hideBalances })} paid out
                     </p>
                   </div>
 
@@ -656,7 +661,7 @@ export function Overview({
                               info.stats.trades > 0 ? pnlClass(info.stats.totalPnl) : "text-muted",
                             )}
                           >
-                            {info.stats.trades > 0 ? formatSignedMoney(info.stats.totalPnl, currency) : "—"}
+                            {info.stats.trades > 0 ? formatSignedMoney(info.stats.totalPnl, currency, { masked: hideBalances }) : "—"}
                           </span>
                         </button>
                       ))}
@@ -701,7 +706,7 @@ export function Overview({
                           <span className="truncate text-[11.5px] text-faint tabular">{t.date}</span>
                         </div>
                         <span className={cn("shrink-0 font-semibold tabular", pnlClass(t.pnl))}>
-                          {formatSignedMoney(t.pnl, currency)}
+                          {formatSignedMoney(t.pnl, currency, { masked: hideBalances })}
                         </span>
                       </div>
                     ))}
@@ -755,11 +760,13 @@ function AccountHealthHero({
   ev,
   currency,
   density,
+  masked,
 }: {
   info: ChallengeInfo;
   ev: AccountEvaluation;
   currency: CurrencyCode;
   density: LabDensity;
+  masked: boolean;
 }) {
   const lab = useLab();
   const c = info.challenge;
@@ -829,7 +836,7 @@ function AccountHealthHero({
               Balance
             </span>
             <span className="mt-1 text-[24px] font-semibold tracking-[-0.03em] text-ink tabular sm:text-[26px]">
-              {formatMoney(ev.currentBalance, currency)}
+              {formatMoney(ev.currentBalance, currency, { masked })}
             </span>
             <span className="mt-1 text-[12px] font-medium text-muted tabular">
               {hasTarget
@@ -839,7 +846,7 @@ function AccountHealthHero({
           </OrbGauge>
           {hasTarget && p.distanceToTarget > 0 && (
             <p className="mt-2.5 text-[12px] font-medium text-faint tabular">
-              {formatMoney(p.distanceToTarget, currency)} left to target
+              {formatMoney(p.distanceToTarget, currency, { masked })} left to target
             </p>
           )}
         </div>
@@ -854,7 +861,9 @@ function AccountHealthHero({
                 totalPnl !== 0 ? pnlClass(totalPnl) : "text-ink",
               )}
             >
-              {totalPnl === 0 ? formatMoney(0, currency, { decimals: 0 }) : formatSignedMoney(totalPnl, currency)}
+              {totalPnl === 0
+                ? formatMoney(0, currency, { decimals: 0, masked })
+                : formatSignedMoney(totalPnl, currency, { masked })}
             </span>
             <span className="inline-flex h-6 items-center rounded-full border border-line bg-raised px-2.5 text-[12px] font-semibold text-muted tabular">
               {signedPct(returnPct)}%
@@ -868,7 +877,7 @@ function AccountHealthHero({
                 c.maxDrawdown && c.maxDrawdown > 0
                   ? ev.health === "breached"
                     ? "Breached"
-                    : `${ev.drawdown.isEstimate ? "≤ " : ""}${formatMoney(Math.floor(ev.roomToFail), currency, { decimals: 0 })}`
+                    : `${ev.drawdown.isEstimate ? "≤ " : ""}${formatMoney(Math.floor(ev.roomToFail), currency, { decimals: 0, masked })}`
                   : "—"
               }
               sub={c.maxDrawdown && c.maxDrawdown > 0 ? ddSub : "No max loss"}
@@ -877,8 +886,8 @@ function AccountHealthHero({
             />
             <StatTile
               label="Drawdown floor"
-              value={c.maxDrawdown && c.maxDrawdown > 0 ? formatMoney(p.drawdownThreshold, currency, { decimals: 0 }) : "—"}
-              sub={c.maxDrawdown && c.maxDrawdown > 0 ? `Max DD ${formatMoney(c.maxDrawdown, currency, { decimals: 0 })}` : undefined}
+              value={c.maxDrawdown && c.maxDrawdown > 0 ? formatMoney(p.drawdownThreshold, currency, { decimals: 0, masked }) : "—"}
+              sub={c.maxDrawdown && c.maxDrawdown > 0 ? `Max DD ${formatMoney(c.maxDrawdown, currency, { decimals: 0, masked })}` : undefined}
               compact={density === "compact"}
             />
             <StatTile
@@ -889,12 +898,12 @@ function AccountHealthHero({
                     ? "Breached"
                     : ev.dailyLoss.status === "paused"
                       ? "Paused"
-                      : formatMoney(ev.dailyLoss.remaining ?? 0, currency, { decimals: 0 })
+                      : formatMoney(ev.dailyLoss.remaining ?? 0, currency, { decimals: 0, masked })
                   : "—"
               }
               sub={
                 ev.dailyLoss.configured
-                  ? `${ev.dailyLoss.mode} · limit ${formatMoney(c.dailyLossLimit ?? 0, currency, { decimals: 0 })}`
+                  ? `${ev.dailyLoss.mode} · limit ${formatMoney(c.dailyLossLimit ?? 0, currency, { decimals: 0, masked })}`
                   : "No daily cap"
               }
               tone={ev.dailyLoss.status === "breached" ? "loss" : undefined}

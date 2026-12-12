@@ -23,13 +23,14 @@ const K = {
   settings: "eb_settings",
   syncedAt: "eb_synced_at",
   ping: "eb_ping",
+  liveDraft: "eb_live_plan_draft_v1",
 };
 
 const REFRESH_ALARM = "eb-session-refresh";
 const SESSION_MIN_GAP_MS = 15_000;
 const SEND_TIMEOUT_MS = 1500;
 const DEDUP_MS = 350;
-const SYNC_WHITELIST = new Set([K.theme, K.token, K.user, K.syncedAt]);
+const SYNC_WHITELIST = new Set([K.theme, K.token, K.user, K.syncedAt, K.liveDraft]);
 
 /* ---------- small utilities ---------- */
 
@@ -151,7 +152,7 @@ async function getCommandDiagnostics() {
 /** Instant: storage only. Kicks off a background revalidation. */
 async function getBootstrap() {
   const [stored, commands] = await Promise.all([
-    storageGet([K.token, K.theme, K.windowState, K.settings, K.syncedAt]),
+    storageGet([K.token, K.theme, K.windowState, K.settings, K.syncedAt, K.liveDraft]),
     getCommandDiagnostics(),
   ]);
   void refreshSession();
@@ -161,6 +162,7 @@ async function getBootstrap() {
     windowState: stored[K.windowState] || null,
     settings: stored[K.settings] || null,
     syncedAt: stored[K.syncedAt] || 0,
+    liveDraft: stored[K.liveDraft] || null,
     commands,
   };
 }
@@ -276,20 +278,32 @@ async function runCleanCaptureOnTab(tab) {
 
 /* ---------- broadcasts (fallback path; content scripts also listen to storage.onChanged) ---------- */
 
-async function broadcast(urlPatterns, message) {
+async function broadcast(urlPatterns, message, excludeTabId = null) {
   try {
     const tabs = await api.tabs.query({ url: urlPatterns });
-    await Promise.allSettled(tabs.filter((t) => t.id).map((t) => api.tabs.sendMessage(t.id, message)));
+    await Promise.allSettled(
+      tabs
+        .filter((t) => t.id && (excludeTabId == null || t.id !== excludeTabId))
+        .map((t) => api.tabs.sendMessage(t.id, message)),
+    );
   } catch { /* ignore */ }
 }
-const toTradingView = (m) => broadcast(["https://*.tradingview.com/*", "https://*.vestmarkets.com/*", "https://vestmarkets.com/*"], m);
-const toEdgebook = (m) => broadcast([`${EDGEBOOK_ORIGIN}/*`], m);
+const toTradingView = (m, excludeTabId = null) =>
+  broadcast(["https://*.tradingview.com/*", "https://*.vestmarkets.com/*", "https://vestmarkets.com/*"], m, excludeTabId);
+const toEdgebook = (m, excludeTabId = null) => broadcast([`${EDGEBOOK_ORIGIN}/*`], m, excludeTabId);
 
 api.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (changes[K.theme]) void toTradingView({ type: "EDGEBOOK_THEME_UPDATE", theme: changes[K.theme].newValue || "system" });
   if (changes[K.token]) void toTradingView({ type: "EDGEBOOK_SESSION_UPDATE", token: changes[K.token].newValue ?? null });
   if (changes[K.settings]) void toTradingView({ type: "EDGEBOOK_SETTINGS_UPDATE", settings: changes[K.settings].newValue ?? null });
+  if (changes[K.liveDraft]) {
+    const env = changes[K.liveDraft].newValue;
+    if (env && typeof env === "object") {
+      if (env.origin !== "quick-plan") void toTradingView({ type: "EDGEBOOK_LIVE_DRAFT_UPDATE", envelope: env });
+      if (env.origin !== "site") void toEdgebook({ type: "EDGEBOOK_LIVE_DRAFT_UPDATE", envelope: env });
+    }
+  }
 });
 
 /* ---------- alarms: keep the session warm without any open tab doing work ---------- */
@@ -362,6 +376,16 @@ async function handle(msg, sender) {
       const patch = {};
       for (const [k, v] of Object.entries(msg.patch || {})) if (SYNC_WHITELIST.has(k)) patch[k] = v;
       await storageSet(patch);
+      return { ok: true };
+    }
+
+    case "EDGEBOOK_LIVE_DRAFT_UPDATE": {
+      const env = msg.envelope;
+      if (!env || typeof env !== "object") return { ok: false, error: "invalid_envelope" };
+      await storageSet({ [K.liveDraft]: env });
+      const excludeTabId = sender?.tab?.id ?? null;
+      const out = { type: "EDGEBOOK_LIVE_DRAFT_UPDATE", envelope: env };
+      await Promise.allSettled([toTradingView(out, excludeTabId), toEdgebook(out, excludeTabId)]);
       return { ok: true };
     }
 

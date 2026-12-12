@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { checklistItems, checklistScore, reviewStatusOf, type JournalEntry, type SetupQuality } from "@/lib/types";
-import { currencySymbol, formatDateFull, formatDateMedium, formatSignedMoney, relativeDayLabel } from "@/lib/format";
+import { AnimatePresence, motion } from "motion/react";
+import { checklistItems, checklistScore, reviewStatusOf, type JournalEntry } from "@/lib/types";
+import { formatDateFull, formatDateMedium, formatSignedMoney, relativeDayLabel } from "@/lib/format";
 import { feelingFromReview, feelingOf as feelingByKey } from "@/lib/feelings";
 import { mistakeOf as bucketOf } from "@/lib/mistakes";
 import { dayRisk } from "@/lib/risk";
@@ -14,6 +14,7 @@ import { useImageUrls } from "@/lib/hooks";
 import { dataStore } from "@/lib/services/storage";
 import { formatVideoDuration, resolveVideoUrl } from "@/lib/videos";
 import { PeakProfitSummary, StopTrailSummary } from "./stop-trail-card";
+import { TradeTimeline } from "./trade-timeline";
 import { Lightbox } from "@/components/ui/lightbox";
 import { TradeReviewFlow } from "./trade-review-flow";
 import { Sym } from "./symbols";
@@ -32,20 +33,7 @@ import { PlanVsTrade } from "./plan-vs-trade";
 import { useForexFactoryNews } from "./use-forexfactory-news";
 import { findNearbyMajorNews } from "@/lib/minato/forexfactory";
 import { TradeCommentsPanel, type TradeCommentItem } from "@/components/friends/trade-comments";
-import { FirmBadge } from "@/components/ui/firm-badge";
-import { haptic } from "@/lib/haptics";
-import { resolveDailyBiasConfig } from "@/lib/daily-bias";
-import { computeTradeGapAndIndex, formatGapShort, resolveTradePlan } from "@/lib/trade-timing";
-import { DailyBiasIcon, GLASS_HUES, getConceptHue, type GlassHueId } from "./daily-bias-visuals";
-import {
-  DisclosureRow,
-  GlyphArrowIn,
-  GlyphArrowOut,
-  GlyphShield,
-  GlyphTarget,
-  IconTile,
-  SetupQualitySelector,
-} from "./flow-ui";
+import { formatNy12h } from "./ny-time-picker";
 import { cn } from "@/lib/utils";
 
 const tone = (n: number) => (n > 0 ? "text-profit" : n < 0 ? "text-loss" : "text-muted");
@@ -117,34 +105,17 @@ export function EntryDetailModal({
           key="sheet" role="dialog" aria-modal="true" aria-label="Trade"
           initial={{ opacity: 0 }} animate={{ opacity: covered ? 0 : 1 }} exit={{ opacity: 0, transition: { duration: 0.15 } }}
           transition={{ duration: 0.18 }}
-          className={cn(
-            "fixed inset-0 z-50 flex items-end p-0 sm:p-4 md:p-6",
-            hasImg ? "justify-center sm:items-center" : "justify-center sm:items-stretch sm:justify-end",
-            covered && "pointer-events-none",
-          )}
+          className={cn("fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-6 md:p-8", covered && "pointer-events-none")}
         >
-          <div onClick={onClose} className="absolute inset-0 bg-black/30 backdrop-blur-[20px] backdrop-saturate-150 dark:bg-black/65" />
+          <div onClick={onClose} className="absolute inset-0 bg-black/25 backdrop-blur-[18px] backdrop-saturate-150 dark:bg-black/60" />
           <motion.div
-            initial={hasImg ? { opacity: 0, scale: 0.97, y: 16 } : { opacity: 0, x: 32, y: 0 }}
-            animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
-            exit={hasImg ? { opacity: 0, scale: 0.98, y: 8, transition: { duration: 0.14 } } : { opacity: 0, x: 24, transition: { duration: 0.14 } }}
-            transition={{ type: "spring", stiffness: 320, damping: 30 }}
-            drag="y"
-            dragConstraints={{ top: 0, bottom: 0 }}
-            dragElastic={{ top: 0, bottom: 0.35 }}
-            dragListener={false}
-            onDragEnd={(_, info) => {
-              if (info.offset.y > 90 || info.velocity.y > 500) onClose();
-            }}
+            initial={{ opacity: 0, scale: 0.97, y: 14 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98, y: 6, transition: { duration: 0.14 } }}
+            transition={SPRING}
             className={cn(
-              "relative flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-[30px] border border-white/[0.09] bg-surface/96 pb-[var(--safe-bottom)] shadow-[0_60px_150px_-30px_rgb(0_0_0/0.65),inset_0_1px_0_rgb(255_255_255/0.1)] backdrop-blur-2xl dark:bg-[#111217]/95 sm:max-h-full sm:rounded-[30px] sm:pb-0",
-              hasImg ? "h-[min(92dvh,840px)] max-w-[1180px] sm:h-[min(88dvh,840px)]" : "h-[90dvh] sm:h-full sm:max-w-[490px]",
+              "relative flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-surface shadow-[0_60px_150px_-30px_rgb(0_0_0/0.5),0_16px_40px_-18px_rgb(0_0_0/0.2),0_0_0_0.5px_rgb(0_0_0/0.14)] dark:border dark:border-line-strong dark:shadow-[0_60px_150px_-30px_rgb(0_0_0/0.85),inset_0_1px_0_rgb(255_255_255/0.08)] sm:max-h-[min(90dvh,820px)] sm:rounded-[32px]",
+              hasImg ? "h-[min(92dvh,820px)] max-w-[1160px] sm:h-[min(88dvh,820px)]" : "max-w-[540px]",
             )}
           >
-            {/* Mobile sheet grabber handle */}
-            <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden>
-              <span className="h-1 w-9 rounded-full bg-white/20" />
-            </div>
             {/* Toolbar floats over the content, so the sheet has no header bar. */}
             <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex h-16 items-center justify-between px-4">
               <div className="pointer-events-auto flex items-center gap-0.5">
@@ -176,11 +147,11 @@ export function EntryDetailModal({
               <motion.div
                 key={entry.id} initial={{ opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -14 }}
                 transition={{ type: "spring", stiffness: 420, damping: 38 }}
-                className={cn("min-h-0 flex-1 overflow-y-auto lg:overflow-hidden", hasImg && "lg:grid lg:grid-cols-[minmax(0,1.6fr)_minmax(380px,1fr)] lg:grid-rows-[minmax(0,1fr)]")}
+                className={cn("min-h-0 flex-1 overflow-y-auto", hasImg ? "lg:grid lg:grid-cols-[minmax(0,1.6fr)_minmax(380px,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden" : "flex flex-col")}
               >
                 {hasImg && <Stage entry={entry} urls={urls} onZoom={setZoomed} onRetryMedia={() => setMediaRetry((n) => n + 1)} replay={replay} />}
                 <Story
-                  entry={entry} page={page} onPage={setPage} scroll={hasImg} replay={replay} canEdit={!!onEdit}
+                  entry={entry} page={page} onPage={setPage} scroll replay={replay} canEdit={!!onEdit}
                   showReplayRow={!hasImg}
                   onReflect={() => setReflecting(true)}
                   onPickLesson={() => setLessonSheet({ kind: "pick" })} onPeekLesson={(id) => setLessonSheet({ kind: "peek", id })}
@@ -211,7 +182,7 @@ export function EntryDetailModal({
 const glass = "bg-surface/80 text-ink shadow-[0_1px_4px_rgb(0_0_0/0.12),0_0_0_0.5px_rgb(0_0_0/0.08)] backdrop-blur-xl hover:bg-surface/95 dark:shadow-[0_1px_4px_rgb(0_0_0/0.5),0_0_0_0.5px_rgb(255_255_255/0.14)]";
 type StageMedia =
   | { kind: "video"; id: string; name: string; durationSec?: number }
-  | { kind: "image"; id: string; name: string; caption?: string };
+  | { kind: "image"; id: string; name: string };
 
 function Stage({
   entry,
@@ -228,7 +199,7 @@ function Stage({
 }) {
   const media: StageMedia[] = useMemo(
     () => [
-      ...entry.images.map((im): StageMedia => ({ kind: "image", id: im.id, name: im.name, caption: im.caption })),
+      ...entry.images.map((im): StageMedia => ({ kind: "image", id: im.id, name: im.name })),
       ...(entry.videos ?? []).map((v): StageMedia => ({ kind: "video", id: v.id, name: v.name, durationSec: v.durationSec })),
     ],
     [entry.images, entry.videos],
@@ -239,25 +210,12 @@ function Stage({
   const [loadedVideos, setLoadedVideos] = useState<Record<string, string | null>>({});
   const [loadingVideos, setLoadingVideos] = useState<Record<string, boolean>>({});
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const userNavigatedRef = useRef(false);
 
   useEffect(() => {
     setActive(0);
     setLoadedVideos({});
     setLoadingVideos({});
-    userNavigatedRef.current = false;
   }, [entry.id]);
-
-  // If the first chart is missing in Drive but another chart loaded, show the available one automatically.
-  useEffect(() => {
-    if (userNavigatedRef.current) return;
-    const cur = media[active];
-    if (!cur || cur.kind !== "image" || urls[cur.id] !== null) return;
-    const fallbackIdx = media.findIndex((m) => m.kind === "image" && typeof urls[m.id] === "string");
-    if (fallbackIdx >= 0 && fallbackIdx !== active) {
-      setActive(fallbackIdx);
-    }
-  }, [active, media, urls]);
 
   const loadVideoOnDemand = async (id: string) => {
     setLoadingVideos((prev) => ({ ...prev, [id]: true }));
@@ -274,7 +232,7 @@ function Stage({
   const item = media[i];
   const videoRequested = item?.kind === "video" && (item.id in loadedVideos || Boolean(loadingVideos[item.id]));
   const url = item ? (item.kind === "video" ? loadedVideos[item.id] : urls[item.id]) : null;
-  const go = (d: 1 | -1) => { userNavigatedRef.current = true; setActive((a) => (Math.min(a, n - 1) + d + n) % n); };
+  const go = (d: 1 | -1) => setActive((a) => (Math.min(a, n - 1) + d + n) % n);
   const reveal = "opacity-0 transition-[opacity,transform] duration-200 focus-visible:opacity-100 group-hover/stage:opacity-100 [@media(hover:none)]:opacity-100";
 
   useEffect(() => {
@@ -284,8 +242,7 @@ function Stage({
   const cycleRate = () => setRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1));
 
   return (
-    <div className="flex flex-col p-3 pb-0 lg:p-4 lg:pr-1">
-    <section aria-label="Chart and recording" className="group/stage relative flex-1 aspect-[16/10] overflow-hidden rounded-[24px] border border-white/[0.09] bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_18px_40px_-24px_rgba(0,0,0,0.65)] backdrop-blur-xl lg:aspect-auto">
+    <section aria-label="Chart and recording" className="group/stage relative aspect-[16/10] overflow-hidden bg-ink/[0.03] lg:aspect-auto">
       {item?.kind === "video" ? (
         <div className="absolute inset-0 flex items-center justify-center p-5 pb-16 sm:p-7 sm:pb-16">
           {!videoRequested ? (
@@ -327,12 +284,12 @@ function Stage({
               />
             </AnimatePresence>
           ) : (
-            <div className="flex flex-col items-center gap-2 text-center text-[13px] text-faint sm:text-[12.5px]">
+            <div className="flex flex-col items-center gap-2 text-center text-[12.5px] text-faint">
               <span>Recording unavailable in Drive</span>
               <button
                 type="button"
                 onClick={() => void loadVideoOnDemand(item.id)}
-                className="inline-flex min-h-11 items-center rounded-full border border-line-strong bg-surface/80 px-4 py-1 text-[13px] font-medium text-ink hover:bg-ink/[0.06] sm:min-h-0 sm:px-3 sm:text-[11.5px]"
+                className="rounded-full border border-line-strong bg-surface/80 px-3 py-1 text-[11.5px] font-medium text-ink hover:bg-ink/[0.06]"
               >
                 Retry
               </button>
@@ -362,14 +319,14 @@ function Stage({
               />
             </AnimatePresence>
           ) : url === null ? (
-            <div className="flex flex-col items-center gap-2 text-center text-[13px] text-faint sm:text-[12.5px]">
+            <div className="flex flex-col items-center gap-2 text-center text-[12.5px] text-faint">
               <span>Chart unavailable in Drive</span>
               <span
                 role="button"
                 tabIndex={0}
                 onClick={(e) => { e.stopPropagation(); onRetryMedia(); }}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); onRetryMedia(); } }}
-                className="inline-flex min-h-11 cursor-pointer items-center rounded-full border border-line-strong bg-surface/80 px-4 py-1 text-[13px] font-medium text-ink hover:bg-ink/[0.06] sm:min-h-0 sm:px-3 sm:text-[11.5px]"
+                className="cursor-pointer rounded-full border border-line-strong bg-surface/80 px-3 py-1 text-[11.5px] font-medium text-ink hover:bg-ink/[0.06]"
               >
                 Retry
               </span>
@@ -422,11 +379,11 @@ function Stage({
                 role="tab"
                 aria-selected={k === i}
                 aria-label={m.kind === "video" ? `Recording ${k + 1}` : `Chart ${k + 1}`}
-                onClick={() => { userNavigatedRef.current = true; setActive(k); }}
+                onClick={() => setActive(k)}
                 className={cn(
                   "flex items-center justify-center rounded-full transition-all duration-300",
                   m.kind === "video"
-                    ? cn("h-2", k === i ? "w-5 bg-[#ff375f]" : "w-2 bg-[#ff375f]/45 hover:bg-[#ff375f]/75")
+                    ? cn("h-2", k === i ? "w-5 bg-gold-strong" : "w-2 bg-gold-strong/45 hover:bg-gold-strong/75")
                     : cn("h-1.5 bg-ink", k === i ? "w-4" : "w-1.5 opacity-30 hover:opacity-60"),
                 )}
               />
@@ -443,11 +400,6 @@ function Stage({
           <Sym name="play" className="h-3.5 w-3.5" />{replay.busy ? "Opening…" : "Replay"}
         </button>
       )}
-      {item?.kind === "image" && item.caption && (
-        <div className={cn("pointer-events-none absolute left-1/2 z-20 max-w-[75%] -translate-x-1/2 truncate rounded-full px-3.5 py-1.5 text-[12px] font-medium", n > 1 ? "bottom-[58px]" : "bottom-4", glass)}>
-          {item.caption}
-        </div>
-      )}
       {url && item && (
         <button
           type="button"
@@ -459,7 +411,6 @@ function Stage({
         </button>
       )}
     </section>
-    </div>
   );
 }
 
@@ -520,7 +471,7 @@ function ReviewGroupView({ g, i = 0 }: { g: ReviewGroup; i?: number }) {
         {g.rows.map((r, k) =>
           r.long && typeof r.value === "string" ? (
             <div key={k} className="px-4 py-3.5">
-              <p className="text-[13px] text-faint sm:text-[12.5px]">{r.label}</p>
+              <p className="text-[12.5px] text-faint">{r.label}</p>
               <p className="mt-1 whitespace-pre-line text-[15px] leading-[1.55] tracking-[-0.005em] text-ink">{r.value}</p>
             </div>
           ) : (
@@ -628,7 +579,7 @@ function AnswerList({ items }: { items: Answer[] }) {
 function ProseCard({ label, text }: { label: string; text: string }) {
   return (
     <section aria-label={label} className="rounded-[18px] bg-ink/[0.035] px-4 py-3.5">
-      <h3 className="text-[13px] text-faint sm:text-[12.5px]">{label}</h3>
+      <h3 className="text-[12.5px] text-faint">{label}</h3>
       <p className="mt-1 whitespace-pre-line text-[15px] leading-[1.55] text-ink [overflow-wrap:anywhere]">{text}</p>
     </section>
   );
@@ -637,7 +588,7 @@ function ProseCard({ label, text }: { label: string; text: string }) {
 function Callout({ label, text }: { label: string; text: string }) {
   return (
     <blockquote className="rounded-[18px] bg-gold/[0.09] px-4 py-3.5">
-      <p className="text-[13px] font-medium text-gold sm:text-[12.5px]">{label}</p>
+      <p className="text-[12.5px] font-medium text-gold">{label}</p>
       <p className="mt-1 whitespace-pre-line text-[16px] font-medium leading-[1.5] tracking-[-0.01em] text-ink">{text}</p>
     </blockquote>
   );
@@ -707,7 +658,7 @@ function LinkedLessons({ entry, canEdit, onPick, onPeek }: { entry: JournalEntry
                   {loading ? <span className="h-10 w-10 shrink-0 animate-pulse rounded-[10px] bg-ink/[0.07]" /> : <LessonThumb l={l} className={cn("h-10 w-10", gone && "opacity-40 grayscale")} />}
                   <span className="min-w-0 flex-1">
                     <span className={cn("block truncate text-[14.5px] font-medium tracking-[-0.01em]", gone ? "text-muted" : "text-ink")}>{l?.title ?? (loading ? "Loading…" : "Lesson unavailable")}</span>
-                    <span className="flex items-center gap-1.5 truncate text-[13px] text-muted sm:text-[12.5px]">
+                    <span className="flex items-center gap-1.5 truncate text-[12.5px] text-muted">
                       {l ? `${l.readMins} min · ${fmtShort(l.createdAt)}` : gone ? "No longer available" : " "}
                       {st === "read" && <span className="flex items-center gap-0.5 font-medium text-profit"><Sym name="check" className="h-3 w-3" strokeWidth={2.6} />Read</span>}
                       {st === "reading" && <span className="num font-medium text-gold">{Math.round((progress[id]?.p ?? 0) * 100)}%</span>}
@@ -718,7 +669,7 @@ function LinkedLessons({ entry, canEdit, onPick, onPeek }: { entry: JournalEntry
                 {canEdit && (
                   <button
                     type="button" aria-label={`Unlink ${l?.title ?? "lesson"}`} title="Unlink" onClick={() => void unlinkLesson(entry, id)}
-                    className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-faint opacity-0 outline-none transition-[opacity,background-color,color,transform] hover:bg-loss/10 hover:text-loss focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-loss/40 group-hover/row:opacity-100 active:scale-90 sm:h-8 sm:w-8 [@media(hover:none)]:opacity-100"
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-faint opacity-0 outline-none transition-[opacity,background-color,color,transform] hover:bg-loss/10 hover:text-loss focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-loss/40 group-hover/row:opacity-100 active:scale-90 [@media(hover:none)]:opacity-100"
                   >
                     <Sym name="unlink" className="h-4 w-4" />
                   </button>
@@ -746,90 +697,19 @@ const TITLES: Record<Exclude<Page, "main">, string> = {
   notes: "Notes",
 };
 
-const QUALITY_BADGE_TONE: Record<SetupQuality, string> = {
-  "A+": "border-[#D8B36A]/50 bg-[#D8B36A]/[0.16] text-[#F0D18D] shadow-[0_6px_18px_-8px_rgba(216,179,106,0.55)]",
-  A: "border-[#30D158]/45 bg-[#30D158]/[0.15] text-[#5CE17D] shadow-[0_6px_18px_-8px_rgba(48,209,88,0.45)]",
-  B: "border-[#FF9F0A]/45 bg-[#FF9F0A]/[0.15] text-[#FFB340] shadow-[0_6px_18px_-8px_rgba(255,159,10,0.4)]",
-  C: "border-[#FF453A]/45 bg-[#FF453A]/[0.14] text-[#FF746B] shadow-[0_6px_18px_-8px_rgba(255,69,58,0.4)]",
-};
-
-const BIAS_PILL_STYLE: Record<string, { dot: string; label: string; cls: string }> = {
-  bullish: { dot: "bg-[#30D158]", label: "Bullish", cls: "border-[#30D158]/30 bg-[#30D158]/[0.1] text-[#5CE17D]" },
-  bearish: { dot: "bg-[#FF453A]", label: "Bearish", cls: "border-[#FF453A]/30 bg-[#FF453A]/[0.1] text-[#FF746B]" },
-  neutral: { dot: "bg-[#64D2FF]", label: "Neutral", cls: "border-[#64D2FF]/30 bg-[#64D2FF]/[0.1] text-[#70D7FF]" },
-  unclear: { dot: "bg-[#8E8E93]", label: "Unclear", cls: "border-white/[0.12] bg-white/[0.05] text-muted" },
-};
-
-function GlassNavCard({
-  hue,
-  icon,
-  label,
-  value,
-  tone: t = "plain",
-  onClick,
-}: {
-  hue: GlassHueId;
-  icon: React.ReactNode;
-  label: string;
-  value?: string;
-  tone?: Tone;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="group flex min-h-[54px] w-full items-center gap-3 rounded-[18px] border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md outline-none transition-all duration-150 hover:border-white/[0.14] hover:bg-white/[0.055] active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-[#D8B36A]/60"
-    >
-      <IconTile hue={hue} className="h-8 w-8 rounded-[10px]">{icon}</IconTile>
-      <span className="flex-1 text-[14.5px] font-medium tracking-[-0.01em] text-ink">{label}</span>
-      {value && <span className={cn("max-w-[140px] truncate text-[13px] font-semibold tabular-nums", TONE_TEXT[t])}>{value}</span>}
-      <Sym name="chevronRight" className="h-3.5 w-3.5 shrink-0 text-faint transition-transform duration-150 group-hover:translate-x-0.5" strokeWidth={2.2} />
-    </button>
-  );
-}
-
 function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, onPeekLesson, replay, showReplayRow }: { entry: JournalEntry; page: Page; onPage: (p: Page) => void; scroll: boolean; onReflect: () => void; canEdit: boolean; onPickLesson: () => void; onPeekLesson: (id: string) => void; replay: Replay; showReplayRow: boolean }) {
-  const reduced = useReducedMotion();
   const rel = relativeDayLabel(entry.date);
   const status = entry.reviewStatus ?? reviewStatusOf(entry);
   const reviewed = status === "reviewed";
   const groups = useMemo(() => buildReviewGroups(entry), [entry]);
   const allEntries = useApp((s) => s.entries);
   const plans = useApp((s) => s.plans);
-  const dailyBiasConfig = useApp((s) => s.settings.dailyBiasConfig);
   const dayLimits = useApp((s) => s.settings.dayLimits);
-  const challenges = useApp((s) => s.settings.challenges);
   const currency = useApp((s) => s.settings.currency);
-  const sym = currencySymbol(currency);
   const hideBalances = useUi((s) => s.hideBalances);
-  const challenge = entry.challengeId ? challenges?.find((c) => c.id === entry.challengeId) ?? null : null;
   const settingsHandle = useApp((s) => s.settings.handle);
   const [ownerHandle, setOwnerHandle] = useState<string | null>(settingsHandle ?? null);
   const [entryComments, setEntryComments] = useState<TradeCommentItem[]>([]);
-  const [gradingOpen, setGradingOpen] = useState(false);
-  const [activeConceptId, setActiveConceptId] = useState<string | null>(null);
-  const [notesDraft, setNotesDraft] = useState(entry.notes ?? "");
-  const [savingInline, setSavingInline] = useState(false);
-
-  useEffect(() => {
-    setNotesDraft(entry.notes ?? "");
-    setGradingOpen(false);
-    setActiveConceptId(null);
-  }, [entry.id, entry.notes]);
-
-  const saveInlinePatch = async (patch: Partial<JournalEntry>) => {
-    if (!canEdit) return;
-    setSavingInline(true);
-    try {
-      await useApp.getState().updateEntryFast(entry.id, { ...entry, ...patch });
-      haptic.success();
-    } catch {
-      toast.error("Couldn’t save change");
-    } finally {
-      setSavingInline(false);
-    }
-  };
 
   useEffect(() => {
     if (settingsHandle) {
@@ -882,7 +762,11 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
     ] as ([string, string] | null)[]
   ).filter((x): x is [string, string] => !!x);
   const facts = [
-    entry.entryTime ? (entry.exitTime ? `${entry.entryTime}–${entry.exitTime}` : entry.entryTime) : null,
+    entry.entryTime
+      ? entry.exitTime
+        ? `${formatNy12h(entry.entryTime)} – ${formatNy12h(entry.exitTime)} NY`
+        : `${formatNy12h(entry.entryTime)} NY`
+      : null,
     entry.holdDuration || null,
     entry.quantity != null ? `Size ${entry.quantity}` : null,
   ].filter(Boolean) as string[];
@@ -934,523 +818,106 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
           className={cn("flex min-h-0 flex-1 flex-col", scroll && "lg:overflow-hidden")}
         >
           {!sub ? (
-            (() => {
-              const inheritedPlan = resolveTradePlan(entry, plans);
-              const resolvedBiasCfg = resolveDailyBiasConfig(dailyBiasConfig);
-              const biasCurrent = inheritedPlan?.dailyBias?.current ?? {};
-              const filledConceptCards = resolvedBiasCfg.categories.filter((card) => {
-                const val = (biasCurrent as Record<string, unknown>)[card.id];
-                if (!val) return false;
-                if (typeof val === "string") return val.trim().length > 0;
-                if (Array.isArray(val)) return val.length > 0;
-                if (typeof val === "object") {
-                  return Object.values(val as Record<string, unknown>).some((v) =>
-                    typeof v === "string" ? v.trim().length > 0 : Array.isArray(v) ? v.length > 0 : Boolean(v),
-                  );
-                }
-                return false;
-              });
-              const activeConcept = filledConceptCards.find((c) => c.id === activeConceptId) ?? null;
-              const planBiasKey = inheritedPlan?.bias ?? null;
-              const planBiasStyle = planBiasKey ? BIAS_PILL_STYLE[planBiasKey] : null;
+            <>
+              <header className="shrink-0 px-9 pt-[68px]">
+                <p className="text-[13px] text-muted">{rel ? `${rel}, ${formatDateFull(entry.date)}` : formatDateFull(entry.date)}</p>
+                <h2 className="mt-1 text-[26px] font-semibold capitalize leading-tight tracking-[-0.03em] text-ink">
+                  {[entry.instrument !== "—" ? entry.instrument : null, entry.direction].filter(Boolean).join(" ") || "Trade"}
+                </h2>
+                {entry.setup && <p className="mt-0.5 truncate text-[14px] text-muted">{entry.setup}</p>}
+                <div className="mt-5 flex items-baseline gap-3">
+                  <motion.p initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 320, damping: 26 }} className={cn("kpi text-[52px] leading-none tracking-[-0.045em] tabular-nums", tone(entry.pnl))}>
+                    {formatSignedMoney(entry.pnl, currency, { masked: hideBalances })}
+                  </motion.p>
+                  {entry.rr != null && <p className="num text-[16px] text-gold">{entry.rr > 0 ? "+" : ""}{entry.rr}R</p>}
+                </div>
+                {verdict && (
+                  <p className="mt-3 flex items-center gap-2 text-[14.5px] font-medium text-ink">
+                    <span className={cn("h-2 w-2 rounded-full", goodProcess ? "bg-profit" : "bg-loss")} />{verdict}
+                  </p>
+                )}
+              </header>
 
-              const gapMs =
-                entry.gapFromPreviousMs ??
-                computeTradeGapAndIndex(
-                  allEntries.filter((e) => e.id !== entry.id),
-                  { id: entry.id, date: entry.date, entryTime: entry.entryTime, exitTime: entry.exitTime, createdAt: entry.createdAt },
-                ).gapFromPreviousMs;
-              const gapLabel = formatGapShort(gapMs);
-
-              const mfe = typeof entry.maxProfit === "number" && entry.maxProfit > 0 ? entry.maxProfit : 0;
-              const mae = typeof entry.maxLoss === "number" && entry.maxLoss > 0 ? entry.maxLoss : 0;
-              const maxExcursion = Math.max(mfe, mae, 1);
-              const mfePct = Math.min(100, (mfe / maxExcursion) * 100);
-              const maePct = Math.min(100, (mae / maxExcursion) * 100);
-              const hasExcursion = mfe > 0 || mae > 0;
-
-              const firstNewsTime = nearbyNews?.time ?? ff.events[0]?.time ?? null;
-              const newsPillLabel = ff.loading
-                ? "News…"
-                : ff.events.length > 0
-                  ? `${ff.events.length} event${ff.events.length === 1 ? "" : "s"}${firstNewsTime ? ` · ${firstNewsTime}` : ""}`
-                  : "No news";
-
-              return (
-                <>
-                  <div className={cn("flex-1 space-y-5 px-4 pb-6 pt-[62px] sm:px-7", scroll && "lg:min-h-0 lg:overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgb(128_128_128/0.25)_transparent]")}>
-                    {/* 1. Hero Liquid Glass Card */}
-                    <div className="relative">
-                      <div
-                        aria-hidden
-                        className="pointer-events-none absolute -inset-2 -z-10 rounded-[32px] blur-2xl"
-                        style={{
-                          background:
-                            entry.pnl > 0
-                              ? "radial-gradient(65% 75% at 50% 45%, rgba(48,209,88,0.20), transparent 72%)"
-                              : entry.pnl < 0
-                                ? "radial-gradient(65% 75% at 50% 45%, rgba(255,69,58,0.20), transparent 72%)"
-                                : "radial-gradient(65% 75% at 50% 45%, rgba(216,179,106,0.10), transparent 72%)",
-                        }}
-                      />
-                      <div
-                        className={cn(
-                          "rounded-[24px] border p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-xl",
-                          entry.pnl > 0
-                            ? "border-[#30D158]/28 bg-[#30D158]/[0.05]"
-                            : entry.pnl < 0
-                              ? "border-[#FF453A]/28 bg-[#FF453A]/[0.05]"
-                              : "border-white/[0.1] bg-white/[0.03]",
-                        )}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[12px] font-medium text-muted">
-                              {rel ? `${rel}, ${formatDateMedium(entry.date)}` : formatDateFull(entry.date)}
-                            </span>
-                            {entry.instrument && entry.instrument !== "—" && (
-                              <span className="rounded-full border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold tracking-[0.02em] text-ink">
-                                {entry.instrument}
-                              </span>
-                            )}
-                          </div>
-                          {entry.direction && (
-                            <span
-                              className={cn(
-                                "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold capitalize",
-                                entry.direction === "long"
-                                  ? "border-[#30D158]/35 bg-[#30D158]/[0.14] text-[#5CE17D]"
-                                  : "border-[#FF453A]/35 bg-[#FF453A]/[0.14] text-[#FF746B]",
-                              )}
-                            >
-                              <span>{entry.direction === "long" ? "↗" : "↘"}</span>
-                              <span>{entry.direction}</span>
-                            </span>
-                          )}
+              <div className={cn("flex-1 px-9 pb-6 pt-7", scroll && "lg:min-h-0 lg:overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgb(128_128_128/0.3)_transparent]")}>
+                {prices.length > 0 && (
+                  <section aria-label="Prices" className="mb-6">
+                    <dl className="grid grid-cols-[repeat(auto-fit,minmax(78px,1fr))] gap-x-4 gap-y-3">
+                      {prices.map(([k, v]) => (
+                        <div key={k} className="min-w-0">
+                          <dt className="text-[12.5px] text-faint">{k}</dt>
+                          <dd className="num mt-0.5 text-[17px] font-semibold tracking-[-0.02em] text-ink">{v}</dd>
                         </div>
+                      ))}
+                    </dl>
+                    {facts.length > 0 && <p className="num mt-3 text-[13px] text-muted">{facts.join("  ·  ")}</p>}
+                  </section>
+                )}
 
-                        <div className="mt-4 flex items-end justify-between gap-3">
-                          <div className="min-w-0">
-                            <motion.p
-                              initial={reduced ? false : { opacity: 0, y: 6 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              transition={{ type: "spring", stiffness: 320, damping: 26 }}
-                              className={cn("kpi text-[42px] font-semibold leading-none tracking-[-0.04em] tabular-nums sm:text-[48px]", tone(entry.pnl))}
-                            >
-                              {formatSignedMoney(entry.pnl, currency, { masked: hideBalances })}
-                            </motion.p>
-                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                              {entry.rr != null && (
-                                <span className="rounded-full border border-white/[0.1] bg-white/[0.05] px-2.5 py-0.5 text-[12px] font-semibold tabular-nums text-ink/90">
-                                  {entry.rr > 0 ? "+" : ""}{entry.rr}R
-                                </span>
-                              )}
-                              {entry.setup && (
-                                <span className="truncate rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[12px] font-medium text-muted">
-                                  {entry.setup}
-                                </span>
-                              )}
-                              {challenge && (
-                                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] py-0.5 pl-1 pr-2.5 text-[11.5px] font-medium text-ink/85">
-                                  <FirmBadge source={challenge} size="xs" />
-                                  <span className="truncate max-w-[120px]">{challenge.name}</span>
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Editable Setup Quality Badge / Pulsing Gold Grade Dot */}
-                          <button
-                            type="button"
-                            disabled={!canEdit || savingInline}
-                            onClick={() => {
-                              haptic.selection();
-                              setGradingOpen((o) => !o);
-                            }}
-                            title={entry.setupQuality ? "Change setup quality" : "Grade setup quality"}
-                            className={cn(
-                              "inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-[16px] border px-3.5 text-[16px] font-bold tabular-nums transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B36A]/65",
-                              entry.setupQuality
-                                ? QUALITY_BADGE_TONE[entry.setupQuality]
-                                : "border-[#D8B36A]/40 bg-[#D8B36A]/[0.12] text-[13px] font-semibold text-[#F0D18D] hover:bg-[#D8B36A]/[0.18]",
-                            )}
-                          >
-                            {entry.setupQuality ? (
-                              <span>{entry.setupQuality}</span>
-                            ) : (
-                              <>
-                                <span className="h-2 w-2 animate-pulse rounded-full bg-[#D8B36A]" aria-hidden />
-                                <span>grade</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-
-                        {/* Inline Setup Quality Selector */}
-                        <AnimatePresence initial={false}>
-                          {gradingOpen && canEdit && (
-                            <motion.div
-                              key="inline-grade"
-                              initial={{ height: 0, opacity: 0 }}
-                              animate={{ height: "auto", opacity: 1 }}
-                              exit={{ height: 0, opacity: 0 }}
-                              transition={{ type: "spring", stiffness: 320, damping: 28 }}
-                              className="overflow-hidden"
-                            >
-                              <div className="mt-4 border-t border-white/[0.08] pt-3.5">
-                                <SetupQualitySelector
-                                  layoutId={`autopsy-grade-${entry.id}`}
-                                  value={entry.setupQuality ?? null}
-                                  onChange={(q) => {
-                                    void saveInlinePatch({ setupQuality: q });
-                                    setGradingOpen(false);
-                                  }}
-                                />
-                              </div>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-                      </div>
-                    </div>
-
-                    {/* 2. Entry → Exit Timeline Strip + Duration + Gap */}
-                    {(entry.entryPrice != null || entry.exitPrice != null || entry.entryTime || entry.exitTime) && (
-                      <section aria-label="Execution timeline" className="rounded-[22px] border border-white/[0.08] bg-white/[0.03] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md">
-                        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5">
-                          {/* Blue Entry */}
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <IconTile hue="blue" className="h-6 w-6 rounded-[8px]"><GlyphArrowIn /></IconTile>
-                              <span className="text-[11.5px] font-semibold text-[#409CFF]">{entry.entryTime || "Entry"}</span>
-                            </div>
-                            <p className="mt-1.5 truncate text-[17px] font-semibold tracking-[-0.02em] tabular-nums text-ink">
-                              {entry.entryPrice != null ? entry.entryPrice : "—"}
-                            </p>
-                          </div>
-
-                          {/* Center duration connector */}
-                          <div className="flex flex-col items-center justify-center gap-1">
-                            <div className="flex items-center gap-1">
-                              <span className="h-px w-3 bg-white/[0.14]" aria-hidden />
-                              <span className="rounded-full border border-white/[0.12] bg-white/[0.06] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-ink/90">
-                                {entry.holdDuration || "→"}
-                              </span>
-                              <span className="h-px w-3 bg-white/[0.14]" aria-hidden />
-                            </div>
-                          </div>
-
-                          {/* Orange Exit */}
-                          <div className="min-w-0 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
-                              <span className="text-[11.5px] font-semibold text-[#FFB340]">{entry.exitTime || "Exit"}</span>
-                              <IconTile hue="orange" className="h-6 w-6 rounded-[8px]"><GlyphArrowOut /></IconTile>
-                            </div>
-                            <p className="mt-1.5 truncate text-[17px] font-semibold tracking-[-0.02em] tabular-nums text-ink">
-                              {entry.exitPrice != null ? entry.exitPrice : "—"}
-                            </p>
-                          </div>
-                        </div>
-
-                        {(entry.quantity != null || entry.exitReason) && (
-                          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2.5">
-                            {entry.quantity != null && (
-                              <span className="rounded-full border border-white/[0.09] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-muted">
-                                Qty {entry.quantity}
-                              </span>
-                            )}
-                            {entry.exitReason && (
-                              <span className="rounded-full border border-white/[0.09] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted">
-                                {entry.exitReason}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </section>
-                    )}
-
-                    {/* 3. Animated MFE / MAE Visual Bar */}
-                    {hasExcursion && (
-                      <section aria-label="MFE and MAE" className="rounded-[20px] border border-white/[0.08] bg-white/[0.03] px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md">
-                        <div className="flex items-center justify-between text-[12px] font-semibold tabular-nums">
-                          <span className="text-[#FF746B]">{mae > 0 ? `−${sym}${mae.toLocaleString()}` : "—"}</span>
-                          <span className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-faint">MAE · Entry · MFE</span>
-                          <span className="text-[#5CE17D]">{mfe > 0 ? `+${sym}${mfe.toLocaleString()}` : "—"}</span>
-                        </div>
-                        <div className="mt-2.5 grid grid-cols-2 items-center gap-0.5">
-                          {/* Left half: MAE (red) growing left from center */}
-                          <div className="flex h-2.5 justify-end overflow-hidden rounded-l-full bg-white/[0.05]">
-                            <motion.div
-                              initial={reduced ? false : { width: 0 }}
-                              animate={{ width: `${maePct}%` }}
-                              transition={{ type: "spring", stiffness: 260, damping: 26 }}
-                              className="h-full rounded-l-full bg-gradient-to-l from-[#FF453A]/90 to-[#FF453A]/45"
-                            />
-                          </div>
-                          {/* Right half: MFE (green) growing right from center */}
-                          <div className="flex h-2.5 justify-start overflow-hidden rounded-r-full bg-white/[0.05]">
-                            <motion.div
-                              initial={reduced ? false : { width: 0 }}
-                              animate={{ width: `${mfePct}%` }}
-                              transition={{ type: "spring", stiffness: 260, damping: 26 }}
-                              className="h-full rounded-r-full bg-gradient-to-r from-[#30D158]/90 to-[#30D158]/45"
-                            />
-                          </div>
-                        </div>
-                      </section>
-                    )}
-
-                    {/* 4. Inherited Daily Plan Row + Single News Pill */}
-                    <div className="flex flex-wrap items-center gap-2">
-                      {planBiasStyle && (
-                        <button
-                          type="button"
-                          onClick={() => planReview ? onPage("plan") : undefined}
-                          className={cn("inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] font-semibold backdrop-blur-md transition-opacity hover:opacity-90", planBiasStyle.cls)}
-                        >
-                          <span className={cn("h-1.5 w-1.5 rounded-full", planBiasStyle.dot)} aria-hidden />
-                          <span>{planBiasStyle.label}</span>
-                        </button>
-                      )}
-
-                      {filledConceptCards.map((card) => {
-                        const spec = getConceptHue(card.id);
-                        const active = activeConceptId === card.id;
-                        return (
-                          <button
-                            key={card.id}
-                            type="button"
-                            title={card.label}
-                            aria-label={card.label}
-                            onClick={() => {
-                              haptic.selection();
-                              setActiveConceptId(active ? null : card.id);
-                            }}
-                            className={cn(
-                              "grid h-8 w-8 place-items-center rounded-[10px] border transition-all active:scale-95",
-                              spec.tile,
-                              spec.iconText,
-                              active ? "ring-2 ring-[#D8B36A]/65 border-[#D8B36A]/50" : "border-white/[0.1]",
-                            )}
-                          >
-                            <DailyBiasIcon id={card.icon} className="h-4 w-4" />
-                          </button>
-                        );
-                      })}
-
-                      <button
-                        type="button"
-                        onClick={() => onPage("news")}
-                        className={cn(
-                          "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium tabular-nums backdrop-blur-md transition-colors hover:bg-white/[0.08]",
-                          nearbyNews
-                            ? "border-[#FF453A]/35 bg-[#FF453A]/[0.1] text-[#FF746B]"
-                            : ff.hasMajorNews
-                              ? "border-[#FF9F0A]/30 bg-[#FF9F0A]/[0.09] text-[#FFB340]"
-                              : "border-white/[0.1] bg-white/[0.04] text-muted",
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            "h-1.5 w-1.5 rounded-full",
-                            nearbyNews ? "bg-[#FF453A]" : ff.hasMajorNews ? "bg-[#FF9F0A]" : "bg-[#8E8E93]",
-                          )}
-                          aria-hidden
-                        />
-                        <span>{newsPillLabel}</span>
-                      </button>
-                    </div>
-
-                    {/* Selected Daily Bias Concept Card Quick Inspect */}
-                    <AnimatePresence initial={false}>
-                      {activeConcept && (
-                        <motion.div
-                          key={`concept-${activeConcept.id}`}
-                          initial={{ opacity: 0, y: -4 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -4 }}
-                          transition={{ type: "spring", stiffness: 340, damping: 28 }}
-                          className="rounded-[16px] border border-white/[0.1] bg-white/[0.04] px-3.5 py-2.5 text-[12.5px] text-ink/90 backdrop-blur-md"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-ink">{activeConcept.label}</span>
-                            <button type="button" onClick={() => setActiveConceptId(null)} className="text-[11px] text-muted hover:text-ink">Close</button>
-                          </div>
-                          <p className="mt-1 text-muted">
-                            {(() => {
-                              const raw = (biasCurrent as Record<string, unknown>)[activeConcept.id];
-                              if (typeof raw === "string") return raw;
-                              if (Array.isArray(raw)) return raw.join(" · ");
-                              if (raw && typeof raw === "object") {
-                                return Object.values(raw as Record<string, unknown>).filter(Boolean).join(" · ");
-                              }
-                              return "Filled";
-                            })()}
-                          </p>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-
-                    {/* 5. Collapsible Liquid Glass Detail Groups & Nav Cards */}
-                    <div className="space-y-2.5">
-                      {(entry.stopLoss != null || entry.takeProfit != null || (entry.stopAdjustments?.length ?? 0) > 0) && (
-                        <DisclosureRow
-                          title="SL / TP"
-                          icons={
-                            <>
-                              <IconTile hue="red" className="h-7 w-7 rounded-[9px]"><GlyphShield /></IconTile>
-                              <IconTile hue="green" className="h-7 w-7 rounded-[9px]"><GlyphTarget /></IconTile>
-                            </>
-                          }
-                          hasValue
-                          summary={
-                            [
-                              entry.stopLoss != null ? `SL ${entry.stopLoss}` : null,
-                              entry.takeProfit != null ? `TP ${entry.takeProfit}` : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ") || undefined
-                          }
-                          defaultOpen={false}
-                        >
-                          <div className="space-y-3">
-                            <div className="grid grid-cols-2 gap-3">
-                              <div className="rounded-[14px] border border-white/[0.08] bg-white/[0.025] px-3 py-2.5">
-                                <span className="text-[11px] font-medium text-[#FF746B]">Stop loss</span>
-                                <p className="mt-0.5 text-[16px] font-semibold tabular-nums text-ink">{entry.stopLoss ?? "—"}</p>
-                              </div>
-                              <div className="rounded-[14px] border border-white/[0.08] bg-white/[0.025] px-3 py-2.5">
-                                <span className="text-[11px] font-medium text-[#5CE17D]">Take profit</span>
-                                <p className="mt-0.5 text-[16px] font-semibold tabular-nums text-ink">{entry.takeProfit ?? "—"}</p>
-                              </div>
-                            </div>
-                            {entry.stopAdjustments && entry.stopAdjustments.length > 0 && (
-                              <StopTrailSummary
-                                adjustments={entry.stopAdjustments}
-                                direction={entry.direction}
-                                entryPrice={entry.entryPrice ?? null}
-                              />
-                            )}
-                          </div>
-                        </DisclosureRow>
-                      )}
-
-                      {/* Inline-editable Notes Disclosure Row */}
-                      <DisclosureRow
-                        title="Notes"
-                        icons={
-                          <IconTile hue="gold" className="h-7 w-7 rounded-[9px]">
-                            <Sym name="pencil" className="h-3.5 w-3.5" strokeWidth={2.1} />
-                          </IconTile>
-                        }
-                        hasValue={Boolean(notesDraft.trim())}
-                        summary={notesDraft.trim() ? notesDraft.trim().slice(0, 36) : undefined}
-                        defaultOpen={false}
-                      >
-                        {canEdit ? (
-                          <textarea
-                            value={notesDraft}
-                            onChange={(e) => setNotesDraft(e.target.value)}
-                            onBlur={() => {
-                              if (notesDraft !== (entry.notes ?? "")) {
-                                void saveInlinePatch({ notes: notesDraft });
-                              }
-                            }}
-                            rows={3}
-                            placeholder="Notes…"
-                            className="w-full resize-none rounded-[14px] border border-white/[0.1] bg-black/25 px-3.5 py-2.5 text-[14px] leading-relaxed text-ink placeholder:text-faint/55 focus:border-[#D8B36A]/55 focus:outline-none"
-                          />
-                        ) : (
-                          <p className="whitespace-pre-line text-[14px] leading-relaxed text-muted">
-                            {entry.notes || "—"}
-                          </p>
-                        )}
-                      </DisclosureRow>
-
-                      {/* Colored Tags inline (only renders when tags exist) */}
-                      <EntryTags entry={entry} />
-
-                      {hasReview && (
-                        <GlassNavCard
-                          hue={verdict ? (goodProcess ? "green" : "red") : "gold"}
-                          icon={<Sym name="check" className="h-4 w-4" strokeWidth={2.4} />}
-                          label="Review"
-                          value={verdict ?? undefined}
-                          tone={verdict ? (goodProcess ? "good" : "bad") : "plain"}
-                          onClick={() => onPage("review")}
-                        />
-                      )}
-                      {available.rules && ruleScore && (
-                        <GlassNavCard
-                          hue="blue"
-                          icon={<Sym name="check" className="h-4 w-4" strokeWidth={2.2} />}
-                          label="Rules"
-                          value={`${ruleScore.confirmed}/${ruleScore.required}`}
-                          tone={ruleScore.confirmed === ruleScore.required ? "good" : "plain"}
-                          onClick={() => onPage("rules")}
-                        />
-                      )}
-                      {risk && (
-                        <GlassNavCard
-                          hue={risk.status === "ok" ? "teal" : "red"}
-                          icon={<GlyphShield />}
-                          label="Daily limit"
-                          value={`${Math.round(Math.min(risk.ratio, 9.99) * 100)}%`}
-                          tone={risk.status === "ok" ? "plain" : "bad"}
-                          onClick={() => onPage("limit")}
-                        />
-                      )}
-                      {available.lessons && (
-                        <GlassNavCard
-                          hue="purple"
-                          icon={<Sym name="plus" className="h-4 w-4" strokeWidth={2.2} />}
-                          label="Lessons"
-                          value={lessonCount > 0 ? String(lessonCount) : undefined}
-                          onClick={() => onPage("lessons")}
-                        />
-                      )}
-                      {showReplayRow && replay.plan?.ok && (
-                        <GlassNavCard
-                          hue="indigo"
-                          icon={<Sym name="play" className="h-3.5 w-3.5" />}
-                          label={replay.busy ? "Opening…" : "Replay"}
-                          onClick={replay.start}
-                        />
-                      )}
-                    </div>
-
-                    {ownerHandle && (
-                      <div className="pt-2">
-                        <TradeCommentsPanel
-                          ownerHandle={ownerHandle}
-                          entryId={entry.id}
-                          comments={entryComments}
-                          isOwner
-                          onAdded={(c) => setEntryComments((prev) => [...prev, c])}
-                          onDeleted={(id) => setEntryComments((prev) => prev.filter((c) => c.id !== id))}
-                        />
-                      </div>
-                    )}
+                {entry.stopAdjustments && entry.stopAdjustments.length > 0 && (
+                  <div className="mb-6">
+                    <StopTrailSummary
+                      adjustments={entry.stopAdjustments}
+                      direction={entry.direction}
+                      entryPrice={entry.entryPrice ?? null}
+                    />
                   </div>
+                )}
 
-                  {!reviewed && (
-                    <div className="shrink-0 border-t border-white/[0.07] bg-surface/85 px-4 pb-[calc(1.5rem+var(--safe-bottom))] pt-3 backdrop-blur-xl dark:bg-[#111217]/85 sm:px-7 sm:pb-6">
-                      <button
-                        type="button" onClick={onReflect}
-                        className="flex h-12 w-full items-center justify-center rounded-full bg-gold-strong text-[15.5px] font-semibold text-on-gold shadow-[0_12px_28px_-10px_rgba(216,179,106,0.55)] outline-none transition-[transform,opacity] hover:opacity-95 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-gold-strong/50 focus-visible:ring-offset-2"
-                      >
-                        {status === "not_reviewed" ? "Review trade" : "Finish review"}
-                      </button>
-                    </div>
+                {(entry.maxProfit != null || (entry.maxLoss != null && entry.maxLoss > 0) || entry.exitReason) && (
+                  <div className="mb-6">
+                    <PeakProfitSummary entry={entry} />
+                  </div>
+                )}
+
+                <TradeTimeline entry={entry} canEdit={canEdit} />
+
+                <nav aria-label="Details" className="divide-y divide-ink/[0.07] border-y border-ink/[0.07]">
+                  {hasReview && <NavRow label="Review" value={verdict ?? undefined} tone={verdict ? (goodProcess ? "good" : "bad") : "plain"} onClick={() => onPage("review")} />}
+                  {planReview && <NavRow label="Plan" value={PLAN_WORD[planReview.verdict]} tone={PLAN_TONE[planReview.verdict]} onClick={() => onPage("plan")} />}
+                  {available.rules && ruleScore && <NavRow label="Rules" value={`${ruleScore.confirmed} of ${ruleScore.required}`} tone={ruleScore.confirmed === ruleScore.required ? "good" : "plain"} onClick={() => onPage("rules")} />}
+                  {risk && <NavRow label="Daily limit" value={`${Math.round(Math.min(risk.ratio, 9.99) * 100)}%`} tone={risk.status === "ok" ? "plain" : "bad"} onClick={() => onPage("limit")} />}
+                  <NavRow label="Major news" value={newsSummaryValue} tone={newsSummaryTone} onClick={() => onPage("news")} />
+                  {available.lessons && <NavRow label="Lessons" value={lessonCount > 0 ? String(lessonCount) : "Add"} onClick={() => onPage("lessons")} />}
+                  {entry.notes && <NavRow label="Notes" onClick={() => onPage("notes")} />}
+                  {showReplayRow && replay.plan?.ok && (
+                    <button type="button" onClick={replay.start} disabled={replay.busy} className="group flex h-[58px] w-full items-center gap-3 px-1 text-left outline-none transition-colors hover:bg-ink/[0.03] active:bg-ink/[0.06] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gold-strong/50 disabled:opacity-50">
+                      <span className="flex-1 text-[16px] tracking-[-0.01em] text-ink">{replay.busy ? "Opening…" : "Replay"}</span>
+                      <Sym name="play" className="h-3.5 w-3.5 text-faint" />
+                    </button>
                   )}
-                </>
-              );
-            })()
+                </nav>
+
+                {ownerHandle && (
+                  <div className="mt-6">
+                    <TradeCommentsPanel
+                      ownerHandle={ownerHandle}
+                      entryId={entry.id}
+                      comments={entryComments}
+                      isOwner
+                      onAdded={(c) => setEntryComments((prev) => [...prev, c])}
+                      onDeleted={(id) => setEntryComments((prev) => prev.filter((c) => c.id !== id))}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {!reviewed && (
+                <div className="shrink-0 px-9 pb-8 pt-2">
+                  <button
+                    type="button" onClick={onReflect}
+                    className="flex h-12 w-full items-center justify-center rounded-full bg-gold-strong text-[15.5px] font-semibold text-on-gold outline-none transition-[transform,opacity] hover:opacity-95 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-gold-strong/50 focus-visible:ring-offset-2"
+                  >
+                    {status === "not_reviewed" ? "Review trade" : "Finish review"}
+                  </button>
+                </div>
+              )}
+            </>
           ) : (
             <>
-              <header className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-[68px] sm:px-9">
+              <header className="flex shrink-0 items-center gap-2 px-9 pb-1 pt-[68px]">
                 <button
                   type="button" onClick={() => onPage("main")} aria-label="Back"
-                  className="-ml-2.5 grid h-11 w-11 place-items-center rounded-full text-ink outline-none transition-[background-color,transform] hover:bg-ink/[0.06] active:scale-90 focus-visible:ring-2 focus-visible:ring-gold-strong/50 sm:h-9 sm:w-9"
+                  className="-ml-2.5 grid h-9 w-9 place-items-center rounded-full text-ink outline-none transition-[background-color,transform] hover:bg-ink/[0.06] active:scale-90 focus-visible:ring-2 focus-visible:ring-gold-strong/50"
                 >
                   <Sym name="chevronLeft" className="h-5 w-5" strokeWidth={2.2} />
                 </button>
@@ -1458,7 +925,7 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                 {cur === "review" && canEdit && <button type="button" onClick={onReflect} className={textBtn}>Edit</button>}
               </header>
 
-              <div className={cn("flex-1 space-y-5 px-4 pb-[calc(2.5rem+var(--safe-bottom))] pt-5 sm:px-9 sm:pb-10", scroll && "lg:min-h-0 lg:overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgb(128_128_128/0.3)_transparent]")}>
+              <div className={cn("flex-1 space-y-5 px-9 pb-10 pt-5", scroll && "lg:min-h-0 lg:overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgb(128_128_128/0.3)_transparent]")}>
                 {cur === "review" && (
                   <>
                     {edited && <p className="-mt-2 text-[13px] text-muted">Reviewed {edited}</p>}
@@ -1556,7 +1023,7 @@ function TradeNewsPage({
                     <span className="truncate">{ev.name}</span>
                   </p>
                   {(ev.forecast || ev.previous) && (
-                    <p className="mt-0.5 pl-4 text-[13px] text-muted sm:text-[12.5px]">
+                    <p className="mt-0.5 pl-4 text-[12.5px] text-muted">
                       {[ev.forecast ? `Forecast ${ev.forecast}` : null, ev.previous ? `Prev ${ev.previous}` : null]
                         .filter(Boolean)
                         .join(" · ")}

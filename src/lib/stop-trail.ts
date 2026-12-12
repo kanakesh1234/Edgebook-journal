@@ -304,6 +304,10 @@ export interface TradingViewSnapshot {
   fees?: number | null;
   sourceKind?: "position" | "order" | "ticket" | "header" | "bridge";
   capturedAt?: number;
+  tradeEvents?: import("./trade-lifecycle").TradeLifecycleEvent[];
+  pricePath?: import("./trade-lifecycle").PriceSample[];
+  postExitPath?: import("./trade-lifecycle").PriceSample[];
+  postExitWindowMinutes?: number;
 }
 
 /** Infer exit reason (TP, Trailed SL, SL, Breakeven, Manual) from exit price vs levels and source execution reason. */
@@ -520,6 +524,10 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
   brokerTradeId: string | null;
   brokerSource: "tradingview" | "vest" | null;
   fees: number | null;
+  tradeEvents: import("./trade-lifecycle").TradeLifecycleEvent[];
+  pricePath: import("./trade-lifecycle").PriceSample[];
+  postExitPath: import("./trade-lifecycle").PriceSample[];
+  postExitWindowMinutes: number | null;
 } {
   const instrument = normalizeTvSymbol(snap.instrument);
   const direction = snap.direction ?? null;
@@ -593,5 +601,9 @@ export function resolveSnapshotLevels(snap: TradingViewSnapshot): {
     brokerTradeId: snap.brokerTradeId ?? null,
     brokerSource: snap.brokerSource ?? null,
     fees: snap.fees ?? null,
+    tradeEvents: snap.tradeEvents ?? [],
+    pricePath: snap.pricePath ?? [],
+    postExitPath: snap.postExitPath ?? [],
+    postExitWindowMinutes: snap.postExitWindowMinutes ?? null,
   };
 }

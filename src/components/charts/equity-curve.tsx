@@ -17,7 +17,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import type { CurrencyCode } from "@/lib/types";
-import { formatDateMedium, formatMoney, formatSignedMoney } from "@/lib/format";
+import { MASKED_BALANCE, formatDateMedium, formatMoney, formatSignedMoney } from "@/lib/format";
+import { useUi } from "@/lib/ui-store";
 import { calendarUtcDate } from "@/lib/tz";
 import { glass } from "@/components/journal/flow-ui";
 import { cn } from "@/lib/utils";
@@ -113,6 +114,7 @@ export function EquityCurve({
   onScrub,
   className,
   spacious = false,
+  masked,
 }: {
   points: CurvePoint[];
   /** Optional counterfactual/baseline comparison series rendered as a muted dashed curve. */
@@ -129,15 +131,23 @@ export function EquityCurve({
   className?: string;
   /** Gives the dashboard's primary curve a little more editorial breathing room. */
   spacious?: boolean;
+  /** Override global hideBalances privacy mask for currency labels. */
+  masked?: boolean;
 }) {
+  const hideBalances = useUi((s) => s.hideBalances);
+  const isMasked = unit === "currency" && (masked ?? hideBalances);
   const fmtValue = (v: number, compact = false) =>
     unit === "r"
       ? `${v < 0 ? "\u2212" : ""}${Math.abs(v).toFixed(1)}R`
-      : formatMoney(v, currency, compact ? { compact: true, decimals: 0 } : undefined);
+      : isMasked
+        ? MASKED_BALANCE
+        : formatMoney(v, currency, compact ? { compact: true, decimals: 0 } : undefined);
   const fmtSigned = (v: number) =>
     unit === "r"
       ? `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${Math.abs(v).toFixed(2)}R`
-      : formatSignedMoney(v, currency);
+      : isMasked
+        ? MASKED_BALANCE
+        : formatSignedMoney(v, currency);
   const reduce = useReducedMotion();
   const clipId = `eq-clip-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const wrapRef = useRef<HTMLDivElement>(null);

@@ -27,57 +27,48 @@
     settings: "eb_settings",
     syncedAt: "eb_synced_at",
     ping: "eb_ping",
+    liveDraft: "eb_live_plan_draft_v1",
+    lifecycleLedger: "eb_lifecycle_ledger_v1",
+    lifecycleQueue: "eb_lifecycle_sync_queue_v1",
   };
 
   const UA = navigator.userAgent || "";
   const MAC = /Mac|iPhone|iPad/.test(navigator.platform || UA);
   const IS_SAFARI = /Safari\//.test(UA) && !/Chrome\/|Chromium\/|Edg\/|OPR\//.test(UA);
 
-  const MIN_W = 320;
-  const MIN_H = 420;
-  const MAX_W = 640;
-  const MAX_H = 900;
-  const PILL_H = 40;
-  const BUBBLE_SIZE = 56;
+  const MIN_W = 360;
+  const MIN_H = 440;
+  const MAX_W = 400;
+  const MAX_H = 860;
+  const PILL_H = 38;
 
-  const SIZES = { compact: [340, 500], standard: [380, 560], large: [440, 680] };
+  const SIZES = { compact: [360, 520], standard: [380, 580], large: [400, 680] };
   const SIZE_ORDER = ["compact", "standard", "large"];
-
-  // [light-mode value, dark-mode value]
-  const ACCENTS = {
-    gold: ["#9a7226", "#d8b36a"],
-    blue: ["#007aff", "#0a84ff"],
-    green: ["#248a3d", "#30d158"],
-    purple: ["#8944ab", "#bf5af2"],
-    pink: ["#d30f45", "#ff375f"],
-    orange: ["#c93400", "#ff9f0a"],
-    graphite: ["#636366", "#98989d"],
-  };
-  const HEX = /^#[0-9a-f]{6}$/i;
+  const GOLD_ACCENT = "#d8b36a";
 
   const DEFAULT_SETTINGS = {
-    theme: "auto", // auto = follow the Edgebook theme | light | dark
-    accent: "gold", // preset id or #rrggbb
-    opacity: 100, // 60–100
+    theme: "dark",
+    accent: "gold",
+    opacity: 100,
     fadeIdle: false,
     autoMinimize: false,
-    radius: 22, // 12–30
-    size: "standard", // compact | standard | large | custom
-    controls: "mac", // mac | minimal
+    radius: 20,
+    size: "standard",
     snap: false,
-    preload: true, // instant open
+    preload: true,
     rememberOpen: true,
-    autoOpen: false, // open automatically on /chart pages
+    autoOpen: false,
     reduceMotion: false,
   };
 
-  const DEFAULT_WINDOW = { open: false, minimized: false, width: 380, height: 560, left: null, top: 76, bubbleLeft: null, bubbleTop: null };
+  const DEFAULT_WINDOW = { open: false, minimized: false, width: 380, height: 580, left: null, top: 76, bubbleLeft: null, bubbleTop: null };
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const ICONS = {
     camera: { els: [["path", { d: "M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.3-1.8a1.5 1.5 0 0 1 1.2-.6h2a1.5 1.5 0 0 1 1.2.6L15.5 6h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-9Z" }], ["circle", { cx: 12, cy: 12.5, r: 3.2 }]] },
     eye: { els: [["path", { d: "M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z" }], ["circle", { cx: 12, cy: 12, r: 2.5 }]] },
     sliders: { els: [["path", { d: "M4 7h8M20 7h0M4 17h0M12 17h8" }], ["circle", { cx: 16, cy: 7, r: 2.6 }], ["circle", { cx: 8, cy: 17, r: 2.6 }]] },
+    more: { els: [["circle", { cx: 6, cy: 12, r: 1.4, fill: "currentColor", stroke: "none" }], ["circle", { cx: 12, cy: 12, r: 1.4, fill: "currentColor", stroke: "none" }], ["circle", { cx: 18, cy: 12, r: 1.4, fill: "currentColor", stroke: "none" }]] },
     check: { els: [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]] },
     refresh: { els: [["path", { d: "M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" }]] },
     external: { els: [["path", { d: "M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" }]] },
@@ -85,9 +76,6 @@
     expand: { els: [["path", { d: "M5 15l7-7 7 7" }]] },
     minus: { els: [["path", { d: "M5 12h14" }]] },
     close: { els: [["path", { d: "M6 6l12 12M18 6 6 18" }]] },
-    gClose: { vb: "0 0 12 12", els: [["path", { d: "M3.2 3.2l5.6 5.6M8.8 3.2 3.2 8.8" }]] },
-    gMin: { vb: "0 0 12 12", els: [["path", { d: "M2.8 6h6.4" }]] },
-    gZoom: { vb: "0 0 12 12", els: [["path", { d: "M3.4 8.6V5.1M3.4 8.6h3.5M8.6 3.4v3.5M8.6 3.4H5.1" }]] },
   };
 
   /* =====================================================================
@@ -182,14 +170,13 @@
     const bool = (v, d) => (typeof v === "boolean" ? v : d);
     const num = (v, lo, hi, d) => (Number.isFinite(+v) ? clamp(Math.round(+v), lo, hi) : d);
     return {
-      theme: ["auto", "light", "dark"].includes(s.theme) ? s.theme : "auto",
-      accent: own(ACCENTS, s.accent) || HEX.test(String(s.accent)) ? s.accent : "gold",
+      theme: "dark",
+      accent: "gold",
       opacity: num(s.opacity, 60, 100, 100),
       fadeIdle: bool(s.fadeIdle, false),
       autoMinimize: bool(s.autoMinimize, false),
-      radius: num(s.radius, 12, 30, 22),
+      radius: num(s.radius, 12, 26, 20),
       size: own(SIZES, s.size) || s.size === "custom" ? s.size : "standard",
-      controls: s.controls === "minimal" ? "minimal" : "mac",
       snap: bool(s.snap, false),
       preload: bool(s.preload, true),
       rememberOpen: bool(s.rememberOpen, true),
@@ -204,19 +191,24 @@
 
   let settings = { ...DEFAULT_SETTINGS };
   let win = { ...DEFAULT_WINDOW };
-  let siteTheme = "system";
+  let siteTheme = "dark";
   let token = null;
   let syncedAt = 0;
   let commands = {};
+  let embedSyncState = { phase: "synced", message: null, pendingCount: 0, lastSyncedAt: null, conflictCount: 0, conflictFields: [] };
+  let latestLiveDraftEnvelope = null;
 
   let rootEl = null;
   let titlebarEl = null;
   let iframeEl = null;
   let sheetEl = null;
+  let syncPopoverEl = null;
+  let overflowPopoverEl = null;
   let toastEl = null;
   let badgeEl = null;
-  let statusEl = null;
-  let waterWrapEl = null;
+  let syncDotEl = null;
+  let hudTimerEl = null;
+  let hudTimerInterval = 0;
   let errorSubEl = null;
   let controls = {};
   let sheetBuilt = false;
@@ -504,6 +496,348 @@
     const { hh, mm } = nyTimeParts(ts);
     return `${hh}:${mm}`;
   }
+  function hhmmssNow(ts = Date.now()) {
+    const { hh, mm, ss } = nyTimeParts(ts);
+    return `${hh}:${mm}:${ss}`;
+  }
+
+  /* =====================================================================
+   * Full Trade Lifecycle Event Ledger (append-only, write-through, offline queue)
+   * ===================================================================== */
+
+  const LIFECYCLE_SL_REASONS = [
+    { key: "breakeven", label: "Breakeven" },
+    { key: "structure", label: "Structure" },
+    { key: "lock-profit", label: "Lock profit" },
+    { key: "tighten", label: "Tighten risk" },
+    { key: "widen", label: "Widen room" },
+  ];
+  const LIFECYCLE_PARTIAL_REASONS = [
+    { key: "key-level", label: "Key level" },
+    { key: "scale-out", label: "Planned scale" },
+    { key: "lock-profit", label: "Lock profit" },
+    { key: "momentum-fade", label: "Momentum fade" },
+    { key: "risk-off", label: "Risk off" },
+  ];
+
+  const POST_EXIT_WINDOW_MIN = 30;
+  let lifecycle = {
+    tradeKey: "",
+    instrument: null,
+    direction: null,
+    entryPrice: null,
+    initialQty: null,
+    initialSl: null,
+    initialTp: null,
+    initialRiskPoints: null,
+    initialRiskDollars: null,
+    openedAt: 0,
+    closedAt: 0,
+    source: "tradingview",
+    events: [],
+    pricePath: [],
+    postExitPath: [],
+    postExitWindowMinutes: POST_EXIT_WINDOW_MIN,
+    seenPartialIds: new Set(),
+    trailCount: 0,
+    lastSlMoveAt: 0,
+    lastTpMoveAt: 0,
+    slMissingSince: 0,
+    tpMissingSince: 0,
+    finalized: false,
+  };
+  let postExitWatcher = {
+    active: false,
+    tradeKey: "",
+    instrument: null,
+    closedAt: 0,
+    untilAt: 0,
+    snapshotBase: null,
+  };
+  let lifecycleSyncQueue = [];
+  let reasonPopEl = null;
+  let reasonPopTimer = 0;
+  let reasonPopEventId = "";
+  let reasonPopHover = false;
+  let reasonPopFocus = false;
+
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const r4 = (n) => Math.round(n * 10000) / 10000;
+
+  function makeEventId(type, at, price, extra) {
+    const p = Number.isFinite(price) ? r4(price) : 0;
+    const sfx = extra != null && String(extra).trim() !== "" ? `:${String(extra).trim()}` : "";
+    return `${type}:${Math.round(at)}:${p}${sfx}`;
+  }
+
+  function recordPriceSample(targetArr, price, ts = Date.now(), maxSamples = 720) {
+    if (!Number.isFinite(price)) return false;
+    const bucket = Math.floor(ts / 60_000) * 60_000;
+    const last = targetArr[targetArr.length - 1];
+    if (last && last.t === bucket) {
+      let changed = false;
+      if (price > last.h) { last.h = price; changed = true; }
+      if (price < last.l) { last.l = price; changed = true; }
+      if (price !== last.c) { last.c = price; changed = true; }
+      return changed;
+    }
+    targetArr.push({ t: bucket, o: price, h: price, l: price, c: price });
+    if (targetArr.length > maxSamples) targetArr.splice(0, targetArr.length - maxSamples);
+    return true;
+  }
+
+  function serializeLifecycle() {
+    return {
+      tradeKey: lifecycle.tradeKey,
+      instrument: lifecycle.instrument,
+      direction: lifecycle.direction,
+      entryPrice: lifecycle.entryPrice,
+      initialQty: lifecycle.initialQty,
+      initialSl: lifecycle.initialSl,
+      initialTp: lifecycle.initialTp,
+      initialRiskPoints: lifecycle.initialRiskPoints,
+      initialRiskDollars: lifecycle.initialRiskDollars,
+      openedAt: lifecycle.openedAt,
+      closedAt: lifecycle.closedAt,
+      source: lifecycle.source,
+      events: lifecycle.events,
+      pricePath: lifecycle.pricePath,
+      postExitPath: lifecycle.postExitPath,
+      postExitWindowMinutes: lifecycle.postExitWindowMinutes,
+      seenPartialIds: Array.from(lifecycle.seenPartialIds),
+      trailCount: lifecycle.trailCount,
+      lastSlMoveAt: lifecycle.lastSlMoveAt,
+      lastTpMoveAt: lifecycle.lastTpMoveAt,
+      finalized: lifecycle.finalized,
+      updatedAt: Date.now(),
+    };
+  }
+
+  async function writeThroughLifecycle(forceQueueSnapshot = null) {
+    if (!lifecycle.tradeKey && !forceQueueSnapshot) return;
+    try {
+      const stored = await storageGet([KEYS.lifecycleLedger]);
+      const ledger = stored[KEYS.lifecycleLedger] && typeof stored[KEYS.lifecycleLedger] === "object" ? stored[KEYS.lifecycleLedger] : { active: null, recent: [] };
+      const snapData = serializeLifecycle();
+      if (lifecycle.tradeKey && !lifecycle.finalized) {
+        ledger.active = snapData;
+      } else if (lifecycle.tradeKey && lifecycle.finalized) {
+        ledger.active = null;
+        const filtered = (Array.isArray(ledger.recent) ? ledger.recent : []).filter((r) => r && r.tradeKey !== snapData.tradeKey);
+        filtered.unshift(snapData);
+        ledger.recent = filtered.slice(0, 15);
+      }
+      const patch = { [KEYS.lifecycleLedger]: ledger };
+      if (forceQueueSnapshot && (!iframeReady || !win.open || !navigator.onLine)) {
+        const key = `${forceQueueSnapshot.instrument || ""}:${forceQueueSnapshot.entryAt || forceQueueSnapshot.capturedAt || 0}`;
+        const nextQ = lifecycleSyncQueue.filter((q) => q.key !== key);
+        nextQ.push({ key, snapshot: forceQueueSnapshot, queuedAt: Date.now() });
+        lifecycleSyncQueue = nextQ.slice(-15);
+        patch[KEYS.lifecycleQueue] = lifecycleSyncQueue;
+      }
+      await storageSet(patch);
+    } catch { /* non-fatal */ }
+  }
+
+  function appendLifecycleEvent(ev) {
+    if (!ev || !ev.id) return null;
+    const idx = lifecycle.events.findIndex((e) => e.id === ev.id);
+    if (idx >= 0) {
+      const prev = lifecycle.events[idx];
+      lifecycle.events[idx] = {
+        ...prev,
+        ...ev,
+        reasonKey: ev.reasonKey ?? prev.reasonKey ?? null,
+        reasonNote: ev.reasonNote ?? prev.reasonNote ?? null,
+      };
+      void writeThroughLifecycle();
+      return lifecycle.events[idx];
+    }
+    const next = { ...ev, seq: lifecycle.events.length + 1 };
+    lifecycle.events.push(next);
+    lifecycle.events.sort((a, b) => (a.at !== b.at ? a.at - b.at : a.seq - b.seq));
+    lifecycle.events = lifecycle.events.map((item, i) => ({ ...item, seq: i + 1 }));
+    void writeThroughLifecycle();
+    return next;
+  }
+
+  function patchLifecycleReason(eventId, reasonKey, reasonNote) {
+    if (!eventId) return;
+    let found = false;
+    lifecycle.events = lifecycle.events.map((ev) => {
+      if (ev.id !== eventId) return ev;
+      found = true;
+      return {
+        ...ev,
+        reasonKey: reasonKey || null,
+        reasonNote: reasonNote ? String(reasonNote).trim() : null,
+      };
+    });
+    if (!found) return;
+    void writeThroughLifecycle();
+    if (lastTvSnapshot) {
+      lastTvSnapshot = {
+        ...lastTvSnapshot,
+        tradeEvents: lifecycle.events.slice(),
+        pricePath: lifecycle.pricePath.slice(),
+        postExitPath: lifecycle.postExitPath.slice(),
+        postExitWindowMinutes: lifecycle.postExitWindowMinutes,
+      };
+      lastTvHash = "";
+      if (iframeReady && win.open) {
+        postToEmbed({
+          type: "edgebook:tv-trade-state",
+          snapshot: lastTvSnapshot,
+          sessionId: activeJournalSessionId || undefined,
+        });
+      } else {
+        void writeThroughLifecycle(lastTvSnapshot);
+      }
+    }
+  }
+
+  function hideReasonQuickPick() {
+    clearTimeout(reasonPopTimer);
+    reasonPopTimer = 0;
+    reasonPopEventId = "";
+    if (reasonPopEl) reasonPopEl.classList.remove("is-visible");
+  }
+
+  function scheduleReasonDismiss(ms = 12_000) {
+    clearTimeout(reasonPopTimer);
+    reasonPopTimer = setTimeout(() => {
+      if (reasonPopHover || reasonPopFocus) {
+        scheduleReasonDismiss(4000);
+        return;
+      }
+      hideReasonQuickPick();
+    }, ms);
+  }
+
+  function showReasonQuickPick(ev) {
+    if (!ev || (ev.type !== "sl_move" && ev.type !== "partial_exit")) return;
+    try {
+      if (!reasonPopEl) {
+        reasonPopEl = h("aside", { class: "eb-qp-reason-pop", role: "status", "aria-live": "polite" });
+        reasonPopEl.addEventListener("pointerenter", () => { reasonPopHover = true; });
+        reasonPopEl.addEventListener("pointerleave", () => { reasonPopHover = false; });
+        document.documentElement.append(reasonPopEl);
+      }
+      reasonPopEventId = ev.id;
+      const presets = ev.type === "partial_exit" ? LIFECYCLE_PARTIAL_REASONS : LIFECYCLE_SL_REASONS;
+      const tagText = ev.type === "partial_exit" ? "Partial exit" : `SL trail #${ev.trailSeq || lifecycle.trailCount || 1}`;
+      const summary =
+        ev.type === "partial_exit"
+          ? `${ev.qty ?? 1} @ ${ev.price}`
+          : `${ev.oldPrice ?? "—"} → ${ev.price}`;
+
+      const noteInput = h("input", {
+        type: "text",
+        class: "eb-qp-reason-input",
+        placeholder: "Optional note…",
+        "aria-label": "Reason note",
+      });
+      noteInput.addEventListener("focus", () => { reasonPopFocus = true; });
+      noteInput.addEventListener("blur", () => { reasonPopFocus = false; });
+      noteInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") { e.stopPropagation(); hideReasonQuickPick(); }
+      });
+
+      let pickedKey = ev.reasonKey || null;
+      const chipButtons = presets.map((p) => {
+        const btn = h("button", {
+          type: "button",
+          class: `eb-qp-reason-chip${pickedKey === p.key ? " is-picked" : ""}`,
+          text: p.label,
+          onClick: () => {
+            pickedKey = p.key;
+            patchLifecycleReason(ev.id, p.key, noteInput.value);
+            chipButtons.forEach((b, i) => b.classList.toggle("is-picked", presets[i].key === p.key));
+            if (!noteInput.value.trim()) {
+              scheduleReasonDismiss(1200);
+            }
+          },
+        });
+        return btn;
+      });
+
+      const form = h(
+        "form",
+        {
+          class: "eb-qp-reason-form",
+          onSubmit: (e) => {
+            e.preventDefault();
+            patchLifecycleReason(ev.id, pickedKey, noteInput.value);
+            hideReasonQuickPick();
+          },
+        },
+        noteInput,
+        h("button", { type: "submit", class: "eb-qp-reason-save", text: "Save" }),
+      );
+
+      reasonPopEl.replaceChildren(
+        h(
+          "div",
+          { class: "eb-qp-reason-head" },
+          h("div", { class: "eb-qp-reason-title" }, h("span", { class: "eb-qp-reason-tag", text: tagText }), summary),
+          h("button", { type: "button", class: "eb-qp-reason-close", "aria-label": "Dismiss", text: "×", onClick: hideReasonQuickPick }),
+        ),
+        h("div", { class: "eb-qp-reason-chips" }, chipButtons),
+        form,
+      );
+      requestAnimationFrame(() => reasonPopEl?.classList.add("is-visible"));
+      scheduleReasonDismiss(12_000);
+    } catch { /* non-fatal */ }
+  }
+
+  function resetLifecycleForNewTrade({ key, instrument, direction, entryPrice, qty, sl, tp, openedAt, source }) {
+    const ptVal = pointValueFor(instrument);
+    const riskPts = entryPrice != null && sl != null && Math.abs(entryPrice - sl) > 0 ? r4(Math.abs(entryPrice - sl)) : null;
+    const riskUsd = riskPts != null && qty ? r2(riskPts * qty * ptVal) : null;
+    lifecycle = {
+      tradeKey: key,
+      instrument: instrument || null,
+      direction: direction || null,
+      entryPrice: entryPrice ?? null,
+      initialQty: qty ?? null,
+      initialSl: sl ?? null,
+      initialTp: tp ?? null,
+      initialRiskPoints: riskPts,
+      initialRiskDollars: riskUsd,
+      openedAt: openedAt || Date.now(),
+      closedAt: 0,
+      source: source === "vest" ? "vest" : "tradingview",
+      events: [],
+      pricePath: [],
+      postExitPath: [],
+      postExitWindowMinutes: POST_EXIT_WINDOW_MIN,
+      seenPartialIds: new Set(),
+      trailCount: 0,
+      lastSlMoveAt: 0,
+      lastTpMoveAt: 0,
+      slMissingSince: 0,
+      tpMissingSince: 0,
+      finalized: false,
+    };
+    if (entryPrice != null) {
+      appendLifecycleEvent({
+        id: makeEventId("entry", lifecycle.openedAt, entryPrice, instrument || ""),
+        type: "entry",
+        at: lifecycle.openedAt,
+        nyTime: hhmmssNow(lifecycle.openedAt),
+        price: entryPrice,
+        qty: qty ?? null,
+        source: lifecycle.source,
+        direction: direction || null,
+        initialSl: sl ?? null,
+        initialTp: tp ?? null,
+        initialRiskPoints: riskPts,
+        initialRiskDollars: riskUsd,
+        initialRiskR: riskPts != null ? 1 : null,
+      });
+      recordPriceSample(lifecycle.pricePath, entryPrice, lifecycle.openedAt);
+    }
+  }
 
   const saveWindow = debounce(() => storageSet({ [KEYS.windowState]: { ...win } }), 200);
   const saveSettings = debounce(() => storageSet({ [KEYS.settings]: { ...settings } }), 160);
@@ -515,30 +849,22 @@
   const darkMQ = window.matchMedia?.("(prefers-color-scheme: dark)");
 
   function embedThemeChoice() {
-    return settings.theme === "auto" ? siteTheme : settings.theme;
+    return "dark";
   }
   function effectiveTheme() {
-    const c = embedThemeChoice();
-    if (c === "light" || c === "dark") return c;
-    return darkMQ?.matches ? "dark" : "light";
+    return "dark";
   }
-  function resolveAccent(theme) {
-    if (HEX.test(String(settings.accent))) return settings.accent;
-    return (ACCENTS[settings.accent] || ACCENTS.gold)[theme === "dark" ? 1 : 0];
+  function resolveAccent() {
+    return GOLD_ACCENT;
   }
 
   function applyAppearance() {
     if (!rootEl) return;
-    const theme = effectiveTheme();
-    const accent = resolveAccent(theme);
-    rootEl.setAttribute("data-eb-theme", theme);
-    rootEl.style.setProperty("--eb-accent", accent);
-    rootEl.style.setProperty("--eb-accent-ink", inkFor(accent));
+    rootEl.setAttribute("data-eb-theme", "dark");
     rootEl.style.setProperty("--eb-r", `${settings.radius}px`);
     rootEl.style.setProperty("--eb-opacity", String(settings.opacity / 100));
     rootEl.classList.toggle("is-fade-idle", settings.fadeIdle);
     rootEl.classList.toggle("is-reduced", settings.reduceMotion);
-    if (sheetBuilt) paintSwatches();
   }
 
   darkMQ?.addEventListener?.("change", () => {
@@ -591,6 +917,19 @@
     if (!iframeReady) return;
     for (const item of pendingCaptures.splice(0)) {
       postToEmbed({ type: "edgebook:captured-screenshot", dataUrl: item.dataUrl, fileName: item.fileName });
+    }
+    if (lifecycleSyncQueue.length > 0) {
+      const queued = lifecycleSyncQueue.splice(0);
+      void storageSet({ [KEYS.lifecycleQueue]: [] });
+      for (const item of queued) {
+        if (item?.snapshot) {
+          postToEmbed({
+            type: "edgebook:tv-trade-state",
+            snapshot: item.snapshot,
+            sessionId: activeJournalSessionId || undefined,
+          });
+        }
+      }
     }
     if (lastTvSnapshot) {
       postToEmbed({
@@ -1178,7 +1517,7 @@
       maxLossAt: null,
       stopHistory: [],
       brokerTradeId: typeof b.brokerTradeId === "string" ? b.brokerTradeId : null,
-      brokerSource: b.brokerSource === "vest" ? "vest" : (location.hostname.includes("vestmarkets.com") ? "vest" : "tradingview"),
+      brokerSource: b.brokerSource === "vest" ? "vest" : (String(location?.hostname || "").includes("vestmarkets.com") ? "vest" : "tradingview"),
       fees: typeof b.fees === "number" ? b.fees : null,
       closedAt: isOpen ? null : (b.closedAt ?? null),
       capturedAt: Date.now(),
@@ -1241,6 +1580,21 @@
           wasOpen: true,
           lastLivePrice: snap.livePrice ?? peakTracker.lastLivePrice,
         };
+        // Hydrate existing active trade lifecycle after reload if same tradeKey, else start fresh
+        if (lifecycle.tradeKey !== posKey || lifecycle.finalized) {
+          postExitWatcher.active = false;
+          resetLifecycleForNewTrade({
+            key: posKey,
+            instrument: snap.instrument,
+            direction: snap.direction,
+            entryPrice: snap.entryPrice,
+            qty: snap.quantity,
+            sl: effectiveSl,
+            tp: snap.takeProfit,
+            openedAt: peakTracker.openedAt,
+            source: snap.brokerSource,
+          });
+        }
       } else {
         peakTracker.wasOpen = true;
         if (chartOrPanelNowOpen) peakTracker.sawChartOrPanelOpen = true;
@@ -1248,18 +1602,47 @@
         if (snap.direction) peakTracker.direction = snap.direction;
         if (snap.quantity) peakTracker.quantity = snap.quantity;
         if (snap.pnl !== null) peakTracker.pnl = snap.pnl;
+        if (snap.livePrice !== null && lifecycle.tradeKey === posKey) {
+          recordPriceSample(lifecycle.pricePath, snap.livePrice, nowMs);
+        }
         if (effectiveSl !== null) {
+          lifecycle.slMissingSince = 0;
           const prevSl = peakTracker.lastStopLoss;
           const slEps = Math.max(1e-4, Math.abs(effectiveSl) * 1e-6);
           if (prevSl === null) {
             peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "sl", price: effectiveSl, at: nowMs }];
             peakTracker.lastStopLoss = effectiveSl;
             peakTracker.pendingSl = null;
+            if (lifecycle.tradeKey === posKey) {
+              if (lifecycle.initialSl == null) {
+                lifecycle.initialSl = effectiveSl;
+                if (lifecycle.entryPrice != null) {
+                  lifecycle.initialRiskPoints = r4(Math.abs(lifecycle.entryPrice - effectiveSl));
+                  lifecycle.initialRiskDollars = lifecycle.initialQty ? r2(lifecycle.initialRiskPoints * lifecycle.initialQty * ptVal) : null;
+                }
+              }
+              const slEv = appendLifecycleEvent({
+                id: makeEventId("sl_move", nowMs, effectiveSl, lifecycle.trailCount + 1),
+                type: "sl_move",
+                at: nowMs,
+                nyTime: hhmmssNow(nowMs),
+                price: effectiveSl,
+                oldPrice: null,
+                distanceMoved: null,
+                gapToMarket: snap.livePrice != null ? r4(Math.abs(snap.livePrice - effectiveSl)) : null,
+                marketPrice: snap.livePrice ?? null,
+                msSinceEntry: lifecycle.openedAt ? Math.max(0, nowMs - lifecycle.openedAt) : null,
+                msSincePrev: lifecycle.lastSlMoveAt ? Math.max(0, nowMs - lifecycle.lastSlMoveAt) : null,
+                trailSeq: ++lifecycle.trailCount,
+                trailCount: lifecycle.trailCount,
+                source: lifecycle.source,
+              });
+              lifecycle.lastSlMoveAt = nowMs;
+              if (slEv) showReasonQuickPick(slEv);
+            }
           } else if (Math.abs(prevSl - effectiveSl) <= slEps) {
-            // Back to already-recorded stop — discard any transient drag candidate
             peakTracker.pendingSl = null;
           } else if (peakTracker.pendingSl && Math.abs(peakTracker.pendingSl.price - effectiveSl) <= slEps) {
-            // Commit only once pointer is released and final price stays settled for SL_SETTLE_MS
             if (!dragPointerDown && nowMs - peakTracker.pendingSl.changedAt >= SL_SETTLE_MS) {
               const committed = peakTracker.pendingSl;
               peakTracker.pendingSl = null;
@@ -1267,21 +1650,85 @@
               if (!lastEntry || Math.abs(lastEntry.price - committed.price) > slEps) {
                 peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "sl", price: committed.price, at: committed.changedAt }];
               }
+              const oldSl = peakTracker.lastStopLoss;
               peakTracker.lastStopLoss = committed.price;
+              if (lifecycle.tradeKey === posKey) {
+                const moveAt = committed.changedAt;
+                const prevAt = lifecycle.lastSlMoveAt || lifecycle.openedAt || moveAt;
+                const mkt = snap.livePrice ?? peakTracker.lastLivePrice ?? null;
+                const slEv = appendLifecycleEvent({
+                  id: makeEventId("sl_move", moveAt, committed.price, lifecycle.trailCount + 1),
+                  type: "sl_move",
+                  at: moveAt,
+                  nyTime: hhmmssNow(moveAt),
+                  price: committed.price,
+                  oldPrice: oldSl,
+                  distanceMoved: oldSl != null ? r4(Math.abs(committed.price - oldSl)) : null,
+                  gapToMarket: mkt != null ? r4(Math.abs(mkt - committed.price)) : null,
+                  marketPrice: mkt,
+                  msSinceEntry: lifecycle.openedAt ? Math.max(0, moveAt - lifecycle.openedAt) : null,
+                  msSincePrev: Math.max(0, moveAt - prevAt),
+                  trailSeq: ++lifecycle.trailCount,
+                  trailCount: lifecycle.trailCount,
+                  source: lifecycle.source,
+                });
+                lifecycle.lastSlMoveAt = moveAt;
+                if (slEv) showReasonQuickPick(slEv);
+              }
             }
           } else {
-            // New drag position seen — stage in pendingSl without committing mid-drag ticks
             peakTracker.pendingSl = { price: effectiveSl, changedAt: nowMs };
             scheduleStopSettleCheck(SL_SETTLE_MS + 60);
           }
+        } else if (peakTracker.lastStopLoss !== null && lifecycle.tradeKey === posKey && !dragPointerDown) {
+          if (!lifecycle.slMissingSince) {
+            lifecycle.slMissingSince = nowMs;
+          } else if (nowMs - lifecycle.slMissingSince >= 650) {
+            const canceledSl = peakTracker.lastStopLoss;
+            peakTracker.lastStopLoss = null;
+            peakTracker.pendingSl = null;
+            lifecycle.slMissingSince = 0;
+            const prevAt = lifecycle.lastSlMoveAt || lifecycle.openedAt || nowMs;
+            appendLifecycleEvent({
+              id: makeEventId("sl_cancel", nowMs, canceledSl),
+              type: "sl_cancel",
+              at: nowMs,
+              nyTime: hhmmssNow(nowMs),
+              price: canceledSl,
+              oldPrice: canceledSl,
+              msSinceEntry: lifecycle.openedAt ? Math.max(0, nowMs - lifecycle.openedAt) : null,
+              msSincePrev: Math.max(0, nowMs - prevAt),
+              source: lifecycle.source,
+            });
+            lifecycle.lastSlMoveAt = nowMs;
+          }
         }
         if (snap.takeProfit !== null) {
+          lifecycle.tpMissingSince = 0;
           const prevTp = peakTracker.lastTakeProfit;
           const tpEps = Math.max(1e-4, Math.abs(snap.takeProfit) * 1e-6);
           if (prevTp === null) {
             peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "tp", price: snap.takeProfit, at: nowMs }];
             peakTracker.lastTakeProfit = snap.takeProfit;
             peakTracker.pendingTp = null;
+            if (lifecycle.tradeKey === posKey && lifecycle.initialTp == null) {
+              lifecycle.initialTp = snap.takeProfit;
+              appendLifecycleEvent({
+                id: makeEventId("tp_move", nowMs, snap.takeProfit, "init"),
+                type: "tp_move",
+                at: nowMs,
+                nyTime: hhmmssNow(nowMs),
+                price: snap.takeProfit,
+                oldPrice: null,
+                distanceMoved: null,
+                gapToMarket: snap.livePrice != null ? r4(Math.abs(snap.livePrice - snap.takeProfit)) : null,
+                marketPrice: snap.livePrice ?? null,
+                msSinceEntry: lifecycle.openedAt ? Math.max(0, nowMs - lifecycle.openedAt) : null,
+                msSincePrev: null,
+                source: lifecycle.source,
+              });
+              lifecycle.lastTpMoveAt = nowMs;
+            }
           } else if (Math.abs(prevTp - snap.takeProfit) <= tpEps) {
             peakTracker.pendingTp = null;
           } else if (peakTracker.pendingTp && Math.abs(peakTracker.pendingTp.price - snap.takeProfit) <= tpEps) {
@@ -1292,11 +1739,89 @@
               if (!lastTpEntry || Math.abs(lastTpEntry.price - committed.price) > tpEps) {
                 peakTracker.stopHistory = [...peakTracker.stopHistory, { kind: "tp", price: committed.price, at: committed.changedAt }];
               }
+              const oldTp = peakTracker.lastTakeProfit;
               peakTracker.lastTakeProfit = committed.price;
+              if (lifecycle.tradeKey === posKey) {
+                const moveAt = committed.changedAt;
+                const prevAt = lifecycle.lastTpMoveAt || lifecycle.openedAt || moveAt;
+                const mkt = snap.livePrice ?? peakTracker.lastLivePrice ?? null;
+                appendLifecycleEvent({
+                  id: makeEventId("tp_move", moveAt, committed.price),
+                  type: "tp_move",
+                  at: moveAt,
+                  nyTime: hhmmssNow(moveAt),
+                  price: committed.price,
+                  oldPrice: oldTp,
+                  distanceMoved: oldTp != null ? r4(Math.abs(committed.price - oldTp)) : null,
+                  gapToMarket: mkt != null ? r4(Math.abs(mkt - committed.price)) : null,
+                  marketPrice: mkt,
+                  msSinceEntry: lifecycle.openedAt ? Math.max(0, moveAt - lifecycle.openedAt) : null,
+                  msSincePrev: Math.max(0, moveAt - prevAt),
+                  source: lifecycle.source,
+                });
+                lifecycle.lastTpMoveAt = moveAt;
+              }
             }
           } else {
             peakTracker.pendingTp = { price: snap.takeProfit, changedAt: nowMs };
             scheduleStopSettleCheck(SL_SETTLE_MS + 60);
+          }
+        } else if (peakTracker.lastTakeProfit !== null && lifecycle.tradeKey === posKey && !dragPointerDown) {
+          if (!lifecycle.tpMissingSince) {
+            lifecycle.tpMissingSince = nowMs;
+          } else if (nowMs - lifecycle.tpMissingSince >= 650) {
+            const canceledTp = peakTracker.lastTakeProfit;
+            peakTracker.lastTakeProfit = null;
+            peakTracker.pendingTp = null;
+            lifecycle.tpMissingSince = 0;
+            const prevAt = lifecycle.lastTpMoveAt || lifecycle.openedAt || nowMs;
+            appendLifecycleEvent({
+              id: makeEventId("tp_cancel", nowMs, canceledTp),
+              type: "tp_cancel",
+              at: nowMs,
+              nyTime: hhmmssNow(nowMs),
+              price: canceledTp,
+              oldPrice: canceledTp,
+              msSinceEntry: lifecycle.openedAt ? Math.max(0, nowMs - lifecycle.openedAt) : null,
+              msSincePrev: Math.max(0, nowMs - prevAt),
+              source: lifecycle.source,
+            });
+            lifecycle.lastTpMoveAt = nowMs;
+          }
+        }
+        // Record any new partial exits from bridge snapshot
+        if (Array.isArray(snap.partialExits) && snap.partialExits.length > 0 && lifecycle.tradeKey === posKey) {
+          for (const pe of snap.partialExits) {
+            const peAt = typeof pe.at === "number" ? pe.at : nowMs;
+            const pePrice = Number(pe.price);
+            const peQty = Number(pe.qty) || 1;
+            if (!Number.isFinite(pePrice)) continue;
+            const peKey = pe.id || makeEventId("partial_exit", peAt, pePrice, peQty);
+            if (lifecycle.seenPartialIds.has(peKey)) continue;
+            lifecycle.seenPartialIds.add(peKey);
+            const sign = lifecycle.direction === "long" ? 1 : lifecycle.direction === "short" ? -1 : 0;
+            const realized = typeof pe.pnl === "number" ? r2(pe.pnl) : (lifecycle.entryPrice != null && sign !== 0 ? r2((pePrice - lifecycle.entryPrice) * sign * peQty * ptVal) : null);
+            const sliceRiskUsd = lifecycle.initialRiskPoints != null ? lifecycle.initialRiskPoints * peQty * ptVal : null;
+            const rAtTime = realized != null && sliceRiskUsd && sliceRiskUsd > 0 ? r2(realized / sliceRiskUsd) : null;
+            const curSl = peakTracker.lastStopLoss ?? effectiveSl;
+            const curTp = peakTracker.lastTakeProfit ?? snap.takeProfit;
+            const ev = appendLifecycleEvent({
+              id: makeEventId("partial_exit", peAt, pePrice, peQty),
+              type: "partial_exit",
+              at: peAt,
+              nyTime: hhmmssNow(peAt),
+              price: pePrice,
+              qty: peQty,
+              positionPct: lifecycle.initialQty ? r2((peQty / lifecycle.initialQty) * 100) : null,
+              remainingQty: snap.quantity != null ? Math.max(0, snap.quantity) : null,
+              realizedPnl: realized,
+              rAtTime,
+              distToSl: curSl != null ? r4(Math.abs(pePrice - curSl)) : null,
+              distToTp: curTp != null ? r4(Math.abs(pePrice - curTp)) : null,
+              msSinceEntry: lifecycle.openedAt ? Math.max(0, peAt - lifecycle.openedAt) : null,
+              source: lifecycle.source,
+            });
+            if (ev) showReasonQuickPick(ev);
           }
         }
         if (snap.pnl !== null && snap.pnl > 0 && (peakTracker.maxProfit === null || snap.pnl > peakTracker.maxProfit)) {
@@ -1390,7 +1915,60 @@
         snap.maxLossPrice = closeMaxLossPrice;
         snap.maxLossAt = closeMaxLossAt;
         snap.stopHistory = closeStopHistory;
+        // Finalize append-only lifecycle event log & start 30-min post-exit price watcher
+        if (lifecycle.tradeKey && !lifecycle.finalized) {
+          recordPriceSample(lifecycle.pricePath, closeExitPrice, closeClosedAt);
+          const tol = Math.max(0.5, Math.abs(closeExitPrice) * 0.0005);
+          let exitHow = snap.exitOrderType || null;
+          if (!exitHow || exitHow === "partial") {
+            if (closeTakeProfit != null && Math.abs(closeExitPrice - closeTakeProfit) <= tol) exitHow = "tp";
+            else if (closeStopLoss != null && Math.abs(closeExitPrice - closeStopLoss) <= tol) {
+              if (lifecycle.trailCount > 0) {
+                exitHow = closeEntryPrice != null && Math.abs(closeExitPrice - closeEntryPrice) <= tol ? "breakeven" : "trailed-sl";
+              } else {
+                exitHow = "sl";
+              }
+            } else {
+              exitHow = "manual";
+            }
+          }
+          const finalRiskUsd = lifecycle.initialRiskDollars;
+          const finalR = closePnl != null && finalRiskUsd && finalRiskUsd > 0 ? r2(closePnl / finalRiskUsd) : null;
+          appendLifecycleEvent({
+            id: makeEventId("final_exit", closeClosedAt, closeExitPrice),
+            type: "final_exit",
+            at: closeClosedAt,
+            nyTime: hhmmssNow(closeClosedAt),
+            price: closeExitPrice,
+            qty: snap.exitQty ?? closeQty ?? null,
+            remainingQty: 0,
+            realizedPnl: closePnl ?? null,
+            rAtTime: finalR,
+            exitHow,
+            msSinceEntry: lifecycle.openedAt ? Math.max(0, closeClosedAt - lifecycle.openedAt) : null,
+            source: lifecycle.source,
+          });
+          lifecycle.closedAt = closeClosedAt;
+          lifecycle.finalized = true;
+          postExitWatcher = {
+            active: true,
+            tradeKey: lifecycle.tradeKey,
+            instrument: snap.instrument,
+            closedAt: closeClosedAt,
+            untilAt: closeClosedAt + lifecycle.postExitWindowMinutes * 60_000,
+            snapshotBase: null,
+          };
+        }
       } else {
+        // Continue sampling post-exit price path if within the 30-min post-exit window
+        if (postExitWatcher.active && livePrice != null) {
+          if (nowMs <= postExitWatcher.untilAt) {
+            const changed = recordPriceSample(lifecycle.postExitPath, livePrice, nowMs, 120);
+            if (changed) void writeThroughLifecycle();
+          } else {
+            postExitWatcher.active = false;
+          }
+        }
         snap.justClosed = false;
         snap.direction = null;
         snap.entryPrice = null;
@@ -1423,7 +2001,16 @@
       snap.maxLossPrice = peakTracker.maxLossPrice;
       snap.maxLossAt = peakTracker.maxLossAt;
       snap.stopHistory = peakTracker.stopHistory;
-    } else if (!snap.justClosed) {
+      snap.tradeEvents = lifecycle.events.slice();
+      snap.pricePath = lifecycle.pricePath.slice();
+      snap.postExitPath = lifecycle.postExitPath.slice();
+      snap.postExitWindowMinutes = lifecycle.postExitWindowMinutes;
+    } else if (snap.justClosed) {
+      snap.tradeEvents = lifecycle.events.slice();
+      snap.pricePath = lifecycle.pricePath.slice();
+      snap.postExitPath = lifecycle.postExitPath.slice();
+      snap.postExitWindowMinutes = lifecycle.postExitWindowMinutes;
+    } else {
       snap.entryTime = null;
       snap.exitTime = null;
       snap.maxProfit = null;
@@ -1439,7 +2026,15 @@
     const hash = JSON.stringify(comparable);
     if (hash === lastTvHash) return;
     lastTvHash = hash;
-    lastTvSnapshot = snap.isOpen ? snap : null;
+    const prevOpenState = Boolean(lastTvSnapshot?.isOpen);
+    lastTvSnapshot = snap.isOpen || snap.justClosed ? snap : null;
+    if (snap.isOpen || snap.justClosed) {
+      void writeThroughLifecycle(snap);
+    }
+    if (win.open && win.minimized && (prevOpenState || Boolean(lastTvSnapshot?.isOpen))) {
+      renderTitlebar();
+      layout();
+    }
     if (iframeReady && win.open) {
       postToEmbed({
         type: "edgebook:tv-trade-state",
@@ -1565,32 +2160,7 @@
     };
   }
 
-  function kickBubblePhysics(dx, dy) {
-    if (!rootEl || !waterWrapEl || settings.reduceMotion || !win.minimized || !settings.autoMinimize) return;
-    sloshVel = clamp(sloshVel + dx * 0.45, -24, 24);
-    sloshVelY = clamp(sloshVelY + dy * 0.25, -14, 14);
-    if (sloshRaf) return;
-    const step = () => {
-      if (!waterWrapEl) { sloshRaf = 0; return; }
-      // GPU-composited spring physics on .eb-qp-water-wrap directly (zero root style recalc or layout)
-      const k = 0.14;
-      const damp = 0.86;
-      sloshVel = (sloshVel - sloshAngle * k) * damp;
-      sloshAngle += sloshVel;
-      sloshVelY = (sloshVelY - sloshY * 0.18) * 0.84;
-      sloshY += sloshVelY;
-      const deg = clamp(sloshAngle, -22, 22).toFixed(2);
-      const py = clamp(sloshY, -8, 8).toFixed(2);
-      waterWrapEl.style.transform = `translate3d(0, ${py}px, 0) rotate(${deg}deg)`;
-      if (Math.abs(sloshAngle) > 0.08 || Math.abs(sloshVel) > 0.08 || Math.abs(sloshY) > 0.08 || Math.abs(sloshVelY) > 0.08) {
-        sloshRaf = requestAnimationFrame(step);
-      } else {
-        sloshRaf = 0;
-        if (waterWrapEl) waterWrapEl.style.transform = "translate3d(0, 0px, 0) rotate(0deg)";
-      }
-    };
-    sloshRaf = requestAnimationFrame(step);
-  }
+  function kickBubblePhysics() { /* no-op: flat pill / Live HUD mode */ }
 
   function triggerBubbleMorph() {
     if (!rootEl || settings.reduceMotion) return;
@@ -1603,12 +2173,12 @@
     if (!rootEl) return;
     const vw = document.documentElement.clientWidth || innerWidth;
     const vh = document.documentElement.clientHeight || innerHeight;
-    const w = Math.min(clamp(win.width, MIN_W, MAX_W), Math.max(260, vw - 16));
-    const hgt = Math.min(clamp(win.height, MIN_H, MAX_H), Math.max(260, vh - 16));
-    const bubbleMode = Boolean(win.minimized && settings.autoMinimize);
+    const w = Math.min(clamp(win.width, MIN_W, MAX_W), Math.max(320, vw - 16));
+    const hgt = Math.min(clamp(win.height, MIN_H, MAX_H), Math.max(320, vh - 16));
+    const liveHud = Boolean(win.minimized && lastTvSnapshot?.isOpen);
     rootEl.classList.toggle("is-open", Boolean(win.open));
     rootEl.classList.toggle("is-minimized", Boolean(win.minimized));
-    rootEl.classList.toggle("is-water-bubble", bubbleMode);
+    rootEl.classList.toggle("is-live-hud", liveHud);
     if (win.minimized) {
       rootEl.style.width = "";
       rootEl.style.height = "";
@@ -1616,19 +2186,8 @@
       rootEl.style.width = `${w}px`;
       rootEl.style.height = `${hgt}px`;
     }
-    const bw = bubbleMode ? BUBBLE_SIZE : win.minimized ? rootEl.offsetWidth || 190 : w;
-    const bh = bubbleMode ? BUBBLE_SIZE : win.minimized ? PILL_H : hgt;
-    if (bubbleMode) {
-      // Never overwrite win.left / win.top so expanding always returns the window to where it sat when not minimized.
-      const fallbackL = win.left == null ? null : win.left + w - bw;
-      const targetL = win.bubbleLeft != null ? win.bubbleLeft : fallbackL;
-      const targetT = win.bubbleTop != null ? win.bubbleTop : win.top;
-      const p = clampPos(targetL, targetT, bw, bh);
-      win.bubbleLeft = p.left;
-      win.bubbleTop = p.top;
-      rootEl.style.translate = `${p.left}px ${p.top}px`;
-      return;
-    }
+    const bw = win.minimized ? rootEl.offsetWidth || (liveHud ? 330 : 184) : w;
+    const bh = win.minimized ? rootEl.offsetHeight || (liveHud ? 76 : PILL_H) : hgt;
     const p = clampPos(win.left, win.top, bw, bh);
     win.left = p.left;
     win.top = p.top;
@@ -1639,12 +2198,12 @@
     if (!rootEl || settings.reduceMotion) return;
     rootEl.classList.add("is-size-anim");
     clearTimeout(sizeAnimTimer);
-    sizeAnimTimer = setTimeout(() => rootEl?.classList.remove("is-size-anim"), 420);
+    sizeAnimTimer = setTimeout(() => rootEl?.classList.remove("is-size-anim"), 320);
   }
 
   function snapToCorner(w, hgt) {
-    const m = 20;
-    const topM = 64;
+    const m = 18;
+    const topM = 60;
     const corners = [
       [m, topM],
       [innerWidth - w - m, topM],
@@ -1663,7 +2222,7 @@
       win.top = p.top;
       rootEl.classList.add("is-snapping");
       rootEl.style.translate = `${p.left}px ${p.top}px`;
-      setTimeout(() => rootEl?.classList.remove("is-snapping"), 460);
+      setTimeout(() => rootEl?.classList.remove("is-snapping"), 320);
     }
   }
 
@@ -1671,13 +2230,13 @@
     if (e.button !== 0 || e.target.closest("button, input, a")) return;
     clearTimeout(autoExpandTimer);
     autoExpandTimer = 0;
-    const draggingBubble = Boolean(win.minimized && settings.autoMinimize);
+    const draggingBubble = false;
     const sx = e.clientX;
     const sy = e.clientY;
     const vw = document.documentElement.clientWidth || innerWidth;
     const vh = document.documentElement.clientHeight || innerHeight;
-    const targetW = draggingBubble ? BUBBLE_SIZE : win.minimized ? rootEl.offsetWidth || 190 : Math.min(clamp(win.width, MIN_W, MAX_W), Math.max(260, vw - 16));
-    const targetH = draggingBubble ? BUBBLE_SIZE : win.minimized ? PILL_H : Math.min(clamp(win.height, MIN_H, MAX_H), Math.max(260, vh - 16));
+    const targetW = win.minimized ? rootEl.offsetWidth || 200 : Math.min(clamp(win.width, MIN_W, MAX_W), Math.max(320, vw - 16));
+    const targetH = win.minimized ? rootEl.offsetHeight || PILL_H : Math.min(clamp(win.height, MIN_H, MAX_H), Math.max(320, vh - 16));
     const ol = draggingBubble ? (win.bubbleLeft ?? win.left ?? 0) : (win.left ?? 0);
     const ot = draggingBubble ? (win.bubbleTop ?? win.top ?? 76) : (win.top ?? 76);
     let moved = false;
@@ -1876,6 +2435,33 @@
       wasOpen: false,
       lastLivePrice: null,
     };
+    hideReasonQuickPick();
+    lifecycle = {
+      tradeKey: "",
+      instrument: null,
+      direction: null,
+      entryPrice: null,
+      initialQty: null,
+      initialSl: null,
+      initialTp: null,
+      initialRiskPoints: null,
+      initialRiskDollars: null,
+      openedAt: 0,
+      closedAt: 0,
+      source: "tradingview",
+      events: [],
+      pricePath: [],
+      postExitPath: [],
+      postExitWindowMinutes: POST_EXIT_WINDOW_MIN,
+      seenPartialIds: new Set(),
+      trailCount: 0,
+      lastSlMoveAt: 0,
+      lastTpMoveAt: 0,
+      slMissingSince: 0,
+      tpMissingSince: 0,
+      finalized: false,
+    };
+    postExitWatcher.active = false;
     overlayResetSeq++;
     activeJournalSessionId = "";
     window.postMessage({ source: "edgebook-quick-plan-content", type: "reset-tv-trade", dismissCurrent, resetToken: overlayResetSeq }, "*");
@@ -1997,18 +2583,156 @@
    * ===================================================================== */
 
   function status() {
-    if (!navigator.onLine) return { id: "offline", label: "Offline" };
-    if (token) return { id: "connected", label: "Connected" };
-    return { id: "signed-out", label: "Not signed in" };
+    if (!navigator.onLine) return { id: "offline", label: "Offline · Queued" };
+    if (embedSyncState.conflictCount > 0) return { id: "conflict", label: `Conflict (${embedSyncState.conflictCount})` };
+    if (embedSyncState.phase === "saving" || embedSyncState.phase === "syncing") return { id: "syncing", label: "Syncing…" };
+    if (embedSyncState.phase === "failed") return { id: "conflict", label: "Sync failed" };
+    if (!token) return { id: "offline", label: "Not signed in" };
+    return { id: "synced", label: "Synced" };
+  }
+
+  function closePopovers() {
+    syncPopoverEl?.classList.remove("is-open");
+    overflowPopoverEl?.classList.remove("is-open");
+    titlebarEl?.querySelector(".eb-qp-more-btn")?.classList.remove("is-active");
+  }
+
+  function renderSyncPopover() {
+    if (!syncPopoverEl) return;
+    const s = status();
+    const lastTs = embedSyncState.lastSyncedAt || syncedAt;
+    const metaRows = [
+      h("div", { text: `Last synced: ${ago(lastTs)}` }),
+    ];
+    if (embedSyncState.pendingCount > 0) {
+      metaRows.push(h("div", { text: `Queued changes: ${embedSyncState.pendingCount}` }));
+    }
+    if (embedSyncState.conflictCount > 0 && embedSyncState.conflictFields.length > 0) {
+      metaRows.push(
+        h("div", {
+          class: "eb-qp-pop-conflict",
+          text: `Conflict resolved (last write wins): ${embedSyncState.conflictFields.join(", ")}`,
+        }),
+      );
+    }
+    if (embedSyncState.message) {
+      metaRows.push(h("div", { text: embedSyncState.message }));
+    }
+    syncPopoverEl.replaceChildren(
+      h(
+        "div",
+        { class: "eb-qp-pop-head" },
+        h("span", { class: "eb-qp-pop-title" }, h("span", { class: "eb-qp-sync-dot", "data-state": s.id }), s.label),
+      ),
+      h("div", { class: "eb-qp-pop-meta" }, metaRows),
+      h("div", { class: "eb-qp-menu-sep" }),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "eb-qp-menu-item",
+          onClick: () => {
+            closePopovers();
+            void syncNow();
+          },
+        },
+        h("span", { class: "eb-qp-menu-item-left" }, icon("refresh"), "Sync now"),
+      ),
+    );
+  }
+
+  function renderOverflowPopover() {
+    if (!overflowPopoverEl) return;
+    const sizeLabel = settings.size === "compact" ? "Compact" : settings.size === "large" ? "Tall" : "Standard";
+    overflowPopoverEl.replaceChildren(
+      h(
+        "button",
+        {
+          type: "button",
+          class: "eb-qp-menu-item",
+          onClick: () => {
+            closePopovers();
+            lastTvHash = "";
+            pollTvState({ force: true });
+            if (lastTvSnapshot && iframeReady && win.open) {
+              postToEmbed({
+                type: "edgebook:tv-trade-state",
+                snapshot: lastTvSnapshot,
+                sessionId: activeJournalSessionId || undefined,
+              });
+              toast("Synced from TradingView");
+            } else {
+              toast("No active trade on TradingView", "info");
+            }
+          },
+        },
+        h("span", { class: "eb-qp-menu-item-left" }, icon("refresh"), "Sync from TradingView"),
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "eb-qp-menu-item",
+          onClick: () => {
+            closePopovers();
+            hideTemporarilyForNativeCapture();
+          },
+        },
+        h("span", { class: "eb-qp-menu-item-left" }, icon("eye"), "Hide 6s for capture"),
+        h("span", { class: "eb-qp-menu-kbd", text: "⌘⇧4" }),
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "eb-qp-menu-item",
+          onClick: () => {
+            cycleSize();
+            renderOverflowPopover();
+          },
+        },
+        h("span", { class: "eb-qp-menu-item-left" }, icon("expand"), "Window size"),
+        h("span", { class: "eb-qp-menu-kbd", text: sizeLabel }),
+      ),
+      h("div", { class: "eb-qp-menu-sep" }),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "eb-qp-menu-item",
+          onClick: () => {
+            closePopovers();
+            openSheet();
+          },
+        },
+        h("span", { class: "eb-qp-menu-item-left" }, icon("sliders"), "Settings"),
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "eb-qp-menu-item",
+          onClick: () => {
+            closePopovers();
+            void send({ type: "EDGEBOOK_OPEN_EDGEBOOK" });
+          },
+        },
+        h("span", { class: "eb-qp-menu-item-left" }, icon("external"), "Open Edgebook"),
+      ),
+    );
   }
 
   function updateStatus() {
     const s = status();
-    if (statusEl) {
-      statusEl.setAttribute("data-status", s.id);
-      statusEl.setAttribute("title", s.label);
-      statusEl.setAttribute("aria-label", s.label);
+    if (syncDotEl) {
+      syncDotEl.setAttribute("data-state", s.id);
+      const btn = syncDotEl.parentElement;
+      if (btn) {
+        btn.removeAttribute("title");
+        btn.setAttribute("aria-label", `Sync status: ${s.label}`);
+      }
     }
+    if (syncPopoverEl?.classList.contains("is-open")) renderSyncPopover();
     controls.statusText?.set(s);
   }
 
@@ -2027,7 +2751,7 @@
   }
 
   /* =====================================================================
-   * DOM: window
+   * DOM: window & LIVE TRADE HUD
    * ===================================================================== */
 
   function logo() {
@@ -2042,67 +2766,175 @@
   }
 
   function iconButton(name, label, onClick, extra = "") {
-    return h("button", { type: "button", class: `eb-qp-btn ${extra}`.trim(), title: label, "aria-label": label, onClick }, icon(name));
+    return h("button", { type: "button", class: `eb-qp-btn ${extra}`.trim(), "aria-label": label, onClick }, icon(name));
+  }
+
+  function formatHudDuration(openedAt) {
+    if (!openedAt) return "00:00";
+    const sec = Math.max(0, Math.floor((Date.now() - openedAt) / 1000));
+    const hr = Math.floor(sec / 3600);
+    const min = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return hr > 0 ? `${hr}:${pad(min)}:${pad(s)}` : `${pad(min)}:${pad(s)}`;
+  }
+
+  function stopHudTimer() {
+    if (hudTimerInterval) {
+      clearInterval(hudTimerInterval);
+      hudTimerInterval = 0;
+    }
+    hudTimerEl = null;
+  }
+
+  function startHudTimer(openedAt) {
+    stopHudTimer();
+    if (!openedAt) return;
+    hudTimerInterval = setInterval(() => {
+      if (!hudTimerEl || !win.minimized || !lastTvSnapshot?.isOpen) {
+        stopHudTimer();
+        return;
+      }
+      hudTimerEl.textContent = formatHudDuration(openedAt);
+    }, 1000);
+  }
+
+  function fmtHudPrice(p) {
+    if (p == null || !Number.isFinite(p)) return "—";
+    return Number(p).toFixed(p < 10 ? 4 : 2);
   }
 
   function renderTitlebar() {
     if (!titlebarEl) return;
+    closePopovers();
+    stopHudTimer();
     titlebarEl.replaceChildren();
-    const isBubble = Boolean(win.minimized && settings.autoMinimize);
-    titlebarEl.classList.toggle("is-pill", Boolean(win.minimized && !isBubble));
-    titlebarEl.classList.toggle("is-bubble", isBubble);
+    const isLiveHud = Boolean(win.minimized && lastTvSnapshot?.isOpen);
+    titlebarEl.classList.toggle("is-pill", Boolean(win.minimized && !isLiveHud));
+    titlebarEl.classList.toggle("is-live-hud", isLiveHud);
     badgeEl = h("span", { class: "eb-qp-badge", hidden: true });
-    statusEl = h("span", { class: "eb-qp-status", role: "img" });
+    syncDotEl = h("span", { class: "eb-qp-sync-dot", "data-state": status().id, "aria-hidden": "true" });
 
-    if (isBubble) {
-      waterWrapEl = h(
+    const syncBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "eb-qp-sync-btn",
+        "aria-label": `Sync status: ${status().label}`,
+        onClick: (e) => {
+          e.stopPropagation();
+          const wasOpen = syncPopoverEl?.classList.contains("is-open");
+          closePopovers();
+          if (!wasOpen && syncPopoverEl) {
+            renderSyncPopover();
+            syncPopoverEl.classList.add("is-open");
+          }
+        },
+      },
+      syncDotEl,
+    );
+
+    if (isLiveHud) {
+      const snap = lastTvSnapshot;
+      const dir = snap.direction === "short" ? "short" : "long";
+      const pnlVal = typeof snap.pnl === "number" && Number.isFinite(snap.pnl) ? snap.pnl : null;
+      const pnlText = pnlVal == null ? "—" : `${pnlVal > 0 ? "+" : pnlVal < 0 ? "−" : ""}$${Math.abs(pnlVal).toFixed(2)}`;
+      const pnlCls = pnlVal == null ? "" : pnlVal > 0 ? " is-pos" : pnlVal < 0 ? " is-neg" : "";
+      const openedAt = snap.entryAt || peakTracker.openedAt || lifecycle.openedAt || Date.now();
+      hudTimerEl = h("span", { class: "eb-qp-hud-timer", text: formatHudDuration(openedAt) });
+      startHudTimer(openedAt);
+
+      const metric = (k, v) =>
+        h("span", null, h("span", { class: "eb-qp-hud-metric-k", text: k }), h("span", { class: "eb-qp-hud-metric-v", text: v }));
+
+      const topRow = h(
         "div",
-        { class: "eb-qp-water-wrap", "aria-hidden": "true" },
-        h("div", { class: "eb-qp-water-wave is-back" }),
-        h("div", { class: "eb-qp-water-wave" }),
+        { class: "eb-qp-hud-top" },
+        h(
+          "div",
+          { class: "eb-qp-hud-left" },
+          h("span", { class: `eb-qp-hud-dir is-${dir}`, text: dir === "long" ? "LONG" : "SHORT" }),
+          h("span", { class: "eb-qp-hud-qty", text: `${snap.quantity ?? 1}` }),
+          h("span", { class: "eb-qp-hud-sym", text: snap.instrument || "MNQ" }),
+          h("span", { class: "eb-qp-hud-entry", text: `@ ${fmtHudPrice(snap.entryPrice)}` }),
+        ),
+        h(
+          "div",
+          { class: "eb-qp-hud-right" },
+          h("span", { class: `eb-qp-hud-pnl${pnlCls}`, text: pnlText }),
+          hudTimerEl,
+        ),
       );
-      titlebarEl.append(
-        waterWrapEl,
-        h("div", { class: "eb-qp-bubble-gloss", "aria-hidden": "true" }),
-        h("div", { class: "eb-qp-bubble-core" }, logo(), statusEl, badgeEl),
+
+      const bottomRow = h(
+        "div",
+        { class: "eb-qp-hud-bottom" },
+        h(
+          "div",
+          { class: "eb-qp-hud-metrics" },
+          metric("SL", fmtHudPrice(snap.stopLoss)),
+          metric("TP", fmtHudPrice(snap.takeProfit)),
+          metric("Trails", String(lifecycle.trailCount || 0)),
+          metric("Partials", String(lifecycle.seenPartialIds?.size || (snap.partialExits?.length ?? 0))),
+        ),
+        h(
+          "div",
+          { class: "eb-qp-hud-actions" },
+          iconButton("camera", `Capture clean chart (${kbdLabel("capture-clean-chart")})`, () => void send({ type: "EDGEBOOK_CAPTURE_REQUEST" })),
+          iconButton("eye", "Hide 6s for native capture", hideTemporarilyForNativeCapture),
+          iconButton("expand", "Expand Quick Plan", () => setMinimized(false)),
+        ),
       );
+
+      titlebarEl.append(topRow, bottomRow);
     } else if (win.minimized) {
-      waterWrapEl = null;
       titlebarEl.append(
-        h("div", { class: "eb-qp-pill" }, logo(), h("span", { class: "eb-qp-title", text: "Quick Plan" }), statusEl, badgeEl),
+        h("div", { class: "eb-qp-pill" }, logo(), h("span", { class: "eb-qp-title", text: "Quick Plan" }), syncBtn, badgeEl),
         iconButton("expand", "Expand Quick Plan", () => setMinimized(false), "eb-qp-pill-btn"),
       );
     } else {
-      waterWrapEl = null;
-      const minimal = settings.controls === "minimal";
-      const light = (kind, label, glyph, fn) =>
-        h("button", { type: "button", class: `eb-qp-light is-${kind}`, title: label, "aria-label": label, onClick: fn }, icon(glyph));
+      const moreBtn = iconButton(
+        "more",
+        "More actions",
+        (e) => {
+          e.stopPropagation();
+          const wasOpen = overflowPopoverEl?.classList.contains("is-open");
+          closePopovers();
+          if (!wasOpen && overflowPopoverEl) {
+            renderOverflowPopover();
+            overflowPopoverEl.classList.add("is-open");
+            moreBtn.classList.add("is-active");
+          }
+        },
+        "eb-qp-more-btn",
+      );
 
-      const left = minimal
-        ? h("div", { class: "eb-qp-side" })
-        : h(
-            "div",
-            { class: "eb-qp-side eb-qp-lights", role: "group", "aria-label": "Window controls" },
-            light("close", "Discard trade & close", "gClose", discardAndClose),
-            light("min", "Minimize", "gMin", () => setMinimized(true)),
-            light("zoom", "Change size", "gZoom", cycleSize),
-          );
+      const left = h(
+        "div",
+        { class: "eb-qp-left" },
+        h(
+          "div",
+          { class: "eb-qp-brand" },
+          logo(),
+          h("span", { class: "eb-qp-title", text: "Quick Plan" }),
+          badgeEl,
+          h("div", { class: "eb-qp-sync-wrap" }, syncBtn),
+        ),
+      );
 
       const actions = h(
         "div",
-        { class: "eb-qp-side eb-qp-actions" },
+        { class: "eb-qp-actions" },
         iconButton("camera", `Capture clean chart (${kbdLabel("capture-clean-chart")})`, () => void send({ type: "EDGEBOOK_CAPTURE_REQUEST" })),
-        iconButton("eye", "Hide for 6 s to take a screenshot (⌘⇧4, then ⌘V)", hideTemporarilyForNativeCapture),
-        iconButton("sliders", "Settings", () => (sheetEl?.classList.contains("is-open") ? closeSheet() : openSheet()), "eb-qp-settings-btn"),
-        minimal ? iconButton("minus", "Minimize", () => setMinimized(true)) : null,
-        minimal ? iconButton("close", "Discard trade & close", discardAndClose) : null,
+        moreBtn,
+        iconButton("minus", "Minimize to pill", () => setMinimized(true)),
+        iconButton("close", "Discard trade & close", discardAndClose, "is-close"),
       );
 
-      titlebarEl.append(left, h("div", { class: "eb-qp-center" }, logo(), h("span", { class: "eb-qp-title", text: "Quick Plan" }), statusEl, badgeEl), actions);
+      titlebarEl.append(h("div", { class: "eb-qp-grab-bar", "aria-hidden": "true" }), left, actions);
     }
     updateStatus();
     updateBadge();
-    if (sheetEl?.classList.contains("is-open")) titlebarEl.querySelector(".eb-qp-settings-btn")?.classList.add("is-active");
   }
 
   function createWindow() {
@@ -2110,6 +2942,8 @@
 
     rootEl = h("section", { class: "eb-qp-root", "aria-label": "Edgebook Quick Plan" });
     titlebarEl = h("header", { class: "eb-qp-titlebar" });
+    syncPopoverEl = h("div", { class: "eb-qp-popover is-left", role: "dialog", "aria-label": "Sync details" });
+    overflowPopoverEl = h("div", { class: "eb-qp-popover is-right", role: "menu", "aria-label": "Quick Plan actions" });
 
     iframeEl = h("iframe", { class: "eb-qp-iframe", title: "Edgebook Plan Trade", allow: "clipboard-read; clipboard-write" });
     iframeEl.addEventListener("load", () => {
@@ -2165,9 +2999,12 @@
       return el;
     };
 
-    rootEl.append(titlebarEl, body, sheetEl, toastEl, edge("r"), edge("b"), edge("rb"));
+    rootEl.append(titlebarEl, syncPopoverEl, overflowPopoverEl, body, sheetEl, toastEl, edge("r"), edge("b"), edge("rb"));
     document.documentElement.append(rootEl);
 
+    rootEl.addEventListener("pointerdown", (e) => {
+      if (!e.target.closest(".eb-qp-popover, .eb-qp-sync-btn, .eb-qp-more-btn")) closePopovers();
+    });
     titlebarEl.addEventListener("pointerdown", (e) => startDrag(e, titlebarEl, { clickToRestore: win.minimized }));
     titlebarEl.addEventListener("dblclick", (e) => {
       if (!e.target.closest("button") && !win.minimized) setMinimized(true);
@@ -2279,53 +3116,27 @@
     return h("span", { class: "eb-qp-keys" }, parts.map((p) => h("kbd", { class: "eb-qp-kbd", text: p })));
   }
 
-  let swatchEls = [];
-  let customSwatch = null;
-  function paintSwatches() {
-    const dark = rootEl?.getAttribute("data-eb-theme") === "dark";
-    for (const s of swatchEls) {
-      const id = s.getAttribute("data-id");
-      s.style.setProperty("--c", ACCENTS[id][dark ? 1 : 0]);
-      s.setAttribute("aria-checked", String(settings.accent === id));
-    }
-    if (customSwatch) {
-      const isCustom = HEX.test(String(settings.accent));
-      customSwatch.parentElement?.setAttribute("aria-checked", String(isCustom));
-      customSwatch.value = isCustom ? settings.accent : resolveAccent(dark ? "dark" : "light").slice(0, 7);
-    }
-  }
-
-  function accentPicker() {
-    swatchEls = Object.keys(ACCENTS).map((id) =>
-      h("button", { type: "button", role: "radio", class: "eb-qp-swatch", "data-id": id, title: id[0].toUpperCase() + id.slice(1), "aria-label": `${id} accent`, onClick: () => updateSettings({ accent: id }) }),
-    );
-    customSwatch = h("input", { type: "color", class: "eb-qp-color", "aria-label": "Custom accent colour" });
-    customSwatch.addEventListener("input", () => updateSettings({ accent: customSwatch.value }));
-    const custom = h("label", { class: "eb-qp-swatch is-custom", role: "radio", title: "Custom colour" }, customSwatch);
-    return h("div", { class: "eb-qp-swatches", role: "radiogroup", "aria-label": "Accent colour" }, swatchEls, custom);
-  }
+  /* Gold-only theme discipline: multi-accent swatch picker removed */
 
   function buildSheet() {
     if (sheetBuilt || !sheetEl) return;
     sheetBuilt = true;
     const c = controls;
 
-    c.theme = segmented([["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], (v) => updateSettings({ theme: v }), "Theme");
     c.opacity = sliderControl({ min: 60, max: 100, label: "Window opacity", format: (v) => `${v}%`, onInput: (v) => updateSettings({ opacity: v }) });
-    c.radius = sliderControl({ min: 12, max: 30, label: "Corner radius", format: (v) => `${v} px`, onInput: (v) => updateSettings({ radius: v }) });
+    c.radius = sliderControl({ min: 12, max: 26, label: "Corner radius", format: (v) => `${v} px`, onInput: (v) => updateSettings({ radius: v }) });
     c.fadeIdle = switchControl("Fade when idle", (v) => updateSettings({ fadeIdle: v }));
-    c.size = segmented([["compact", "Compact"], ["standard", "Standard"], ["large", "Large"]], (v) => updateSettings({ size: v }), "Window size");
-    c.controls = segmented([["mac", "macOS"], ["minimal", "Minimal"]], (v) => updateSettings({ controls: v }), "Window controls");
+    c.size = segmented([["compact", "Compact"], ["standard", "Standard"], ["large", "Tall"]], (v) => updateSettings({ size: v }), "Window size");
     c.snap = switchControl("Snap to corners", (v) => updateSettings({ snap: v }));
-    c.autoMinimize = switchControl("Auto-minimize bubble", (v) => updateSettings({ autoMinimize: v }));
+    c.autoMinimize = switchControl("Auto-minimize pill", (v) => updateSettings({ autoMinimize: v }));
     c.preload = switchControl("Instant open", (v) => updateSettings({ preload: v }));
     c.rememberOpen = switchControl("Reopen where I left off", (v) => updateSettings({ rememberOpen: v }));
     c.autoOpen = switchControl("Open automatically on charts", (v) => updateSettings({ autoOpen: v }));
     c.reduceMotion = switchControl("Reduce motion", (v) => updateSettings({ reduceMotion: v }));
 
-    const statusDot = h("span", { class: "eb-qp-status is-inline" });
+    const statusDot = h("span", { class: "eb-qp-sync-dot" });
     const statusLabel = h("span");
-    c.statusText = { set: (s) => { statusDot.setAttribute("data-status", s.id); statusLabel.textContent = s.label; } };
+    c.statusText = { set: (s) => { statusDot.setAttribute("data-state", s.id); statusLabel.textContent = s.label; } };
     c.syncedText = h("span", { class: "eb-qp-muted" });
 
     const shortcutRows = ["toggle-quick-plan", "capture-clean-chart"].map((name) =>
@@ -2336,72 +3147,36 @@
     );
     const shortcutHelp = IS_SAFARI
       ? "Change these in Safari → Settings → Extensions → Edgebook Quick Plan → Shortcuts."
-      : "Change these at brave://extensions/shortcuts (chrome://extensions/shortcuts in Chrome).";
-
-    let advOpen = false;
-    const advVal = h("span", { class: "eb-qp-muted", text: "Show" });
-    const advPanel = h(
-      "div",
-      { class: "eb-qp-adv-panel", hidden: true },
-      group("Appearance", [
-        row("Window opacity", c.opacity.el, { stack: true }),
-        row("Corner radius", c.radius.el, { stack: true }),
-        row("Fade when idle", c.fadeIdle.el, { sub: "Dim while cursor is elsewhere" }),
-      ]),
-      group("Window", [
-        row("Size", c.size.el),
-        row("Controls", c.controls.el),
-        row("Snap to corners", c.snap.el),
-        row("Instant open", c.preload.el, { sub: "Keeps Plan Trade preloaded" }),
-        row("Reopen where I left off", c.rememberOpen.el),
-        row("Reduce motion", c.reduceMotion.el),
-      ]),
-      group(
-        "Shortcuts",
-        [...shortcutRows, IS_SAFARI ? null : actionRow("Change shortcuts…", "external", () => void send({ type: "EDGEBOOK_OPEN_SHORTCUTS" }))],
-        shortcutHelp,
-      ),
-      group(null, [
-        row("Last synced", c.syncedText),
-        actionRow("Open Edgebook", "external", () => void send({ type: "EDGEBOOK_OPEN_EDGEBOOK" })),
-        actionRow("Reset all settings", null, resetSettings, "is-destructive"),
-      ], `Quick Plan ${api.runtime.getManifest?.().version || ""}`.trim()),
-    );
-    const advBtn = h(
-      "button",
-      {
-        type: "button",
-        class: "eb-qp-row is-action",
-        "aria-expanded": "false",
-        onClick: () => {
-          advOpen = !advOpen;
-          advPanel.hidden = !advOpen;
-          advBtn.setAttribute("aria-expanded", String(advOpen));
-          advVal.textContent = advOpen ? "Hide" : "Show";
-        },
-      },
-      h("span", { class: "eb-qp-row-label", text: "Advanced settings" }),
-      advVal,
-    );
+      : "Change these at brave://extensions/shortcuts.";
 
     const done = h("button", { type: "button", class: "eb-qp-done", text: "Done", onClick: closeSheet });
     const content = h(
       "div",
       { class: "eb-qp-sheet-scroll" },
-      group("Appearance", [
-        row("Theme", c.theme.el, { sub: "Auto follows Edgebook" }),
-        row("Accent", accentPicker(), { stack: true }),
+      group("Window", [
+        row("Size", c.size.el),
+        row("Opacity", c.opacity.el, { stack: true }),
+        row("Corner radius", c.radius.el, { stack: true }),
+        row("Fade when idle", c.fadeIdle.el),
+        row("Snap to corners", c.snap.el),
       ]),
       group("Behavior", [
-        row("Auto-minimize bubble", c.autoMinimize.el, { sub: "Shrink to bubble when cursor leaves" }),
+        row("Auto-minimize", c.autoMinimize.el, { sub: "Collapse to pill when cursor leaves" }),
         row("Open automatically on charts", c.autoOpen.el),
+        row("Instant open", c.preload.el),
+        row("Reopen where I left off", c.rememberOpen.el),
+        row("Reduce motion", c.reduceMotion.el),
       ]),
       group("Sync", [
-        row("Edgebook", h("span", { class: "eb-qp-status-text" }, statusDot, statusLabel)),
+        row("Status", h("span", { class: "eb-qp-pop-title" }, statusDot, statusLabel)),
+        row("Last synced", c.syncedText),
         actionRow("Sync now", "refresh", syncNow),
       ]),
-      group(null, [advBtn]),
-      advPanel,
+      group("Shortcuts", shortcutRows, shortcutHelp),
+      group(null, [
+        actionRow("Open Edgebook", "external", () => void send({ type: "EDGEBOOK_OPEN_EDGEBOOK" })),
+        actionRow("Reset settings", null, resetSettings, "is-destructive"),
+      ], `Quick Plan ${api.runtime.getManifest?.().version || ""}`.trim()),
     );
 
     const sheet = h(
@@ -2420,12 +3195,10 @@
   function syncSheet() {
     if (!sheetBuilt) return;
     const c = controls;
-    c.theme.set(settings.theme);
     c.opacity.set(settings.opacity);
     c.radius.set(settings.radius);
     c.fadeIdle.set(settings.fadeIdle);
     c.size.set(settings.size);
-    c.controls.set(settings.controls);
     c.snap.set(settings.snap);
     c.autoMinimize.set(settings.autoMinimize);
     c.preload.set(settings.preload);
@@ -2433,7 +3206,6 @@
     c.autoOpen.set(settings.autoOpen);
     c.reduceMotion.set(settings.reduceMotion);
     c.syncedText.textContent = ago(syncedAt);
-    paintSwatches();
   }
 
   function openSheet() {
@@ -2561,6 +3333,12 @@
       if (controls.syncedText) controls.syncedText.textContent = ago(syncedAt);
     }
     if (changes[KEYS.ping]) handlePing(changes[KEYS.ping].newValue);
+    if (changes[KEYS.liveDraft]?.newValue) {
+      latestLiveDraftEnvelope = changes[KEYS.liveDraft].newValue;
+      if (iframeReady) {
+        postToEmbed({ type: "edgebook:live-draft-remote", envelope: latestLiveDraftEnvelope });
+      }
+    }
   });
 
   const lastActionAt = { toggle: 0 };
@@ -2601,7 +3379,7 @@
         saveWindow();
         if (msg.dataUrl) {
           const ny = nyTimeParts();
-          const brokerPrefix = location.hostname.includes("vestmarkets.com") ? "Vest Markets" : "TradingView";
+          const brokerPrefix = String(location?.hostname || "").includes("vestmarkets.com") ? "Vest Markets" : "TradingView";
           pendingCaptures.push({ dataUrl: msg.dataUrl, fileName: `${brokerPrefix} ${ny.hh}.${ny.mm}.${ny.ss} NY.png` });
           flushCaptures();
           toast("Clean chart attached");
@@ -2629,6 +3407,14 @@
       case "EDGEBOOK_REFRESH_JOURNAL":
         if (msg.source === "site") handlePing({ origin: "site", id: msg.id || `m${Date.now()}` });
         break;
+      case "EDGEBOOK_LIVE_DRAFT_UPDATE":
+        if (msg.envelope) {
+          latestLiveDraftEnvelope = msg.envelope;
+          if (iframeReady) {
+            postToEmbed({ type: "edgebook:live-draft-remote", envelope: msg.envelope });
+          }
+        }
+        break;
       default:
         break;
     }
@@ -2646,11 +3432,22 @@
         iframeReady = true;
         setLoad("ready");
         postInit();
+        postToEmbed({ type: "edgebook:host-ready" });
+        if (latestLiveDraftEnvelope) {
+          postToEmbed({ type: "edgebook:live-draft-remote", envelope: latestLiveDraftEnvelope });
+        }
         if (needsFreshEmbedBoot) {
           needsFreshEmbedBoot = false;
           postToEmbed({ type: "edgebook:discard-and-reset" });
         }
         flushCaptures();
+        break;
+      case "edgebook:live-draft-push":
+        if (data.envelope && data.envelope.v === 1) {
+          latestLiveDraftEnvelope = data.envelope;
+          void storageSet({ [KEYS.liveDraft]: data.envelope });
+          void send({ type: "EDGEBOOK_LIVE_DRAFT_UPDATE", envelope: data.envelope });
+        }
         break;
       case "edgebook:discard-done":
         clearTimeout(discardAckTimer);
@@ -2683,7 +3480,6 @@
           activeJournalSessionId = data.sessionId;
         }
         if (data.force) {
-          // Force refresh requests fresh position detection without clearing protections against dismissed positions
           lastTvHash = "";
         }
         pollTvState({ force: Boolean(data.force) });
@@ -2711,7 +3507,16 @@
       }
       case "edgebook:state":
         attachedCount = Number(data.attachedCount) || 0;
+        embedSyncState = {
+          phase: data.syncPhase || "synced",
+          message: data.syncMessage || null,
+          pendingCount: Number(data.pendingCount) || 0,
+          lastSyncedAt: data.lastSyncedAt || null,
+          conflictCount: Number(data.conflictCount) || 0,
+          conflictFields: Array.isArray(data.conflictFields) ? data.conflictFields : [],
+        };
         updateBadge();
+        updateStatus();
         break;
       default:
         break;
@@ -2814,9 +3619,30 @@
   (async function init() {
     const stored = await storageGet(Object.values(KEYS));
     settings = normalizeSettings(stored[KEYS.settings]);
-    siteTheme = stored[KEYS.theme] || "system";
+    siteTheme = "dark";
     token = stored[KEYS.token] ?? null;
     syncedAt = stored[KEYS.syncedAt] || 0;
+    latestLiveDraftEnvelope = stored[KEYS.liveDraft] || null;
+    // Hydrate active trade lifecycle ledger & offline sync queue across page reloads / extension reconnects
+    try {
+      const ledger = stored[KEYS.lifecycleLedger];
+      if (ledger?.active && ledger.active.tradeKey && !ledger.active.finalized) {
+        const a = ledger.active;
+        lifecycle = {
+          ...lifecycle,
+          ...a,
+          events: Array.isArray(a.events) ? a.events : [],
+          pricePath: Array.isArray(a.pricePath) ? a.pricePath : [],
+          postExitPath: Array.isArray(a.postExitPath) ? a.postExitPath : [],
+          seenPartialIds: new Set(Array.isArray(a.seenPartialIds) ? a.seenPartialIds : []),
+          slMissingSince: 0,
+          tpMissingSince: 0,
+        };
+      }
+      if (Array.isArray(stored[KEYS.lifecycleQueue])) {
+        lifecycleSyncQueue = stored[KEYS.lifecycleQueue].slice(-15);
+      }
+    } catch { /* ignore */ }
 
     const saved = stored[KEYS.windowState] || {};
     const preset = SIZES[settings.size];

@@ -46,3 +46,5 @@ import "./journal/monte-carlo.test.ts";
 import "./journal/stats-deep.test.ts";
 import "./journal/balance-privacy.test.ts";
 import "./journal/firm-logos.test.ts";
+import "./journal/trade-lifecycle.test.ts";
+import "./journal/live-plan-sync.test.ts";

@@ -53,7 +53,7 @@ export function isGoogleConfigured(): boolean {
   return getGoogleConfig() !== null;
 }
 
-export function googleAuthUrl(config: GoogleConfig, state: string): string {
+export function googleAuthUrl(config: GoogleConfig, state: string, opts?: { forceConsent?: boolean }): string {
   const params = new URLSearchParams({
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
@@ -62,10 +62,10 @@ export function googleAuthUrl(config: GoogleConfig, state: string): string {
     access_type: "offline",
     include_granted_scopes: "true",
     state,
-    // No `prompt` → returning users with a live Google session and prior
-    // consent sail straight through (true one-click login). First-time
-    // users still get the consent screen because drive.file + offline
-    // access have not been granted yet.
+    ...(opts?.forceConsent ? { prompt: "consent" } : {}),
+    // No `prompt` by default → returning users with a live Google session and
+    // prior consent sail straight through (true one-click login). Explicit
+    // reconnects pass `forceConsent: true` so Google issues a fresh refresh_token.
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
 }

@@ -224,6 +224,16 @@ export interface JournalEntry {
   reviewStatus?: ReviewStatus;
   /** Automatic macro economic calendar association (America/New_York, non-causal). */
   macroContext?: import("./macro-news").TradeMacroContext;
+  /** Append-only chronological trade lifecycle event log (entry, SL/TP moves, partials, final exit). */
+  tradeEvents?: import("./trade-lifecycle").TradeLifecycleEvent[];
+  /** Compact per-minute high/low/close price samples during the trade (for MFE/MAE & partial evals). */
+  pricePath?: import("./trade-lifecycle").PriceSample[];
+  /** Compact per-minute high/low/close price samples after exit (default 30 min continuation window). */
+  postExitPath?: import("./trade-lifecycle").PriceSample[];
+  /** Configurable post-exit observation window in minutes (default 30). */
+  postExitWindowMinutes?: number;
+  /** Derived lifecycle & left-on-the-table metrics ready for Analytics. */
+  lifecycleMetrics?: import("./trade-lifecycle").TradeLifecycleMetrics;
   createdAt: number;
   updatedAt: number;
 }

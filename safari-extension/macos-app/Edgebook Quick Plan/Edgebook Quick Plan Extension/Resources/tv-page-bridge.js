@@ -343,12 +343,18 @@
           // If multiple unparented opposite-side stops exist, pick the closest protective stop rather than first-seen
           candidateProtectiveStops.sort((a, b) => Math.abs(a - activeEntry) - Math.abs(b - activeEntry));
           patch.stopLoss = candidateProtectiveStops[0];
+        } else if (Array.isArray(orders) && cachedState.stopLoss != null && !("stopLoss" in patch)) {
+          // Working orders snapshot confirmed SL was removed
+          patch.stopLoss = null;
         }
         if (explicitTp !== null) {
           patch.takeProfit = explicitTp;
         } else if (candidateTargets.length > 0 && activeEntry != null) {
           candidateTargets.sort((a, b) => Math.abs(a - activeEntry) - Math.abs(b - activeEntry));
           patch.takeProfit = candidateTargets[0];
+        } else if (Array.isArray(orders) && cachedState.takeProfit != null && !("takeProfit" in patch)) {
+          // Working orders snapshot confirmed TP was removed
+          patch.takeProfit = null;
         }
       }
     }
@@ -392,7 +398,10 @@
         if (exPrice === null) continue;
         const exQty = Math.abs(num(ex.qty) ?? num(ex.quantity) ?? 1) || 1;
         const rawTime = num(ex.time) ?? num(ex.timestamp);
-        const exAt = rawTime != null ? (rawTime < 1e12 ? rawTime * 1000 : rawTime) : Date.now();
+        const parsedExAt = rawTime != null ? (rawTime < 1e12 ? rawTime * 1000 : rawTime) : null;
+        // Event times must reflect the real moment the user acted, not delayed Indicative bar timestamps
+        const nowMs = Date.now();
+        const exAt = parsedExAt != null && Math.abs(nowMs - parsedExAt) <= 60_000 ? parsedExAt : nowMs;
         if (minExecAt > 0 && rawTime != null && exAt < minExecAt) continue;
         if (dismissedAt > 0 && (rawTime != null ? exAt <= dismissedAt : (tradeOpenedAt <= dismissedAt && Date.now() - dismissedAt < 60_000))) continue;
         const exId = String(ex.id ?? ex.execId ?? ex.executionId ?? `${ex.orderId || ""}:${exRoot || ""}:${rawTime != null ? exAt : ""}:${exPrice}:${exQty}`);

@@ -15,9 +15,8 @@ import {
   summarizeStopTrail,
 } from "@/lib/stop-trail";
 import { formatSignedMoney, nyHhmm } from "@/lib/format";
-import { useApp } from "@/lib/store";
-import { useUi } from "@/lib/ui-store";
 import { haptic } from "@/lib/haptics";
+import { useUi } from "@/lib/ui-store";
 
 const fmtAtTime = (ts?: number) => {
   if (!ts || !Number.isFinite(ts)) return null;
@@ -119,12 +118,12 @@ export function StopTrailInteractive({
   if (slSteps.length === 0 && currentStopPrice === null) return null;
 
   return (
-    <div className="overflow-hidden rounded-[22px] border border-line/85 bg-raised/90 backdrop-blur-xl shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_12px_32px_-20px_rgb(0_0_0/0.6)] dark:border-white/[0.08] dark:bg-white/[0.038]">
+    <div className="overflow-hidden rounded-[22px] border border-line bg-raised shadow-panel">
       <div className="flex items-center justify-between gap-3 px-4 py-3.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <IconTile tile="bg-ink/[0.07] !text-ink dark:bg-white/[0.08] dark:!text-white/85" className="h-7 w-7 shrink-0 rounded-[8px]">
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] border border-gold/30 bg-gold/12 text-gold">
             <GlyphTrail />
-          </IconTile>
+          </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <p className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink">
@@ -296,7 +295,7 @@ export function StopTrailInteractive({
                               : s.move === "breakeven" || s.move === "trail"
                                 ? "bg-profit/12 text-profit"
                                 : s.move === "tighten"
-                                  ? "bg-[#0a84ff]/12 text-[#0a84ff]"
+                                  ? "bg-gold/15 text-gold"
                                   : "bg-ink/[0.07] text-ink",
                           )}
                         >
@@ -319,7 +318,7 @@ export function StopTrailInteractive({
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
                         {s.source === "tradingview" && (
-                          <span className="whitespace-nowrap rounded-full bg-[#0a84ff]/12 px-1.5 py-0.5 text-[10px] font-semibold text-[#0a84ff]">
+                          <span className="whitespace-nowrap rounded-full bg-gold/12 px-1.5 py-0.5 text-[10px] font-semibold text-gold">
                             TV
                           </span>
                         )}
@@ -398,7 +397,7 @@ export function StopTrailInteractive({
                             value={s.note ?? ""}
                             maxLength={140}
                             onChange={(e) => setNote(s.id, e.target.value)}
-                            placeholder="Optional note — e.g. Trailed behind 1m displacement low"
+                            placeholder="e.g. Trailed behind 1m displacement low"
                           />
                           {(s.reasonKey || s.note?.trim()) && (
                             <div className="flex justify-end">
@@ -540,27 +539,28 @@ export function PeakProfitLinkCard({
   stopAdjustments: StopAdjustment[];
   sym: string;
 }) {
+  const hideBalances = useUi((s) => s.hideBalances);
   const maxP = maxProfit.trim() === "" ? null : Number(maxProfit);
   const capture = computePeakCapture(maxP, closedPnl);
   const slSteps = stopAdjustments.filter((a) => a.kind === "sl");
   const showProfitLeftPrompt = Boolean((capture && capture.gaveBack > 0) || profitLeftReasonKey || profitLeftReason?.trim());
 
   return (
-    <div className="overflow-hidden rounded-[22px] border border-line/85 bg-raised/90 backdrop-blur-xl shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_12px_32px_-20px_rgb(0_0_0/0.6)] dark:border-white/[0.08] dark:bg-white/[0.038]">
+    <div className="overflow-hidden rounded-[22px] border border-line bg-raised shadow-panel">
       <div className="flex items-center justify-between gap-3 px-4 py-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <IconTile tile="bg-ink/[0.07] !text-ink dark:bg-white/[0.08] dark:!text-white/85" className="h-7 w-7 rounded-[8px]">
+          <IconTile tile="bg-profit" className="h-7 w-7 rounded-[8px]">
             <Sym name="arrowUpRight" className="h-[15px] w-[15px]" strokeWidth={2.2} />
           </IconTile>
           <div className="min-w-0">
             <p className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink">
-              MFE, MAE &amp; Exit
+              Peak profit, drawdown &amp; exit
             </p>
-            {capture && capture.gaveBack > 0 && (
-              <p className="text-[11.5px] text-faint">
-                Left {formatSignedMoney(capture.gaveBack)}
-              </p>
-            )}
+            <p className="text-[11.5px] text-faint">
+              {capture && capture.gaveBack > 0
+                ? `Left ${formatSignedMoney(capture.gaveBack, undefined, { masked: hideBalances })} on table`
+                : "Maximum favorable profit, adverse loss & exit"}
+            </p>
           </div>
         </div>
         {capture?.capturePct != null && (
@@ -579,52 +579,52 @@ export function PeakProfitLinkCard({
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3 border-t border-line-soft/80 px-4 py-3 dark:border-white/[0.06]">
+      <div className="grid grid-cols-2 gap-3 border-t border-line-soft px-4 py-3">
         <label className="block">
-          <span className="text-[11.5px] font-medium text-muted">MFE ({sym})</span>
+          <span className="text-[11.5px] font-medium text-muted">Maximum favorable profit ({sym})</span>
           <input
             inputMode="decimal"
             value={maxProfit}
             onChange={(e) => onMaxProfitChange(e.target.value.replace(/[^\d.]/g, ""))}
             placeholder="0.00"
-            className="mt-1 w-full rounded-xl border border-line/80 bg-surface/80 px-3 py-2 text-[14.5px] font-semibold tabular-nums text-profit outline-none focus:border-gold/60 dark:border-white/[0.08] dark:bg-white/[0.04]"
+            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-profit outline-none focus:border-gold/60"
           />
         </label>
         <label className="block">
-          <span className="text-[11.5px] font-medium text-muted">Peak</span>
+          <span className="text-[11.5px] font-medium text-muted">Peak price</span>
           <input
             inputMode="decimal"
             value={maxProfitPrice}
             onChange={(e) => onMaxProfitPriceChange(e.target.value.replace(/[^\d.]/g, ""))}
-            placeholder="Optional"
-            className="mt-1 w-full rounded-xl border border-line/80 bg-surface/80 px-3 py-2 text-[14.5px] font-semibold tabular-nums text-ink outline-none focus:border-gold/60 dark:border-white/[0.08] dark:bg-white/[0.04]"
+            placeholder="—"
+            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-ink placeholder:text-muted/50 outline-none focus:border-gold/60"
           />
         </label>
         <label className="block">
-          <span className="text-[11.5px] font-medium text-muted">MAE ({sym})</span>
+          <span className="text-[11.5px] font-medium text-muted">Maximum adverse loss ({sym})</span>
           <input
             inputMode="decimal"
             value={maxLoss}
             onChange={(e) => onMaxLossChange(e.target.value.replace(/[^\d.]/g, ""))}
             placeholder="0.00"
-            className="mt-1 w-full rounded-xl border border-line/80 bg-surface/80 px-3 py-2 text-[14.5px] font-semibold tabular-nums text-loss outline-none focus:border-gold/60 dark:border-white/[0.08] dark:bg-white/[0.04]"
+            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-loss placeholder:text-muted/50 outline-none focus:border-gold/60"
           />
         </label>
         <label className="block">
-          <span className="text-[11.5px] font-medium text-muted">Worst</span>
+          <span className="text-[11.5px] font-medium text-muted">Worst price</span>
           <input
             inputMode="decimal"
             value={maxLossPrice}
             onChange={(e) => onMaxLossPriceChange(e.target.value.replace(/[^\d.]/g, ""))}
-            placeholder="Optional"
-            className="mt-1 w-full rounded-xl border border-line/80 bg-surface/80 px-3 py-2 text-[14.5px] font-semibold tabular-nums text-ink outline-none focus:border-gold/60 dark:border-white/[0.08] dark:bg-white/[0.04]"
+            placeholder="—"
+            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-[14px] font-semibold tabular-nums text-ink placeholder:text-muted/50 outline-none focus:border-gold/60"
           />
         </label>
       </div>
 
-      <div className="space-y-2.5 border-t border-line-soft/80 px-4 py-3 dark:border-white/[0.06]">
+      <div className="space-y-2.5 border-t border-line-soft px-4 py-3">
         <p className="text-[12px] font-medium text-muted">
-          Exit{exitPrice != null ? ` · ${exitPrice}` : ""}
+          Where did you close?{exitPrice != null ? ` (${exitPrice})` : ""}
         </p>
         <div className="flex flex-wrap gap-1.5">
           {EXIT_REASON_OPTIONS.map((o) => (
@@ -676,7 +676,7 @@ export function PeakProfitLinkCard({
         <div className="space-y-2.5 border-t border-line-soft px-4 py-3">
           <p className="text-[12px] font-medium text-muted">
             {capture && capture.gaveBack > 0
-              ? `Why was ${formatSignedMoney(capture.gaveBack)} left on the table?`
+              ? `Why was ${formatSignedMoney(capture.gaveBack, undefined, { masked: hideBalances })} left on the table?`
               : "Why did you exit here?"}
           </p>
           <div className="flex flex-wrap gap-1.5">
@@ -698,7 +698,7 @@ export function PeakProfitLinkCard({
             value={profitLeftReason ?? ""}
             maxLength={180}
             onChange={(e) => onProfitLeftReasonChange(e.target.value)}
-            placeholder="Optional note — e.g. Trailed under 1m swing before news spike"
+            placeholder="e.g. Trailed under 1m swing before news spike"
           />
         </div>
       )}
@@ -708,7 +708,6 @@ export function PeakProfitLinkCard({
 
 /** Read-only Apple inset card in Journal showing Peak Profit Achieved, Max Loss, Left on Table -> Closed At link. */
 export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
-  const currency = useApp((s) => s.settings.currency);
   const hideBalances = useUi((s) => s.hideBalances);
   const capture = computePeakCapture(entry.maxProfit, entry.pnl);
   const hasMaxLoss = entry.maxLoss != null && entry.maxLoss > 0;
@@ -749,7 +748,7 @@ export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
               <div>
                 <p className="text-[12px] text-faint">Maximum favorable profit</p>
                 <p className="num mt-0.5 text-[15.5px] font-semibold text-profit">
-                  {formatSignedMoney(capture.maxProfit, currency, { masked: hideBalances })}
+                  {formatSignedMoney(capture.maxProfit, undefined, { masked: hideBalances })}
                   {entry.maxProfitPrice != null && (
                     <span className="ml-1.5 text-[12px] font-medium text-muted">@ {entry.maxProfitPrice}</span>
                   )}
@@ -760,7 +759,7 @@ export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
               <div>
                 <p className="text-[12px] text-faint">Maximum adverse loss</p>
                 <p className="num mt-0.5 text-[15.5px] font-semibold text-loss">
-                  {formatSignedMoney(-Math.abs(entry.maxLoss!), currency, { masked: hideBalances })}
+                  {formatSignedMoney(-Math.abs(entry.maxLoss!), undefined, { masked: hideBalances })}
                   {entry.maxLossPrice != null && (
                     <span className="ml-1.5 text-[12px] font-medium text-muted">@ {entry.maxLossPrice}</span>
                   )}
@@ -771,14 +770,14 @@ export function PeakProfitSummary({ entry }: { entry: JournalEntry }) {
               <div>
                 <p className="text-[12px] text-faint">Left on table</p>
                 <p className="num mt-0.5 text-[15.5px] font-semibold text-gold">
-                  {formatSignedMoney(capture.gaveBack, currency, { masked: hideBalances })}
+                  {formatSignedMoney(capture.gaveBack, undefined, { masked: hideBalances })}
                 </p>
               </div>
             )}
             <div>
               <p className="text-[12px] text-faint">Closed at</p>
               <p className={cn("num mt-0.5 text-[15.5px] font-semibold", entry.pnl >= 0 ? "text-ink" : "text-loss")}>
-                {formatSignedMoney(entry.pnl, currency, { masked: hideBalances })}
+                {formatSignedMoney(entry.pnl, undefined, { masked: hideBalances })}
                 {entry.exitPrice != null && (
                   <span className="ml-1.5 text-[12px] font-medium text-muted">@ {entry.exitPrice}</span>
                 )}

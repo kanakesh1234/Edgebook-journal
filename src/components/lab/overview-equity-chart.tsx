@@ -2,7 +2,8 @@
 
 import { useId, useMemo, useState } from "react";
 import type { CurrencyCode, JournalEntry } from "@/lib/types";
-import { formatMoney, formatSignedMoney } from "@/lib/format";
+import { MASKED_BALANCE, formatMoney, formatSignedMoney } from "@/lib/format";
+import { useUi } from "@/lib/ui-store";
 import { cn } from "@/lib/utils";
 import { pnlClass } from "@/components/ui/misc";
 import type { LabDensity, LabTimeframe } from "./lab-prefs";
@@ -59,6 +60,7 @@ export function OverviewEquityChart({
 }) {
   const gradId = useId().replace(/:/g, "");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const hideBalances = useUi((s) => s.hideBalances);
 
   const { points, periodPnl, tradingDays, tradeCount, peakIdx } = useMemo(() => {
     const sorted = [...trades].sort(
@@ -145,6 +147,7 @@ export function OverviewEquityChart({
   const lastCoord = coords[coords.length - 1];
 
   const compactK = (v: number) => {
+    if (hideBalances) return MASKED_BALANCE;
     const abs = Math.abs(v);
     if (abs >= 1000) return `$${(v / 1000).toFixed(1)}k`;
     return formatMoney(v, currency, { decimals: 0 });
@@ -164,7 +167,7 @@ export function OverviewEquityChart({
           </p>
           <div className="mt-1.5 flex flex-wrap items-baseline gap-2.5">
             <span className="text-[26px] font-semibold tracking-[-0.03em] text-ink tabular sm:text-[30px]">
-              {formatMoney(activePoint.balance, currency)}
+              {formatMoney(activePoint.balance, currency, { masked: hideBalances })}
             </span>
             <span
               className={cn(
@@ -172,12 +175,14 @@ export function OverviewEquityChart({
                 activePoint.delta !== 0 ? pnlClass(activePoint.delta) : "text-muted",
               )}
             >
-              {activePoint.delta === 0 ? formatMoney(0, currency, { decimals: 0 }) : formatSignedMoney(activePoint.delta, currency)}
+              {activePoint.delta === 0
+                ? formatMoney(0, currency, { decimals: 0, masked: hideBalances })
+                : formatSignedMoney(activePoint.delta, currency, { masked: hideBalances })}
             </span>
           </div>
           <p className="mt-0.5 text-[12px] text-faint tabular">
             {hoverIdx != null && activePoint.tradePnl !== null
-              ? `${activePoint.date} · ${activePoint.label || "Trade"} (${formatSignedMoney(activePoint.tradePnl, currency)})`
+              ? `${activePoint.date} · ${activePoint.label || "Trade"} (${formatSignedMoney(activePoint.tradePnl, currency, { masked: hideBalances })})`
               : `${tradingDays} trading ${tradingDays === 1 ? "day" : "days"} · ${tradeCount} ${tradeCount === 1 ? "trade" : "trades"}`}
           </p>
         </div>

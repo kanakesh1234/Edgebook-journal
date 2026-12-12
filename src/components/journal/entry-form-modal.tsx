@@ -64,13 +64,15 @@ import {
   TextBlock,
   TextBox,
   ThoughtTextarea,
-  TicketCard,
   useIsDesktop,
   type Rail,
 } from "./flow-ui";
-
-/** Default execution time starts after the 09:33 NY opening range. */
-const DEFAULT_TIME = "09:33";
+import {
+  ExecutionPriceCard,
+  LivePnlHero,
+  SectionLabel,
+  computeAutoPnl,
+} from "./trade-execution-fields";
 const DEFAULT_INSTRUMENT = "MNQ";
 
 /**
@@ -326,6 +328,7 @@ function EntryFormModalInner({
 
   const [entryEdited, setEntryEdited] = useState(false);
   const [showPremature, setShowPremature] = useState(false);
+  const [pnlManualOverride, setPnlManualOverride] = useState(Boolean(editing));
 
   const imp = useTradeImport({
     onImported: (first) => {
@@ -427,8 +430,8 @@ function EntryFormModalInner({
         setPickingSetup(false);
         setRuleStates(cached.ruleStates ?? {});
         setNotes(cached.notes ?? "");
-        setEntryTime(cached.entryTime || DEFAULT_TIME);
-        setExitTime(cached.exitTime || DEFAULT_TIME);
+        setEntryTime(cached.entryTime || "");
+        setExitTime(cached.exitTime || "");
         setEntryPrice(cached.entryPrice ?? "");
         setExitPrice(cached.exitPrice ?? "");
         setStopLoss(cached.stopLoss ?? "");
@@ -474,8 +477,8 @@ function EntryFormModalInner({
         setNotes("");
         setImages([]);
         setCompareImage([]);
-        setEntryTime(DEFAULT_TIME);
-        setExitTime(DEFAULT_TIME);
+        setEntryTime("");
+        setExitTime("");
         setEntryPrice("");
         setExitPrice("");
         setStopLoss("");
@@ -487,6 +490,7 @@ function EntryFormModalInner({
     }
     setEntryEdited(false);
     setShowPremature(false);
+    setPnlManualOverride(Boolean(editing));
     imp.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing, presetDate]);
@@ -578,15 +582,35 @@ function EntryFormModalInner({
       return String(Math.max(1, Math.round((base + delta) * 100) / 100));
     });
 
+  const finalInstrument = instrument.trim().toUpperCase() || DEFAULT_INSTRUMENT;
   const entryN = parsePrice(entryPrice);
   const exitN = parsePrice(exitPrice);
   const isLong = direction === "long";
-  const movePts = entryN !== null && exitN !== null ? (isLong ? exitN - entryN : entryN - exitN) : null;
+  const movePts = direction && entryN !== null && exitN !== null ? (isLong ? exitN - entryN : entryN - exitN) : null;
   const heldMin = entryTime && exitTime ? minutesBetween(entryTime, exitTime) : null;
+  const timeChronologyInvalid = Boolean(entryTime.trim() && exitTime.trim() && heldMin === null);
   const stopN = parsePrice(stopLoss);
   const targetN = parsePrice(takeProfit);
   const riskPts = entryN !== null && stopN !== null ? Math.abs(entryN - stopN) : null;
   const rewardPts = entryN !== null && targetN !== null ? Math.abs(targetN - entryN) : null;
+
+  const autoPnl = useMemo(
+    () =>
+      computeAutoPnl({
+        direction,
+        entryPrice: entryN,
+        exitPrice: exitN,
+        quantity: quantityOk ? quantityValue : null,
+        instrument: finalInstrument,
+      }),
+    [direction, entryN, exitN, quantityOk, quantityValue, finalInstrument],
+  );
+
+  useEffect(() => {
+    if (autoPnl !== null && !pnlManualOverride) {
+      setPnl(String(autoPnl));
+    }
+  }, [autoPnl, pnlManualOverride]);
 
   // Real-time auto-calculated R:R multiples (no manual typing required)
   const plannedRr = riskPts && rewardPts && riskPts > 0 ? rewardPts / riskPts : null;
@@ -599,7 +623,7 @@ function EntryFormModalInner({
         : editing?.rr ?? null;
 
   const levelNote = useMemo(() => {
-    if (entryN === null) return null;
+    if (!direction || entryN === null) return null;
     if (stopN !== null && (isLong ? stopN >= entryN : stopN <= entryN)) {
       return isLong ? "Stop loss must be below the entry price." : "Stop loss must be above the entry price.";
     }
@@ -607,7 +631,7 @@ function EntryFormModalInner({
       return isLong ? "Take profit must be above the entry price." : "Take profit must be below the entry price.";
     }
     return null;
-  }, [entryN, stopN, targetN, isLong]);
+  }, [direction, entryN, stopN, targetN, isLong]);
 
   const levelStats = useMemo(
     () =>
@@ -628,17 +652,27 @@ function EntryFormModalInner({
 
   const autoHoldDuration = heldMin !== null ? fmtHeld(heldMin) : (editing?.holdDuration ?? null);
 
-  /* ---------------- Progressive Plan Trade reveal sequence ---------------- */
-  const pnlSettle = useSettledReveal(pnl, direction !== null || Boolean(editing), open, 1, REVEAL_SETTLE_MS);
-  const showDirection = Boolean(editing) || direction !== null || (pnlSettle.settled && manualReady);
-
-  // Direction choice waits a beat (720ms) before smoothly revealing execution levels with no flash
-  const showLevels = useDelayedFlag(direction !== null || Boolean(editing), open, editing ? 0 : REVEAL_LEVELS_DELAY_MS);
-
-  // Sizing reveals smoothly with levels
-  const showSizing = useDelayedFlag(showLevels, open, editing ? 0 : 200);
-
-  const finalInstrument = instrument.trim().toUpperCase() || DEFAULT_INSTRUMENT;
+  const heroMetrics = useMemo(() => {
+    const out: { label: string; value: string; tone?: "profit" | "loss" | "gold" }[] = [];
+    if (movePts !== null) {
+      out.push({
+        label: "Move",
+        value: `${movePts > 0 ? "+" : movePts < 0 ? "−" : ""}${fmtPts(Math.abs(movePts))} pts`,
+        tone: movePts > 0 ? "profit" : movePts < 0 ? "loss" : undefined,
+      });
+    }
+    if (effectiveRr !== null) {
+      out.push({
+        label: "R",
+        value: `${effectiveRr > 0 ? "+" : ""}${effectiveRr}R`,
+        tone: "gold",
+      });
+    }
+    if (autoHoldDuration) {
+      out.push({ label: "Held", value: autoHoldDuration });
+    }
+    return out;
+  }, [movePts, effectiveRr, autoHoldDuration]);
 
   // Premature entry warning (<09:33 NY time)
   const premature = entryEdited && entryTime !== "" && entryTime < "09:33";
@@ -793,10 +827,12 @@ function EntryFormModalInner({
       setSaveError("Check the trade details — something needs fixing.");
       return false;
     }
-    if (!entryTime.trim() || !exitTime.trim() || heldMin === null) {
+    const hasEntryTime = Boolean(entryTime.trim());
+    const hasExitTime = Boolean(exitTime.trim());
+    if (hasEntryTime !== hasExitTime || (hasEntryTime && hasExitTime && heldMin === null)) {
       setStep("trade");
       setDir(-1);
-      setSaveError(heldMin === null ? "Exit time must be at or after entry time." : "Enter both entry and exit times.");
+      setSaveError(hasEntryTime !== hasExitTime ? "Enter both entry and exit times." : "Exit time must be at or after entry time.");
       return false;
     }
     if (levelNote) {
@@ -880,8 +916,8 @@ function EntryFormModalInner({
         if (!pnlText) return { ok: false, hint: "Enter the net P&L" };
         if (pnlInvalid) return { ok: false, hint: "Numbers only — negative for a loss" };
         if (!direction) return { ok: false, hint: "Choose long or short" };
-        if (!entryTime.trim() || !exitTime.trim()) return { ok: false, hint: "Enter both entry and exit times" };
-        if (heldMin === null) return { ok: false, hint: "Exit time must be at or after entry time" };
+        if (Boolean(entryTime.trim()) !== Boolean(exitTime.trim())) return { ok: false, hint: "Enter both entry and exit times" };
+        if (entryTime.trim() && exitTime.trim() && heldMin === null) return { ok: false, hint: "Exit time must be at or after entry time" };
         if (levelNote) return { ok: false, hint: levelNote };
         if (!quantityOk) return { ok: false, hint: "Enter the quantity" };
         return { ok: true, hint: null };
@@ -1162,271 +1198,195 @@ function EntryFormModalInner({
                     </div>
                   </motion.div>
 
-                  {/* Hero Net P&L Card — exact geometry with fixed caret */}
-                  <div
-                    onClick={() => document.getElementById("add-pnl")?.focus()}
-                    className="cursor-text rounded-[26px] border border-line bg-raised px-6 py-7 text-center transition-[border-color,box-shadow] duration-150 focus-within:border-gold/50 focus-within:ring-4 focus-within:ring-gold/10"
-                  >
-                    <label htmlFor="add-pnl" className="block text-[13px] font-medium text-muted">
-                      Net P&amp;L
-                    </label>
-                    <div className="mt-3 flex items-baseline justify-center gap-1.5">
-                      <span className="text-[28px] text-faint">{sym}</span>
-                      <div className="relative inline-flex items-baseline">
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "pointer-events-none select-none whitespace-pre text-[44px] font-semibold tracking-[-0.03em] tabular-nums",
-                            pnl === "" ? "text-faint/60" : "invisible",
-                          )}
-                        >
-                          {pnl || "0.00"}
-                        </span>
-                        <input
-                          id="add-pnl"
-                          autoFocus={!editing}
-                          inputMode="decimal"
-                          enterKeyHint="next"
-                          autoComplete="off"
-                          value={pnl}
-                          onChange={(e) => setPnl(cleanNumber(e.target.value))}
-                          aria-invalid={pnlInvalid || undefined}
-                          className={cn(
-                            "absolute inset-0 w-full border-0 bg-transparent p-0 text-left text-[44px] font-semibold tracking-[-0.03em] tabular-nums text-ink !shadow-none !outline-none !ring-0",
-                            pnlNumber > 0 && "text-profit",
-                            pnlNumber < 0 && "text-loss",
-                            pnlInvalid && "text-loss",
-                          )}
+                  <div className="space-y-6">
+                    {/* Live Result Hero — auto-calculates from Direction + Entry + Exit + Size with manual override */}
+                    <LivePnlHero
+                      id="add-pnl"
+                      sym={sym}
+                      value={pnl}
+                      onChange={(raw) => {
+                        const cleaned = cleanNumber(raw);
+                        setPnlManualOverride(cleaned.trim() !== "");
+                        setPnl(cleaned);
+                      }}
+                      autoFocus={!editing}
+                      invalid={pnlInvalid}
+                      autoPnl={autoPnl}
+                      isAutoSynced={autoPnl !== null && !pnlManualOverride}
+                      onResetAuto={() => {
+                        if (autoPnl !== null) {
+                          setPnlManualOverride(false);
+                          setPnl(String(autoPnl));
+                        }
+                      }}
+                      metrics={heroMetrics}
+                    />
+
+                    {/* 1. Direction — immediately visible, zero delay */}
+                    <div className="space-y-2.5">
+                      <SectionLabel done={direction !== null}>Direction</SectionLabel>
+                      <BinaryChoice
+                        value={direction === null ? null : direction === "long"}
+                        onChange={(v) => {
+                          haptic.selection();
+                          setDirection(v ? "long" : "short");
+                        }}
+                        options={["Long", "Short"]}
+                      />
+                    </div>
+
+                    {/* 2. Entry & Exit — unified gold-on-black cards + custom NY time wheel */}
+                    <div className="space-y-2.5">
+                      <SectionLabel done={entryN !== null && exitN !== null}>Entry &amp; exit</SectionLabel>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <ExecutionPriceCard
+                          id="add-entry-price"
+                          title="Entry"
+                          tone="gold"
+                          glyph={<GlyphArrowIn />}
+                          instrument={finalInstrument}
+                          price={entryPrice}
+                          onPrice={(v) => setEntryPrice(cleanPrice(v))}
+                          time={entryTime}
+                          onTime={(v) => {
+                            setEntryEdited(true);
+                            setEntryTime(v);
+                          }}
+                          timeId="add-entry-time"
+                          timeInvalid={timeChronologyInvalid}
+                        />
+                        <ExecutionPriceCard
+                          id="add-exit-price"
+                          title="Exit"
+                          tone="neutral"
+                          glyph={<GlyphArrowOut />}
+                          instrument={finalInstrument}
+                          price={exitPrice}
+                          onPrice={(v) => setExitPrice(cleanPrice(v))}
+                          time={exitTime}
+                          onTime={setExitTime}
+                          timeId="add-exit-time"
+                          timeInvalid={timeChronologyInvalid}
+                          foot={
+                            movePts !== null || heldMin !== null ? (
+                              <>
+                                {movePts !== null && (
+                                  <span className={cn("font-medium", movePts > 0 && "text-profit", movePts < 0 && "text-loss")}>
+                                    {movePts > 0 ? "+" : movePts < 0 ? "−" : ""}
+                                    {fmtPts(Math.abs(movePts))} pts
+                                  </span>
+                                )}
+                                {movePts !== null && heldMin !== null && " · "}
+                                {heldMin !== null && `held ${fmtHeld(heldMin)}`}
+                              </>
+                            ) : undefined
+                          }
                         />
                       </div>
-                    </div>
-                    <p className="mt-2 min-h-5 text-[12.5px] text-faint">
-                      {pnlInvalid ? <span className="text-loss">Numbers only — negative for a loss</span> : "Negative for a loss"}
-                    </p>
-                  </div>
+                      {timeChronologyInvalid && (
+                        <p role="status" className="px-1 text-[12.5px] text-loss">
+                          Exit time must be at or after entry time.
+                        </p>
+                      )}
 
-                  {/* Direction Selection */}
-                  <AnimatePresence initial={false}>
-                    {showDirection && (
-                      <Reveal glow key="add-direction" delay={0.08}>
-                        <div className="space-y-3">
-                          <Label done={direction !== null}>Direction</Label>
-                          <BinaryChoice
-                            value={direction === null ? null : direction === "long"}
-                            onChange={(v) => {
-                              haptic.selection();
-                              setDirection(v ? "long" : "short");
-                            }}
-                            options={["Long", "Short"]}
-                          />
-                        </div>
-                      </Reveal>
-                    )}
-                  </AnimatePresence>
+                      <ForexFactoryFormProfile date={date} entryTime={entryTime} />
 
-                  {/* Entry & Exit — delayed (720ms) super-smooth de-blur entrance with zero flash */}
-                  <AnimatePresence initial={false}>
-                    {showLevels && (
-                      <motion.div
-                        key="add-levels-group"
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={{
-                          height: { duration: 0.58, ease: FLOW_SMOOTH },
-                          opacity: { duration: 0.42, delay: 0.08 },
-                        }}
-                        className="overflow-hidden"
-                      >
-                        <motion.div
-                          initial={{ opacity: 0, y: 24, filter: "blur(14px)" }}
-                          animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-                          transition={{
-                            duration: 0.68,
-                            ease: [0.16, 1, 0.3, 1],
-                          }}
-                          className="relative space-y-3 pt-7"
-                        >
-                          {/* Subtle Apple luminous shimmer sweep upon entrance */}
+                      <AnimatePresence initial={false}>
+                        {showPremature && (
                           <motion.div
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: [0, 0.45, 0] }}
-                            transition={{ duration: 1.0, ease: "easeOut", delay: 0.1 }}
-                            className="pointer-events-none absolute -inset-x-2 top-4 h-16 rounded-3xl bg-gradient-to-b from-gold/15 via-gold/5 to-transparent blur-md"
-                            aria-hidden
-                          />
-                          <Label hint="price & time · optional" done={entryN !== null && exitN !== null}>
-                            Entry &amp; exit
-                          </Label>
-                          <div className="grid grid-cols-2 gap-3">
-                            <TicketCard
-                              id="add-entry-price"
-                              title="Entry"
-                              tile="bg-gradient-to-b from-gold-strong to-gold-deep"
-                              glyph={<GlyphArrowIn />}
-                              price={entryPrice}
-                              onPrice={(v) => setEntryPrice(cleanPrice(v))}
-                              time={entryTime}
-                              onTime={(v) => {
-                                setEntryEdited(true);
-                                setEntryTime(v);
-                              }}
-                              timeId="add-entry-time"
-                            />
-                            <TicketCard
-                              id="add-exit-price"
-                              title="Exit"
-                              tile="bg-gradient-to-b from-[#8f99a8] to-[#667085]"
-                              glyph={<GlyphArrowOut />}
-                              price={exitPrice}
-                              onPrice={(v) => setExitPrice(cleanPrice(v))}
-                              time={exitTime}
-                              onTime={setExitTime}
-                              timeId="add-exit-time"
-                              foot={
-                                movePts !== null || heldMin !== null ? (
-                                  <>
-                                    {movePts !== null && (
-                                      <span className={cn("font-medium", movePts > 0 && "text-profit", movePts < 0 && "text-loss")}>
-                                        {movePts > 0 ? "+" : movePts < 0 ? "−" : ""}
-                                        {fmtPts(Math.abs(movePts))} pts
-                                      </span>
-                                    )}
-                                    {movePts !== null && heldMin !== null && " · "}
-                                    {heldMin !== null && `held ${fmtHeld(heldMin)}`}
-                                  </>
-                                ) : undefined
-                              }
+                            key="premature"
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: "auto" }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={FLOW_EXPAND}
+                            className="overflow-hidden"
+                            role="alert"
+                          >
+                            <p className="flex items-start gap-2.5 rounded-2xl border border-gold/40 bg-gold/[0.07] p-3 text-[12.5px] leading-relaxed text-ink">
+                              <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-gold" />
+                              <span>
+                                <strong className="text-gold">Premature entry (&lt;09:33).</strong> Efficiency comes from process-oriented patience, not impulsive execution.
+                              </span>
+                            </p>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    {/* 3. Size & Risk — Quantity + inline progressive disclosure for SL/TP */}
+                    <div className="space-y-3">
+                      <div className="space-y-2.5">
+                        <SectionLabel done={quantityOk} htmlFor="add-qty">
+                          Quantity
+                        </SectionLabel>
+                        <div className="flex items-center gap-3">
+                          <div
+                            onClick={() => document.getElementById("add-qty")?.focus()}
+                            className="flex h-14 min-w-0 flex-1 cursor-text items-center rounded-2xl border border-line bg-raised px-5 transition-colors duration-150 focus-within:border-gold/60"
+                          >
+                            <input
+                              id="add-qty"
+                              inputMode="decimal"
+                              enterKeyHint="done"
+                              autoComplete="off"
+                              value={quantity}
+                              onChange={(e) => setQuantity(e.target.value.replace(/[^\d.]/g, ""))}
+                              placeholder="1"
+                              className="w-full min-w-0 border-0 bg-transparent p-0 text-[24px] font-semibold tracking-tight text-ink tabular-nums !shadow-none !outline-none !ring-0 placeholder:text-muted/50"
                             />
                           </div>
+                          <Stepper label="Quantity" onStep={stepQuantity} canDecrement={!(quantityValue <= 1)} />
+                        </div>
+                      </div>
 
-                          <ForexFactoryFormProfile date={date} entryTime={entryTime} />
-
-                          {/* Premature Entry Alert */}
-                          <AnimatePresence initial={false}>
-                            {showPremature && (
-                              <motion.div
-                                key="premature"
-                                initial={{ opacity: 0, height: 0 }}
-                                animate={{ opacity: 1, height: "auto" }}
-                                exit={{ opacity: 0, height: 0 }}
-                                transition={FLOW_EXPAND}
-                                className="overflow-hidden"
-                                role="alert"
-                              >
-                                <p className="flex items-start gap-2.5 rounded-2xl border border-gold/40 bg-gold/[0.07] p-3 text-[12.5px] leading-relaxed text-ink">
-                                  <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-gold" />
-                                  <span>
-                                    <strong className="text-gold">Premature entry (&lt;09:33).</strong> Efficiency comes from process-oriented patience, not impulsive execution.
-                                  </span>
-                                </p>
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
-
-                          {/* Progressive Stop Loss & Take Profit disclosure */}
-                          <AnimatePresence initial={false}>
-                            {!levelsOpen && (
-                              <Collapse key="add-sltp-btn">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    haptic.selection();
-                                    setLevelsOpen(true);
-                                  }}
-                                  className="flex min-h-11 items-center gap-1.5 text-[15px] font-medium text-gold transition-opacity hover:opacity-80"
-                                >
-                                  <IconPlus /> Add stop loss &amp; take profit
-                                </button>
-                              </Collapse>
-                            )}
-                          </AnimatePresence>
-                        </motion.div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  {/* Stop Loss & Take Profit — exact TicketCards + StatStrip */}
-                  <AnimatePresence initial={false}>
-                    {showLevels && levelsOpen && (
-                      <Reveal key="add-sltp">
-                        <div className="space-y-3">
-                          <Label hint="optional" done={stopN !== null && targetN !== null}>
-                            Stop loss &amp; take profit
-                          </Label>
-                          <div className="grid grid-cols-2 gap-3">
-                            <TicketCard
+                      {!levelsOpen ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic.selection();
+                            setLevelsOpen(true);
+                          }}
+                          className="flex min-h-10 items-center gap-1.5 text-[14px] font-medium text-gold transition-opacity hover:opacity-80"
+                        >
+                          <IconPlus /> Add stop loss &amp; take profit
+                        </button>
+                      ) : (
+                        <div className="space-y-3 pt-1">
+                          <SectionLabel done={stopN !== null && targetN !== null}>Stop loss &amp; take profit</SectionLabel>
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <ExecutionPriceCard
                               id="add-stop-loss"
                               title="Stop loss"
-                              tile="bg-loss"
+                              tone="loss"
                               glyph={<GlyphStop />}
+                              instrument={finalInstrument}
                               price={stopLoss}
                               onPrice={(v) => setStopLoss(cleanPrice(v))}
                               invalid={levelNote !== null && stopN !== null && entryN !== null && (isLong ? stopN >= entryN : stopN <= entryN)}
-                              foot={riskPts !== null ? `${fmtPts(riskPts)} pts from entry` : ""}
+                              foot={riskPts !== null ? `${fmtPts(riskPts)} pts from entry` : undefined}
                             />
-                            <TicketCard
+                            <ExecutionPriceCard
                               id="add-take-profit"
                               title="Take profit"
-                              tile="bg-profit"
+                              tone="profit"
                               glyph={<GlyphTarget />}
+                              instrument={finalInstrument}
                               price={takeProfit}
                               onPrice={(v) => setTakeProfit(cleanPrice(v))}
                               invalid={levelNote !== null && targetN !== null && entryN !== null && (isLong ? targetN <= entryN : targetN >= entryN)}
-                              foot={rewardPts !== null ? `${fmtPts(rewardPts)} pts from entry` : ""}
+                              foot={rewardPts !== null ? `${fmtPts(rewardPts)} pts from entry` : undefined}
                             />
                           </div>
-                          <AnimatePresence initial={false}>
-                            {levelNote && (
-                              <Collapse key="add-level-note">
-                                <p role="status" className="px-1 text-[13px] text-loss">
-                                  {levelNote}
-                                </p>
-                              </Collapse>
-                            )}
-                          </AnimatePresence>
-                          <AnimatePresence initial={false}>
-                            {levelStats.length > 0 && (
-                              <Collapse key="add-level-stats">
-                                <StatStrip stats={levelStats} />
-                              </Collapse>
-                            )}
-                          </AnimatePresence>
+                          {levelNote && (
+                            <p role="status" className="px-1 text-[12.5px] text-loss">
+                              {levelNote}
+                            </p>
+                          )}
+                          {levelStats.length > 0 && <StatStrip stats={levelStats} />}
                         </div>
-                      </Reveal>
-                    )}
-                  </AnimatePresence>
-
-                  {/* Quantity — exact input & Stepper */}
-                  <AnimatePresence initial={false}>
-                    {showSizing && (
-                      <Reveal key="add-sizing" delay={0.12}>
-                        <div className="space-y-3">
-                          <Label done={quantityOk} hint="contracts, shares or lots" htmlFor="add-qty">
-                            Quantity
-                          </Label>
-                          <div className="flex items-center gap-3">
-                            <div
-                              onClick={() => document.getElementById("add-qty")?.focus()}
-                              className="flex h-14 min-w-0 flex-1 cursor-text items-center rounded-2xl border border-line bg-raised px-5 transition-[border-color,box-shadow] duration-150 focus-within:border-gold/50 focus-within:ring-4 focus-within:ring-gold/10"
-                            >
-                              <input
-                                id="add-qty"
-                                inputMode="decimal"
-                                enterKeyHint="done"
-                                autoComplete="off"
-                                value={quantity}
-                                onChange={(e) => setQuantity(e.target.value.replace(/[^\d.]/g, ""))}
-                                placeholder="1"
-                                className="w-full min-w-0 border-0 bg-transparent p-0 text-[26px] font-semibold tracking-tight text-ink tabular-nums !shadow-none !outline-none !ring-0 placeholder:text-faint/60"
-                              />
-                            </div>
-                            <Stepper label="Quantity" onStep={stepQuantity} canDecrement={!(quantityValue <= 1)} />
-                          </div>
-                        </div>
-                      </Reveal>
-                    )}
-                  </AnimatePresence>
+                      )}
+                    </div>
+                  </div>
                 </div>
               )}
 

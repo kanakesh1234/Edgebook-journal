@@ -447,7 +447,7 @@ function AccountPane() {
           {driveStatus === "auth_required" && (
             <Row
               native
-              href={`/api/auth/google/start?next=${encodeURIComponent("/settings")}`}
+              href={`/api/auth/google/start?reconnect=1&next=${encodeURIComponent("/settings")}`}
               title="Reconnect Google Drive"
               chevron
             />

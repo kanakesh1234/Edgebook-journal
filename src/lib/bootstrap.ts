@@ -27,8 +27,10 @@ export function useBootstrap() {
     bootstrapped = true;
 
     const boot = async () => {
-      // Start downloading the journal NOW, in parallel with the session check (saves one full round-trip chain).
-      prefetchJournal();
+      // Start downloading the journal in parallel with the session check on app routes
+      // (skip on /login so guests never trigger a spurious 401 in the browser console).
+      const onLogin = typeof window !== "undefined" && window.location.pathname.startsWith("/login");
+      if (!onLogin) prefetchJournal();
       let googleUser: User | null = null;
       let driveState: "connected" | "auth_required" | "temporarily_unavailable" | "not_authorized" | null = null;
       let serverReachable = false;

@@ -5,10 +5,11 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useDragControls, useReducedMotion } from "motion/react";
 import { groupByDay, monthGrid, type MonthCell } from "@/lib/stats";
 import type { Challenge, CurrencyCode, JournalEntry, NoTradeLog } from "@/lib/types";
-import { formatDateFull, formatDateMedium, formatMoney, formatSignedMoney, monthLabel, todayKey } from "@/lib/format";
+import { MASKED_BALANCE, formatDateFull, formatDateMedium, formatMoney, formatSignedMoney, monthLabel, todayKey } from "@/lib/format";
 import { calendarUtcDate, nyMonthYear } from "@/lib/tz";
 import { summarizeTradeMistakeForFeed } from "@/lib/ai-brain";
 import { useCountUp } from "@/lib/hooks";
+import { useUi } from "@/lib/ui-store";
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
 
@@ -137,6 +138,7 @@ export function CalendarView({
   const router = useRouter();
   const reduce = useReducedMotion();
   const sheetDragControls = useDragControls();
+  const hideBalances = useUi((s) => s.hideBalances);
 
   const [view, setView] = useState(() => nyMonthYear());
   const [dir, setDir] = useState<number>(1);
@@ -299,6 +301,7 @@ export function CalendarView({
               value={displayedHeroPnl}
               currency={currency}
               tone={headlineTone}
+              masked={hideBalances}
               className="mt-2 text-[34px] sm:text-[46px]"
             />
 
@@ -330,7 +333,7 @@ export function CalendarView({
                   )}
                   {monthStats.bestDay && (
                     <span className="ml-2 hidden text-faint sm:inline">
-                      · Best {formatSignedMoney(monthStats.bestDay.pnl, currency)}
+                      · Best {formatSignedMoney(monthStats.bestDay.pnl, currency, { masked: hideBalances })}
                     </span>
                   )}
                 </>
@@ -516,7 +519,7 @@ export function CalendarView({
                           animate={{ opacity: 1, y: 0, scale: 1 }}
                           transition={{ duration: 0.42, delay: staggerDelay, ease: SPRING_EASE }}
                           style={tintStyle}
-                          aria-label={`${formatDateFull(cell.key)}${pnl !== null ? `, ${formatSignedMoney(pnl, currency)}` : ", no trades"}`}
+                          aria-label={`${formatDateFull(cell.key)}${pnl !== null ? `, ${formatSignedMoney(pnl, currency, { masked: hideBalances })}` : ", no trades"}`}
                           aria-pressed={isSelected}
                           className={cn(
                             "group relative flex flex-col justify-between rounded-[12px] border p-1.5 text-left outline-none transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-[1px] active:scale-[0.97] sm:rounded-[14px] sm:p-2.5",
@@ -578,8 +581,9 @@ export function CalendarView({
                                   pnl > 0 ? "text-profit" : "text-loss",
                                 )}
                               >
-                                {pnl > 0 ? "+" : "−"}$
-                                {Math.abs(pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+                                {hideBalances
+                                  ? MASKED_BALANCE
+                                  : `${pnl > 0 ? "+" : "−"}$${Math.abs(pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}`}
                               </span>
                             </span>
                           )}
@@ -612,7 +616,9 @@ export function CalendarView({
                           )}
                         >
                           {wkSummary.trades > 0
-                            ? `${wkSummary.pnl > 0 ? "+" : wkSummary.pnl < 0 ? "−" : ""}$${Math.abs(wkSummary.pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}`
+                            ? hideBalances
+                              ? MASKED_BALANCE
+                              : `${wkSummary.pnl > 0 ? "+" : wkSummary.pnl < 0 ? "−" : ""}$${Math.abs(wkSummary.pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}`
                             : "—"}
                         </p>
                         <p className="mt-1 text-[10.5px] text-faint">
@@ -642,7 +648,9 @@ export function CalendarView({
                     Wk {w.weekIndex + 1}
                   </span>
                   <span className={cn("num font-mono text-xs", w.pnl > 0 ? "text-profit" : w.pnl < 0 ? "text-loss" : "text-muted")}>
-                    {w.pnl > 0 ? "+" : w.pnl < 0 ? "−" : ""}${Math.abs(w.pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+                    {hideBalances
+                      ? MASKED_BALANCE
+                      : `${w.pnl > 0 ? "+" : w.pnl < 0 ? "−" : ""}$${Math.abs(w.pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}`}
                   </span>
                   <span className="text-[10.5px] text-faint">· {w.trades}</span>
                 </div>
@@ -734,6 +742,7 @@ export function CalendarView({
                           {formatSignedMoney(
                             selectedEntries.reduce((s, e) => s + e.pnl, 0),
                             currency,
+                            { masked: hideBalances },
                           )}
                         </span>
                       </>
@@ -800,7 +809,7 @@ export function CalendarView({
                               e.pnl > 0 ? "text-profit" : e.pnl < 0 ? "text-loss" : "text-muted",
                             )}
                           >
-                            {formatSignedMoney(e.pnl, currency)}
+                            {formatSignedMoney(e.pnl, currency, { masked: hideBalances })}
                           </span>
                           {e.rr != null && (
                             <p className="num text-[11px] text-faint">
@@ -930,13 +939,29 @@ function SignedMoneyHero({
   value,
   currency,
   tone,
+  masked = false,
   className,
 }: {
   value: number;
   currency: CurrencyCode;
   tone: "profit" | "loss" | "neutral";
+  masked?: boolean;
   className?: string;
 }) {
+  if (masked) {
+    return (
+      <p
+        className={cn(
+          "kpi tabular leading-none tracking-[-0.04em]",
+          tone === "profit" ? "text-profit" : tone === "loss" ? "text-loss" : "text-ink",
+          className,
+        )}
+        aria-label={MASKED_BALANCE}
+      >
+        {MASKED_BALANCE}
+      </p>
+    );
+  }
   const absText = formatMoney(Math.abs(value), currency, { decimals: 2 });
   const sign = value > 0 ? "+" : value < 0 ? "−" : "";
   const full = `${sign}${absText}`;

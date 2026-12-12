@@ -47,8 +47,13 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
   const isBacktestingWorkspace = pathname.startsWith("/backtesting/session") || pathname === "/lessons/new";
 
   useEffect(() => {
-    if (status === "guest") router.replace("/login");
-  }, [status, router]);
+    if (status === "guest") {
+      const target = pathname && pathname !== "/" && pathname !== "/dashboard"
+        ? `/login?next=${encodeURIComponent(pathname)}`
+        : "/login";
+      router.replace(target);
+    }
+  }, [status, router, pathname]);
 
   if (status !== "authenticated") return <Splash />;
 

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getGoogleConfig } from "@/lib/server/google-config";
-import { APP_SESSION_COOKIE, openAppSession, readCookie, sessionCookieOptions } from "@/lib/server/session";
+import { APP_SESSION_COOKIE, openAppSession, readCookie } from "@/lib/server/session";
 import { accountRefreshToken, clearDriveAuth, getAccount } from "@/lib/server/accounts";
+import { invalidateDriveCache } from "@/lib/server/authed-drive";
 import { revokeToken } from "@/lib/server/drive";
 
 export const dynamic = "force-dynamic";
@@ -18,10 +19,10 @@ export async function POST(request: Request) {
 
   if (config && session) {
     const account = await getAccount(session.email);
-    const secret = process.env.GOOGLE_TOKEN_SECRET ?? config.clientSecret;
-    const refreshToken = account ? accountRefreshToken(account, secret) : null;
+    const refreshToken = account ? accountRefreshToken(account, config.tokenSecret) : null;
     if (refreshToken) await revokeToken(refreshToken);
     await clearDriveAuth(session.email);
+    invalidateDriveCache(session.email);
   }
 
   const res = NextResponse.json({ ok: true });

@@ -1,5 +1,6 @@
 /* SERVER-ONLY module — import exclusively from route handlers (src/app/api/**). Never import from client components. */
 import crypto from "node:crypto";
+import { getGoogleConfig } from "./google-config";
 import { decryptToken, encryptToken } from "./tokens";
 import { readMetaJson, updateMetaJson } from "./admin-drive";
 
@@ -188,7 +189,7 @@ export function accountRefreshToken(account: EdgeBookAccount, secret: string): s
  * one user is useless for another.
  */
 function tokenSecretFor(email: string): string {
-  const base = process.env.GOOGLE_TOKEN_SECRET ?? process.env.GOOGLE_CLIENT_SECRET ?? "";
+  const base = getGoogleConfig()?.tokenSecret ?? (process.env.GOOGLE_TOKEN_SECRET?.trim() || process.env.GOOGLE_CLIENT_SECRET?.trim() || "");
   return cryptoHash(`${base}:${email.toLowerCase()}`);
 }
 

@@ -237,40 +237,36 @@ function getBiasTint(id: string): {
   if (key === "bullish" || key.includes("bull")) {
     return {
       id: "bullish",
-      thumb:
-        "border-[#49b675]/45 bg-[#49b675]/[0.16] shadow-[0_6px_18px_-8px_rgba(73,182,117,0.55),inset_0_1px_0_rgba(255,255,255,0.16)] dark:bg-[#49b675]/[0.20]",
-      text: "text-[#2c7a4b] dark:text-[#6fd396]",
-      badge: "border-[#49b675]/40 bg-[#49b675]/[0.14] text-[#2c7a4b] dark:text-[#6fd396]",
-      dot: "bg-[#49b675]",
+      thumb: "border-profit/45 bg-profit/[0.14] shadow-sm",
+      text: "text-profit",
+      badge: "border-profit/40 bg-profit/[0.14] text-profit",
+      dot: "bg-profit",
     };
   }
   if (key === "bearish" || key.includes("bear")) {
     return {
       id: "bearish",
-      thumb:
-        "border-[#e06c75]/45 bg-[#e06c75]/[0.16] shadow-[0_6px_18px_-8px_rgba(224,108,117,0.55),inset_0_1px_0_rgba(255,255,255,0.16)] dark:bg-[#e06c75]/[0.20]",
-      text: "text-[#a93b44] dark:text-[#f08b93]",
-      badge: "border-[#e06c75]/40 bg-[#e06c75]/[0.14] text-[#a93b44] dark:text-[#f08b93]",
-      dot: "bg-[#e06c75]",
+      thumb: "border-loss/45 bg-loss/[0.14] shadow-sm",
+      text: "text-loss",
+      badge: "border-loss/40 bg-loss/[0.14] text-loss",
+      dot: "bg-loss",
     };
   }
   if (key === "unclear" || key.includes("unclear")) {
     return {
       id: "unclear",
-      thumb:
-        "border-[#e5a84b]/45 bg-[#e5a84b]/[0.16] shadow-[0_6px_18px_-8px_rgba(229,168,75,0.5),inset_0_1px_0_rgba(255,255,255,0.16)] dark:bg-[#e5a84b]/[0.20]",
-      text: "text-[#9a6210] dark:text-[#f2c172]",
-      badge: "border-[#e5a84b]/40 bg-[#e5a84b]/[0.14] text-[#9a6210] dark:text-[#f2c172]",
-      dot: "bg-[#e5a84b]",
+      thumb: "border-gold/45 bg-gold/[0.14] shadow-sm",
+      text: "text-gold-deep dark:text-gold",
+      badge: "border-gold/40 bg-gold/[0.14] text-gold-deep dark:text-gold",
+      dot: "bg-gold-strong",
     };
   }
   return {
     id: "neutral",
-    thumb:
-      "border-line-strong bg-surface shadow-[0_4px_14px_-6px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.14)] dark:border-white/[0.18] dark:bg-white/[0.11]",
+    thumb: "border-line-strong bg-surface shadow-sm",
     text: "text-ink",
-    badge: "border-line-strong bg-ink/[0.06] text-ink dark:border-white/[0.16] dark:bg-white/[0.09]",
-    dot: "bg-[#8e8e93]",
+    badge: "border-line-strong bg-raised text-ink",
+    dot: "bg-faint",
   };
 }
 
@@ -280,18 +276,18 @@ function getStateColorClasses(opt: { id: string; label: string; color?: DailyBia
   }
   const key = `${opt.id} ${opt.label}`.toLowerCase();
   if (key.includes("swept") && !key.includes("unswept")) {
-    return "border-[#49b675]/45 bg-[#49b675]/[0.16] text-[#2c7a4b] dark:text-[#6fd396]";
+    return "border-profit/45 bg-profit/[0.14] text-profit";
   }
   if (key.includes("develop") || key.includes("testing")) {
-    return "border-[#e5a84b]/45 bg-[#e5a84b]/[0.16] text-[#9a6210] dark:text-[#f2c172]";
+    return "border-gold/45 bg-gold/[0.14] text-gold-deep dark:text-gold";
   }
   if (key.includes("invalid") || key.includes("bear")) {
-    return "border-[#e06c75]/45 bg-[#e06c75]/[0.16] text-[#a93b44] dark:text-[#f08b93]";
+    return "border-loss/45 bg-loss/[0.14] text-loss";
   }
   if (key.includes("fresh") || key.includes("valid") || key.includes("confirm") || key.includes("respect") || key.includes("bull")) {
-    return "border-[#49b675]/45 bg-[#49b675]/[0.16] text-[#2c7a4b] dark:text-[#6fd396]";
+    return "border-profit/45 bg-profit/[0.14] text-profit";
   }
-  return "border-line-strong bg-ink/[0.08] text-ink dark:border-white/[0.18] dark:bg-white/[0.12]";
+  return "border-line-strong bg-overlay text-ink";
 }
 
 /**
@@ -321,7 +317,7 @@ function ViewModeSegmented({
         "relative inline-grid grid-cols-2 items-stretch",
         borderless
           ? "rounded-[10px]"
-          : "rounded-[12px] border border-line/80 bg-ink/[0.05] p-0.5 dark:border-white/[0.08] dark:bg-[#111116]/90",
+          : "rounded-[12px] border border-line bg-raised p-0.5",
       )}
     >
       {options.map((opt, idx) => {
@@ -361,7 +357,7 @@ function ViewModeSegmented({
               <motion.span
                 layoutId="db-view-mode-thumb"
                 transition={reduce ? { duration: 0.12 } : SPRING_SEGMENT}
-                className="absolute inset-0 -z-10 rounded-[10px] border border-line-strong/80 bg-surface shadow-[0_3px_10px_-4px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.14)] dark:border-white/[0.16] dark:bg-white/[0.11]"
+                className="absolute inset-0 -z-10 rounded-[10px] border border-line-strong bg-surface shadow-sm"
               />
             )}
             <span>{opt.label}</span>
@@ -418,8 +414,7 @@ function BiasSegmentedControl({
       role="radiogroup"
       aria-label={label}
       className={cn(
-        "relative grid min-h-[52px] w-full items-stretch rounded-[16px] border border-line/85 bg-ink/[0.045] p-1",
-        "shadow-[inset_0_1px_3px_rgba(0,0,0,0.08)] dark:border-white/[0.08] dark:bg-[#111116]/90 dark:shadow-[inset_0_1px_3px_rgba(0,0,0,0.45)]",
+        "relative grid min-h-[52px] w-full items-stretch rounded-[16px] border border-line bg-raised p-1",
       )}
       style={{
         ...WEBKIT_BLUR_MD,
@@ -1216,13 +1211,12 @@ function CompactHorizontalTile({
         style={WEBKIT_BLUR_MD}
         className={cn(
           "db-touch-44 relative flex h-full min-h-[62px] w-full items-center gap-2.5 overflow-hidden rounded-[18px] border px-3 py-2.5 text-left outline-none",
-          "before:pointer-events-none before:absolute before:inset-x-3 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-white/[0.12] before:to-transparent",
-          "transition-[border-color,background-color,box-shadow,filter] duration-200 focus-visible:ring-2 focus-visible:ring-gold",
+          "transition-[border-color,background-color,box-shadow] duration-200 focus-visible:ring-2 focus-visible:ring-gold",
           editMode && canEdit
-            ? "cursor-grab border-gold/45 bg-raised/92 active:cursor-grabbing dark:bg-[#191820]/94"
+            ? "cursor-grab border-gold/45 bg-raised active:cursor-grabbing"
             : filled
               ? hue.cardFilled
-              : "border-line/80 bg-raised/85 shadow-[0_4px_14px_-10px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.06)] hover:border-line-strong hover:bg-raised dark:border-white/[0.075] dark:bg-white/[0.035] dark:hover:border-white/[0.15] dark:hover:bg-white/[0.055]",
+              : "border-line bg-raised hover:border-line-strong hover:bg-overlay/60",
         )}
       >
         <motion.span
@@ -1382,7 +1376,7 @@ function CompactTileEditSheet({
       exit={reduce ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.985 }}
       transition={reduce ? { duration: 0.12 } : SPRING_PANEL}
       style={WEBKIT_BLUR_XL}
-      className="space-y-3 rounded-[18px] border border-gold/40 bg-raised/98 p-3.5 shadow-[0_14px_34px_-14px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.08)] dark:bg-[#17171e]/98"
+      className="space-y-3 rounded-[18px] border border-gold/40 bg-raised p-3.5 shadow-panel"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -1622,7 +1616,7 @@ function QuickCreateCategorySheet({
       exit={reduce ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.985 }}
       transition={reduce ? { duration: 0.14 } : SPRING_PANEL}
       style={WEBKIT_BLUR_XL}
-      className="space-y-3.5 rounded-[20px] border border-gold/40 bg-raised/98 p-4 shadow-[0_16px_38px_-14px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.08)] dark:bg-[#17171e]/98"
+      className="space-y-3.5 rounded-[20px] border border-gold/40 bg-raised p-4 shadow-panel"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
@@ -1997,17 +1991,20 @@ function InsetInput({
   placeholder,
   label,
   onKeyDown,
+  syncField,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
   label?: string;
   onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  syncField?: string;
 }) {
   return (
     <div className="space-y-1.5 px-3.5 py-3">
       {label && <p className="text-[13px] font-medium text-muted">{label}</p>}
       <input
+        data-sync-field={syncField}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
@@ -3092,7 +3089,7 @@ export function DailyBiasPanel({
           </InsetGroup>
 
           {read.marketPhase && phaseCtxOpts.length > 0 && (
-            <InsetGroup title={`${read.marketPhase.label} context (optional)`} index={1}>
+            <InsetGroup title={`${read.marketPhase.label} context`} index={1}>
               <div className="flex flex-wrap gap-2 p-3">
                 {phaseCtxOpts.map((ctx) => (
                   <ToggleChip
@@ -3784,10 +3781,11 @@ export function DailyBiasPanel({
           </div>
           {(Boolean(executionState) || Boolean(executionStateNote?.trim())) && onChangeExecutionStateNote && (
             <InsetInput
+              syncField="emotionReason"
               label={
                 executionState
-                  ? `What's behind feeling ${formatExecutionState(executionState).toLowerCase()}? (optional)`
-                  : "Context note (optional)"
+                  ? `What's behind feeling ${formatExecutionState(executionState).toLowerCase()}?`
+                  : "Context note"
               }
               value={executionStateNote ?? ""}
               onChange={onChangeExecutionStateNote}
@@ -4344,12 +4342,12 @@ export function DailyBiasPanel({
             exitFocusMode();
           }
         }}
-        className="relative flex flex-col rounded-[22px] border border-gold/35 bg-raised/96 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.09)] dark:bg-[#16161d]/96"
+        className="relative flex flex-col rounded-[22px] border border-gold/35 bg-raised shadow-panel"
       >
         {/* Sticky Top: Decluttered Focus Header + Category Rail with Bias Chip at right end */}
         <div
-          style={{ ...WEBKIT_BLUR_XL, top: stickyTopOffset }}
-          className="sticky z-20 rounded-t-[22px] border-b border-line-soft/80 bg-raised/98 dark:border-white/[0.07] dark:bg-[#16161d]/98"
+          style={{ top: stickyTopOffset }}
+          className="sticky z-20 rounded-t-[22px] border-b border-line bg-raised"
         >
           {/* Part 2 Decluttered Header Row: Back | Icon | Title + 2-line Summary | Pencil | Done */}
           <div className={cn("flex items-center justify-between gap-2", isCompact ? "px-2.5 pt-2.5 pb-2" : "px-3.5 pt-3 pb-2.5")}>
@@ -4671,7 +4669,7 @@ export function DailyBiasPanel({
         {/* Hero Card: Large Tinted Bias Chip + Session Badge + Progress Ring */}
         <div
           style={WEBKIT_BLUR_MD}
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-[18px] border border-line/85 bg-raised/94 px-3.5 py-2.5 shadow-[0_6px_20px_-10px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.09)] dark:border-white/[0.1] dark:bg-[#17171f]/95"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-[18px] border border-line bg-raised px-3.5 py-2.5 shadow-panel"
         >
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {currentBias && biasTint ? (
@@ -4700,7 +4698,7 @@ export function DailyBiasPanel({
                 className={cn(
                   "h-2.5 w-2.5 rounded-full transition-colors",
                   session.killZoneActive
-                    ? "animate-pulse bg-profit shadow-[0_0_10px_rgba(34,197,94,0.85)]"
+                    ? "animate-pulse bg-gold-strong"
                     : "bg-ink/25 dark:bg-white/25",
                 )}
                 aria-hidden
@@ -4787,32 +4785,18 @@ export function DailyBiasPanel({
                   role="status"
                   aria-label={`${formatSessionBadge(session)} · ${session.nyTime} NY`}
                   title={`${formatSessionBadge(session)} · ${session.nyTime} NY`}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line/70 bg-surface/70 dark:border-white/[0.08] dark:bg-white/[0.04]"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-raised px-2.5 text-[11.5px] font-medium text-muted"
                 >
                   <span
                     className={cn(
-                      "h-2.5 w-2.5 rounded-full transition-colors",
+                      "h-2 w-2 rounded-full transition-colors",
                       session.killZoneActive
-                        ? "animate-pulse bg-[#30D158] shadow-[0_0_10px_rgba(48,209,88,0.85)]"
-                        : "bg-ink/25 dark:bg-white/25",
+                        ? "animate-pulse bg-gold-strong"
+                        : "bg-faint",
                     )}
                     aria-hidden
                   />
-                </span>
-              )}
-              {analysis.initialSnapshot && (
-                <span
-                  role="status"
-                  aria-label={`Original read preserved (${analysis.initialSnapshot.session.primaryLabel} · ${analysis.initialSnapshot.session.nyTime})${narrativeUpdated ? " — Updating current read" : ""}`}
-                  title={`Original read preserved (${analysis.initialSnapshot.session.primaryLabel} · ${analysis.initialSnapshot.session.nyTime})${narrativeUpdated ? " — Updating current read" : ""}`}
-                  className={cn(
-                    "inline-flex h-7 w-7 items-center justify-center rounded-full border transition-colors",
-                    narrativeUpdated
-                      ? "border-[#D8B36A]/35 bg-[#D8B36A]/[0.12] text-[#D8B36A]"
-                      : "border-line/70 bg-surface/70 text-muted dark:border-white/[0.08] dark:bg-white/[0.04]",
-                  )}
-                >
-                  <IconHistory className="h-3.5 w-3.5" />
+                  <span className="tabular-nums">{session.nyTime} NY</span>
                 </span>
               )}
             </div>
@@ -4829,16 +4813,16 @@ export function DailyBiasPanel({
                   className={cn(
                     "db-touch-44 inline-flex h-9 w-9 items-center justify-center rounded-full border outline-none transition-colors focus-visible:ring-2 focus-visible:ring-gold",
                     appliedLastFlash
-                      ? "border-[#30D158]/40 bg-[#30D158]/[0.14] text-[#30D158]"
-                      : "border-line/80 bg-surface/80 text-muted hover:border-gold/45 hover:text-ink dark:border-white/[0.08] dark:bg-white/[0.04]",
+                      ? "border-gold/40 bg-gold/[0.14] text-gold"
+                      : "border-line bg-raised text-muted hover:border-gold/45 hover:text-ink",
                   )}
                 >
                   {appliedLastFlash ? <IconCheck className="h-4 w-4" /> : <IconHistory className="h-4 w-4" />}
                 </motion.button>
               )}
 
-              {/* Unified compact glass capsule: Plan | Summary + Edit */}
-              <div className="inline-flex items-center gap-0.5 rounded-[14px] border border-line/80 bg-ink/[0.05] p-0.5 dark:border-white/[0.08] dark:bg-[#111116]/90">
+              {/* Unified compact capsule: Plan | Summary + Edit */}
+              <div className="inline-flex items-center gap-0.5 rounded-[14px] border border-line bg-raised p-0.5">
                 <ViewModeSegmented
                   borderless
                   value={viewMode}
@@ -5216,11 +5200,12 @@ export function DailyBiasPanel({
         <div className="pt-0.5">
           <TextBlock
             id="flow-plan"
+            data-sync-field="thesis"
             aria-label="Quick read"
             value={quickRead}
             onChange={(e) => onChangeQuickRead(e.target.value)}
             placeholder="Quick read…"
-            className="min-h-[2.75rem] rounded-[18px] border-white/[0.08] bg-white/[0.038] py-2.5 text-[14.5px] backdrop-blur-xl"
+            className="min-h-[2.75rem] rounded-[18px] border-line bg-raised py-2.5 text-[14.5px]"
           />
         </div>
       )}

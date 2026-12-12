@@ -9,16 +9,20 @@ import {
   getLastKnownStoredAt,
   getSyncStatus,
   hasPendingDriveSync,
+  IdbDataStore,
+  invalidatePrefetchJournal,
   isCloudWriteActive,
   loadJournalMirror,
   loadLocalJournalFallback,
   markPendingDriveSync,
   mergeJournalPayloads,
   saveJournalMirror,
+  setActiveStore,
   setLastKnownStoredAt,
   setSyncPhase,
   type JournalPayload,
 } from "./services/storage";
+import { useUi } from "./ui-store";
 import { auth, AuthError, type User } from "./services/auth";
 import { dropImageUrl, primeImageUrl } from "./images";
 import { dropVideoUrl, primeVideoUrl } from "./videos";
@@ -105,6 +109,11 @@ export interface EntryDraft {
   lessonIds?: string[];
   /** Automatic macro economic calendar association (America/New_York, non-causal). */
   macroContext?: JournalEntry["macroContext"];
+  tradeEvents?: JournalEntry["tradeEvents"];
+  pricePath?: JournalEntry["pricePath"];
+  postExitPath?: JournalEntry["postExitPath"];
+  postExitWindowMinutes?: JournalEntry["postExitWindowMinutes"];
+  lifecycleMetrics?: JournalEntry["lifecycleMetrics"];
 }
 
 interface AppState {
@@ -166,6 +175,16 @@ interface AppState {
   deleteSetup(id: string): Promise<void>;
   createEntries(drafts: EntryDraft[]): Promise<JournalEntry[]>;
   saveTradeReview(entryId: string, patch: { review?: JournalEntry["review"]; checklist?: JournalEntry["checklist"]; reflection?: JournalEntry["reflection"]; reviewStatus?: JournalEntry["reviewStatus"]; setupQuality?: JournalEntry["setupQuality"] }): Promise<void>;
+  updateEntryLifecycle(
+    entryId: string,
+    patch: {
+      tradeEvents?: JournalEntry["tradeEvents"];
+      pricePath?: JournalEntry["pricePath"];
+      postExitPath?: JournalEntry["postExitPath"];
+      postExitWindowMinutes?: JournalEntry["postExitWindowMinutes"];
+      lifecycleMetrics?: JournalEntry["lifecycleMetrics"];
+    },
+  ): Promise<void>;
   updateSettings(patch: Partial<JournalSettings>): Promise<void>;
   setDayLimit(date: string, amount: number): Promise<boolean>;
   replaceJournal(payload: JournalPayload): Promise<void>;
@@ -499,8 +518,22 @@ export const useApp = create<AppState>((set, get) => ({
   async signUp(name, email, password) {
     try {
       const user = await auth.signUp(name, email, password);
-      await persist(user.id, [], { ...defaultSettings(), traderName: user.name }, [], []);
-      set({ status: "authenticated", user, entries: [], settings: { ...defaultSettings(), traderName: user.name }, dayLogs: [], plans: [] });
+      setActiveStore(new IdbDataStore());
+      _loadFailed = false;
+      _persistFailedAt = 0;
+      clearRetrySchedule();
+      const initialSettings = { ...defaultSettings(), traderName: user.name };
+      await persist(user.id, [], initialSettings, [], []);
+      set({
+        status: "authenticated",
+        user,
+        entries: [],
+        settings: initialSettings,
+        dayLogs: [],
+        plans: [],
+        dailyPlans: {},
+        macroCalendar: { events: [] },
+      });
     } catch (err) {
       if (err instanceof AuthError) throw err;
       throw new AuthError("storage", "Could not create the account on this device.");
@@ -509,13 +542,28 @@ export const useApp = create<AppState>((set, get) => ({
 
   async signIn(email, password) {
     const user = await auth.signIn(email, password);
+    setActiveStore(new IdbDataStore());
+    _loadFailed = false;
+    _persistFailedAt = 0;
+    clearRetrySchedule();
     const payload = (await dataStore.loadJournal(user.id)) ?? { entries: [], settings: defaultSettings() };
+    const loadedEntries = payload.entries ?? [];
+    const loadedPlans = payload.plans ?? [];
+    const loadedDailyPlans = hydrateDailyPlansMap(loadedPlans, payload.dailyPlans);
+    const baseSettings = { ...defaultSettings(), ...(payload.settings ?? {}) };
+    const syncedSettings: JournalSettings = {
+      ...baseSettings,
+      aiBrain: syncAiBrainMemory(loadedEntries, loadedPlans, baseSettings.playbook ?? [], baseSettings.aiBrain),
+    };
     set({
       status: "authenticated",
       user,
-      entries: payload.entries ?? [],
-      settings: { ...defaultSettings(), ...payload.settings },
+      entries: loadedEntries,
+      settings: syncedSettings,
       dayLogs: payload.dayLogs ?? [],
+      plans: loadedPlans,
+      dailyPlans: loadedDailyPlans,
+      macroCalendar: payload.macroCalendar ?? { events: [] },
     });
   },
 
@@ -526,7 +574,27 @@ export const useApp = create<AppState>((set, get) => ({
     } catch {
       /* offline */
     }
-    set({ status: "guest", user: null, entries: [], settings: defaultSettings(), dayLogs: [], plans: [] });
+    _loadFailed = false;
+    _persistFailedAt = 0;
+    clearRetrySchedule();
+    _deletedEntryIds = {};
+    _deletedPlanIds = {};
+    _deletedDayLogs = {};
+    _deletedSetupIds = {};
+    _deletedChallengeIds = {};
+    invalidatePrefetchJournal();
+    setActiveStore(new IdbDataStore());
+    useUi.getState().setDriveStatus("connecting");
+    set({
+      status: "guest",
+      user: null,
+      entries: [],
+      settings: defaultSettings(),
+      dayLogs: [],
+      plans: [],
+      dailyPlans: {},
+      macroCalendar: { events: [] },
+    });
   },
 
   async createEntry(draft, blobs) {
@@ -1112,6 +1180,25 @@ export const useApp = create<AppState>((set, get) => ({
         images: prev.images,
         checklist: patch.checklist ?? prev.checklist,
       }),
+      updatedAt: Date.now(),
+    };
+    const next = entries.map((e) => (e.id === entryId ? updated : e));
+    set({ entries: next });
+    await persist(user.id, next, settings, dayLogs, get().plans);
+  },
+
+  async updateEntryLifecycle(entryId, patch) {
+    const { user, entries, settings, dayLogs } = get();
+    if (!user) throw new Error("Not signed in");
+    const prev = entries.find((e) => e.id === entryId);
+    if (!prev) throw new Error("Entry not found");
+    const updated: JournalEntry = {
+      ...prev,
+      ...(patch.tradeEvents !== undefined ? { tradeEvents: patch.tradeEvents } : {}),
+      ...(patch.pricePath !== undefined ? { pricePath: patch.pricePath } : {}),
+      ...(patch.postExitPath !== undefined ? { postExitPath: patch.postExitPath } : {}),
+      ...(patch.postExitWindowMinutes !== undefined ? { postExitWindowMinutes: patch.postExitWindowMinutes } : {}),
+      ...(patch.lifecycleMetrics !== undefined ? { lifecycleMetrics: patch.lifecycleMetrics } : {}),
       updatedAt: Date.now(),
     };
     const next = entries.map((e) => (e.id === entryId ? updated : e));

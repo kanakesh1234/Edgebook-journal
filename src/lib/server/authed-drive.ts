@@ -63,6 +63,15 @@ type Resolution = { ok: true; drive: AuthedDrive } | DriveFailure;
 const cachedFolders = new Map<string, EdgeBookFolders>();
 const inflightResolution = new Map<string, Promise<Resolution>>();
 const cachedTokens = new Map<string, { token: string; expiresAt: number }>();
+
+/** Drop cached token + folders for an email (e.g. after explicit Drive disconnect). */
+export function invalidateDriveCache(email: string): void {
+  const key = email.toLowerCase();
+  cachedTokens.delete(key);
+  cachedFolders.delete(key);
+  cachedTokens.delete(email);
+  cachedFolders.delete(email);
+}
 /** Single-flight token refresh — concurrent 401s share ONE Google exchange. */
 const inflightTokenRefresh = new Map<string, Promise<{ ok: true; token: string } | { ok: false; failure: DriveFailure }>>();
 
@@ -129,7 +138,7 @@ export async function verifyDriveConnection(
 ): Promise<{ state: DriveConnectionState; reason: string }> {
   const account = await getAccount(session.email);
   if (!account) return { state: "not_authorized", reason: "no_account" };
-  const secret = process.env.GOOGLE_TOKEN_SECRET ?? config.clientSecret;
+  const secret = config.tokenSecret;
   const refreshToken = accountRefreshToken(account, secret);
   if (!refreshToken) return { state: "not_authorized", reason: "not_authorized" };
 
@@ -173,7 +182,7 @@ export async function withDrive<T>(
     const email = drive.session.email;
     const account = await getAccount(email);
     if (!account) throw err;
-    const secret = process.env.GOOGLE_TOKEN_SECRET ?? config.clientSecret;
+    const secret = config.tokenSecret;
     const refreshToken = accountRefreshToken(account, secret);
     if (!refreshToken) throw err;
     const fresh = await getAccessToken(email, drive.handle, refreshToken, config, requestId, true);
@@ -236,7 +245,7 @@ async function resolveImpl(session: AppSession, config: GoogleConfig): Promise<R
     return { ok: false, status: 401, error: "drive_not_authorized" };
   }
 
-  const secret = process.env.GOOGLE_TOKEN_SECRET ?? config.clientSecret;
+  const secret = config.tokenSecret;
   const refreshToken = accountRefreshToken(account, secret);
   if (!refreshToken) {
     diag("RESOLVE_FAIL", { requestId, operation: "token_lookup", result: "no_refresh_token" });

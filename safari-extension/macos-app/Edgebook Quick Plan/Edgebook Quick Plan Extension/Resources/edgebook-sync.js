@@ -1,14 +1,15 @@
 /* First-party sync running on https://edgebook-journal.vercel.app/*.
  *
- * Mirrors the Edgebook theme + session token into extension storage so Quick Plan on
- * TradingView stays signed in and theme-synced.
+ * Mirrors the Edgebook theme + session token + live Plan & Record draft envelope into
+ * extension storage so Quick Plan on TradingView stays signed in, theme-synced, and
+ * auto-synced two-way within < 2 seconds without page reload.
  *
  * Speed/reliability notes:
  *  - Writes storage.local directly (no service-worker round trip). Overlays on every
  *    TradingView tab react through storage.onChanged immediately.
  *  - Only writes when something actually changed (no storage churn, no iframe reloads).
  *  - Re-checks on focus / visibility / reconnect and every 45 s while the tab is visible,
- *    so a login or logout done inside the app is picked up quickly.
+ *    plus a lightweight 1.5 s live-draft poll fallback in case Safari drops a storage event.
  */
 (() => {
   "use strict";
@@ -24,14 +25,18 @@
     theme: "eb_theme",
     syncedAt: "eb_synced_at",
     ping: "eb_ping",
+    liveDraft: "eb_live_plan_draft_v1",
   };
   const POLL_MS = 45_000;
+  const DRAFT_POLL_MS = 1_500;
 
   let lastTheme;
   let lastToken;
   let inflight = null;
   let pollTimer = 0;
+  let draftPollTimer = 0;
   let lastPingId = "";
+  let lastDraftOpId = "";
 
   const alive = () => {
     try { return Boolean(api.runtime?.id); } catch { return false; }
@@ -118,6 +123,44 @@
     }, POLL_MS);
   }
 
+  /* ----- live Plan & Record draft sync (site <-> overlay) ----- */
+
+  function dispatchRemoteLiveDraft(env) {
+    if (!env || typeof env !== "object") return;
+    if (env.origin === "site") return;
+    const opId = typeof env.opId === "string" ? env.opId : "";
+    if (opId && opId === lastDraftOpId) return;
+    if (opId) lastDraftOpId = opId;
+    window.dispatchEvent(new CustomEvent("edgebook:live-draft-remote", { detail: { envelope: env } }));
+  }
+
+  async function pollLiveDraft() {
+    if (!alive() || document.visibilityState !== "visible") return;
+    try {
+      const stored = await api.storage.local.get([K.liveDraft]);
+      const env = stored?.[K.liveDraft];
+      if (env && env.origin !== "site") dispatchRemoteLiveDraft(env);
+    } catch { /* ignore */ }
+  }
+
+  function scheduleDraftPoll() {
+    clearTimeout(draftPollTimer);
+    draftPollTimer = setTimeout(() => {
+      void pollLiveDraft().finally(scheduleDraftPoll);
+    }, DRAFT_POLL_MS);
+  }
+
+  window.addEventListener("edgebook:live-draft-push", (e) => {
+    const env = e?.detail?.envelope;
+    if (!env || typeof env !== "object") return;
+    const stamped = { ...env, origin: "site" };
+    if (typeof stamped.opId === "string" && stamped.opId) lastDraftOpId = stamped.opId;
+    void commit({ [K.liveDraft]: stamped });
+    try {
+      api.runtime.sendMessage({ type: "EDGEBOOK_LIVE_DRAFT_UPDATE", envelope: stamped }).catch(() => {});
+    } catch { /* ignore */ }
+  });
+
   /* ----- journal ping (site -> overlay) ----- */
 
   function pingOverlays() {
@@ -143,16 +186,31 @@
     if (e.key === "edgebook.theme") pushThemeOnly();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void syncState();
+    if (document.visibilityState === "visible") {
+      void syncState();
+      void pollLiveDraft();
+    }
   });
-  window.addEventListener("focus", () => void syncState());
-  window.addEventListener("online", () => void syncState());
+  window.addEventListener("focus", () => {
+    void syncState();
+    void pollLiveDraft();
+  });
+  window.addEventListener("online", () => {
+    void syncState();
+    void pollLiveDraft();
+  });
   window.addEventListener("edgebook:local-journal-saved", pingOverlays);
 
   api.storage.onChanged?.addListener((changes, area) => {
-    if (area !== "local" || !changes[K.ping]) return;
-    const v = changes[K.ping].newValue;
-    if (v && v.origin === "quick-plan") handleRefresh(v.id);
+    if (area !== "local") return;
+    if (changes[K.ping]) {
+      const v = changes[K.ping].newValue;
+      if (v && v.origin === "quick-plan") handleRefresh(v.id);
+    }
+    if (changes[K.liveDraft]) {
+      const env = changes[K.liveDraft].newValue;
+      if (env && env.origin !== "site") dispatchRemoteLiveDraft(env);
+    }
   });
 
   api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -164,16 +222,23 @@
     if (msg.type === "EDGEBOOK_REFRESH_JOURNAL" && msg.source === "quick-plan") {
       handleRefresh(msg.id);
     }
+    if (msg.type === "EDGEBOOK_LIVE_DRAFT_UPDATE" && msg.envelope) {
+      dispatchRemoteLiveDraft(msg.envelope);
+    }
     return false;
   });
 
   (async () => {
     try {
-      const cur = await api.storage.local.get([K.token, K.theme]);
+      const cur = await api.storage.local.get([K.token, K.theme, K.liveDraft]);
       lastToken = cur[K.token];
       lastTheme = cur[K.theme];
+      if (cur[K.liveDraft] && cur[K.liveDraft].origin !== "site") {
+        dispatchRemoteLiveDraft(cur[K.liveDraft]);
+      }
     } catch { /* ignore */ }
     void syncState();
     schedulePoll();
+    scheduleDraftPoll();
   })();
 })();
