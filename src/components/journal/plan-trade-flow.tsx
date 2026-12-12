@@ -236,7 +236,7 @@ function CompactNewsStrip({ groups }: { groups: MacroTimeGroup[] }) {
                 "inline-flex min-h-9 shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[12px] font-medium leading-none backdrop-blur-xl transition-all duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50",
                 isOpen
                   ? "border-gold/45 bg-gold/[0.1] text-ink"
-                  : "border-white/[0.08] bg-white/[0.04] text-ink/90 hover:border-white/[0.16] hover:bg-white/[0.07]",
+                  : "border-line bg-well text-ink/90 hover:border-line-strong hover:bg-well-hover",
               )}
             >
               <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", impactDotTone(g.impact))} aria-hidden />
@@ -261,7 +261,7 @@ function CompactNewsStrip({ groups }: { groups: MacroTimeGroup[] }) {
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             role="dialog"
             aria-label="Scheduled macro events"
-            className="mt-2 overflow-hidden rounded-[18px] border border-white/[0.1] bg-[#16171a]/95 p-3 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
+            className="mt-2 overflow-hidden rounded-[18px] border border-line-strong bg-surface/95 p-3 shadow-[0_18px_40px_-14px_rgba(24,18,8,0.18),inset_0_1px_0_var(--edge-top)] dark:shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_var(--edge-top)] backdrop-blur-2xl"
           >
             <div className="mb-2 flex items-center justify-between px-1">
               <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-faint">
@@ -271,7 +271,7 @@ function CompactNewsStrip({ groups }: { groups: MacroTimeGroup[] }) {
                 {activeGroup.events.length} {activeGroup.events.length === 1 ? "event" : "events"}
               </span>
             </div>
-            <ul className="divide-y divide-white/[0.06]">
+            <ul className="divide-y divide-line/60">
               {activeGroup.events.map((ev) => (
                 <li key={ev.id} className="flex items-center justify-between gap-3 px-1 py-2 text-[12.5px]">
                   <span className="flex min-w-0 items-center gap-2">
@@ -1874,7 +1874,7 @@ export function PlanTradeFlow({
                   setRailMenuOpen((v) => !v);
                   setConfirmReset(false);
                 }}
-                className="grid h-7 w-7 place-items-center rounded-full border border-white/[0.07] bg-white/[0.03] text-muted transition-colors hover:border-white/[0.14] hover:text-ink"
+                className="grid h-7 w-7 place-items-center rounded-full border border-line bg-well text-muted transition-colors hover:border-line-strong hover:bg-well-hover hover:text-ink"
               >
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
                   <circle cx="3.5" cy="8" r="1.3" />
@@ -1885,7 +1885,7 @@ export function PlanTradeFlow({
               {railMenuOpen && (
                 <div
                   role="menu"
-                  className="absolute bottom-9 right-0 z-30 min-w-[136px] rounded-[14px] border border-white/[0.1] bg-[#16161d]/95 p-1 shadow-[0_14px_32px_-8px_rgba(0,0,0,0.7)] backdrop-blur-xl"
+                  className="absolute bottom-9 right-0 z-30 min-w-[136px] rounded-[14px] border border-line-strong bg-surface/95 p-1 shadow-[0_14px_32px_-8px_rgba(24,18,8,0.16)] dark:shadow-[0_14px_32px_-8px_rgba(0,0,0,0.7)] backdrop-blur-xl"
                 >
                   <button
                     type="button"
@@ -1905,8 +1905,8 @@ export function PlanTradeFlow({
                     className={cn(
                       "flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-left text-[12px] font-medium transition-colors",
                       confirmReset
-                        ? "bg-[#FF453A]/15 text-[#FF453A]"
-                        : "text-muted hover:bg-white/[0.06] hover:text-ink",
+                        ? "bg-loss/15 text-loss"
+                        : "text-muted hover:bg-well-hover hover:text-ink",
                     )}
                   >
                     <span>{confirmReset ? "Confirm reset" : "Reset draft"}</span>
@@ -2018,7 +2018,7 @@ export function PlanTradeFlow({
             <div className="flex min-w-0 items-center gap-2">
               {(saveError || autopsy.error) && <Hint text={saveError ?? autopsy.error} tone="warn" />}
               {embedded && images.length > 0 && step !== "chart" && (
-                <span className="shrink-0 rounded-full bg-[#30D158]/14 px-2 py-0.5 text-[10.5px] font-semibold text-[#30D158]">
+                <span className="shrink-0 rounded-full bg-profit/14 px-2 py-0.5 text-[10.5px] font-semibold text-profit">
                   {images.length}/2
                 </span>
               )}
@@ -2136,8 +2136,8 @@ export function PlanTradeFlow({
                       className={cn(
                         "grid h-9 w-9 shrink-0 place-items-center rounded-full border backdrop-blur-xl transition-all active:scale-[0.95]",
                         copiedYesterday
-                          ? "border-[#30D158]/40 bg-[#30D158]/[0.14] text-[#30D158]"
-                          : "border-white/[0.09] bg-white/[0.04] text-muted hover:border-gold/45 hover:text-ink",
+                          ? "border-profit/40 bg-profit/[0.14] text-profit"
+                          : "border-line bg-well text-muted hover:border-gold/45 hover:bg-well-hover hover:text-ink",
                       )}
                     >
                       {copiedYesterday ? (
@@ -2183,7 +2183,7 @@ export function PlanTradeFlow({
                       haptic.selection();
                       go("plan");
                     }}
-                    className="inline-flex min-h-8 items-center gap-2 rounded-full border border-white/[0.09] bg-white/[0.04] px-3 py-1 text-[12px] font-medium text-ink backdrop-blur-xl transition-colors hover:border-gold/45 hover:bg-white/[0.07] active:scale-[0.97]"
+                    className="inline-flex min-h-8 items-center gap-2 rounded-full border border-line bg-well px-3 py-1 text-[12px] font-medium text-ink backdrop-blur-xl transition-colors hover:border-gold/45 hover:bg-well-hover active:scale-[0.97]"
                   >
                     <span
                       className={cn(
@@ -2215,7 +2215,7 @@ export function PlanTradeFlow({
                     <button
                       type="button"
                       onClick={() => setPickingSetup(true)}
-                      className="min-h-9 rounded-full border border-white/[0.08] bg-white/[0.04] px-3.5 py-1 text-[12.5px] font-medium text-muted backdrop-blur-xl transition-colors hover:border-white/[0.16] hover:text-ink"
+                      className="min-h-9 rounded-full border border-line bg-well px-3.5 py-1 text-[12.5px] font-medium text-muted backdrop-blur-xl transition-colors hover:border-line-strong hover:bg-well-hover hover:text-ink"
                     >
                       Change
                     </button>
@@ -2251,10 +2251,10 @@ export function PlanTradeFlow({
                 {selectedPlaybook && rules.length > 0 && (
                   <Collapse key={selectedPlaybook.id}>
                     <div className="space-y-2.5 pb-1">
-                      <div className="h-[3px] overflow-hidden rounded-full bg-white/[0.08]">
+                      <div className="h-[3px] overflow-hidden rounded-full bg-line">
                         <div className="h-full rounded-full bg-profit transition-[width] duration-300" style={{ width: `${(confirmedRules / rules.length) * 100}%` }} />
                       </div>
-                      <GlassCard className="divide-y divide-white/[0.06]">
+                      <GlassCard className="divide-y divide-line/70">
                         {rules.map((r, i) => {
                           const checked = ruleStates[String(i)] === "ready";
                           const h = statFor(history, playbookId, r.text || `Rule ${i + 1}`);
@@ -2270,7 +2270,7 @@ export function PlanTradeFlow({
                                 setRuleStates({ ...ruleStates, [String(i)]: checked ? "waiting" : "ready" });
                               }}
                               className={cn(
-                                "flex min-h-[52px] w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-white/[0.03] active:bg-white/[0.05]",
+                                "flex min-h-[52px] w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-well active:bg-well-hover",
                                 checked && "bg-profit/[0.06]",
                               )}
                             >
@@ -2278,7 +2278,7 @@ export function PlanTradeFlow({
                                 <span
                                   className={cn(
                                     "mt-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full border transition-all duration-200",
-                                    checked ? "border-profit bg-profit text-canvas" : "border-white/[0.16] text-transparent",
+                                    checked ? "border-profit bg-profit text-canvas" : "border-line-strong text-transparent",
                                   )}
                                 >
                                   <IconCheck className="h-3 w-3" />
@@ -2295,7 +2295,7 @@ export function PlanTradeFlow({
                                 </span>
                               </div>
                               {keptPct !== null && (
-                                <span className="mt-0.5 shrink-0 self-start rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-faint">
+                                <span className="mt-0.5 shrink-0 self-start rounded-full border border-line/70 bg-well px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-muted">
                                   {keptPct}%
                                 </span>
                               )}
