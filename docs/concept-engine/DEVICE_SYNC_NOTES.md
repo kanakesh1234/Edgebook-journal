@@ -138,3 +138,28 @@ Keep **ONE source of truth** on the host for:
 ### Verification Plan (After Phase 2 & 3)
 - Unit tests (`tests/backtesting/device-sync.test.ts` and `tests/backtesting/smt-feedback.test.ts`): sync state / delta invariants, zero-lookahead on remote payloads, and all SMT feedback guardrails.
 - Safari check loop: desktop host window + second Safari window at `390 × 844`, measure action-to-update lag, test 10s Wi-Fi disconnect/reconnect recovery, verify classic v1 with Concepts OFF, log findings in `docs/concept-engine/REVIEW_LOG.md`, and provide LAN URL steps for testing on your real phone.
+
+---
+
+## 5. Production Relay Options on Vercel (Slow Relay Investigation)
+
+### What Is Already Provisioned in This Repo
+Checked `package.json`, `next.config.ts`, `.env.example`, and `.env.local` (variable names only):
+- **Already configured in `.env.local`**:
+  - **Supabase**: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_RLS_JWT_PRIVATE_KEY`, `SUPABASE_RLS_JWT_KEY_ID` (project & ES256 JWT signing bridge already provisioned; `@supabase/supabase-js` is not yet in `package.json`).
+  - **Google Admin Drive**: `ADMIN_GOOGLE_REFRESH_TOKEN` (currently used by `src/lib/server/admin-drive.ts` for the Vercel poll fallback).
+- **Not yet configured**: Upstash Redis, Ably, Pusher, PartyKit.
+
+### Relay Comparison for Vercel Production
+
+| Option | Expected Latency | Cost & Free-Tier Limits | Setup Effort | Security (Token Handling) | Code Changes Required |
+| --- | --- | --- | --- | --- | --- |
+| **1. Supabase Realtime (Broadcast + Presence)** *(already in `.env.local`)* | **~40–120 ms** (direct WebSocket push, no DB writes) | **\$0** on existing project (Free: 200 concurrent connections, 2M msgs/mo, 100 msgs/sec, 250 KB/msg; Pro: \$25/mo) | **Low** — already provisioned. Add `@supabase/supabase-js` (or ~120-line native WebSocket client) | Server `/api/backtesting/sync` mints the 4h token + signs a scoped ES256 JWT (using existing `SUPABASE_RLS_JWT_PRIVATE_KEY`) restricted to private channel `bt-sync:<token>` with `exp = expiresAt`. Host disconnect revokes & broadcasts `revoked`. | Add `SupabaseRealtimeSyncTransport` behind `BacktestSyncTransport` + JWT minting in `route.ts`. Host responds to remote `request-resync` with full state on join. |
+| **2. Upstash Redis (REST KV + Fast Poll)** | **~150–350 ms** (15–40 ms REST RTT + 150–250 ms poll) | Free: **500K cmds/mo** (~10h of heavy replay at 14 cmds/sec can hit the cap); Pay-as-you-go: \$0.20 / 100K cmds | **Low** — create Upstash DB via Vercel Marketplace, add 2 env vars, zero npm deps (plain `fetch`) | Token stays server-side in `/api/backtesting/sync`; keys `bt:sync:<token>` use native Redis `EX 14400` (4h TTL) and instant `DEL` on Disconnect. | Swap `readMetaJson` / `updateMetaJson` in `route.ts` to Redis REST calls. Existing poll transport works unchanged. |
+| **3. Ably / Pusher (Managed Realtime)** | **~30–100 ms** (global WebSocket push) | Ably Free: 6M msgs/mo, 200 conns; Pusher Free: 200K msgs/day, 100 conns. Paid: \$29–\$49/mo | **Medium** — new vendor account, new env vars, new SDK dependency (`ably` / `pusher-js`) | Server issues scoped channel auth token via `/api/backtesting/sync` tied to `bt-sync:<token>` and 4h TTL. | New `BacktestSyncTransport` adapter + server token-auth handler. |
+| **4. Google Admin Drive (Current Fallback)** | **1,600–5,500+ ms** (Drive writes observed at 4–8s + poll intervals) | **\$0** (already wired), **high risk** of Drive API 403/429 rate limits & quota exhaustion during live replay | **None** (already active) | Server-side only; file `bt-sync-<token>.json` deleted on Disconnect/expiry. | Keep **only** as cold fallback when no realtime relay is configured; never rely on it for live replay. |
+
+### Recommendation
+- **Recommended option: Supabase Realtime (Broadcast + Presence)** — it is **already provisioned in `.env.local`** (including your ES256 JWT signing keys for private channels), delivers **~40–120 ms** push latency on Vercel (well under the 300 ms target), costs **\$0** on your existing project, removes all Drive write/quota pressure, and drops cleanly behind `BacktestSyncTransport` without changing any chart or UI code.
+- **Caveat to note**: Supabase Free tier pauses projects after 7 days of complete inactivity; keeping it active or adding a lightweight health ping avoids cold-pause surprises.
+- **Current status**: No service or dependency has been added yet. Drive remains the Vercel fallback until you approve switching.

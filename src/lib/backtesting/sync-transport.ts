@@ -18,8 +18,10 @@ import {
   type RemoteConnectionState,
   type SyncCommandEnvelope,
   type SyncPaneSummary,
+  type SyncPayloadKind,
   type SyncRevokeReason,
   type SyncTransportMode,
+  type SyncViewportRange,
 } from "./sync-protocol";
 
 export type {
@@ -28,12 +30,17 @@ export type {
   RemoteConnectionState,
   SyncCommandEnvelope,
   SyncPaneSummary,
+  SyncPayloadKind,
   SyncRevokeReason,
   SyncTransportMode,
+  SyncViewportRange,
 };
 
 export interface BacktestSyncSnapshot {
+  kind?: SyncPayloadKind;
   seq?: number;
+  baseSeq?: number;
+  maxCandles?: number;
   sentAt?: number;
   expiresAt?: number;
   paneId: string;
@@ -45,6 +52,7 @@ export interface BacktestSyncSnapshot {
   appearance?: ChartAppearance;
   scale?: ChartScaleState;
   visibleRange?: { from: number; to: number } | null;
+  viewport?: SyncViewportRange | null;
   currentTime: number;
   playing: boolean;
   speed: number;
@@ -52,6 +60,7 @@ export interface BacktestSyncSnapshot {
   tickSize: number;
   pointValue: number;
   candles: CandleData[];
+  candleDelta?: CandleData[];
   drawings: DrawingObject[];
   drawingsHidden: boolean;
   indicators: IndicatorInst[];
@@ -68,6 +77,12 @@ export interface InitialSnapshotResult {
   expiresAt?: number;
 }
 
+export interface PublishSnapshotResult {
+  ok: boolean;
+  peers?: number;
+  needFull?: boolean;
+}
+
 export interface SendControlResult {
   ok: boolean;
   commandId: string;
@@ -76,21 +91,90 @@ export interface SendControlResult {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Live visible logical range registry per pane (client-side only)   */
+/*  Live visible logical range registry per pane (with notifications) */
 /* ------------------------------------------------------------------ */
 
-const paneVisibleRanges = new Map<string, { from: number; to: number }>();
+const paneVisibleRanges = new Map<string, SyncViewportRange>();
+const paneRangeListeners = new Map<string, Set<(range: SyncViewportRange | null) => void>>();
+let viewportRevisionCounter = 0;
 
-export function setPaneVisibleRange(paneId: string, range: { from: number; to: number } | null): void {
+export function setPaneVisibleRange(
+  paneId: string,
+  range: { from: number; to: number } | null,
+  tipIndex?: number,
+): void {
   if (!range || !Number.isFinite(range.from) || !Number.isFinite(range.to)) {
-    paneVisibleRanges.delete(paneId);
+    if (paneVisibleRanges.delete(paneId)) {
+      const listeners = paneRangeListeners.get(paneId);
+      if (listeners) for (const cb of listeners) cb(null);
+    }
     return;
   }
-  paneVisibleRanges.set(paneId, { from: range.from, to: range.to });
+
+  const prev = paneVisibleRanges.get(paneId);
+  const safeTip = typeof tipIndex === "number" && Number.isFinite(tipIndex) ? tipIndex : range.to - 8;
+  const fromOffset = range.from - safeTip;
+  const toOffset = range.to - safeTip;
+
+  if (
+    prev &&
+    Math.abs(prev.fromOffset - fromOffset) < 0.05 &&
+    Math.abs(prev.toOffset - toOffset) < 0.05 &&
+    Math.abs(prev.from - range.from) < 0.05 &&
+    Math.abs(prev.to - range.to) < 0.05
+  ) {
+    return;
+  }
+
+  const next: SyncViewportRange = {
+    from: range.from,
+    to: range.to,
+    fromOffset,
+    toOffset,
+    revision: ++viewportRevisionCounter,
+  };
+  paneVisibleRanges.set(paneId, next);
+  const listeners = paneRangeListeners.get(paneId);
+  if (listeners) {
+    for (const cb of listeners) cb(next);
+  }
 }
 
-export function getPaneVisibleRange(paneId: string): { from: number; to: number } | null {
+export function getPaneVisibleRange(paneId: string): SyncViewportRange | null {
   return paneVisibleRanges.get(paneId) ?? null;
+}
+
+export function subscribePaneVisibleRange(
+  paneId: string,
+  listener: (range: SyncViewportRange | null) => void,
+  debounceMs = 100,
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const wrapped = (range: SyncViewportRange | null) => {
+    if (debounceMs <= 0) {
+      listener(range);
+      return;
+    }
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      listener(paneVisibleRanges.get(paneId) ?? null);
+    }, debounceMs);
+  };
+  let set = paneRangeListeners.get(paneId);
+  if (!set) {
+    set = new Set();
+    paneRangeListeners.set(paneId, set);
+  }
+  set.add(wrapped);
+  return () => {
+    if (timer) clearTimeout(timer);
+    const cur = paneRangeListeners.get(paneId);
+    if (cur) {
+      cur.delete(wrapped);
+      if (cur.size === 0) paneRangeListeners.delete(paneId);
+    }
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -153,7 +237,7 @@ export interface ClientSyncHandlers {
 export interface BacktestSyncTransport {
   createSession(paneId: string, initialSnapshot?: BacktestSyncSnapshot | null): Promise<CreatedSyncSession>;
   fetchInitialSnapshot(token: string, clientId?: string): Promise<InitialSnapshotResult>;
-  publishSnapshot(token: string, snapshot: BacktestSyncSnapshot): Promise<void>;
+  publishSnapshot(token: string, snapshot: BacktestSyncSnapshot): Promise<PublishSnapshotResult>;
   subscribeHost(token: string, handlers: HostSyncHandlers, mode?: SyncTransportMode): () => void;
   subscribeClient(
     token: string,
@@ -204,12 +288,19 @@ export class LanSseSyncTransport implements BacktestSyncTransport {
     }
   }
 
-  async publishSnapshot(token: string, snapshot: BacktestSyncSnapshot): Promise<void> {
-    await fetch("/api/backtesting/sync", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "snapshot", token, snapshot }),
-    }).catch(() => {});
+  async publishSnapshot(token: string, snapshot: BacktestSyncSnapshot): Promise<PublishSnapshotResult> {
+    try {
+      const res = await fetch("/api/backtesting/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "snapshot", token, snapshot }),
+      });
+      if (!res.ok) return { ok: false };
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; peers?: number; needFull?: boolean };
+      return { ok: Boolean(data.ok ?? true), peers: data.peers, needFull: Boolean(data.needFull) };
+    } catch {
+      return { ok: false };
+    }
   }
 
   subscribeHost(

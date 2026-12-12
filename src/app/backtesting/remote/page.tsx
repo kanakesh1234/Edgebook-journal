@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   AreaSeries,
@@ -31,6 +31,11 @@ import {
   type RemoteConnectionState,
   type SyncRevokeReason,
 } from "@/lib/backtesting/sync-transport";
+import {
+  applySyncPayload,
+  mapHostViewportToRemote,
+  type SyncViewportRange,
+} from "@/lib/backtesting/sync-protocol";
 import { CATALOG, compute } from "@/lib/backtesting/indicators";
 import { candleIdxAtOrBefore } from "@/lib/backtesting/engine/candle-aggregator";
 import { DrawingsPrimitive } from "@/components/backtesting/drawings/primitive";
@@ -92,6 +97,30 @@ function rgba(hex: string, a: number) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
+interface MemoIndicatorEntry {
+  type: "line" | "hist";
+  color: string;
+  width: number;
+  paramsSig: string;
+  series: ISeriesApi<SeriesType>;
+  lastTime: number;
+}
+
+function resolveViewport(s: BacktestSyncSnapshot): SyncViewportRange | null {
+  if (s.viewport) return s.viewport;
+  if (s.visibleRange && Number.isFinite(s.visibleRange.from) && Number.isFinite(s.visibleRange.to)) {
+    const span = s.visibleRange.to - s.visibleRange.from;
+    return {
+      from: s.visibleRange.from,
+      to: s.visibleRange.to,
+      fromOffset: -span * 0.8,
+      toOffset: span * 0.2,
+      revision: 0,
+    };
+  }
+  return null;
+}
+
 function RemoteChartInner() {
   const searchParams = useSearchParams();
   const token = searchParams.get("t") ?? "";
@@ -100,6 +129,9 @@ function RemoteChartInner() {
   const [revokeReason, setRevokeReason] = useState<SyncRevokeReason | null>(token ? null : "not_found");
   const [snap, setSnap] = useState<BacktestSyncSnapshot | null>(null);
   const [lastLagMs, setLastLagMs] = useState<number | null>(null);
+  const [lastUpdateKind, setLastUpdateKind] = useState<"full" | "delta">("full");
+  const [resyncCount, setResyncCount] = useState(0);
+  const [viewMode, setViewMode] = useState<"sync" | "free">("sync");
   const [cmdNotice, setCmdNotice] = useState<string | null>(null);
   const [reconnectNonce, setReconnectNonce] = useState(0);
 
@@ -110,12 +142,33 @@ function RemoteChartInner() {
   const primitiveRef = useRef<DrawingsPrimitive | null>(null);
   const markersRef = useRef<{ setMarkers: (m: SeriesMarker<Time>[]) => void } | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
-  const indicatorSeriesRef = useRef<ISeriesApi<SeriesType>[]>([]);
-  const framedKeyRef = useRef<string>("");
+  const indicatorMapRef = useRef<Map<string, MemoIndicatorEntry>>(new Map());
   const darkBgRef = useRef<boolean>(true);
   const initialSnapRef = useRef<BacktestSyncSnapshot | null>(null);
   const clientIdRef = useRef<string>("");
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Authoritative merged state & incremental update metadata
+  const stateRef = useRef<BacktestSyncSnapshot | null>(null);
+  const lastApplyRef = useRef<{ mode: "full" | "delta"; appliedCandles: CandleData[]; seq: number }>({
+    mode: "full",
+    appliedCandles: [],
+    seq: 0,
+  });
+  const renderedMetaRef = useRef<{
+    symbol: string;
+    timeframe: string;
+    chartType: ChartType;
+    len: number;
+    firstTime: number;
+    lastTime: number;
+  } | null>(null);
+  const seriesBarCountRef = useRef<number>(0);
+  const lastViewportKeyRef = useRef<string>("");
+  const lastContextKeyRef = useRef<string>("");
+  const lastResyncReqAtRef = useRef<number>(0);
+  const viewModeRef = useRef<"sync" | "free">("sync");
+  viewModeRef.current = viewMode;
 
   const candlesRef = useRef<CandleData[]>([]);
   const barSecRef = useRef<number>(300);
@@ -132,11 +185,43 @@ function RemoteChartInner() {
   const cc = useMemo(() => candleColorsFor(resolvedTheme, resolvedAppearance), [resolvedTheme, resolvedAppearance]);
   darkBgRef.current = pal.darkBg;
 
-  const flashNotice = (msg: string) => {
+  const flashNotice = useCallback((msg: string) => {
     setCmdNotice(msg);
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = setTimeout(() => setCmdNotice(null), 2600);
-  };
+  }, []);
+
+  const requestHostResync = useCallback(() => {
+    if (!token) return;
+    const now = Date.now();
+    if (now - lastResyncReqAtRef.current < 1_000) return;
+    lastResyncReqAtRef.current = now;
+    setResyncCount((c) => c + 1);
+    void backtestSyncTransport.sendControl(
+      token,
+      { type: "request-resync", lastSeq: stateRef.current?.seq ?? 0 },
+      { clientId: clientIdRef.current || undefined },
+    );
+  }, [token]);
+
+  const applyHostViewportNow = useCallback((targetSnap: BacktestSyncSnapshot | null) => {
+    const chart = chartRef.current;
+    if (!chart || !targetSnap || targetSnap.candles.length === 0) return;
+    const renderedCount = seriesBarCountRef.current || targetSnap.candles.length;
+    const mapped = mapHostViewportToRemote(resolveViewport(targetSnap), renderedCount);
+    if (!mapped) return;
+    chart.timeScale().setVisibleLogicalRange(mapped);
+  }, []);
+
+  const handleToggleViewMode = useCallback(() => {
+    if (viewModeRef.current === "sync") {
+      setViewMode("free");
+    } else {
+      setViewMode("sync");
+      lastViewportKeyRef.current = "";
+      applyHostViewportNow(stateRef.current);
+    }
+  }, [applyHostViewportNow]);
 
   // Fetch initial snapshot first so we learn the server transport mode ("sse" vs "poll")
   // and initial revision before subscribing, mounting the chart ONCE with zero flash.
@@ -152,6 +237,27 @@ function RemoteChartInner() {
     let unsub: (() => void) | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const ingestSnapshot = (incoming: BacktestSyncSnapshot) => {
+      const result = applySyncPayload(stateRef.current, incoming);
+      if (result.status === "ignored_stale") return;
+      if (result.needsResync || !result.state) {
+        requestHostResync();
+        return;
+      }
+      stateRef.current = result.state;
+      const mode: "full" | "delta" = result.updateMode === "delta" ? "delta" : "full";
+      lastApplyRef.current = {
+        mode,
+        appliedCandles: result.appliedCandles,
+        seq: result.state.seq ?? 0,
+      };
+      setLastUpdateKind(mode);
+      if (typeof incoming.sentAt === "number") {
+        setLastLagMs(Math.max(0, Date.now() - incoming.sentAt));
+      }
+      setSnap(result.state);
+    };
+
     const connectWithRetry = async (attempt = 0) => {
       const res = await backtestSyncTransport.fetchInitialSnapshot(token, clientId);
       if (cancelled) return;
@@ -161,7 +267,6 @@ function RemoteChartInner() {
         return;
       }
       if (res.status === "not_found") {
-        // Brief retry in case cloud relay (Drive) is still indexing a newly created session.
         if (attempt < 2) {
           retryTimer = setTimeout(() => { void connectWithRetry(attempt + 1); }, 600 * (attempt + 1));
           return;
@@ -172,21 +277,13 @@ function RemoteChartInner() {
       }
       setRevokeReason(null);
       if (res.snapshot) {
-        setSnap((prev) => prev ?? res.snapshot);
-        if (typeof res.snapshot.sentAt === "number") {
-          setLastLagMs(Math.max(0, Date.now() - res.snapshot.sentAt));
-        }
+        ingestSnapshot(res.snapshot);
         setConn("connected");
       }
       unsub = backtestSyncTransport.subscribeClient(
         token,
         {
-          onSnapshot: (s) => {
-            setSnap(s);
-            if (typeof s.sentAt === "number") {
-              setLastLagMs(Math.max(0, Date.now() - s.sentAt));
-            }
-          },
+          onSnapshot: ingestSnapshot,
           onRevoked: (reason) => {
             setRevokeReason(reason);
             setConn("ended");
@@ -206,7 +303,7 @@ function RemoteChartInner() {
       if (retryTimer) clearTimeout(retryTimer);
       unsub?.();
     };
-  }, [token, reconnectNonce]);
+  }, [token, reconnectNonce, requestHostResync]);
 
   useEffect(() => {
     return () => {
@@ -254,10 +351,38 @@ function RemoteChartInner() {
         rightOffset: 8,
         barSpacing: 7,
         minBarSpacing: 1,
+        shiftVisibleRangeOnNewBar: false,
       },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
       handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: { time: true, price: true } },
     });
+
+    // Detect manual user pan/zoom gestures on the remote canvas and auto-switch to Free Pan
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    const enterFreePan = () => {
+      if (viewModeRef.current === "sync") setViewMode("free");
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (!dragging) return;
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) > 6) {
+        enterFreePan();
+      }
+    };
+    const onPointerEnd = () => { dragging = false; };
+    const onWheel = () => { enterFreePan(); };
+
+    el.addEventListener("pointerdown", onPointerDown, { passive: true });
+    el.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerup", onPointerEnd, { passive: true });
+    window.addEventListener("pointercancel", onPointerEnd, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: true });
 
     chartRef.current = chart;
     const ro = new ResizeObserver((entries) => {
@@ -268,6 +393,11 @@ function RemoteChartInner() {
     ro.observe(el);
 
     return () => {
+      el.removeEventListener("pointerdown", onPointerDown);
+      el.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+      el.removeEventListener("wheel", onWheel);
       ro.disconnect();
       chart.remove();
       chartRef.current = null;
@@ -276,11 +406,14 @@ function RemoteChartInner() {
       primitiveRef.current = null;
       markersRef.current = null;
       priceLinesRef.current = [];
-      indicatorSeriesRef.current = [];
+      indicatorMapRef.current.clear();
+      renderedMetaRef.current = null;
+      seriesBarCountRef.current = 0;
     };
   }, [hasInitialSnap]);
 
-  // Sync snapshot into lightweight-charts (theme, appearance, scale, series, candles, indicators, drawings, positions, trades)
+  // Sync merged snapshot into lightweight-charts using incremental series.update,
+  // memoized overlay indicators, and live host viewport tracking.
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !snap) return;
@@ -289,6 +422,14 @@ function RemoteChartInner() {
     barSecRef.current = timeframeSeconds(snap.timeframe);
     tickRef.current = snap.tickSize || 0.25;
     pointValueRef.current = snap.pointValue || 20;
+
+    // Reset to Sync View on symbol/timeframe change so the new chart frames immediately
+    const contextKey = `${snap.symbol}|${snap.timeframe}|${snap.chartType}`;
+    if (lastContextKeyRef.current && lastContextKeyRef.current !== contextKey) {
+      lastViewportKeyRef.current = "";
+      if (viewModeRef.current !== "sync") setViewMode("sync");
+    }
+    lastContextKeyRef.current = contextKey;
 
     // Live-sync theme & appearance palette without recreating the chart
     chart.applyOptions({
@@ -328,7 +469,9 @@ function RemoteChartInner() {
     }
 
     // Ensure main series matches chartType
+    let recreatedSeries = false;
     if (!seriesRef.current || seriesTypeRef.current !== snap.chartType) {
+      recreatedSeries = true;
       if (seriesRef.current) {
         try { chart.removeSeries(seriesRef.current); } catch { /* ignore */ }
       }
@@ -400,6 +543,8 @@ function RemoteChartInner() {
       primitiveRef.current = primitive;
       markersRef.current = null;
       priceLinesRef.current = [];
+      renderedMetaRef.current = null;
+      seriesBarCountRef.current = 0;
     }
 
     const series = seriesRef.current;
@@ -436,19 +581,61 @@ function RemoteChartInner() {
       series.applyOptions({ priceFormat: priceFormatForTick(tickRef.current) });
     }
 
-    // Update candles
-    series.setData(snap.candles.map((c) => toPoint(snap.chartType, c)) as never);
+    // Incremental candle update via series.update() on deltas, full setData() only when required
+    const prevRendered = renderedMetaRef.current;
+    const applyInfo = lastApplyRef.current;
+    const n = snap.candles.length;
+    const canIncremental =
+      !recreatedSeries &&
+      applyInfo.mode === "delta" &&
+      prevRendered !== null &&
+      prevRendered.len > 0 &&
+      n >= prevRendered.len &&
+      prevRendered.symbol === snap.symbol &&
+      prevRendered.timeframe === snap.timeframe &&
+      prevRendered.chartType === snap.chartType &&
+      snap.candles[0].time >= prevRendered.firstTime &&
+      applyInfo.appliedCandles.length > 0 &&
+      applyInfo.appliedCandles[0].time >= prevRendered.lastTime;
 
-    // Frame view on first load or symbol/timeframe switch, preferring desktop's exact visibleRange
-    const frameKey = `${snap.symbol}|${snap.timeframe}`;
-    if (snap.candles.length > 0 && framedKeyRef.current !== frameKey) {
-      framedKeyRef.current = frameKey;
-      const lastIdx = snap.candles.length - 1;
-      if (snap.visibleRange && Number.isFinite(snap.visibleRange.from) && Number.isFinite(snap.visibleRange.to)) {
-        const span = Math.max(20, Math.min(240, snap.visibleRange.to - snap.visibleRange.from));
-        chart.timeScale().setVisibleLogicalRange({ from: lastIdx - span * 0.8, to: lastIdx + span * 0.2 });
-      } else {
-        chart.timeScale().setVisibleLogicalRange({ from: Math.max(-5, lastIdx - 52), to: lastIdx + 8 });
+    if (canIncremental) {
+      let runningLastTime = prevRendered.lastTime;
+      for (const c of applyInfo.appliedCandles) {
+        series.update(toPoint(snap.chartType, c) as never);
+        if (c.time > runningLastTime) {
+          seriesBarCountRef.current += 1;
+          runningLastTime = c.time;
+        }
+      }
+    } else {
+      series.setData(snap.candles.map((c) => toPoint(snap.chartType, c)) as never);
+      seriesBarCountRef.current = n;
+    }
+
+    const renderedCount = seriesBarCountRef.current || n;
+    const lastBarTime = n > 0 ? snap.candles[n - 1].time : 0;
+
+    renderedMetaRef.current = n > 0
+      ? {
+          symbol: snap.symbol,
+          timeframe: snap.timeframe,
+          chartType: snap.chartType,
+          len: n,
+          firstTime: snap.candles[0].time,
+          lastTime: lastBarTime,
+        }
+      : null;
+
+    // Live host viewport sync when in Sync View mode (follows host pan/zoom AND live replay bar)
+    if (n > 0 && viewModeRef.current === "sync") {
+      const vp = resolveViewport(snap);
+      const vpKey = `${snap.symbol}|${snap.timeframe}|${renderedCount}|${lastBarTime}|${vp?.revision ?? 0}|${vp ? Math.round(vp.fromOffset * 10) : "x"}|${vp ? Math.round(vp.toOffset * 10) : "x"}`;
+      if (lastViewportKeyRef.current !== vpKey) {
+        lastViewportKeyRef.current = vpKey;
+        const mapped = mapHostViewportToRemote(vp, renderedCount);
+        if (mapped) {
+          chart.timeScale().setVisibleLogicalRange(mapped);
+        }
       }
     }
 
@@ -460,41 +647,103 @@ function RemoteChartInner() {
     });
     primitiveRef.current?.repaint();
 
-    // Update overlay indicators
-    for (const is of indicatorSeriesRef.current) {
-      try { chart.removeSeries(is); } catch { /* ignore */ }
-    }
-    indicatorSeriesRef.current = [];
+    // Memoized overlay indicators — update in place without per-tick removeSeries/addSeries teardown
     const visibleOverlays = (snap.indicators ?? []).filter((ind) => ind.visible && !CATALOG[ind.kind]?.pane);
+    const activeKeys = new Set<string>();
+    const indMap = indicatorMapRef.current;
+
     for (const ind of visibleOverlays) {
       const lines = compute(ind.kind, ind.params, snap.candles);
-      for (const ln of lines) {
-        if (ln.type === "hist") {
-          const hs = chart.addSeries(HistogramSeries, {
-            priceScaleId: "",
-            priceLineVisible: false,
-            lastValueVisible: false,
-          });
-          hs.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-          const pts = snap.candles
-            .map((c, i) => (ln.values[i] === null ? null : { time: c.time as UTCTimestamp, value: ln.values[i] as number, color: ln.colors?.[i] ?? ind.color }))
-            .filter((x): x is { time: UTCTimestamp; value: number; color: string } => x !== null);
-          hs.setData(pts);
-          indicatorSeriesRef.current.push(hs);
-        } else {
-          const ls = chart.addSeries(LineSeries, {
-            color: ln.color ?? ind.color,
-            lineWidth: (ln.width ?? 1.5) as 1 | 2 | 3 | 4,
-            priceLineVisible: false,
-            lastValueVisible: false,
-            crosshairMarkerVisible: false,
-          });
-          const pts = snap.candles
-            .map((c, i) => (ln.values[i] === null ? null : { time: c.time as UTCTimestamp, value: ln.values[i] as number }))
-            .filter((x): x is { time: UTCTimestamp; value: number } => x !== null);
-          ls.setData(pts);
-          indicatorSeriesRef.current.push(ls);
+      const paramsSig = JSON.stringify(ind.params ?? {});
+      lines.forEach((ln, lineIdx) => {
+        const key = `${ind.id}:${ind.kind}:${lineIdx}`;
+        activeKeys.add(key);
+        const wantType: "line" | "hist" = ln.type === "hist" ? "hist" : "line";
+        const color = ln.color ?? ind.color;
+        const width = (ln.width ?? 1.5) as 1 | 2 | 3 | 4;
+
+        let entry = indMap.get(key);
+        const needRecreate = !entry || entry.type !== wantType;
+        if (needRecreate) {
+          if (entry) {
+            try { chart.removeSeries(entry.series); } catch { /* ignore */ }
+          }
+          const created = wantType === "hist"
+            ? chart.addSeries(HistogramSeries, {
+                priceScaleId: "",
+                priceLineVisible: false,
+                lastValueVisible: false,
+              })
+            : chart.addSeries(LineSeries, {
+                color,
+                lineWidth: width,
+                priceLineVisible: false,
+                lastValueVisible: false,
+                crosshairMarkerVisible: false,
+              });
+          if (wantType === "hist") {
+            created.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+          }
+          entry = { type: wantType, color, width, paramsSig, series: created, lastTime: 0 };
+          indMap.set(key, entry);
+        } else if (entry && wantType === "line" && (entry.color !== color || entry.width !== width)) {
+          entry.series.applyOptions({ color, lineWidth: width } as never);
+          entry.color = color;
+          entry.width = width;
         }
+
+        if (!entry) return;
+        const canUpdateInd =
+          !needRecreate &&
+          canIncremental &&
+          entry.paramsSig === paramsSig &&
+          entry.lastTime > 0 &&
+          n > 0;
+
+        if (canUpdateInd) {
+          // Update only trailing points >= entry.lastTime via series.update()
+          let startIdx = n - 1;
+          while (startIdx > 0 && snap.candles[startIdx].time > entry.lastTime) startIdx--;
+          let updatedAny = false;
+          for (let i = startIdx; i < n; i++) {
+            const v = ln.values[i];
+            if (v === null || v === undefined) continue;
+            const t = snap.candles[i].time;
+            if (t < entry.lastTime) continue;
+            if (wantType === "hist") {
+              entry.series.update({ time: t as UTCTimestamp, value: v, color: ln.colors?.[i] ?? color } as never);
+            } else {
+              entry.series.update({ time: t as UTCTimestamp, value: v } as never);
+            }
+            entry.lastTime = t;
+            updatedAny = true;
+          }
+          if (!updatedAny) {
+            // Keep existing data intact when latest bar has null value
+          }
+        } else {
+          if (wantType === "hist") {
+            const pts = snap.candles
+              .map((c, i) => (ln.values[i] === null ? null : { time: c.time as UTCTimestamp, value: ln.values[i] as number, color: ln.colors?.[i] ?? color }))
+              .filter((x): x is { time: UTCTimestamp; value: number; color: string } => x !== null);
+            entry.series.setData(pts);
+            entry.lastTime = pts.length > 0 ? Number(pts[pts.length - 1].time) : 0;
+          } else {
+            const pts = snap.candles
+              .map((c, i) => (ln.values[i] === null ? null : { time: c.time as UTCTimestamp, value: ln.values[i] as number }))
+              .filter((x): x is { time: UTCTimestamp; value: number } => x !== null);
+            entry.series.setData(pts);
+            entry.lastTime = pts.length > 0 ? Number(pts[pts.length - 1].time) : 0;
+          }
+          entry.paramsSig = paramsSig;
+        }
+      });
+    }
+
+    for (const [key, entry] of indMap.entries()) {
+      if (!activeKeys.has(key)) {
+        try { chart.removeSeries(entry.series); } catch { /* ignore */ }
+        indMap.delete(key);
       }
     }
 
@@ -678,18 +927,23 @@ function RemoteChartInner() {
           data-sync-status={conn}
           data-sync-lag-ms={lastLagMs ?? ""}
           data-sync-seq={snap.seq ?? ""}
-          className={`fixed left-3 z-20 flex max-w-[calc(100vw-24px)] items-center gap-2 rounded-full border px-3 py-1.5 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.28)] ${pillGlass}`}
+          data-sync-kind={lastUpdateKind}
+          data-sync-view-mode={viewMode}
+          data-sync-resync-count={resyncCount}
+          data-sync-replay-time={snap.currentTime}
+          data-sync-last-bar={lastCandle?.time ?? ""}
+          className={`fixed left-3 z-20 flex max-w-[calc(100vw-138px)] items-center gap-1.5 rounded-full border px-2.5 py-1.5 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.28)] ${pillGlass}`}
           style={{ top: "calc(env(safe-area-inset-top) + 12px)" }}
         >
           <span
             className={`h-2 w-2 rounded-full shrink-0 ${conn === "reconnecting" ? "animate-pulse" : ""}`}
             style={{ backgroundColor: statusColor }}
           />
-          <span className="text-[13px] font-semibold tracking-[-0.01em] whitespace-nowrap">
+          <span className="text-[12px] font-semibold tracking-[-0.01em] whitespace-nowrap">
             {`${snap.symbol} · ${snap.timeframe}`}
           </span>
           {lastCandle && (
-            <span className="text-[13px] font-medium tabular-nums opacity-75 whitespace-nowrap">
+            <span className="text-[12px] font-medium tabular-nums opacity-75 whitespace-nowrap">
               {lastPriceStr}
             </span>
           )}
@@ -714,6 +968,28 @@ function RemoteChartInner() {
             </button>
           )}
         </div>
+      )}
+
+      {/* Top-right one-tap Free Pan / Re-sync View toggle */}
+      {hasInitialSnap && conn !== "ended" && (
+        <button
+          type="button"
+          onClick={handleToggleViewMode}
+          aria-pressed={viewMode === "free"}
+          data-testid="remote-view-toggle"
+          className={`fixed right-3 z-20 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.28)] transition active:scale-[0.95] ${
+            viewMode === "free"
+              ? "border-[#FACC15]/45 bg-[#FACC15]/20 text-[#FDE047]"
+              : pillGlass
+          }`}
+          style={{ top: "calc(env(safe-area-inset-top) + 12px)" }}
+        >
+          <span
+            className="h-1.5 w-1.5 rounded-full shrink-0"
+            style={{ backgroundColor: viewMode === "free" ? "#FACC15" : "#30D158" }}
+          />
+          <span>{viewMode === "free" ? "Re-sync View" : "Free Pan"}</span>
+        </button>
       )}
 
       {/* Command feedback toast (e.g. rate limited or offline) */}

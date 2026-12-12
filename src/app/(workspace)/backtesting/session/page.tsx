@@ -26,8 +26,8 @@ import ToastHost, { toast } from "@/components/backtesting/ej-toast";
 import EJMark from "@/components/backtesting/ej-mark";
 import { I } from "@/components/backtesting/tv-icons";
 import { QrSyncPopover, PhoneSyncPill } from "@/components/backtesting/qr-sync-popover";
-import { backtestSyncTransport, getPaneVisibleRange, type BacktestSyncSnapshot, type HostConnectionState, type SyncTransportMode } from "@/lib/backtesting/sync-transport";
-import { CommandDeduplicator } from "@/lib/backtesting/sync-protocol";
+import { backtestSyncTransport, getPaneVisibleRange, subscribePaneVisibleRange, type BacktestSyncSnapshot, type HostConnectionState, type SyncTransportMode } from "@/lib/backtesting/sync-transport";
+import { CommandDeduplicator, buildIncrementalSyncPayload, clampCandlesToReplayTime, type PublishedSyncMeta } from "@/lib/backtesting/sync-protocol";
 import { getChartAppearance, subscribeChartAppearance } from "@/lib/backtesting/appearance";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
@@ -114,9 +114,10 @@ function BacktestWorkspaceInner() {
   qrExpiresAtRef.current = qrSession?.expiresAt ?? 0;
   const qrReqSeqRef = useRef(0);
   const syncSeqRef = useRef(0);
+  const lastPublishedMetaRef = useRef<PublishedSyncMeta | null>(null);
   const seededQrTokenRef = useRef<string | null>(null);
   const hostDedupeRef = useRef<CommandDeduplicator>(new CommandDeduplicator());
-  const schedulePublishRef = useRef<((immediate?: boolean) => void) | null>(null);
+  const schedulePublishRef = useRef<((immediate?: boolean, forceFull?: boolean) => void) | null>(null);
 
   const buildSyncSnapshotForPane = (paneId: string): BacktestSyncSnapshot | null => {
     const st = useBacktest.getState();
@@ -138,10 +139,12 @@ function BacktestWorkspaceInner() {
       const proj = buildProjectedTimeframeBase(base1m, hist1m, daily, tf, hourly);
       candles = sliceProjectedCandles(proj, st.currentTime);
     }
-    const trimmed = candles.length > 450 ? candles.slice(-450) : candles;
+    const trimmed = clampCandlesToReplayTime(candles, st.currentTime, tf);
     const spec = resolveInstrumentSpec(sym);
+    const vp = getPaneVisibleRange(pane.id);
     const now = Date.now();
     return {
+      kind: "full",
       seq: ++syncSeqRef.current,
       sentAt: now,
       expiresAt: qrExpiresAtRef.current || undefined,
@@ -158,7 +161,8 @@ function BacktestWorkspaceInner() {
       theme: themeRef.current,
       appearance: getChartAppearance(),
       scale: pane.scale,
-      visibleRange: getPaneVisibleRange(pane.id),
+      visibleRange: vp ? { from: vp.from, to: vp.to } : null,
+      viewport: vp,
       currentTime: st.currentTime,
       playing: st.playing,
       speed: st.speed,
@@ -182,6 +186,7 @@ function BacktestWorkspaceInner() {
     void (async () => {
       if (prevTok) void backtestSyncTransport.revokeSession(prevTok);
       try {
+        lastPublishedMetaRef.current = null;
         const initSnap = buildSyncSnapshotForPane(paneId);
         const created = await backtestSyncTransport.createSession(paneId, initSnap);
         if (qrReqSeqRef.current !== seq) {
@@ -189,7 +194,13 @@ function BacktestWorkspaceInner() {
           return;
         }
         hostDedupeRef.current.clear();
-        seededQrTokenRef.current = initSnap ? created.token : null;
+        if (initSnap) {
+          const built = buildIncrementalSyncPayload(null, initSnap, true);
+          lastPublishedMetaRef.current = built.meta;
+          seededQrTokenRef.current = created.token;
+        } else {
+          seededQrTokenRef.current = null;
+        }
         setQrSession({
           paneId,
           token: created.token,
@@ -218,6 +229,7 @@ function BacktestWorkspaceInner() {
     const tok = qrTokenRef.current;
     if (tok) void backtestSyncTransport.revokeSession(tok);
     hostDedupeRef.current.clear();
+    lastPublishedMetaRef.current = null;
     setQrSession(null);
   };
 
@@ -277,29 +289,59 @@ function BacktestWorkspaceInner() {
     });
   }, []);
 
-  // Host QR sync subscription: handle deduplicated remote controls, peer status, and snapshot streaming.
-  // Keeps both desktop panes visible (no auto-expanding/hiding) and never tears down SSE on theme change.
+  // Host QR sync subscription: incremental delta sync, live viewport notifications,
+  // single-flight coalescing (batches slow poll ticks cleanly), and resync support.
   useEffect(() => {
     if (!qrSession?.token) return;
     const token = qrSession.token;
     const paneId = qrSession.paneId;
     const mode = qrSession.mode;
-    const publishDelayMs = mode === "poll" ? 650 : 60;
+    const publishDelayMs = mode === "poll" ? 650 : 45;
     let autoHideTimer: ReturnType<typeof setTimeout> | null = null;
     let pubTimer: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
+    let inFlight = false;
+    let dirty = false;
+    let pendingForceFull = false;
 
-    const schedulePublish = (immediate = false) => {
+    const flushPublish = async () => {
+      if (stopped || inFlight) return;
+      inFlight = true;
+      try {
+        while (!stopped && dirty) {
+          const forceFull = pendingForceFull;
+          dirty = false;
+          pendingForceFull = false;
+          const fullSnap = buildSyncSnapshotForPane(paneId);
+          if (!fullSnap) break;
+          const { payload, meta } = buildIncrementalSyncPayload(lastPublishedMetaRef.current, fullSnap, forceFull);
+          const res = await backtestSyncTransport.publishSnapshot(token, payload);
+          if (stopped) break;
+          if (res.ok && !res.needFull) {
+            lastPublishedMetaRef.current = meta;
+          } else if (res.needFull) {
+            lastPublishedMetaRef.current = null;
+            dirty = true;
+            pendingForceFull = true;
+          }
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const schedulePublish = (immediate = false, forceFull = false) => {
+      dirty = true;
+      if (forceFull) pendingForceFull = true;
       if (immediate) {
         if (pubTimer) { clearTimeout(pubTimer); pubTimer = null; }
-        const snap = buildSyncSnapshotForPane(paneId);
-        if (snap) void backtestSyncTransport.publishSnapshot(token, snap);
+        void flushPublish();
         return;
       }
       if (pubTimer) return;
       pubTimer = setTimeout(() => {
         pubTimer = null;
-        const snap = buildSyncSnapshotForPane(paneId);
-        if (snap) void backtestSyncTransport.publishSnapshot(token, snap);
+        void flushPublish();
       }, publishDelayMs);
     };
     schedulePublishRef.current = schedulePublish;
@@ -307,7 +349,7 @@ function BacktestWorkspaceInner() {
     if (seededQrTokenRef.current === token) {
       seededQrTokenRef.current = null;
     } else {
-      schedulePublish(true);
+      schedulePublish(true, true);
     }
 
     const unsubHost = backtestSyncTransport.subscribeHost(token, {
@@ -325,6 +367,8 @@ function BacktestWorkspaceInner() {
           if (!st.playing) st.stepBack();
         } else if (ctrl.type === "set-speed") {
           st.setSpeed(ctrl.speed as Parameters<typeof st.setSpeed>[0]);
+        } else if (ctrl.type === "request-resync") {
+          schedulePublish(true, true);
         }
       },
       onPeerStatus: (connected, count) => {
@@ -334,7 +378,7 @@ function BacktestWorkspaceInner() {
             : cur,
         );
         if (connected) {
-          schedulePublish(true);
+          schedulePublish(true, true);
           if (autoHideTimer) clearTimeout(autoHideTimer);
           autoHideTimer = setTimeout(() => {
             setQrSession((cur) => (cur && cur.token === token ? { ...cur, popoverOpen: false } : cur));
@@ -352,18 +396,25 @@ function BacktestWorkspaceInner() {
       },
     }, mode);
 
-    const unsubStore = useBacktest.subscribe(() => schedulePublish(false));
-    const unsubInd = useIndicators.subscribe(() => schedulePublish(false));
-    const unsubAppearance = subscribeChartAppearance(() => schedulePublish(false));
+    const unsubStore = useBacktest.subscribe(() => schedulePublish(false, false));
+    const unsubInd = useIndicators.subscribe(() => schedulePublish(false, false));
+    const unsubAppearance = subscribeChartAppearance(() => schedulePublish(false, false));
+    const unsubViewport = subscribePaneVisibleRange(
+      paneId,
+      () => schedulePublish(false, false),
+      mode === "poll" ? 350 : 90,
+    );
     const onPageHide = () => { void backtestSyncTransport.revokeSession(token); };
     window.addEventListener("pagehide", onPageHide);
 
     return () => {
+      stopped = true;
       schedulePublishRef.current = null;
       unsubHost();
       unsubStore();
       unsubInd();
       unsubAppearance();
+      unsubViewport();
       window.removeEventListener("pagehide", onPageHide);
       if (pubTimer) clearTimeout(pubTimer);
       if (autoHideTimer) clearTimeout(autoHideTimer);

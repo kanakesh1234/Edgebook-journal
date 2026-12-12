@@ -5,6 +5,7 @@
 /* ------------------------------------------------------------------ */
 
 import type { Timeframe, ChartType } from "./types";
+import type { CandleData } from "./data/types";
 
 export type SyncTransportMode = "sse" | "poll";
 
@@ -23,6 +24,19 @@ export type HostConnectionState =
 
 export type SyncRevokeReason = "ended" | "expired" | "not_found";
 
+export type SyncPayloadKind = "full" | "delta";
+
+export interface SyncViewportRange {
+  /** Raw host logical range (for backward compatibility / diagnostics). */
+  from: number;
+  to: number;
+  /** Offset from the host's current tip bar logical index (`from - tipIdx`, `to - tipIdx`). */
+  fromOffset: number;
+  toOffset: number;
+  /** Monotonic counter bumped whenever the host viewport changes. */
+  revision: number;
+}
+
 export interface SyncPaneSummary {
   paneId: string;
   symbol: string;
@@ -36,7 +50,8 @@ export type BacktestSyncControl =
   | { type: "toggle-play" }
   | { type: "step-fwd" }
   | { type: "step-back" }
-  | { type: "set-speed"; speed: number };
+  | { type: "set-speed"; speed: number }
+  | { type: "request-resync"; lastSeq?: number };
 
 export interface SyncCommandEnvelope {
   commandId: string;
@@ -59,6 +74,8 @@ export const SYNC_HEARTBEAT_INTERVAL_MS = 5_000;
 export const SYNC_STALE_WATCHDOG_MS = 12_000;
 export const SYNC_PEER_ALIVE_WINDOW_MS = 15_000;
 export const SYNC_PEER_TOUCH_INTERVAL_MS = 4_000;
+export const SYNC_MAX_CANDLES = 450;
+export const SYNC_MAX_DELTA_CANDLES = 60;
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{12,64}$/;
 const ID_RE = /^[A-Za-z0-9_-]{6,80}$/;
@@ -93,6 +110,8 @@ export function isAllowedBacktestControl(control: unknown): control is BacktestS
       return true;
     case "set-speed":
       return typeof c.speed === "number" && Number.isFinite(c.speed) && ALLOWED_SPEEDS.has(c.speed);
+    case "request-resync":
+      return c.lastSeq === undefined || (typeof c.lastSeq === "number" && Number.isFinite(c.lastSeq) && c.lastSeq >= 0);
     default:
       return false;
   }
@@ -213,4 +232,318 @@ export class PerDeviceRateLimiter {
     if (clientId) this.buckets.delete(clientId);
     else this.buckets.clear();
   }
+}
+
+/* ------------------------------------------------------------------ */
+/*  M2: Incremental Delta Sync, No-Lookahead Clamp & Viewport Sync    */
+/* ------------------------------------------------------------------ */
+
+export function isSubMinuteTimeframe(timeframe: string): boolean {
+  return /^\d+s$/i.test(timeframe);
+}
+
+/**
+ * Strict zero-lookahead guard: never allow any candle whose timestamp exceeds
+ * the host's replayTime (with the standard +59s sub-minute bucket allowance).
+ */
+export function clampCandlesToReplayTime(
+  candles: readonly CandleData[],
+  currentTime: number,
+  timeframe: string,
+  maxCandles = SYNC_MAX_CANDLES,
+): CandleData[] {
+  if (!Array.isArray(candles) || candles.length === 0) return [];
+  const limit = Number.isFinite(currentTime) && currentTime > 0
+    ? (isSubMinuteTimeframe(timeframe) ? currentTime + 59 : currentTime)
+    : Infinity;
+
+  const out: CandleData[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    if (!c || !Number.isFinite(c.time)) continue;
+    if (c.time > limit) continue;
+    out.push(c);
+  }
+  return out.length > maxCandles ? out.slice(-maxCandles) : out;
+}
+
+/**
+ * Maps a host tip-relative viewport into the remote chart's logical index space.
+ * Preserves both host zoom (span) and host pan (offset from live tip bar) even
+ * when host and remote hold different candle buffer lengths.
+ */
+export function mapHostViewportToRemote(
+  viewport: SyncViewportRange | null | undefined,
+  remoteCandleCount: number,
+): { from: number; to: number } | null {
+  if (remoteCandleCount <= 0) return null;
+  const tipIdx = remoteCandleCount - 1;
+  if (
+    viewport &&
+    Number.isFinite(viewport.fromOffset) &&
+    Number.isFinite(viewport.toOffset) &&
+    viewport.toOffset > viewport.fromOffset
+  ) {
+    const span = Math.max(8, Math.min(350, viewport.toOffset - viewport.fromOffset));
+    const to = tipIdx + viewport.toOffset;
+    const from = to - span;
+    return { from, to };
+  }
+  if (
+    viewport &&
+    Number.isFinite(viewport.from) &&
+    Number.isFinite(viewport.to) &&
+    viewport.to > viewport.from
+  ) {
+    const span = Math.max(20, Math.min(240, viewport.to - viewport.from));
+    return { from: tipIdx - span * 0.8, to: tipIdx + span * 0.2 };
+  }
+  return { from: Math.max(-5, tipIdx - 52), to: tipIdx + 8 };
+}
+
+export interface SyncPayloadBase {
+  kind?: SyncPayloadKind;
+  seq?: number;
+  baseSeq?: number;
+  maxCandles?: number;
+  symbol: string;
+  timeframe: Timeframe;
+  chartType: ChartType;
+  currentTime: number;
+  candles: CandleData[];
+  candleDelta?: CandleData[];
+  viewport?: SyncViewportRange | null;
+}
+
+export interface PublishedSyncMeta {
+  seq: number;
+  symbol: string;
+  timeframe: Timeframe;
+  chartType: ChartType;
+  currentTime: number;
+  lastCandleTime: number;
+  candleCount: number;
+}
+
+/**
+ * Builds either a lightweight `"delta"` payload (only changed/appended candles
+ * since `prev.lastCandleTime`, naturally batching multiple ticks in slow mode)
+ * or a `"full"` snapshot (on initial load, symbol/TF/chartType change, rewind,
+ * big jump, or explicit resync).
+ */
+export function buildIncrementalSyncPayload<T extends SyncPayloadBase>(
+  prev: PublishedSyncMeta | null,
+  nextFull: T,
+  forceFull = false,
+): { payload: T; meta: PublishedSyncMeta } {
+  const maxCandles = nextFull.maxCandles ?? SYNC_MAX_CANDLES;
+  const safeCandles = clampCandlesToReplayTime(
+    nextFull.candles,
+    nextFull.currentTime,
+    nextFull.timeframe,
+    maxCandles,
+  );
+  const seq = nextFull.seq ?? (prev ? prev.seq + 1 : 1);
+  const lastCandleTime = safeCandles.length > 0 ? safeCandles[safeCandles.length - 1].time : 0;
+  const meta: PublishedSyncMeta = {
+    seq,
+    symbol: nextFull.symbol,
+    timeframe: nextFull.timeframe,
+    chartType: nextFull.chartType,
+    currentTime: nextFull.currentTime,
+    lastCandleTime,
+    candleCount: safeCandles.length,
+  };
+
+  const canDelta =
+    !forceFull &&
+    prev !== null &&
+    prev.seq > 0 &&
+    prev.symbol === nextFull.symbol &&
+    prev.timeframe === nextFull.timeframe &&
+    prev.chartType === nextFull.chartType &&
+    nextFull.currentTime >= prev.currentTime &&
+    safeCandles.length >= prev.candleCount &&
+    prev.lastCandleTime > 0 &&
+    safeCandles.length > 0;
+
+  if (canDelta) {
+    const delta: CandleData[] = [];
+    for (let i = safeCandles.length - 1; i >= 0; i--) {
+      const c = safeCandles[i];
+      if (c.time >= prev.lastCandleTime) delta.push(c);
+      else break;
+    }
+    delta.reverse();
+
+    if (delta.length > 0 && delta.length <= SYNC_MAX_DELTA_CANDLES) {
+      const deltaPayload: T = {
+        ...nextFull,
+        kind: "delta",
+        seq,
+        baseSeq: prev.seq,
+        maxCandles,
+        candles: [],
+        candleDelta: delta,
+      };
+      return { payload: deltaPayload, meta };
+    }
+  }
+
+  const fullPayload: T = {
+    ...nextFull,
+    kind: "full",
+    seq,
+    baseSeq: undefined,
+    maxCandles,
+    candles: safeCandles,
+    candleDelta: undefined,
+  };
+  return { payload: fullPayload, meta };
+}
+
+export interface ApplySyncResult<T extends SyncPayloadBase> {
+  status: "applied" | "ignored_stale" | "needs_resync";
+  updateMode: "full" | "delta" | "none";
+  state: T | null;
+  appliedCandles: CandleData[];
+  needsResync: boolean;
+  reason?: string;
+}
+
+/**
+ * Pure state-merger for both the server (materializing latest full snapshot for
+ * new/reconnecting clients) and the remote chart (applying incremental ticks via
+ * `series.update` or triggering a clean full resync on missed `seq`).
+ */
+export function applySyncPayload<T extends SyncPayloadBase>(
+  current: T | null,
+  incoming: T,
+): ApplySyncResult<T> {
+  const incomingSeq = typeof incoming.seq === "number" && Number.isFinite(incoming.seq) ? incoming.seq : 0;
+  const currentSeq = current && typeof current.seq === "number" && Number.isFinite(current.seq) ? current.seq : 0;
+
+  // Enforce monotonic seq ordering when both sides carry seq numbers
+  if (current && incomingSeq > 0 && currentSeq > 0 && incomingSeq <= currentSeq) {
+    return {
+      status: "ignored_stale",
+      updateMode: "none",
+      state: current,
+      appliedCandles: [],
+      needsResync: false,
+      reason: "stale_seq",
+    };
+  }
+
+  const maxCandles = incoming.maxCandles ?? SYNC_MAX_CANDLES;
+  const kind: SyncPayloadKind = incoming.kind === "delta" ? "delta" : "full";
+
+  if (kind === "full") {
+    const safeCandles = clampCandlesToReplayTime(
+      incoming.candles,
+      incoming.currentTime,
+      incoming.timeframe,
+      maxCandles,
+    );
+    const nextState: T = {
+      ...incoming,
+      kind: "full",
+      candles: safeCandles,
+      candleDelta: undefined,
+    };
+    return {
+      status: "applied",
+      updateMode: "full",
+      state: nextState,
+      appliedCandles: safeCandles,
+      needsResync: false,
+    };
+  }
+
+  // Delta path: verify contiguous baseSeq and matching instrument/timeframe/chartType
+  if (!current) {
+    return {
+      status: "needs_resync",
+      updateMode: "none",
+      state: null,
+      appliedCandles: [],
+      needsResync: true,
+      reason: "no_base_state",
+    };
+  }
+  if (
+    current.symbol !== incoming.symbol ||
+    current.timeframe !== incoming.timeframe ||
+    current.chartType !== incoming.chartType
+  ) {
+    return {
+      status: "needs_resync",
+      updateMode: "none",
+      state: current,
+      appliedCandles: [],
+      needsResync: true,
+      reason: "context_mismatch",
+    };
+  }
+  if (incoming.baseSeq !== undefined && currentSeq > 0 && incoming.baseSeq !== currentSeq) {
+    return {
+      status: "needs_resync",
+      updateMode: "none",
+      state: current,
+      appliedCandles: [],
+      needsResync: true,
+      reason: "missed_seq",
+    };
+  }
+  if (incoming.currentTime < current.currentTime) {
+    return {
+      status: "needs_resync",
+      updateMode: "none",
+      state: current,
+      appliedCandles: [],
+      needsResync: true,
+      reason: "rewind_in_delta",
+    };
+  }
+
+  const rawDelta = Array.isArray(incoming.candleDelta) ? incoming.candleDelta : [];
+  const safeDelta = clampCandlesToReplayTime(rawDelta, incoming.currentTime, incoming.timeframe, maxCandles);
+  const merged = current.candles.slice();
+  const applied: CandleData[] = [];
+
+  for (const c of safeDelta) {
+    const last = merged[merged.length - 1];
+    if (!last || c.time > last.time) {
+      merged.push(c);
+      applied.push(c);
+    } else if (c.time === last.time) {
+      merged[merged.length - 1] = c;
+      applied.push(c);
+    } else {
+      return {
+        status: "needs_resync",
+        updateMode: "none",
+        state: current,
+        appliedCandles: [],
+        needsResync: true,
+        reason: "out_of_order_candle",
+      };
+    }
+  }
+
+  const finalCandles = clampCandlesToReplayTime(merged, incoming.currentTime, incoming.timeframe, maxCandles);
+  const nextState: T = {
+    ...incoming,
+    kind: "full",
+    candles: finalCandles,
+    candleDelta: undefined,
+  };
+
+  return {
+    status: "applied",
+    updateMode: "delta",
+    state: nextState,
+    appliedCandles: applied,
+    needsResync: false,
+  };
 }

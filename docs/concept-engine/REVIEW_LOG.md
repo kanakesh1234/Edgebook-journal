@@ -204,4 +204,26 @@
   - Remote chart still sends full 450-bar snapshot and does not follow host pan/zoom yet (M2).
   - Remote controls are still the 4 basic replay buttons (M4).
 
+## Milestone M2 — Live Sync, Incremental Deltas, Viewport Tracking & Slow Relay Investigation
+- **Day / Session Tested**: `Tue Dec 1, 2026` (`MNQ + MES` dual-pane replay, `1m` and `5m`, `1×` and `20×` speed)
+- **Slow Relay Investigation (No Switch Yet)**:
+  - Audited `.env.local` (variable names only) and `package.json`. Documented full comparison of **Supabase Realtime (Broadcast + Presence)**, **Upstash Redis**, **Ably/Pusher**, and **Google Admin Drive** in `docs/concept-engine/DEVICE_SYNC_NOTES.md` (Section 5).
+  - Recommended **Supabase Realtime (Broadcast + Presence)** because `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_RLS_JWT_PRIVATE_KEY`, and `SUPABASE_RLS_JWT_KEY_ID` are already configured in `.env.local`. No new dependency or paid service was added; Admin Drive remains the fallback relay pending approval.
+- **Safari Dual-Window Check & Defect Fixed**:
+  - **Defect Caught in Round 1 (450-Bar Rolling-Cap Viewport Drift)**: During a `20×` burst (`10:08` → `10:40`), the remote top-left pill and price line updated to `27,340.25` (matching host), but the chart canvas viewport froze at `10:08` (`27,273.75`) with 32 newly appended bars pushed off the right edge. Root cause: once `snap.candles` hit the 450-bar rolling cap, `series.update(...)` appended bars to `lightweight-charts`'s internal series (`450 → 482`), while `snap.candles.length` stayed `450`, pinning `mapHostViewportToRemote(vp, 450)` to index `449`.
+  - **Fix (`remote/page.tsx`)**: Added `seriesBarCountRef` tracking the actual rendered bar count in `lightweight-charts` across `setData` and incremental `series.update` appends, passed `renderedCount` into `mapHostViewportToRemote`, and included `renderedCount` + `lastBarTime` in `vpKey`. Added rolling-cap regression assertion in `tests/backtesting/device-sync.test.ts`.
+  - **Round 2 Re-Check (All Clean)**:
+    - **Live `20×` Max-Speed Replay (`10:40` → `10:53` → `11:56`)**: Replayed 76 minutes past the 450-bar rolling cap; remote tracked every bar in view and matched host to the exact tick (`27,376.25` at `10:52`, `27,397.00` at `10:53`, `27,490.00` at `11:56`).
+    - **Host Pan & Zoom Mirror**: Zoomed in and panned Host `MNQ` left to `10:20–11:40`; Remote mirrored the exact zoomed/panned window (`10:20–11:40`) automatically.
+    - **One-Tap `Free Pan` / `Re-sync View`**: Clicked `Free Pan` on Remote (button turned yellow `Re-sync View`), dragged Remote independently to `09:40–10:55` while Host stayed at `10:20–11:40`, then tapped `Re-sync View` and confirmed Remote snapped right back to `10:20–11:40` with pill returning to green `Free Pan`.
+    - **Step-Back Rewind & Zero-Lookahead**: Tapped Remote `Step back` 3× (`11:56` → `11:53`, `27,477.75`); both Host and Remote rewound cleanly with zero future bars.
+    - **Timeframe Switch (`1m → 5m`)**: Switched Host to `5m`; Remote received full snapshot resync and framed `MNQ · 5m 27,477.75` cleanly.
+    - **V1 Parity**: Confirmed `storage.ts`, `drive.ts`, and `store.ts` untouched; classic v1 replay works identically with `Concepts` OFF.
+- **Measured Lag (Before M2 vs. After M2)**:
+  - **LAN SSE**: Before M2 `~70–85 ms` (`60 ms` debounce + `10–25 ms` ~45 KB full POST) → After M2 **`~55–60 ms`** (`45 ms` debounce + `9–15 ms` median `11 ms` ~2 KB delta POST during `1×` and `20×` replay; well under `< 300 ms` target).
+  - **Vercel Poll Mode (Admin Drive fallback)**: Before M2 `~1.6–5.5s+` (overlapping Drive PUTs of `4.0–8.2s` risked rate limits) → After M2 **`~2.5–6.0s`** end-to-end (single-flight coalescing prevents overlapping Drive writes and batches multiple ticks into 1 delta at exact host `replayTime`, but Admin Drive PUT itself remains `4.1–5.4s` until switched to a fast relay).
+- **Automated Verification**:
+  - `npm run typecheck`: **PASS**
+  - All 14 `tests/backtesting/*.test.ts` suites (including 13/13 in `tests/backtesting/device-sync.test.ts` covering monotonic `seq`, incremental delta vs full triggers, missed-`seq` resync, slow-mode multi-tick batching, strict remote no-lookahead, and rolling-cap viewport mapping): **PASS**
+
 

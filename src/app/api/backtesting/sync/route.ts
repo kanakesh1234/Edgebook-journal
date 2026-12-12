@@ -10,6 +10,7 @@ import {
   SYNC_PEER_ALIVE_WINDOW_MS,
   SYNC_PEER_TOUCH_INTERVAL_MS,
   SYNC_SESSION_TTL_MS,
+  applySyncPayload,
   isAllowedBacktestControl,
   isSessionExpired,
   isValidSyncId,
@@ -507,14 +508,21 @@ export async function POST(request: NextRequest) {
 
       const result = await updateMetaJson<
         PersistedSyncRecord | null,
-        { status: "ok" | "not_found" | "expired"; peers: number }
+        { status: "ok" | "not_found" | "expired"; peers: number; needFull: boolean }
       >(metaFileName(token), null, (cur) => {
-        if (!cur) return { result: { status: "not_found", peers: 0 } };
-        if (isSessionExpired(cur.expiresAt)) return { result: { status: "expired", peers: 0 } };
+        if (!cur) return { result: { status: "not_found", peers: 0, needFull: false } };
+        if (isSessionExpired(cur.expiresAt)) return { result: { status: "expired", peers: 0, needFull: false } };
         const { activePeers, count } = pruneActivePeers(cur.peers ?? {}, Date.now(), SYNC_PEER_ALIVE_WINDOW_MS);
+        const applied = applySyncPayload(cur.latestSnapshot, snapshot);
+        if (applied.status === "ignored_stale") {
+          return { result: { status: "ok", peers: count, needFull: false } };
+        }
+        if (applied.needsResync || !applied.state) {
+          return { result: { status: "ok", peers: count, needFull: true } };
+        }
         return {
-          next: { ...cur, rev: cur.rev + 1, latestSnapshot: snapshot, peers: activePeers },
-          result: { status: "ok", peers: count },
+          next: { ...cur, rev: cur.rev + 1, latestSnapshot: applied.state, peers: activePeers },
+          result: { status: "ok", peers: count, needFull: false },
         };
       });
       if (result.status === "expired") {
@@ -523,7 +531,7 @@ export async function POST(request: NextRequest) {
       if (result.status !== "ok") {
         return NextResponse.json({ error: "session_not_found" }, { status: 404 });
       }
-      return NextResponse.json({ ok: true, peers: result.peers });
+      return NextResponse.json({ ok: true, peers: result.peers, needFull: result.needFull });
     }
 
     if (action === "control") {
@@ -597,10 +605,19 @@ export async function POST(request: NextRequest) {
   if (action === "snapshot") {
     const snapshot = body.snapshot as BacktestSyncSnapshot | undefined;
     if (!snapshot) return NextResponse.json({ error: "missing_snapshot" }, { status: 400 });
+    const applied = applySyncPayload(rec.latestSnapshot, snapshot);
+    if (applied.status === "ignored_stale") {
+      return NextResponse.json({ ok: true, peers: countConnectedDevices(rec), needFull: false });
+    }
+    if (applied.needsResync || !applied.state) {
+      return NextResponse.json({ ok: true, peers: countConnectedDevices(rec), needFull: true });
+    }
     rec.rev += 1;
-    rec.latestSnapshot = snapshot;
+    rec.latestSnapshot = applied.state;
+    // Broadcast lightweight delta (or full) directly to live SSE clients while keeping
+    // rec.latestSnapshot materialized as a full snapshot for new/reconnecting peers.
     broadcastToClients(rec, "snapshot", snapshot);
-    return NextResponse.json({ ok: true, peers: countConnectedDevices(rec) });
+    return NextResponse.json({ ok: true, peers: countConnectedDevices(rec), needFull: false });
   }
 
   if (action === "control") {

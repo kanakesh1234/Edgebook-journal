@@ -548,10 +548,12 @@ export default function BacktestChart({
       }
     });
 
-    // Progressive infinite backward scroll + track visible range for QR remote sync.
+    // Progressive infinite backward scroll + track tip-relative visible range for QR remote sync.
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-      setPaneVisibleRange(paneIdRef.current, range ? { from: range.from, to: range.to } : null);
-      if (!range || candlesRef.current.length === 0) return;
+      const cs = candlesRef.current;
+      const tipIdx = tipLogicalIdx(timesRef.current, cs[cs.length - 1]?.time, Math.max(0, cs.length - 1));
+      setPaneVisibleRange(paneIdRef.current, range ? { from: range.from, to: range.to } : null, tipIdx);
+      if (!range || cs.length === 0) return;
       if (range.from < 20) {
         loadMoreCbRef.current?.();
       }
