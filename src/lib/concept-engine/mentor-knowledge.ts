@@ -245,6 +245,14 @@ const LESSONS: Partial<Record<ConceptType, ConceptLesson>> = {
     howToRead: "Look for either continuation of the AM draw or an afternoon reversal after Lunch takes an extreme.",
     lectureRef: "Month 10 Index Futures · PM Session Expansion",
   },
+  smt_divergence: {
+    title: "Smart Money Technique (SMT) Divergence",
+    summary:
+      "An intermarket crack in correlation between paired indices (e.g. NQ/MNQ vs ES/MES) where one instrument sweeps a prior swing high or low by wick while the other fails to do so.",
+    howToRead:
+      "Signals institutional accumulation or distribution. Higher timeframes carry greater weight (Daily > 4H > 1H > 15m > 5m > 1m); if HTFs conflict, the higher timeframe wins. For the NY 9:30 Open Model, favor entry on the sentiment side that did NOT take liquidity.",
+    lectureRef: "Core Content Month 5 & Month 10 · Intermarket SMT Divergence",
+  },
 };
 
 export function getConceptLesson(concept: ConceptObject): ConceptLesson {

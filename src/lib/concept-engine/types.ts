@@ -89,6 +89,48 @@ export interface SuspensionVoidBounds {
   lower: { high: number; low: number };
 }
 
+export interface SmtMetadata {
+  sweeperSymbol: string;
+  nonSweeperSymbol: string;
+  tfWeight: number;
+  recencyScore: number;
+  proximityScore: number;
+  totalScore: number;
+  ageHours: number;
+}
+
+export interface SmtConflictInfo {
+  hasConflict: boolean;
+  winnerTf: ConceptTimeframe;
+  winnerDirection: "bullish" | "bearish";
+  loserTf: ConceptTimeframe;
+  loserDirection: "bullish" | "bearish";
+  summary: string;
+}
+
+export interface SmtSuiteResult {
+  primarySymbol: string;
+  pairedSymbol: string | null;
+  /** SMT ConceptObjects projected onto the primary instrument pane. */
+  primaryConcepts: ConceptObject[];
+  /** SMT ConceptObjects projected onto the paired instrument pane. */
+  peerConcepts: ConceptObject[];
+  /** Zero-lookahead SMT reaction notes for the primary pane. */
+  primaryReactions: ReactionEvent[];
+  /** Zero-lookahead SMT reaction notes for the paired pane. */
+  peerReactions: ReactionEvent[];
+  /** Active HTF SMTs (1D, 4h, 1h, 15m) sorted by timeframe rank then score. */
+  activeHtfSmts: ConceptObject[];
+  /** Most recent confirmed 1m SMT divergence (if any). */
+  latest1mSmt: ConceptObject | null;
+  /** Winning HTF direction after higher-TF precedence resolution. */
+  dominantHtfDirection: "bullish" | "bearish" | null;
+  /** Combined score of all active HTF SMTs aligned with dominantHtfDirection. */
+  alignedHtfScore: number;
+  /** Populated when two active HTF SMTs point in opposite directions. */
+  conflict: SmtConflictInfo | null;
+}
+
 export interface ConceptObject {
   id: string;
   symbol: string;
@@ -124,6 +166,8 @@ export interface ConceptObject {
   qualified?: boolean;
   /** Trading-day age computed relative to replayTime (0 = same day). */
   ageTradingDays?: number;
+  /** Structured SMT metadata when type === "smt_divergence". */
+  smtMeta?: SmtMetadata;
   /** Dynamic display label, e.g. "Mon FPFVG, 3d old" or "4H Bear OB". */
   label: string;
   /** Concise machine-generated reason why this concept was flagged. */

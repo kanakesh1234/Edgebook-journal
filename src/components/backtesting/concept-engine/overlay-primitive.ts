@@ -690,6 +690,83 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
           }
 
           /* ------------------------------------------------------------ */
+          /*  Pass 2b: SMT Divergence Wick Slope Lines (Both Panes)       */
+          /* ------------------------------------------------------------ */
+          const smtCandidates = eligibleConcepts
+            .filter((c) => c.type === "smt_divergence" && c.anchors)
+            .sort((a, b) => b.priority - a.priority || b.confirmedAt - a.confirmedAt);
+          const smtLimit = isNarrow ? 3 : this.density === "minimal" ? 3 : this.density === "normal" ? 6 : 10;
+          let smtDrawn = 0;
+
+          for (const c of smtCandidates) {
+            if (smtDrawn >= smtLimit) break;
+            const a = c.anchors!;
+            const x1 = proj.toX(a.t1);
+            const y1 = proj.toY(a.p1);
+            const x2 = proj.toX(a.t2);
+            const y2 = proj.toY(a.p2);
+            if (x1 === null || y1 === null || x2 === null || y2 === null) continue;
+            if ((x1 < -20 && x2 < -20) || (x1 > w + 20 && x2 > w + 20)) continue;
+            if ((y1 < -20 && y2 < -20) || (y1 > h + 20 && y2 > h + 20)) continue;
+
+            const style = DEFAULT_CONCEPT_ENGINE_CONFIG.smt.lineStyles[c.timeframe] ?? {
+              lineWidth: 1.4,
+              opacity: 0.8,
+            };
+            const isSelected = this.selectedConceptId === c.id;
+            const color = c.direction === "bullish" ? pal.cyanText : pal.violetText;
+
+            ctx.save();
+            ctx.globalAlpha = isSelected ? 1 : style.opacity;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = isSelected ? style.lineWidth + 0.9 : style.lineWidth;
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+
+            // Exact wick-extreme anchor dots
+            ctx.fillStyle = color;
+            const dotR = style.lineWidth >= 2 ? 3.2 : 2.5;
+            ctx.beginPath();
+            ctx.arc(x1, y1, dotR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(x2, y2, dotR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            drawnConceptIds.add(c.id);
+            smtDrawn++;
+
+            const minX = Math.min(x1, x2) - 6;
+            const maxX = Math.max(x1, x2) + 6;
+            const minY = Math.min(y1, y2) - 6;
+            const maxY = Math.max(y1, y2) + 6;
+            this.hitTargets.push({
+              concept: c,
+              x1: minX,
+              y1: minY,
+              x2: maxX,
+              y2: maxY,
+              priority: c.priority + 5,
+            });
+
+            // Offset label away from the wick extreme so it stays clear of candles
+            const labelOffsetY = c.direction === "bearish" ? -14 : 14;
+            pendingLabels.push({
+              x: Math.min(Math.max(x2 + 6, 48), rightEdgeX - 4),
+              y: y2 + labelOffsetY,
+              text: c.label,
+              color,
+              priority: c.priority + 2,
+              faded: false,
+              alignRight: x2 > w - 88,
+              concept: c,
+            });
+          }
+
+          /* ------------------------------------------------------------ */
           /*  Pass 3: Collision-Avoided Concept Pill Labels               */
           /* ------------------------------------------------------------ */
           const PILL_H = 16;

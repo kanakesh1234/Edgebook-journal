@@ -13,6 +13,7 @@ import {
 } from "@/lib/backtesting/engine/candle-aggregator";
 import { DEFAULT_CONCEPT_ENGINE_CONFIG } from "@/lib/concept-engine/config";
 import { evaluateConceptEngine } from "@/lib/concept-engine/engine";
+import { evaluateSmtSuite, findCorrelatedSymbol } from "@/lib/concept-engine/detectors/smt";
 import { countPastExamples, findAnotherExample } from "@/lib/concept-engine/mentor-knowledge";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
 import type { ConceptObject, ConceptTimeframe, ReactionEvent } from "@/lib/concept-engine/types";
@@ -29,6 +30,7 @@ const ALWAYS_KEEP_TYPES = new Set([
   "fpfvg",
   "rth_org_gap",
   "suspension_block",
+  "smt_divergence",
   "pdh",
   "pdl",
   "pwh",
@@ -69,6 +71,28 @@ export default function ChartPane({
   const subBars = useBacktest((s) => s.subCandles[`${pane.symbol}:${pane.timeframe}`]) ?? EMPTY_CANDLES;
   const currentTime = useBacktest((s) => s.currentTime);
   const symbolLoading = useBacktest((s) => s.symbolLoading);
+  const allCandlesMap = useBacktest((s) => s.allCandles);
+  const loadedInstruments = useBacktest((s) => s.instruments);
+  const panes = useBacktest((s) => s.panes);
+
+  // Resolve paired correlated instrument for SMT (MNQ<->MES, NQ<->ES, YM<->RTY, etc.)
+  const peerSymbol = useMemo(() => {
+    const syms = Array.from(
+      new Set([
+        ...panes.map((p) => p.symbol).filter(Boolean),
+        ...loadedInstruments,
+        ...Object.keys(allCandlesMap),
+      ]),
+    );
+    const partner = findCorrelatedSymbol(pane.symbol, syms);
+    if (!partner) return null;
+    return (allCandlesMap[partner]?.length ?? 0) > 0 ? partner : null;
+  }, [pane.symbol, panes, loadedInstruments, allCandlesMap]);
+
+  const peerBase1m = useBacktest((s) => (peerSymbol ? s.allCandles[peerSymbol] : undefined)) ?? EMPTY_CANDLES;
+  const peerHist1m = useBacktest((s) => (peerSymbol ? s.historyCandles[peerSymbol] : undefined)) ?? EMPTY_CANDLES;
+  const peerHourlyHist = useBacktest((s) => (peerSymbol ? s.hourlyHistoryCandles[peerSymbol] : undefined)) ?? EMPTY_CANDLES;
+  const peerDailyHist = useBacktest((s) => (peerSymbol ? s.dailyHistoryCandles[peerSymbol] : undefined)) ?? EMPTY_CANDLES;
 
   const conceptEnabled = useConceptEngineUI((s) => s.enabled);
   const conceptMode = useConceptEngineUI((s) => s.mode);
@@ -108,6 +132,10 @@ export default function ChartPane({
     () => (conceptEnabled ? buildProjectedTimeframeBase(base1m, hist1m, dailyHist, "1m", hourlyHist) : null),
     [conceptEnabled, base1m, hist1m, dailyHist, hourlyHist],
   );
+  const ceBase5m = useMemo(
+    () => (conceptEnabled ? buildProjectedTimeframeBase(base1m, hist1m, dailyHist, "5m", hourlyHist) : null),
+    [conceptEnabled, base1m, hist1m, dailyHist, hourlyHist],
+  );
   const ceBase15m = useMemo(
     () => (conceptEnabled ? buildProjectedTimeframeBase(base1m, hist1m, dailyHist, "15m", hourlyHist) : null),
     [conceptEnabled, base1m, hist1m, dailyHist, hourlyHist],
@@ -123,6 +151,33 @@ export default function ChartPane({
   const ceBase1D = useMemo(
     () => (conceptEnabled ? buildProjectedTimeframeBase(base1m, hist1m, dailyHist, "1D", hourlyHist) : null),
     [conceptEnabled, base1m, hist1m, dailyHist, hourlyHist],
+  );
+
+  // Peer MTF bases for SMT (built only when Concept Engine is enabled AND a correlated peer exists)
+  const smtActive = conceptEnabled && Boolean(peerSymbol) && conceptCategories.smt;
+  const peerCe1m = useMemo(
+    () => (smtActive ? buildProjectedTimeframeBase(peerBase1m, peerHist1m, peerDailyHist, "1m", peerHourlyHist) : null),
+    [smtActive, peerBase1m, peerHist1m, peerDailyHist, peerHourlyHist],
+  );
+  const peerCe5m = useMemo(
+    () => (smtActive ? buildProjectedTimeframeBase(peerBase1m, peerHist1m, peerDailyHist, "5m", peerHourlyHist) : null),
+    [smtActive, peerBase1m, peerHist1m, peerDailyHist, peerHourlyHist],
+  );
+  const peerCe15m = useMemo(
+    () => (smtActive ? buildProjectedTimeframeBase(peerBase1m, peerHist1m, peerDailyHist, "15m", peerHourlyHist) : null),
+    [smtActive, peerBase1m, peerHist1m, peerDailyHist, peerHourlyHist],
+  );
+  const peerCe1h = useMemo(
+    () => (smtActive ? buildProjectedTimeframeBase(peerBase1m, peerHist1m, peerDailyHist, "1h", peerHourlyHist) : null),
+    [smtActive, peerBase1m, peerHist1m, peerDailyHist, peerHourlyHist],
+  );
+  const peerCe4h = useMemo(
+    () => (smtActive ? buildProjectedTimeframeBase(peerBase1m, peerHist1m, peerDailyHist, "4h", peerHourlyHist) : null),
+    [smtActive, peerBase1m, peerHist1m, peerDailyHist, peerHourlyHist],
+  );
+  const peerCe1D = useMemo(
+    () => (smtActive ? buildProjectedTimeframeBase(peerBase1m, peerHist1m, peerDailyHist, "1D", peerHourlyHist) : null),
+    [smtActive, peerBase1m, peerHist1m, peerDailyHist, peerHourlyHist],
   );
 
   const subAllTimes = useMemo(
@@ -153,6 +208,7 @@ export default function ChartPane({
     }
     const candlesByTimeframe: Partial<Record<ConceptTimeframe, readonly CandleData[]>> = {};
     if (ceBase1m) candlesByTimeframe["1m"] = sliceProjectedCandles(ceBase1m, currentTime).slice(-1600);
+    if (ceBase5m) candlesByTimeframe["5m"] = sliceProjectedCandles(ceBase5m, currentTime).slice(-400);
     if (ceBase15m) candlesByTimeframe["15m"] = sliceProjectedCandles(ceBase15m, currentTime).slice(-300);
     if (ceBase1h) candlesByTimeframe["1h"] = sliceProjectedCandles(ceBase1h, currentTime).slice(-240);
     if (ceBase4h) candlesByTimeframe["4h"] = sliceProjectedCandles(ceBase4h, currentTime).slice(-120);
@@ -165,9 +221,39 @@ export default function ChartPane({
       tickSize,
     });
 
-    const filtered = snap.concepts.filter((c) => {
+    const combinedConcepts: ConceptObject[] = [...snap.concepts];
+    const combinedReactions: ReactionEvent[] = [...snap.reactions];
+
+    // Step C: Dual-instrument ES vs NQ SMT divergence (projected onto this pane)
+    if (peerSymbol && conceptCategories.smt) {
+      const peerByTf: Partial<Record<ConceptTimeframe, readonly CandleData[]>> = {};
+      if (peerCe1m) peerByTf["1m"] = sliceProjectedCandles(peerCe1m, currentTime).slice(-1600);
+      if (peerCe5m) peerByTf["5m"] = sliceProjectedCandles(peerCe5m, currentTime).slice(-400);
+      if (peerCe15m) peerByTf["15m"] = sliceProjectedCandles(peerCe15m, currentTime).slice(-300);
+      if (peerCe1h) peerByTf["1h"] = sliceProjectedCandles(peerCe1h, currentTime).slice(-240);
+      if (peerCe4h) peerByTf["4h"] = sliceProjectedCandles(peerCe4h, currentTime).slice(-120);
+      if (peerCe1D) peerByTf["1D"] = sliceProjectedCandles(peerCe1D, currentTime).slice(-60);
+
+      const smtSuite = evaluateSmtSuite(
+        pane.symbol,
+        peerSymbol,
+        candlesByTimeframe,
+        peerByTf,
+        currentTime,
+      );
+      combinedConcepts.push(...smtSuite.primaryConcepts);
+      combinedReactions.push(...smtSuite.primaryReactions);
+    }
+
+    const preset = DEFAULT_CONCEPT_ENGINE_CONFIG.density[conceptDensity];
+
+    const filtered = combinedConcepts.filter((c) => {
       if (!conceptCategories[c.category]) return false;
       if (!conceptTimeframes[c.timeframe]) return false;
+      // Confirmed rule: 1m Mitigation Blocks show in Full density only (hidden in Minimal/Normal)
+      if (!preset.show1mMitigationBlocks && c.type === "mitigation_block" && c.timeframe === "1m") {
+        return false;
+      }
       if (!showSwept && (c.status === "swept" || c.status === "mitigated")) {
         return false;
       }
@@ -177,7 +263,6 @@ export default function ChartPane({
       return true;
     });
 
-    const preset = DEFAULT_CONCEPT_ENGINE_CONFIG.density[conceptDensity];
     const bucketCounts = new Map<string, number>();
     const byRecency = [...filtered].sort((a, b) => b.startTime - a.startTime);
     const pruned: ConceptObject[] = [];
@@ -202,27 +287,35 @@ export default function ChartPane({
 
     // Ensure any currently selected past example stays rendered on chart
     if (selectedConceptId && !pruned.some((c) => c.id === selectedConceptId)) {
-      const selectedObj = snap.concepts.find((c) => c.id === selectedConceptId);
+      const selectedObj = combinedConcepts.find((c) => c.id === selectedConceptId);
       if (selectedObj) pruned.push(selectedObj);
     }
 
     const visibleIds = new Set(pruned.map((c) => c.id));
-    const filteredReactions = snap.reactions.filter((r) => visibleIds.has(r.conceptId));
+    const filteredReactions = combinedReactions.filter((r) => visibleIds.has(r.conceptId));
 
     return {
       visibleConcepts: pruned,
       visibleReactions: filteredReactions,
-      allSnapshotConcepts: snap.concepts,
-      allSnapshotReactions: snap.reactions,
+      allSnapshotConcepts: combinedConcepts,
+      allSnapshotReactions: combinedReactions,
     };
   }, [
     overlayVisible,
     currentTime,
     ceBase1m,
+    ceBase5m,
     ceBase15m,
     ceBase1h,
     ceBase4h,
     ceBase1D,
+    peerSymbol,
+    peerCe1m,
+    peerCe5m,
+    peerCe15m,
+    peerCe1h,
+    peerCe4h,
+    peerCe1D,
     pane.symbol,
     tickSize,
     conceptCategories,
@@ -318,6 +411,15 @@ export default function ChartPane({
         onUpdatePositionRisk={handleUpdatePositionRisk}
         onUpdatePendingOrderPrice={handleUpdatePendingOrderPrice}
       />
+
+      {overlayVisible && isActive && conceptCategories.smt && !peerSymbol && (
+        <div
+          className="pointer-events-none absolute right-14 top-10 z-10 rounded-full border border-white/10 bg-[#0f131c]/85 px-2.5 py-1 text-[10.5px] font-medium text-slate-300 backdrop-blur-md"
+          role="status"
+        >
+          Load a second instrument to see SMT
+        </div>
+      )}
 
       {conceptEnabled && conceptMode === "practice" && isActive && (
         <PracticeBar

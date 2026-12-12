@@ -539,4 +539,153 @@ function etSec(year: number, month: number, day: number, hour: number, minute: n
   );
 }
 
-console.log("concept-engine Tier 1 + Trimmed Tier 2 + Teaching Layer + Review Regression tests passed");
+// ---------------------------------------------------------------------------
+// 12. Tier 3 Step C: ES vs NQ SMT (Zero Lookahead, Weighting, HTF Conflicts,
+//     1m Mitigation Full-only Config, & Extensible NY Key-Level Registry)
+// ---------------------------------------------------------------------------
+{
+  const { DEFAULT_CONCEPT_ENGINE_CONFIG } = await import("../../src/lib/concept-engine/config.ts");
+  const { evaluateSmtSuite, findCorrelatedSymbol } = await import("../../src/lib/concept-engine/detectors/smt.ts");
+  const { getConceptLesson } = await import("../../src/lib/concept-engine/mentor-knowledge.ts");
+
+  // 12a. Confirmed review answers: 1m Mitigation Full-only + config-driven NY key-level registry
+  assert.equal(DEFAULT_CONCEPT_ENGINE_CONFIG.density.minimal.show1mMitigationBlocks, false);
+  assert.equal(DEFAULT_CONCEPT_ENGINE_CONFIG.density.normal.show1mMitigationBlocks, false);
+  assert.equal(DEFAULT_CONCEPT_ENGINE_CONFIG.density.full.show1mMitigationBlocks, true);
+  assert.ok(
+    DEFAULT_CONCEPT_ENGINE_CONFIG.nyOpen.keyLevelRegistry.some((e) => e.id === "qualified_fpfvg" && e.requireQualified),
+    "NY Open key-level registry is config-driven with qualified FPFVG",
+  );
+
+  // 12b. Instrument pairing & single-instrument graceful fallback
+  assert.equal(findCorrelatedSymbol("MNQ", ["MNQ", "MES"]), "MES");
+  assert.equal(findCorrelatedSymbol("NQ.F", ["NQ.F", "ES.F"]), "ES.F");
+  assert.equal(findCorrelatedSymbol("YM", ["YM", "RTY"]), "RTY");
+  assert.equal(findCorrelatedSymbol("MNQ", ["MNQ"]), null);
+  const singleRes = evaluateSmtSuite("MNQ", null, {}, null, etSec(2026, 12, 4, 9, 40));
+  assert.equal(singleRes.pairedSymbol, null);
+  assert.equal(singleRes.primaryConcepts.length, 0);
+
+  // 12c. Bearish 1m wick SMT + strict zero-lookahead prefix equivalence
+  const t0 = etSec(2026, 12, 4, 9, 30);
+  const mnq1m: CandleData[] = [
+    bar(t0 + 0, 21000, 21010, 20995, 21008),
+    bar(t0 + 60, 21008, 21030, 21005, 21020),  // STH1 = 21030 at t0+60
+    bar(t0 + 120, 21020, 21022, 21002, 21005), // confirms STH1 at t0+180
+    bar(t0 + 180, 21005, 21018, 21000, 21015),
+    bar(t0 + 240, 21015, 21038, 21010, 21012), // 09:34: MNQ sweeps 21030 -> 21038 and closes bearish!
+    bar(t0 + 300, 21012, 21014, 20990, 20992),
+  ];
+  const mes1m: CandleData[] = [
+    bar(t0 + 0, 7000, 7004, 6998, 7003),
+    bar(t0 + 60, 7003, 7012, 7002, 7008),      // STH1 = 7012 at t0+60
+    bar(t0 + 120, 7008, 7009, 7000, 7002),     // confirms STH1 at t0+180
+    bar(t0 + 180, 7002, 7007, 7001, 7006),
+    bar(t0 + 240, 7006, 7010, 7002, 7003),     // 09:34: MES fails to take 7012 (lower high 7010) -> Bearish SMT!
+    bar(t0 + 300, 7003, 7004, 6994, 6995),
+  ];
+
+  // At t0+240 (completing candle 09:34 has NOT closed yet, closes at t0+300): SMT MUST NOT appear
+  const beforeClose = evaluateSmtSuite(
+    "MNQ",
+    "MES",
+    { "1m": mnq1m.slice(0, 5) },
+    { "1m": mes1m.slice(0, 5) },
+    t0 + 240,
+  );
+  assert.equal(beforeClose.primaryConcepts.length, 0, "1m SMT must not appear before completing candle closes");
+
+  // At t0+300 (09:34 candle closed): Bearish 1m SMT appears in BOTH panes + reaction note + Click-to-Learn
+  const afterClose = evaluateSmtSuite(
+    "MNQ",
+    "MES",
+    { "1m": mnq1m },
+    { "1m": mes1m },
+    t0 + 300,
+  );
+  assert.equal(afterClose.primaryConcepts.length, 1, "1m Bearish SMT emitted on MNQ pane");
+  assert.equal(afterClose.peerConcepts.length, 1, "1m Bearish SMT emitted on MES pane");
+  const smtP = afterClose.primaryConcepts[0];
+  const smtC = afterClose.peerConcepts[0];
+  assert.equal(smtP.direction, "bearish");
+  assert.equal(smtP.label, "1m SMT");
+  assert.equal(smtP.anchors?.p1, 21030);
+  assert.equal(smtP.anchors?.p2, 21038);
+  assert.equal(smtC.anchors?.p1, 7012);
+  assert.equal(smtC.anchors?.p2, 7010);
+  assert.equal(smtP.smtMeta?.sweeperSymbol, "MNQ");
+  assert.equal(smtP.smtMeta?.nonSweeperSymbol, "MES");
+  assert.ok(
+    afterClose.primaryReactions.some((r) => r.kind === "smt_confirm" && r.headline.includes("MNQ swept the high, MES did not")),
+    "SMT reaction note emitted with plain-language wording",
+  );
+  assert.ok(getConceptLesson(smtP).lectureRef.includes("SMT"), "Click-to-Learn SMT lesson wired");
+
+  // Prefix-equivalence check across all steps
+  for (let k = 1; k <= mnq1m.length; k++) {
+    const rt = mnq1m[k - 1].time + 60;
+    const pref = evaluateSmtSuite("MNQ", "MES", { "1m": mnq1m.slice(0, k) }, { "1m": mes1m.slice(0, k) }, rt);
+    const full = evaluateSmtSuite("MNQ", "MES", { "1m": mnq1m }, { "1m": mes1m }, rt);
+    assert.deepEqual(
+      pref.primaryConcepts.map((c) => c.id),
+      full.primaryConcepts.map((c) => c.id),
+      `SMT prefix equivalence failed at k=${k}`,
+    );
+  }
+
+  // 12d. Weighting order (1D > 4h > 1h > 15m > 5m > 1m) & HTF Conflict Resolution (4H overrides 1H)
+  const w = DEFAULT_CONCEPT_ENGINE_CONFIG.smt.timeframeWeights;
+  assert.ok(w["1D"] > w["4h"] && w["4h"] > w["1h"] && w["1h"] > w["15m"] && w["15m"] > w["5m"] && w["5m"] > w["1m"]);
+
+  const h4Start = etSec(2026, 12, 2, 0, 0);
+  const h4 = 4 * 3600;
+  const mnq4h: CandleData[] = [
+    bar(h4Start + 0 * h4, 20900, 20920, 20850, 20880),
+    bar(h4Start + 1 * h4, 20880, 20890, 20800, 20840), // STL1 = 20800
+    bar(h4Start + 2 * h4, 20840, 20920, 20830, 20910), // confirms STL1
+    bar(h4Start + 3 * h4, 20910, 20930, 20860, 20870),
+    bar(h4Start + 4 * h4, 20870, 20900, 20780, 20890), // sweeps 20800 -> bullish 4H SMT!
+    bar(h4Start + 5 * h4, 20890, 20980, 20880, 20960),
+  ];
+  const mes4h: CandleData[] = [
+    bar(h4Start + 0 * h4, 6940, 6950, 6920, 6930),
+    bar(h4Start + 1 * h4, 6930, 6935, 6900, 6915),     // STL1 = 6900
+    bar(h4Start + 2 * h4, 6915, 6945, 6912, 6940),     // confirms STL1
+    bar(h4Start + 3 * h4, 6940, 6950, 6922, 6925),
+    bar(h4Start + 4 * h4, 6925, 6940, 6910, 6935),     // higher low 6910 -> Bullish 4H SMT!
+    bar(h4Start + 5 * h4, 6935, 6970, 6930, 6965),
+  ];
+
+  const h1Start = h4Start + 4 * h4;
+  const h1 = 3600;
+  const mnq1h: CandleData[] = [
+    bar(h1Start + 0 * h1, 20900, 20915, 20890, 20910),
+    bar(h1Start + 1 * h1, 20910, 20960, 20905, 20945), // STH1 = 20960
+    bar(h1Start + 2 * h1, 20945, 20950, 20915, 20920), // confirms STH1
+    bar(h1Start + 3 * h1, 20920, 20945, 20918, 20940),
+    bar(h1Start + 4 * h1, 20940, 20975, 20930, 20932), // sweeps 20960 -> Bearish 1H SMT!
+    bar(h1Start + 5 * h1, 20932, 20935, 20900, 20905),
+  ];
+  const mes1h: CandleData[] = [
+    bar(h1Start + 0 * h1, 6940, 6948, 6935, 6945),
+    bar(h1Start + 1 * h1, 6945, 6965, 6942, 6958),     // STH1 = 6965
+    bar(h1Start + 2 * h1, 6958, 6960, 6946, 6948),     // confirms STH1
+    bar(h1Start + 3 * h1, 6948, 6956, 6946, 6954),
+    bar(h1Start + 4 * h1, 6954, 6962, 6948, 6950),     // lower high 6962 -> Bearish 1H SMT!
+    bar(h1Start + 5 * h1, 6950, 6952, 6940, 6942),
+  ];
+
+  const conflictRes = evaluateSmtSuite(
+    "MNQ",
+    "MES",
+    { "4h": mnq4h, "1h": mnq1h },
+    { "4h": mes4h, "1h": mes1h },
+    h1Start + 6 * h1,
+  );
+  assert.equal(conflictRes.dominantHtfDirection, "bullish", "4H Bullish SMT overrides 1H Bearish SMT");
+  assert.ok(conflictRes.conflict?.hasConflict, "HTF conflict explicitly flagged");
+  assert.equal(conflictRes.conflict?.winnerTf, "4h");
+  assert.equal(conflictRes.conflict?.loserTf, "1h");
+}
+
+console.log("concept-engine Tier 1 + Trimmed Tier 2 + Teaching Layer + Tier 3 Step C tests passed");
