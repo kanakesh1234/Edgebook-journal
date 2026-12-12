@@ -1,0 +1,140 @@
+# QR / Other-Device Sync — Phase 1 Investigation & Architecture Notes
+
+**Branch:** `feature/device-sync-fixes` (branched from `feature/concept-engine` at `3e6da25`)  
+**Status:** Phase 1 Complete — No code changes made yet. Awaiting approval before Phase 2/3.
+
+---
+
+## 1. Current End-to-End Flow
+
+All 5 files involved in the current QR / second-device sync flow:
+
+| Layer | File | Responsibility |
+| --- | --- | --- |
+| Trigger | `src/components/backtesting/context-menu.tsx` (`show-qr`) + `src/components/backtesting/chart-bus.ts` | Right-click on a single chart pane emits `{ type: "show-qr", paneId, x, y }`. |
+| Host Publisher & Lifecycle | `src/app/(workspace)/backtesting/session/page.tsx` | Creates sync token, builds `BacktestSyncSnapshot` for **one `paneId`**, publishes throttled snapshots, listens for incoming controls, and owns the replay clock (`setInterval(() => st.advanceClock(), 1000 / speed)`). |
+| Pairing UI | `src/components/backtesting/qr-sync-popover.tsx` | Displays QR SVG, copy-link button, and binary status (`Waiting` / `Connected`). |
+| Client Transport | `src/lib/backtesting/sync-transport.ts` | Dual-mode `LanSseSyncTransport` hitting `/api/backtesting/sync`: local dev uses **SSE** (`mode: "sse"`), Vercel uses **HTTP polling over Admin Drive** (`mode: "poll"`). |
+| Server Relay | `src/app/api/backtesting/sync/route.ts` | Generates 16-byte token (4h TTL), resolves LAN IPv4 URL when accessed via `localhost`, renders QR SVG, relays snapshots/controls via in-memory `Map` (dev SSE) or Admin Drive `bt-sync-<token>.json` (Vercel poll). |
+| Remote Device Renderer | `src/app/backtesting/remote/page.tsx` | Reads `?t=<token>`, fetches initial snapshot, mounts a standalone `lightweight-charts` canvas + `DrawingsPrimitive`, and renders a 4-button bottom replay dock. |
+
+### What State Is Currently Synced
+`BacktestSyncSnapshot` (`src/lib/backtesting/sync-transport.ts:15-37`) contains only:
+- Single pane metadata: `paneId`, `symbol`, `timeframe`, `chartType`, `tickSize`, `pointValue`
+- Replay state: `replayTime`, `playing`, `speed`
+- Up to **450 candles** for that single pane's active timeframe (`candles.slice(-450)`)
+- Classic v1 chart artifacts: `drawings`, `drawingsHidden`, `indicators`, `positions`, `trades`, `theme`, `appearance`, `scale`, `visibleRange`
+
+### Who Owns the Replay Clock
+- Strictly the **host** (`session/page.tsx:467`). The remote device has no clock and sends fire-and-forget control messages (`play`, `pause`, `toggle-play`, `step-fwd`, `step-back`, `set-speed`) via `POST /api/backtesting/sync`.
+
+---
+
+## 2. Reproduced Bugs & Root Causes (Verified in Safari)
+
+Reproduced live in Safari on `http://localhost:3010/backtesting` (`MNQ · MES · 2026-12-01` with Concepts ON + NY 9:30 Checklist open) paired with a second Safari tab at `http://192.168.29.206:3010/backtesting/remote?t=...`.
+
+### Bug 1: QR / Other-Device Connection & Pairing Is Fragile
+1. **No client-side heartbeat / silent SSE stalls after sleep or Wi-Fi drop**: `route.ts:285` sends SSE comment `: ping\n\n` every 15s, which browsers do not expose to JS. When a phone sleeps or drops Wi-Fi, Safari's `EventSource` can hang silently without firing `onerror`, leaving a green "Connected" dot on stale data.
+2. **Host tears down SSE on theme change**: `session/page.tsx:347` puts `theme` in the `useEffect` dependency array for `subscribeHost`, tearing down and recreating the host stream whenever theme changes.
+3. **Aggressive permanent termination in `poll` mode**: `sync-transport.ts` terminates the remote client permanently (`ended`) after just `2` consecutive `not_found` responses — Drive eventual consistency or a brief network blip kills the session with no auto-reconnect or refresh button.
+4. **No multi-device support in `poll` mode**: `route.ts:226` stores a single `peerLastSeenAt` timestamp and hardcodes `count: connected ? 1 : 0`. Two devices pairing simultaneously overwrite each other's presence and share one `pendingControls` queue with no device IDs.
+5. **Minimal pairing UX**: `QrSyncPopover` only shows `Waiting` / `Connected` — no `Reconnecting` or `Disconnected` state, no expiry countdown, no "Regenerate QR" action, and closing the popover hides the QR without clearly showing active device count or status.
+6. **Hidden desktop pane side-effect**: When a remote device connects, `session/page.tsx:369` auto-expands the *other* pane (`st.expandPane(other.id)`), switching the desktop toolbar focus to `MES` while the remote device stays pinned to `MNQ` (reproduced in Safari: desktop switched to `MES`, remote stayed locked on `MNQ · 1m`).
+
+### Bug 2: Concept Engine Layers Do Not Show on the Other Device
+- **Reproduced in Safari**: Host showed `5m SMT`, `1m SMT`, Reaction Notes (`"MNQ swept the high, MES did not: 1m SMT. Price reversed."`), `5M Bear OB`, `5M Bull Breaker`, `5M Bull Mit`, `5M BISI`, `Tue RTH ORG`, `09:30 Open` session clock, and the `NY 9:30 Checklist`. The remote tab rendered **completely bare candlesticks**.
+- **Root Cause**:
+  - `buildSyncSnapshotForPane()` (`session/page.tsx:112-157`) does not include any Concept Engine output (`ConceptSnapshot`, `SmtSuite`, `NyOpenChecklistResult`, `ReactionNote[]`, or `useConceptEngineUI` state).
+  - `session/page.tsx` never subscribes to `useConceptEngineUI`, so toggling Concepts, Density, Learn/Practice, or layers never publishes an update.
+  - `remote/page.tsx` mounts only `DrawingsPrimitive` — it has no Concept Engine canvas primitive, no Reaction Notes overlay, no Click-to-Learn sheet, no NY 9:30 checklist drawer, and no Trade Coach.
+
+### Bug 3: Controls on the Other Device Are Too Weak
+- **Reproduced in Safari**: The remote dock has only 4 buttons (`Step Back`, `Play/Pause`, `Step Forward`, `Speed`).
+- **Root Cause**: `BacktestSyncControl` (`sync-transport.ts:59-65`) only supports 6 replay commands (`play`, `pause`, `toggle-play`, `step-fwd`, `step-back`, `set-speed`). There are no commands or UI controls for:
+  - Timeframe switching (`1m / 3m / 5m / 15m / 1h / 4h`)
+  - Instrument / pane switching (`MNQ ↔ MES`)
+  - Jump to time or jump to next/previous concept / SMT event
+  - Concept Engine toggles (`Concepts ON/OFF`, `Learn / Practice`, `Density: Minimal/Normal/Full`, layer toggles, `NY 9:30` panel toggle)
+  - Paper-trading execution (`Buy`, `Sell`, `Close` via the host's order engine)
+
+### Bug 4: Chart on the Other Device Lags and Drifts Out of Sync
+- **Reproduced in Safari**: Stepping forward twice from the remote tab advanced the host from `09:40` to `09:42`, but the remote view lagged behind until the host tab woke up, and zooming/panning never stayed aligned.
+- **Root Causes**:
+  1. **Viewport sync is broken**:
+     - `chart.tsx:553` calls `setPaneVisibleRange(paneId, range)` into a plain module `Map` that **never notifies** `session/page.tsx` to publish a snapshot. Panning or zooming on the host never reaches the remote device.
+     - On the remote side, `remote/page.tsx:314` guards `setVisibleLogicalRange` with `if (framedKeyRef.current !== frameKey)` — so it frames the chart **only once** per `symbol|timeframe`. As replay advances, new bars march off the right edge and host pan/zoom changes are ignored.
+  2. **Heavy full-payload serialization on every tick**: Every Zustand mutation rebuilds `buildProjectedTimeframeBase(...)` and JSON-serializes up to 450 full candle objects + drawings + indicators + trades (`80ms` debounce in SSE, `650ms` debounce + `950ms` client poll + Drive read-modify-write latency in `poll` mode — observed Drive writes taking 4.5s–8.4s locally).
+  3. **Full series teardown on every snapshot**: `remote/page.tsx:297-340` calls `series.setData(...)` on all 450 candles AND removes + recreates every overlay indicator series (`chart.removeSeries(is)`) on every single snapshot!
+  4. **Pane focus mismatch**: Because connecting auto-expands `MES` on the host, changing timeframe on the host toolbar updates `MES`, not `MNQ`, causing the remote chart to drift from what the user is actively looking at.
+
+---
+
+## 3. Current Sync Model vs. Recommended Architecture
+
+### Current Sync Model
+- **Hybrid broken single-pane mirror + minimal remote control**: The host pushes raw single-pane snapshots of one pinned `paneId`, while the remote device renders a stripped-down standalone chart and sends 6 basic replay commands.
+
+### Recommended Architecture: Single Source of Truth (Host-Authoritative State + Delta Sync)
+Keep **ONE source of truth** on the host for:
+1. **Replay clock** (`replayTime`, `playing`, `speed`, `sessionId`)
+2. **Order & position engine** (all Buy/Sell/Close commands from remote execute on the host's `useBacktest` store so P&L, fills, and persistence stay 100% consistent)
+3. **Concept Engine evaluation & settings** (same `evaluateConceptEngineCached` + `evaluateSmtSuiteCached` + `evaluateNyOpenChecklist` pipeline, strictly zero-lookahead at `replayTime`, plus synced per-session SMT feedback profile)
+
+**Key Architectural Upgrades:**
+- **Session-level pairing (not single-pane lock)**: Pair the session (supporting `MNQ` and `MES` panes) with a selectable active instrument on the remote device (or "Follow Host" vs "Pin Instrument"), and **stop silently hiding the paired pane on the host** unless the user chooses to expand.
+- **Monotonic sequence numbers + incremental updates**:
+  - Tag every snapshot with `seq` and `serverTime`.
+  - Send full candle array only on initial sync, symbol/timeframe switch, or jump/rewind; during live replay forward ticks, send lightweight **delta updates** (latest 2–3 bars + updated Concept Engine overlay payload + positions/trades) so SSE updates stay under ~50–150ms.
+  - On the remote chart, use `series.update(...)` for incremental ticks instead of `series.setData(...)` + full indicator teardown.
+- **Viewport Sync + Optional Independent View**:
+  - Add a listener hook to `setPaneVisibleRange` (debounced ~120ms) so host pan/zoom publishes to remote.
+  - Add a **Sync View / Free Pan** toggle on the remote device: when synced (default), remote follows host's `visibleLogicalRange` and auto-tracks live replay bars; when detached ("Free Pan"), user can pan/zoom independently on their phone with a 1-tap "Re-sync View" pill.
+- **Resilient Connection Lifecycle**:
+  - Explicit named SSE `heartbeat` events every 5s + client-side staleness watchdog (`>12s` without event → `Reconnecting` with exponential backoff + automatic `visibilitychange` / `online` instant reconnect).
+  - Per-device `clientId` tracking on the server so multiple devices (e.g. phone + iPad) can connect cleanly and show accurate peer count.
+  - Clear `Connected / Reconnecting / Disconnected` badge on both host and remote, token expiry countdown, and 1-tap "Regenerate QR" button.
+- **Shared Concept Engine Rendering on Remote**:
+  - Compute Concept Engine + SMT + Reaction Notes + NY 9:30 Checklist + Trade Coach on the host using the **exact same engine code** (zero-lookahead at `replayTime`), include the compact computed overlay payload in the sync state, and render it on the remote device using the **same canvas overlay primitive** + touch-friendly drawers/sheets for Click-to-Learn, Reaction Notes, and NY 9:30 Checklist.
+  - Support synced Concepts settings from host **with optional per-device local override** (e.g. phone can use `Minimal` density while desktop uses `Normal` or `Full`).
+
+---
+
+## 4. Proposed Phase 2 & Phase 3 Implementation Plan
+
+### Phase 2 — Sync Fixes, Live Chart, Concept Engine & Controls
+1. **Transport & Pairing Reliability (`src/app/api/backtesting/sync/route.ts`, `src/lib/backtesting/sync-transport.ts`, `src/components/backtesting/qr-sync-popover.tsx`)**:
+   - Add per-device `clientId` registry, named `heartbeat` events, sequence numbers (`seq`), expiry info, and `Regenerate QR`.
+   - Fix host `useEffect` dependency bug (`theme`), add `visibilitychange` / `online` instant reconnect, and surface `Connected (N) / Reconnecting / Disconnected` on both sides.
+   - Do not auto-hide the paired pane on host connect.
+2. **Low-Latency Live Sync & Viewport Tracking (`src/app/(workspace)/backtesting/session/page.tsx`, `src/app/backtesting/remote/page.tsx`)**:
+   - Add `subscribePaneVisibleRange` listener with debounce so host pan/zoom syncs live.
+   - Implement incremental candle updates (`series.update`) and indicator memoization on remote so ticks don't tear down series.
+   - Add `Sync View / Free Pan` toggle on remote.
+3. **Full Concept Engine on Remote (`src/lib/backtesting/sync-transport.ts`, `src/app/backtesting/remote/page.tsx`, shared overlay components)**:
+   - Include Concept Engine snapshot (zones, levels, SMT lines, reaction notes, NY 9:30 checklist, trade coach, UI settings) in the synced state (omitted/empty when Concepts are OFF so classic v1 stays untouched).
+   - Attach the shared Concept Engine chart primitive + touch-friendly Click-to-Learn popover, Reaction Notes, and collapsible NY 9:30 Checklist drawer on remote.
+   - Support optional per-device Density/layer override.
+4. **Touch-Friendly Controls on `390px` Viewport (`src/app/backtesting/remote/page.tsx`, `src/app/(workspace)/backtesting/session/page.tsx`)**:
+   - Expand `BacktestSyncControl` union and host handler to support: `set-timeframe`, `switch-symbol` / `select-pane`, `jump-to-time`, `jump-concept` (prev/next), `concept-ui` toggles (`enabled`, `mode`, `density`, `layers`, `checklist`), and paper-trading `place-order` / `close-position` (routed through existing `useBacktest` order engine).
+   - Clean, thumb-friendly `390px` layout: top status/symbol/TF pill bar, compact bottom replay dock, and slide-up sheets for Concepts, NY 9:30, and Order Ticket.
+
+### Phase 3 — Live Feedback to Encourage SMT (Both Devices)
+1. **Per-Session SMT Feedback Profile (`src/lib/concept-engine/smt-feedback.ts`)**:
+   - Pure, deterministic module storing per-session feedback entries (`{ id, conceptId, kind, direction, timeframe, pair, vote: "more" | "less", reason?, replayTime, createdAt }`) and computing bounded display emphasis + recency/proximity/TF grading nudges.
+   - **Strict Guardrails (unit-tested)**:
+     - Never alters divergence detection rules or creates/removes valid divergences.
+     - Never introduces lookahead (`replayTime` strictly enforced).
+     - Never overrides the HTF-conflict rule (a direction conflicting with winning HTF bias can never be `A++`).
+     - Never mutates mentor rules in `config.ts` or docs.
+2. **UI on Both Host & Remote**:
+   - Add thumbs-up / thumbs-down (`More like this` / `Less like this`) + optional 1-tap reason chips (e.g., timeframe, instrument pair) on SMT lines (Click-to-Learn), SMT reaction notes, and the NY 9:30 checklist grade card.
+   - Emphasize encouraged SMTs (thicker stroke, `"Encouraged by you"` badge, ranked higher in panel).
+   - Add an active feedback profile strip/sheet (`"You encouraged: 1H SMT, MNQ/MES"`) with a 1-tap `Reset` button.
+3. **Sync & Persistence**:
+   - Sync the feedback profile bidirectionally between host and remote via the existing sync channel.
+   - Store per-session feedback in a dedicated keyed localStorage bucket (`edgebook:smt-feedback:<sessionId>`) so **`storage.ts`, `drive.ts`, and `store.ts` persistence contracts remain 100% unchanged**.
+
+### Verification Plan (After Phase 2 & 3)
+- Unit tests (`tests/backtesting/device-sync.test.ts` and `tests/backtesting/smt-feedback.test.ts`): sync state / delta invariants, zero-lookahead on remote payloads, and all SMT feedback guardrails.
+- Safari check loop: desktop host window + second Safari window at `390 × 844`, measure action-to-update lag, test 10s Wi-Fi disconnect/reconnect recovery, verify classic v1 with Concepts OFF, log findings in `docs/concept-engine/REVIEW_LOG.md`, and provide LAN URL steps for testing on your real phone.

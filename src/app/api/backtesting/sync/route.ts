@@ -2,7 +2,22 @@ import crypto from "node:crypto";
 import os from "node:os";
 import QRCode from "qrcode";
 import { NextResponse, type NextRequest } from "next/server";
-import type { BacktestSyncControl, BacktestSyncSnapshot, SyncTransportMode } from "@/lib/backtesting/sync-transport";
+import type { BacktestSyncSnapshot } from "@/lib/backtesting/sync-transport";
+import {
+  CommandDeduplicator,
+  PerDeviceRateLimiter,
+  SYNC_HEARTBEAT_INTERVAL_MS,
+  SYNC_PEER_ALIVE_WINDOW_MS,
+  SYNC_PEER_TOUCH_INTERVAL_MS,
+  SYNC_SESSION_TTL_MS,
+  isAllowedBacktestControl,
+  isSessionExpired,
+  isValidSyncId,
+  isValidSyncToken,
+  pruneActivePeers,
+  type SyncCommandEnvelope,
+  type SyncTransportMode,
+} from "@/lib/backtesting/sync-protocol";
 import {
   deleteMetaFile,
   isAdminDriveConfigured,
@@ -14,6 +29,8 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+type SseSender = (event: string, data: unknown) => void;
+
 interface SyncSessionRecord {
   token: string;
   paneId: string;
@@ -21,8 +38,10 @@ interface SyncSessionRecord {
   expiresAt: number;
   rev: number;
   latestSnapshot: BacktestSyncSnapshot | null;
-  hosts: Set<(event: string, data: unknown) => void>;
-  clients: Set<(event: string, data: unknown) => void>;
+  hosts: Set<SseSender>;
+  clientsByDevice: Map<string, Set<SseSender>>;
+  dedupe: CommandDeduplicator;
+  rateLimiter: PerDeviceRateLimiter;
 }
 
 interface PersistedSyncRecord {
@@ -32,22 +51,18 @@ interface PersistedSyncRecord {
   expiresAt: number;
   rev: number;
   latestSnapshot: BacktestSyncSnapshot | null;
-  peerLastSeenAt: number;
-  pendingControls: Array<{ id: string; control: BacktestSyncControl; at: number }>;
+  peers: Record<string, number>;
+  recentCommandIds: string[];
+  pendingControls: SyncCommandEnvelope[];
 }
 
 // Keep registry on globalThis so Next.js dev HMR preserves active sessions across reloads.
-const g = globalThis as unknown as { __edgebookBacktestSync?: Map<string, SyncSessionRecord> };
+const g = globalThis as unknown as {
+  __edgebookBacktestSync?: Map<string, SyncSessionRecord>;
+  __edgebookBacktestSyncPollLimiter?: PerDeviceRateLimiter;
+};
 const sessions = (g.__edgebookBacktestSync ??= new Map<string, SyncSessionRecord>());
-
-const SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours short-lived single session
-const PEER_ALIVE_WINDOW_MS = 15_000;
-const PEER_TOUCH_INTERVAL_MS = 4_000;
-const TOKEN_RE = /^[A-Za-z0-9_-]{12,64}$/;
-
-function isValidToken(token: string): boolean {
-  return TOKEN_RE.test(token);
-}
+const pollRateLimiter = (g.__edgebookBacktestSyncPollLimiter ??= new PerDeviceRateLimiter(25, 5_000));
 
 function metaFileName(token: string): string {
   return `bt-sync-${token}.json`;
@@ -68,11 +83,32 @@ function activeMode(): SyncTransportMode {
   return usePersistentStore() ? "poll" : "sse";
 }
 
+function countConnectedDevices(rec: SyncSessionRecord): number {
+  let count = 0;
+  for (const senders of rec.clientsByDevice.values()) {
+    if (senders.size > 0) count += 1;
+  }
+  return count;
+}
+
+function broadcastToClients(rec: SyncSessionRecord, event: string, data: unknown) {
+  for (const senders of rec.clientsByDevice.values()) {
+    for (const send of senders) send(event, data);
+  }
+}
+
+function broadcastPeerCount(rec: SyncSessionRecord) {
+  const count = countConnectedDevices(rec);
+  const payload = { connected: count > 0, count };
+  for (const send of rec.hosts) send("peer", payload);
+}
+
 function pruneExpired() {
   const now = Date.now();
   for (const [token, rec] of sessions.entries()) {
-    if (rec.expiresAt <= now) {
-      for (const send of rec.clients) send("revoked", { reason: "expired" });
+    if (isSessionExpired(rec.expiresAt, now)) {
+      broadcastToClients(rec, "revoked", { reason: "expired" });
+      for (const send of rec.hosts) send("revoked", { reason: "expired" });
       sessions.delete(token);
     }
   }
@@ -131,20 +167,17 @@ function resolvePhoneUrl(request: NextRequest, token: string): { lanIp: string |
   return { lanIp, lanUrl };
 }
 
-function broadcastPeerCount(rec: SyncSessionRecord) {
-  const payload = { connected: rec.clients.size > 0, count: rec.clients.size };
-  for (const send of rec.hosts) send("peer", payload);
-}
-
-async function readPersistedSession(token: string): Promise<PersistedSyncRecord | null> {
-  if (!isValidToken(token)) return null;
+async function readPersistedSession(
+  token: string,
+): Promise<{ status: "ok"; rec: PersistedSyncRecord } | { status: "expired" | "not_found" }> {
+  if (!isValidSyncToken(token)) return { status: "not_found" };
   const rec = await readMetaJson<PersistedSyncRecord | null>(metaFileName(token), null);
-  if (!rec) return null;
-  if (rec.expiresAt <= Date.now()) {
+  if (!rec) return { status: "not_found" };
+  if (isSessionExpired(rec.expiresAt)) {
     void deleteMetaFile(metaFileName(token)).catch(() => {});
-    return null;
+    return { status: "expired" };
   }
-  return rec;
+  return { status: "ok", rec };
 }
 
 export async function GET(request: NextRequest) {
@@ -152,6 +185,8 @@ export async function GET(request: NextRequest) {
   const initOnly = request.nextUrl.searchParams.get("init") === "1";
   const poll = request.nextUrl.searchParams.get("poll") === "1";
   const role = request.nextUrl.searchParams.get("role") === "host" ? "host" : "client";
+  const rawClientId = request.nextUrl.searchParams.get("clientId") ?? "";
+  const clientId = isValidSyncId(rawClientId) ? rawClientId : "anon-client";
   const sinceRev = Number(request.nextUrl.searchParams.get("sinceRev") ?? "0") || 0;
   const mode = activeMode();
 
@@ -160,22 +195,26 @@ export async function GET(request: NextRequest) {
     const now = Date.now();
 
     if (initOnly || (poll && role === "client")) {
-      const rec = await readPersistedSession(token);
-      if (!rec) {
+      const lookup = await readPersistedSession(token);
+      if (lookup.status !== "ok") {
         return NextResponse.json(
-          { status: "not_found", mode, rev: 0, snapshot: null },
+          { status: lookup.status, mode, rev: 0, snapshot: null },
           { status: 200, headers: { "Cache-Control": "no-store" } },
         );
       }
+      const rec = lookup.rec;
+      const prevSeen = rec.peers?.[clientId] ?? 0;
 
-      // Record phone presence when connecting or every 4s so the host sees "Connected"
-      if (initOnly || now - rec.peerLastSeenAt > PEER_TOUCH_INTERVAL_MS) {
+      // Record per-device presence when connecting or every 4s so multi-device count is accurate
+      if (initOnly || now - prevSeen > SYNC_PEER_TOUCH_INTERVAL_MS) {
         await updateMetaJson<PersistedSyncRecord | null, void>(
           metaFileName(token),
           null,
           (cur) => {
-            if (!cur || cur.expiresAt <= Date.now()) return { result: undefined };
-            return { next: { ...cur, peerLastSeenAt: Date.now() }, result: undefined };
+            if (!cur || isSessionExpired(cur.expiresAt)) return { result: undefined };
+            const { activePeers } = pruneActivePeers(cur.peers ?? {}, Date.now(), SYNC_PEER_ALIVE_WINDOW_MS);
+            activePeers[clientId] = Date.now();
+            return { next: { ...cur, peers: activePeers }, result: undefined };
           },
         ).catch(() => {});
       }
@@ -186,6 +225,7 @@ export async function GET(request: NextRequest) {
             status: rec.latestSnapshot ? "ok" : "pending",
             mode,
             rev: rec.rev,
+            expiresAt: rec.expiresAt,
             snapshot: rec.latestSnapshot,
           },
           { status: 200, headers: { "Cache-Control": "no-store" } },
@@ -194,59 +234,59 @@ export async function GET(request: NextRequest) {
 
       if (!rec.latestSnapshot) {
         return NextResponse.json(
-          { status: "pending", mode, rev: rec.rev, snapshot: null },
+          { status: "pending", mode, rev: rec.rev, expiresAt: rec.expiresAt, snapshot: null },
           { status: 200, headers: { "Cache-Control": "no-store" } },
         );
       }
       if (rec.rev > sinceRev) {
         return NextResponse.json(
-          { status: "ok", mode, rev: rec.rev, snapshot: rec.latestSnapshot },
+          { status: "ok", mode, rev: rec.rev, expiresAt: rec.expiresAt, snapshot: rec.latestSnapshot },
           { status: 200, headers: { "Cache-Control": "no-store" } },
         );
       }
       return NextResponse.json(
-        { status: "unchanged", mode, rev: rec.rev, snapshot: null },
+        { status: "unchanged", mode, rev: rec.rev, expiresAt: rec.expiresAt, snapshot: null },
         { status: 200, headers: { "Cache-Control": "no-store" } },
       );
     }
 
     if (poll && role === "host") {
-      const rec = await readPersistedSession(token);
-      if (!rec) {
+      const lookup = await readPersistedSession(token);
+      if (lookup.status !== "ok") {
         return NextResponse.json(
-          { status: "not_found", mode, connected: false, count: 0, controls: [] },
+          { status: lookup.status, mode, connected: false, count: 0, controls: [] },
           { status: 200, headers: { "Cache-Control": "no-store" } },
         );
       }
-      const connected = now - rec.peerLastSeenAt < PEER_ALIVE_WINDOW_MS;
-      let controls: BacktestSyncControl[] = [];
+      const rec = lookup.rec;
+      const { connected, count } = pruneActivePeers(rec.peers ?? {}, now, SYNC_PEER_ALIVE_WINDOW_MS);
+      let controls: SyncCommandEnvelope[] = [];
       if (rec.pendingControls.length > 0) {
-        controls = await updateMetaJson<PersistedSyncRecord | null, BacktestSyncControl[]>(
+        controls = await updateMetaJson<PersistedSyncRecord | null, SyncCommandEnvelope[]>(
           metaFileName(token),
           null,
           (cur) => {
             if (!cur || cur.pendingControls.length === 0) return { result: [] };
-            const drained = cur.pendingControls.map((c) => c.control);
+            const drained = [...cur.pendingControls];
             return { next: { ...cur, pendingControls: [] }, result: drained };
           },
         ).catch(() => []);
       }
       return NextResponse.json(
-        { status: "ok", mode, connected, count: connected ? 1 : 0, controls },
+        { status: "ok", mode, connected, count, expiresAt: rec.expiresAt, controls },
         { status: 200, headers: { "Cache-Control": "no-store" } },
       );
     }
 
-    // Legacy SSE fallback if an older client opens EventSource against a poll-mode deployment:
-    // emit latest snapshot once (if found) rather than falsely revoking across Lambdas.
-    const rec = await readPersistedSession(token);
+    // Legacy SSE fallback if an older client opens EventSource against a poll-mode deployment
+    const lookup = await readPersistedSession(token);
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       start(controller) {
-        if (!rec) {
-          controller.enqueue(encoder.encode(`event: revoked\ndata: ${JSON.stringify({ reason: "not_found" })}\n\n`));
-        } else if (role === "client" && rec.latestSnapshot) {
-          controller.enqueue(encoder.encode(`event: snapshot\ndata: ${JSON.stringify(rec.latestSnapshot)}\n\n`));
+        if (lookup.status !== "ok") {
+          controller.enqueue(encoder.encode(`event: revoked\ndata: ${JSON.stringify({ reason: lookup.status })}\n\n`));
+        } else if (role === "client" && lookup.rec.latestSnapshot) {
+          controller.enqueue(encoder.encode(`event: snapshot\ndata: ${JSON.stringify(lookup.rec.latestSnapshot)}\n\n`));
         }
         controller.close();
       },
@@ -262,7 +302,7 @@ export async function GET(request: NextRequest) {
 
   /* ---- Local in-memory SSE mode ---- */
   pruneExpired();
-  const rec = sessions.get(token);
+  const rec = isValidSyncToken(token) ? sessions.get(token) : undefined;
 
   if (initOnly) {
     if (!rec) {
@@ -272,7 +312,13 @@ export async function GET(request: NextRequest) {
       );
     }
     return NextResponse.json(
-      { status: rec.latestSnapshot ? "ok" : "pending", mode, rev: rec.rev, snapshot: rec.latestSnapshot },
+      {
+        status: rec.latestSnapshot ? "ok" : "pending",
+        mode,
+        rev: rec.rev,
+        expiresAt: rec.expiresAt,
+        snapshot: rec.latestSnapshot,
+      },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   }
@@ -300,7 +346,7 @@ export async function GET(request: NextRequest) {
 
   const stream = new ReadableStream({
     start(controller) {
-      const send = (event: string, data: unknown) => {
+      const send: SseSender = (event: string, data: unknown) => {
         try {
           controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
         } catch {
@@ -308,19 +354,35 @@ export async function GET(request: NextRequest) {
         }
       };
 
-      const ping = setInterval(() => {
-        try {
-          controller.enqueue(encoder.encode(": ping\n\n"));
-        } catch {
-          clearInterval(ping);
+      const heartbeat = setInterval(() => {
+        const now = Date.now();
+        if (isSessionExpired(rec.expiresAt, now)) {
+          send("revoked", { reason: "expired" });
+          cleanup();
+          try {
+            controller.close();
+          } catch {
+            // ignore
+          }
+          sessions.delete(token);
+          return;
         }
-      }, 15000);
+        send("heartbeat", { ts: now, expiresAt: rec.expiresAt });
+      }, SYNC_HEARTBEAT_INTERVAL_MS);
 
       if (role === "host") {
         rec.hosts.add(send);
-        send("peer", { connected: rec.clients.size > 0, count: rec.clients.size });
+        const count = countConnectedDevices(rec);
+        send("peer", { connected: count > 0, count });
+        send("heartbeat", { ts: Date.now(), expiresAt: rec.expiresAt });
       } else {
-        rec.clients.add(send);
+        let bucket = rec.clientsByDevice.get(clientId);
+        if (!bucket) {
+          bucket = new Set<SseSender>();
+          rec.clientsByDevice.set(clientId, bucket);
+        }
+        bucket.add(send);
+        send("heartbeat", { ts: Date.now(), expiresAt: rec.expiresAt });
         if (rec.latestSnapshot) {
           send("snapshot", rec.latestSnapshot);
         }
@@ -328,11 +390,15 @@ export async function GET(request: NextRequest) {
       }
 
       cleanup = () => {
-        clearInterval(ping);
+        clearInterval(heartbeat);
         if (role === "host") {
           rec.hosts.delete(send);
         } else {
-          rec.clients.delete(send);
+          const bucket = rec.clientsByDevice.get(clientId);
+          if (bucket) {
+            bucket.delete(send);
+            if (bucket.size === 0) rec.clientsByDevice.delete(clientId);
+          }
           broadcastPeerCount(rec);
         }
       };
@@ -378,7 +444,7 @@ export async function POST(request: NextRequest) {
     const initialSnapshot = (body.snapshot as BacktestSyncSnapshot | undefined) ?? null;
     const token = crypto.randomBytes(16).toString("base64url");
     const now = Date.now();
-    const expiresAt = now + SESSION_TTL_MS;
+    const expiresAt = now + SYNC_SESSION_TTL_MS;
 
     if (mode === "poll") {
       const persisted: PersistedSyncRecord = {
@@ -388,7 +454,8 @@ export async function POST(request: NextRequest) {
         expiresAt,
         rev: initialSnapshot ? 1 : 0,
         latestSnapshot: initialSnapshot,
-        peerLastSeenAt: 0,
+        peers: {},
+        recentCommandIds: [],
         pendingControls: [],
       };
       await writeMetaJson(metaFileName(token), persisted);
@@ -402,7 +469,9 @@ export async function POST(request: NextRequest) {
         rev: initialSnapshot ? 1 : 0,
         latestSnapshot: initialSnapshot,
         hosts: new Set(),
-        clients: new Set(),
+        clientsByDevice: new Map(),
+        dedupe: new CommandDeduplicator(),
+        rateLimiter: new PerDeviceRateLimiter(25, 5_000),
       };
       sessions.set(token, rec);
     }
@@ -426,58 +495,88 @@ export async function POST(request: NextRequest) {
   }
 
   const token = String(body.token ?? "");
+  if (!isValidSyncToken(token)) {
+    return NextResponse.json({ error: "session_not_found" }, { status: 404 });
+  }
 
   /* ---- Serverless persistent Drive mode (Vercel) ---- */
   if (mode === "poll") {
-    if (!isValidToken(token)) {
-      return NextResponse.json({ error: "session_not_found" }, { status: 404 });
-    }
-
     if (action === "snapshot") {
       const snapshot = body.snapshot as BacktestSyncSnapshot | undefined;
       if (!snapshot) return NextResponse.json({ error: "missing_snapshot" }, { status: 400 });
 
-      const result = await updateMetaJson<PersistedSyncRecord | null, { found: boolean; peers: number }>(
-        metaFileName(token),
-        null,
-        (cur) => {
-          if (!cur || cur.expiresAt <= Date.now()) return { result: { found: false, peers: 0 } };
-          const connected = Date.now() - cur.peerLastSeenAt < PEER_ALIVE_WINDOW_MS;
-          return {
-            next: { ...cur, rev: cur.rev + 1, latestSnapshot: snapshot },
-            result: { found: true, peers: connected ? 1 : 0 },
-          };
-        },
-      );
-      if (!result.found) {
+      const result = await updateMetaJson<
+        PersistedSyncRecord | null,
+        { status: "ok" | "not_found" | "expired"; peers: number }
+      >(metaFileName(token), null, (cur) => {
+        if (!cur) return { result: { status: "not_found", peers: 0 } };
+        if (isSessionExpired(cur.expiresAt)) return { result: { status: "expired", peers: 0 } };
+        const { activePeers, count } = pruneActivePeers(cur.peers ?? {}, Date.now(), SYNC_PEER_ALIVE_WINDOW_MS);
+        return {
+          next: { ...cur, rev: cur.rev + 1, latestSnapshot: snapshot, peers: activePeers },
+          result: { status: "ok", peers: count },
+        };
+      });
+      if (result.status === "expired") {
+        return NextResponse.json({ error: "session_expired" }, { status: 410 });
+      }
+      if (result.status !== "ok") {
         return NextResponse.json({ error: "session_not_found" }, { status: 404 });
       }
       return NextResponse.json({ ok: true, peers: result.peers });
     }
 
     if (action === "control") {
-      const control = body.control as BacktestSyncControl | undefined;
-      if (!control) return NextResponse.json({ error: "missing_control" }, { status: 400 });
-
-      const found = await updateMetaJson<PersistedSyncRecord | null, boolean>(
-        metaFileName(token),
-        null,
-        (cur) => {
-          if (!cur || cur.expiresAt <= Date.now()) return { result: false };
-          const nextControls = [
-            ...cur.pendingControls.slice(-19),
-            { id: crypto.randomBytes(6).toString("hex"), control, at: Date.now() },
-          ];
-          return {
-            next: { ...cur, peerLastSeenAt: Date.now(), pendingControls: nextControls },
-            result: true,
-          };
-        },
-      );
-      if (!found) {
-        return NextResponse.json({ error: "session_not_found" }, { status: 404 });
+      const commandId = body.commandId;
+      const clientId = body.clientId;
+      const control = body.control;
+      if (!isValidSyncId(commandId) || !isValidSyncId(clientId) || !isAllowedBacktestControl(control)) {
+        return NextResponse.json({ ok: false, status: "rejected", message: "Invalid command" }, { status: 400 });
       }
-      return NextResponse.json({ ok: true });
+      if (!pollRateLimiter.allow(clientId)) {
+        return NextResponse.json(
+          { ok: false, status: "rate_limited", message: "Too many commands — slow down" },
+          { status: 429 },
+        );
+      }
+
+      const envelope: SyncCommandEnvelope = {
+        commandId,
+        clientId,
+        sentAt: typeof body.sentAt === "number" && Number.isFinite(body.sentAt) ? body.sentAt : Date.now(),
+        control,
+      };
+
+      const res = await updateMetaJson<
+        PersistedSyncRecord | null,
+        { outcome: "accepted" | "duplicate" | "not_found" | "expired" }
+      >(metaFileName(token), null, (cur) => {
+        if (!cur) return { result: { outcome: "not_found" } };
+        if (isSessionExpired(cur.expiresAt)) return { result: { outcome: "expired" } };
+        const recent = cur.recentCommandIds ?? [];
+        if (recent.includes(commandId)) {
+          return { result: { outcome: "duplicate" } };
+        }
+        const { activePeers } = pruneActivePeers(cur.peers ?? {}, Date.now(), SYNC_PEER_ALIVE_WINDOW_MS);
+        activePeers[clientId] = Date.now();
+        return {
+          next: {
+            ...cur,
+            peers: activePeers,
+            recentCommandIds: [...recent.slice(-199), commandId],
+            pendingControls: [...cur.pendingControls.slice(-24), envelope],
+          },
+          result: { outcome: "accepted" },
+        };
+      });
+
+      if (res.outcome === "expired") {
+        return NextResponse.json({ ok: false, status: "rejected", error: "session_expired" }, { status: 410 });
+      }
+      if (res.outcome === "not_found") {
+        return NextResponse.json({ ok: false, status: "rejected", error: "session_not_found" }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, status: res.outcome, commandId });
     }
 
     return NextResponse.json({ error: "unknown_action" }, { status: 400 });
@@ -489,21 +588,46 @@ export async function POST(request: NextRequest) {
   if (!rec) {
     return NextResponse.json({ error: "session_not_found" }, { status: 404 });
   }
+  if (isSessionExpired(rec.expiresAt)) {
+    broadcastToClients(rec, "revoked", { reason: "expired" });
+    sessions.delete(token);
+    return NextResponse.json({ error: "session_expired" }, { status: 410 });
+  }
 
   if (action === "snapshot") {
     const snapshot = body.snapshot as BacktestSyncSnapshot | undefined;
     if (!snapshot) return NextResponse.json({ error: "missing_snapshot" }, { status: 400 });
     rec.rev += 1;
     rec.latestSnapshot = snapshot;
-    for (const send of rec.clients) send("snapshot", snapshot);
-    return NextResponse.json({ ok: true, peers: rec.clients.size });
+    broadcastToClients(rec, "snapshot", snapshot);
+    return NextResponse.json({ ok: true, peers: countConnectedDevices(rec) });
   }
 
   if (action === "control") {
-    const control = body.control as BacktestSyncControl | undefined;
-    if (!control) return NextResponse.json({ error: "missing_control" }, { status: 400 });
-    for (const send of rec.hosts) send("control", control);
-    return NextResponse.json({ ok: true });
+    const commandId = body.commandId;
+    const clientId = body.clientId;
+    const control = body.control;
+    if (!isValidSyncId(commandId) || !isValidSyncId(clientId) || !isAllowedBacktestControl(control)) {
+      return NextResponse.json({ ok: false, status: "rejected", message: "Invalid command" }, { status: 400 });
+    }
+    if (!rec.rateLimiter.allow(clientId)) {
+      return NextResponse.json(
+        { ok: false, status: "rate_limited", message: "Too many commands — slow down" },
+        { status: 429 },
+      );
+    }
+    if (!rec.dedupe.markIfNew(commandId)) {
+      return NextResponse.json({ ok: true, status: "duplicate", commandId });
+    }
+
+    const envelope: SyncCommandEnvelope = {
+      commandId,
+      clientId,
+      sentAt: typeof body.sentAt === "number" && Number.isFinite(body.sentAt) ? body.sentAt : Date.now(),
+      control,
+    };
+    for (const send of rec.hosts) send("control", envelope);
+    return NextResponse.json({ ok: true, status: "accepted", commandId });
   }
 
   return NextResponse.json({ error: "unknown_action" }, { status: 400 });
@@ -512,15 +636,15 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token") ?? "";
   if (activeMode() === "poll") {
-    if (isValidToken(token)) {
+    if (isValidSyncToken(token)) {
       await deleteMetaFile(metaFileName(token)).catch(() => {});
     }
     return NextResponse.json({ ok: true });
   }
 
-  const rec = sessions.get(token);
+  const rec = isValidSyncToken(token) ? sessions.get(token) : undefined;
   if (rec) {
-    for (const send of rec.clients) send("revoked", { reason: "ended" });
+    broadcastToClients(rec, "revoked", { reason: "ended" });
     sessions.delete(token);
   }
   return NextResponse.json({ ok: true });

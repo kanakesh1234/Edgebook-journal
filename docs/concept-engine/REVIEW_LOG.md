@@ -180,3 +180,28 @@
 - **Live Safari V1 Parity (`Concepts` OFF)**: Zero concept overlays, zero SMT lines, `NY 9:30` hidden, classic dual-pane replay + order controls + Drive sync (`PUT /api/drive/backtests 200`, `PUT /api/drive/data 200 readBackConfirmed=true`) verified.
 - **Automated Verification**: `npm run typecheck` **PASS**; all **13/13** test files in `tests/backtesting/*.test.ts` **PASS** (including Section 15 hardening tests for HTF-conflict `A++` guard, config `maxIntradayTargetRR` `15R` vs `null`, Step 6 `"Met with limited room"`, data gaps, half-session day, instrument/TF switching, backward/forward replay jumps, and multi-leg partial-exit closed trade review).
 
+---
+
+# Device Sync Milestones Review Log (`feature/device-sync-fixes`)
+
+## Milestone M1 — Connection Lifecycle, Security Foundation & Dual-Pane Pairing
+- **Day / Session Tested**: `Tue Dec 1, 2026` (`MNQ + MES` dual-pane replay, `1m` timeframe)
+- **Safari Dual-Window Check**:
+  - Host desktop Safari window (`http://localhost:3010/backtesting`) + second Safari window (`http://<LAN_IP>:3010/backtesting/remote`).
+  - **QR Popover**: Confirmed paired header `MNQ + MES · 1m`, live status (`Waiting` → `Connected`), live 4h countdown (`Expires 3h 59m`), `Regenerate QR`, `Disconnect`, and copy-link button with zero clipping or overlap.
+  - **Both Desktop Panes Preserved**: Confirmed connecting the remote device no longer hides `MNQ` or auto-expands `MES` on desktop; both `MNQ` and `MES` remain visible side-by-side.
+  - **Live Step-Forward & Status**: Stepping forward from the remote (`09:42:00` → `09:43:00`, `27,193.25` → `27,232.00`) updated both host and remote in sync; host pill showed `MNQ + MES · 1m · Connected` and remote pill showed `MNQ · 1m 27,232.00 Connected MNQ + MES`.
+  - **Revocation ("Disconnect device")**: Clicking `Disconnect device` on the host revoked the token in `19 ms` and immediately frosted the remote screen with `Session Disconnected — Disconnected by host`.
+- **Measured Lag**:
+  - **LAN SSE mode**: `POST /api/backtesting/sync` snapshot fanout measured `10–25 ms` + `60 ms` host publish debounce = **`~70–85 ms`** host-action-to-remote-update (well under the `300 ms` target). `GET init=1` measured `23 ms`; `DELETE` revoke measured `19 ms`.
+  - **Vercel Poll mode (Admin Drive relay)**: `650 ms` host debounce + `950 ms` client poll + `1200 ms` host control poll + Admin Drive read/write latency (observed `4.0s–8.2s` for Drive PUTs on this network) = **`~1.6s–5.5s+`** end-to-end.
+- **Security & Automated Tests**:
+  - Every remote command carries `token`, unique `commandId`, and per-device `clientId`; server enforces allowlist, per-device sliding-window rate limit (`429`), and server + host `CommandDeduplicator`. Zero tokens logged.
+  - `npm run typecheck`: **PASS**
+  - All backtesting test suites including `tests/backtesting/device-sync.test.ts` (7/7 tests covering token/ID validation, expiry countdown, command allowlist, dedupe, per-device rate limit, multi-device peer pruning, and exponential backoff): **PASS**
+- **Known M2/M3/M4 Items (Planned in Next Milestones)**:
+  - Concept Engine layers, SMT lines, Reaction Notes, and NY 9:30 checklist do not render on the remote yet (M3).
+  - Remote chart still sends full 450-bar snapshot and does not follow host pan/zoom yet (M2).
+  - Remote controls are still the 4 basic replay buttons (M4).
+
+

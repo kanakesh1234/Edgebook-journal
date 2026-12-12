@@ -26,7 +26,8 @@ import ToastHost, { toast } from "@/components/backtesting/ej-toast";
 import EJMark from "@/components/backtesting/ej-mark";
 import { I } from "@/components/backtesting/tv-icons";
 import { QrSyncPopover, PhoneSyncPill } from "@/components/backtesting/qr-sync-popover";
-import { backtestSyncTransport, getPaneVisibleRange, type BacktestSyncSnapshot, type SyncTransportMode } from "@/lib/backtesting/sync-transport";
+import { backtestSyncTransport, getPaneVisibleRange, type BacktestSyncSnapshot, type HostConnectionState, type SyncTransportMode } from "@/lib/backtesting/sync-transport";
+import { CommandDeduplicator } from "@/lib/backtesting/sync-protocol";
 import { getChartAppearance, subscribeChartAppearance } from "@/lib/backtesting/appearance";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
@@ -95,19 +96,27 @@ function BacktestWorkspaceInner() {
     token: string;
     lanUrl: string;
     qrSvg: string;
+    expiresAt: number;
     x: number;
     y: number;
     popoverOpen: boolean;
     connected: boolean;
+    peerCount: number;
+    hostStatus: HostConnectionState;
+    regenerating: boolean;
     mode: SyncTransportMode;
   } | null>(null);
   const qrTokenRef = useRef<string | null>(null);
   qrTokenRef.current = qrSession?.token ?? null;
   const qrPaneIdRef = useRef<string | null>(null);
   qrPaneIdRef.current = qrSession?.paneId ?? null;
+  const qrExpiresAtRef = useRef<number>(0);
+  qrExpiresAtRef.current = qrSession?.expiresAt ?? 0;
   const qrReqSeqRef = useRef(0);
+  const syncSeqRef = useRef(0);
   const seededQrTokenRef = useRef<string | null>(null);
-  const disconnectGraceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hostDedupeRef = useRef<CommandDeduplicator>(new CommandDeduplicator());
+  const schedulePublishRef = useRef<((immediate?: boolean) => void) | null>(null);
 
   const buildSyncSnapshotForPane = (paneId: string): BacktestSyncSnapshot | null => {
     const st = useBacktest.getState();
@@ -131,8 +140,18 @@ function BacktestWorkspaceInner() {
     }
     const trimmed = candles.length > 450 ? candles.slice(-450) : candles;
     const spec = resolveInstrumentSpec(sym);
+    const now = Date.now();
     return {
+      seq: ++syncSeqRef.current,
+      sentAt: now,
+      expiresAt: qrExpiresAtRef.current || undefined,
       paneId: pane.id,
+      availablePanes: st.panes.map((p) => ({
+        paneId: p.id,
+        symbol: p.symbol || st.activeInstrument,
+        timeframe: p.timeframe,
+        chartType: p.chartType,
+      })),
       symbol: sym,
       timeframe: tf,
       chartType: pane.chartType,
@@ -152,25 +171,58 @@ function BacktestWorkspaceInner() {
       indicators: useIndicators.getState().list,
       positions: st.openPositions.filter((p) => p.symbol === sym),
       trades: st.closedTrades.filter((t) => t.symbol === sym),
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
   };
 
-  const endQrSession = (restore = true) => {
-    if (disconnectGraceRef.current) {
-      clearTimeout(disconnectGraceRef.current);
-      disconnectGraceRef.current = null;
-    }
+  const startQrSession = (paneId: string, x: number, y: number, keepOpen = true) => {
+    const seq = ++qrReqSeqRef.current;
+    const prevTok = qrTokenRef.current;
+    setQrSession((cur) => (cur ? { ...cur, regenerating: true } : cur));
+    void (async () => {
+      if (prevTok) void backtestSyncTransport.revokeSession(prevTok);
+      try {
+        const initSnap = buildSyncSnapshotForPane(paneId);
+        const created = await backtestSyncTransport.createSession(paneId, initSnap);
+        if (qrReqSeqRef.current !== seq) {
+          void backtestSyncTransport.revokeSession(created.token);
+          return;
+        }
+        hostDedupeRef.current.clear();
+        seededQrTokenRef.current = initSnap ? created.token : null;
+        setQrSession({
+          paneId,
+          token: created.token,
+          lanUrl: created.lanUrl,
+          qrSvg: created.qrSvg,
+          expiresAt: created.expiresAt,
+          x,
+          y,
+          popoverOpen: keepOpen,
+          connected: false,
+          peerCount: 0,
+          hostStatus: "waiting",
+          regenerating: false,
+          mode: created.mode ?? "sse",
+        });
+      } catch {
+        if (qrReqSeqRef.current === seq) {
+          setQrSession((cur) => (cur ? { ...cur, regenerating: false } : cur));
+          toast({ kind: "warn", text: "Could not start device sync" });
+        }
+      }
+    })();
+  };
+
+  const endQrSession = () => {
     const tok = qrTokenRef.current;
     if (tok) void backtestSyncTransport.revokeSession(tok);
+    hostDedupeRef.current.clear();
     setQrSession(null);
-    if (restore && useBacktest.getState().expandedPaneId) {
-      useBacktest.getState().restoreLayout();
-    }
   };
 
   const leave = async () => {
-    endQrSession(false);
+    endQrSession();
     const st = useBacktest.getState();
     if (st.config?.journalReplay || st.config?.replayTrade) {
       const { discardReplaySession } = await import("@/lib/backtesting/persistence");
@@ -220,46 +272,19 @@ function BacktestWorkspaceInner() {
           setQrSession((cur) => (cur && cur.paneId === c.paneId ? { ...cur, x: c.x, y: c.y, popoverOpen: true } : cur));
           return;
         }
-        const seq = ++qrReqSeqRef.current;
-        const prevTok = qrTokenRef.current;
-        void (async () => {
-          if (prevTok) void backtestSyncTransport.revokeSession(prevTok);
-          try {
-            const initSnap = buildSyncSnapshotForPane(c.paneId);
-            const created = await backtestSyncTransport.createSession(c.paneId, initSnap);
-            if (qrReqSeqRef.current !== seq) {
-              void backtestSyncTransport.revokeSession(created.token);
-              return;
-            }
-            seededQrTokenRef.current = initSnap ? created.token : null;
-            setQrSession({
-              paneId: c.paneId,
-              token: created.token,
-              lanUrl: created.lanUrl,
-              qrSvg: created.qrSvg,
-              x: c.x,
-              y: c.y,
-              popoverOpen: true,
-              connected: false,
-              mode: created.mode ?? "sse",
-            });
-          } catch {
-            if (qrReqSeqRef.current === seq) {
-              toast({ kind: "warn", text: "Could not start phone sync" });
-            }
-          }
-        })();
+        startQrSession(c.paneId, c.x, c.y, true);
       }
     });
   }, []);
 
-  // Host QR sync subscription: handle phone controls, layout morph + 5s grace restore, and snapshot streaming
+  // Host QR sync subscription: handle deduplicated remote controls, peer status, and snapshot streaming.
+  // Keeps both desktop panes visible (no auto-expanding/hiding) and never tears down SSE on theme change.
   useEffect(() => {
     if (!qrSession?.token) return;
     const token = qrSession.token;
     const paneId = qrSession.paneId;
     const mode = qrSession.mode;
-    const publishDelayMs = mode === "poll" ? 650 : 80;
+    const publishDelayMs = mode === "poll" ? 650 : 60;
     let autoHideTimer: ReturnType<typeof setTimeout> | null = null;
     let pubTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -277,6 +302,7 @@ function BacktestWorkspaceInner() {
         if (snap) void backtestSyncTransport.publishSnapshot(token, snap);
       }, publishDelayMs);
     };
+    schedulePublishRef.current = schedulePublish;
 
     if (seededQrTokenRef.current === token) {
       seededQrTokenRef.current = null;
@@ -285,7 +311,9 @@ function BacktestWorkspaceInner() {
     }
 
     const unsubHost = backtestSyncTransport.subscribeHost(token, {
-      onControl: (ctrl) => {
+      onControl: (envelope) => {
+        if (!hostDedupeRef.current.markIfNew(envelope.commandId)) return;
+        const ctrl = envelope.control;
         const st = useBacktest.getState();
         if (ctrl.type === "play") st.setPlaying(true);
         else if (ctrl.type === "pause") st.setPlaying(false);
@@ -299,32 +327,27 @@ function BacktestWorkspaceInner() {
           st.setSpeed(ctrl.speed as Parameters<typeof st.setSpeed>[0]);
         }
       },
-      onPeerStatus: (connected) => {
-        setQrSession((cur) => (cur && cur.token === token ? { ...cur, connected } : cur));
+      onPeerStatus: (connected, count) => {
+        setQrSession((cur) =>
+          cur && cur.token === token
+            ? { ...cur, connected, peerCount: count, hostStatus: connected ? "connected" : "waiting" }
+            : cur,
+        );
         if (connected) {
-          if (disconnectGraceRef.current) {
-            clearTimeout(disconnectGraceRef.current);
-            disconnectGraceRef.current = null;
-          }
           schedulePublish(true);
-          const st = useBacktest.getState();
-          if (st.panes.length > 1) {
-            const other = st.panes.find((p) => p.id !== paneId);
-            if (other && st.expandedPaneId !== other.id) {
-              st.expandPane(other.id);
-            }
-          }
           if (autoHideTimer) clearTimeout(autoHideTimer);
           autoHideTimer = setTimeout(() => {
             setQrSession((cur) => (cur && cur.token === token ? { ...cur, popoverOpen: false } : cur));
-          }, 900);
-        } else {
-          if (disconnectGraceRef.current) clearTimeout(disconnectGraceRef.current);
-          disconnectGraceRef.current = setTimeout(() => {
-            disconnectGraceRef.current = null;
-            const st = useBacktest.getState();
-            if (st.expandedPaneId) st.restoreLayout();
-          }, 5000);
+          }, 1200);
+        }
+      },
+      onHostConnectionChange: (hostStatus) => {
+        setQrSession((cur) => (cur && cur.token === token ? { ...cur, hostStatus } : cur));
+      },
+      onRevoked: (reason) => {
+        if (reason === "expired") {
+          toast({ kind: "warn", text: "Device sync QR expired — regenerate to reconnect" });
+          setQrSession((cur) => (cur && cur.token === token ? { ...cur, connected: false, peerCount: 0, hostStatus: "disconnected" } : cur));
         }
       },
     }, mode);
@@ -336,6 +359,7 @@ function BacktestWorkspaceInner() {
     window.addEventListener("pagehide", onPageHide);
 
     return () => {
+      schedulePublishRef.current = null;
       unsubHost();
       unsubStore();
       unsubInd();
@@ -344,12 +368,16 @@ function BacktestWorkspaceInner() {
       if (pubTimer) clearTimeout(pubTimer);
       if (autoHideTimer) clearTimeout(autoHideTimer);
     };
-  }, [qrSession?.token, qrSession?.paneId, qrSession?.mode, theme]);
+  }, [qrSession?.token, qrSession?.paneId, qrSession?.mode]);
+
+  // Publish theme changes without tearing down the host SSE connection
+  useEffect(() => {
+    if (qrTokenRef.current) schedulePublishRef.current?.(true);
+  }, [theme]);
 
   // Revoke any active QR token on unmount
   useEffect(() => {
     return () => {
-      if (disconnectGraceRef.current) clearTimeout(disconnectGraceRef.current);
       if (qrTokenRef.current) void backtestSyncTransport.revokeSession(qrTokenRef.current);
     };
   }, []);
@@ -732,27 +760,32 @@ function BacktestWorkspaceInner() {
         const syncedPane = panes.find((p) => p.id === qrSession.paneId) ?? panes[0];
         const syncedSym = syncedPane?.symbol || activeInstrument;
         const syncedTf = syncedPane?.timeframe || "5m";
+        const uniqueSyms = Array.from(new Set(panes.map((p) => p.symbol || activeInstrument)));
+        const syncTitle = uniqueSyms.length > 1 ? `${uniqueSyms.join(" + ")} · ${syncedTf}` : `${syncedSym} · ${syncedTf}`;
         return (
           <>
             <QrSyncPopover
               open={qrSession.popoverOpen}
               x={qrSession.x}
               y={qrSession.y}
-              symbol={syncedSym}
-              timeframe={syncedTf}
+              title={syncTitle}
               lanUrl={qrSession.lanUrl}
               qrSvg={qrSession.qrSvg}
-              connected={qrSession.connected}
+              expiresAt={qrSession.expiresAt}
+              hostStatus={qrSession.hostStatus}
+              peerCount={qrSession.peerCount}
+              regenerating={qrSession.regenerating}
               onClose={() => setQrSession((cur) => (cur ? { ...cur, popoverOpen: false } : null))}
-              onDisconnect={() => endQrSession(true)}
+              onRegenerate={() => startQrSession(qrSession.paneId, qrSession.x, qrSession.y, true)}
+              onDisconnect={() => endQrSession()}
             />
             <PhoneSyncPill
               visible={!qrSession.popoverOpen}
-              symbol={syncedSym}
-              timeframe={syncedTf}
-              connected={qrSession.connected}
+              title={syncTitle}
+              hostStatus={qrSession.hostStatus}
+              peerCount={qrSession.peerCount}
               onShowQr={() => setQrSession((cur) => (cur ? { ...cur, popoverOpen: true } : null))}
-              onDisconnect={() => endQrSession(true)}
+              onDisconnect={() => endQrSession()}
             />
           </>
         );

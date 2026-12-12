@@ -24,7 +24,13 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { backtestSyncTransport, type BacktestSyncSnapshot } from "@/lib/backtesting/sync-transport";
+import {
+  backtestSyncTransport,
+  getOrCreateSyncClientId,
+  type BacktestSyncSnapshot,
+  type RemoteConnectionState,
+  type SyncRevokeReason,
+} from "@/lib/backtesting/sync-transport";
 import { CATALOG, compute } from "@/lib/backtesting/indicators";
 import { candleIdxAtOrBefore } from "@/lib/backtesting/engine/candle-aggregator";
 import { DrawingsPrimitive } from "@/components/backtesting/drawings/primitive";
@@ -90,10 +96,12 @@ function RemoteChartInner() {
   const searchParams = useSearchParams();
   const token = searchParams.get("t") ?? "";
 
-  const [conn, setConn] = useState<"connecting" | "connected" | "reconnecting" | "ended">(
-    token ? "connecting" : "ended",
-  );
+  const [conn, setConn] = useState<RemoteConnectionState>(token ? "connecting" : "ended");
+  const [revokeReason, setRevokeReason] = useState<SyncRevokeReason | null>(token ? null : "not_found");
   const [snap, setSnap] = useState<BacktestSyncSnapshot | null>(null);
+  const [lastLagMs, setLastLagMs] = useState<number | null>(null);
+  const [cmdNotice, setCmdNotice] = useState<string | null>(null);
+  const [reconnectNonce, setReconnectNonce] = useState(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -106,6 +114,8 @@ function RemoteChartInner() {
   const framedKeyRef = useRef<string>("");
   const darkBgRef = useRef<boolean>(true);
   const initialSnapRef = useRef<BacktestSyncSnapshot | null>(null);
+  const clientIdRef = useRef<string>("");
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const candlesRef = useRef<CandleData[]>([]);
   const barSecRef = useRef<number>(300);
@@ -122,42 +132,70 @@ function RemoteChartInner() {
   const cc = useMemo(() => candleColorsFor(resolvedTheme, resolvedAppearance), [resolvedTheme, resolvedAppearance]);
   darkBgRef.current = pal.darkBg;
 
+  const flashNotice = (msg: string) => {
+    setCmdNotice(msg);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setCmdNotice(null), 2600);
+  };
+
   // Fetch initial snapshot first so we learn the server transport mode ("sse" vs "poll")
   // and initial revision before subscribing, mounting the chart ONCE with zero flash.
   useEffect(() => {
     if (!token) {
       setConn("ended");
+      setRevokeReason("not_found");
       return;
     }
+    const clientId = getOrCreateSyncClientId();
+    clientIdRef.current = clientId;
     let cancelled = false;
     let unsub: (() => void) | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
     const connectWithRetry = async (attempt = 0) => {
-      const res = await backtestSyncTransport.fetchInitialSnapshot(token);
+      const res = await backtestSyncTransport.fetchInitialSnapshot(token, clientId);
       if (cancelled) return;
+      if (res.status === "expired") {
+        setRevokeReason("expired");
+        setConn("ended");
+        return;
+      }
       if (res.status === "not_found") {
         // Brief retry in case cloud relay (Drive) is still indexing a newly created session.
         if (attempt < 2) {
           retryTimer = setTimeout(() => { void connectWithRetry(attempt + 1); }, 600 * (attempt + 1));
           return;
         }
+        setRevokeReason("not_found");
         setConn("ended");
         return;
       }
+      setRevokeReason(null);
       if (res.snapshot) {
         setSnap((prev) => prev ?? res.snapshot);
+        if (typeof res.snapshot.sentAt === "number") {
+          setLastLagMs(Math.max(0, Date.now() - res.snapshot.sentAt));
+        }
         setConn("connected");
       }
       unsub = backtestSyncTransport.subscribeClient(
         token,
         {
-          onSnapshot: (s) => setSnap(s),
-          onRevoked: () => setConn("ended"),
+          onSnapshot: (s) => {
+            setSnap(s);
+            if (typeof s.sentAt === "number") {
+              setLastLagMs(Math.max(0, Date.now() - s.sentAt));
+            }
+          },
+          onRevoked: (reason) => {
+            setRevokeReason(reason);
+            setConn("ended");
+          },
           onConnectionChange: (state) => setConn(state),
         },
         res.mode ?? "sse",
         res.rev ?? 0,
+        clientId,
       );
     };
 
@@ -168,7 +206,13 @@ function RemoteChartInner() {
       if (retryTimer) clearTimeout(retryTimer);
       unsub?.();
     };
-  }, [token]);
+  }, [token, reconnectNonce]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
 
   const hasInitialSnap = snap !== null;
 
@@ -539,7 +583,11 @@ function RemoteChartInner() {
 
   const send = (control: Parameters<typeof backtestSyncTransport.sendControl>[1]) => {
     if (!token || conn === "ended") return;
-    void backtestSyncTransport.sendControl(token, control);
+    void backtestSyncTransport
+      .sendControl(token, control, { clientId: clientIdRef.current || undefined })
+      .then((res) => {
+        if (!res.ok && res.message) flashNotice(res.message);
+      });
   };
 
   const cycleSpeed = () => {
@@ -550,12 +598,41 @@ function RemoteChartInner() {
   };
 
   const statusColor =
-    conn === "connected" ? "#30D158" : conn === "ended" ? "#FF453A" : "#FF9F0A";
+    conn === "connected"
+      ? "#30D158"
+      : conn === "ended" || conn === "disconnected"
+        ? "#FF453A"
+        : "#FF9F0A";
+
+  const statusLabel =
+    conn === "connected"
+      ? "Connected"
+      : conn === "reconnecting"
+        ? "Reconnecting…"
+        : conn === "disconnected"
+          ? "Disconnected"
+          : conn === "ended"
+            ? revokeReason === "expired"
+              ? "QR expired"
+              : "Disconnected"
+            : "Connecting…";
+
+  const endedMessage =
+    revokeReason === "expired"
+      ? "QR code expired — scan a new QR on desktop"
+      : revokeReason === "ended"
+        ? "Disconnected by host"
+        : "Session not found — scan a new QR on desktop";
 
   const surfaceBg = snap ? pal.bg : "#0B0B0F";
   const pillGlass = pal.darkBg
-    ? "border-white/[0.11] bg-[#141418]/80 text-white"
-    : "border-black/[0.08] bg-white/84 text-[#15130f]";
+    ? "border-white/[0.11] bg-[#141418]/84 text-white"
+    : "border-black/[0.08] bg-white/88 text-[#15130f]";
+
+  const pairedSymbols = useMemo(() => {
+    const list = snap?.availablePanes?.map((p) => p.symbol).filter(Boolean) ?? [];
+    return Array.from(new Set(list));
+  }, [snap?.availablePanes]);
 
   return (
     <div
@@ -575,7 +652,7 @@ function RemoteChartInner() {
         <div ref={containerRef} className="h-full w-full" />
       ) : (
         /* Liquid Glass zero-flash skeleton while initial snapshot loads */
-        <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-6">
+        <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-6 text-center">
           <div className="flex items-end gap-1.5 h-24 opacity-40" aria-hidden="true">
             {[36, 52, 44, 68, 58, 76, 62, 84, 70, 64, 78, 54].map((h, i) => (
               <span
@@ -585,34 +662,68 @@ function RemoteChartInner() {
               />
             ))}
           </div>
-          <div className="flex items-center gap-2.5 rounded-full border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-[13px] font-medium text-white/85 backdrop-blur-2xl shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.1)]">
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: statusColor }} />
-            <span>
-              {conn === "ended"
-                ? "Session ended"
-                : conn === "reconnecting"
-                  ? "Reconnecting…"
-                  : "Syncing chart…"}
-            </span>
+          <div
+            data-sync-status={conn}
+            className="flex items-center gap-2.5 rounded-full border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-[13px] font-medium text-white/85 backdrop-blur-2xl shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.1)]"
+          >
+            <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: statusColor }} />
+            <span>{conn === "ended" ? endedMessage : statusLabel}</span>
           </div>
         </div>
       )}
 
-      {/* Top-left floating Liquid Glass symbol + price pill */}
+      {/* Top-left floating Liquid Glass symbol + price + connection status pill */}
       {hasInitialSnap && (
         <div
-          className={`pointer-events-none fixed left-3 z-20 flex items-center gap-2 rounded-full border px-3 py-1.5 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.28)] ${pillGlass}`}
+          data-sync-status={conn}
+          data-sync-lag-ms={lastLagMs ?? ""}
+          data-sync-seq={snap.seq ?? ""}
+          className={`fixed left-3 z-20 flex max-w-[calc(100vw-24px)] items-center gap-2 rounded-full border px-3 py-1.5 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.28)] ${pillGlass}`}
           style={{ top: "calc(env(safe-area-inset-top) + 12px)" }}
         >
-          <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: statusColor }} />
-          <span className="text-[13px] font-semibold tracking-[-0.01em]">
+          <span
+            className={`h-2 w-2 rounded-full shrink-0 ${conn === "reconnecting" ? "animate-pulse" : ""}`}
+            style={{ backgroundColor: statusColor }}
+          />
+          <span className="text-[13px] font-semibold tracking-[-0.01em] whitespace-nowrap">
             {`${snap.symbol} · ${snap.timeframe}`}
           </span>
           {lastCandle && (
-            <span className="text-[13px] font-medium tabular-nums opacity-75">
+            <span className="text-[13px] font-medium tabular-nums opacity-75 whitespace-nowrap">
               {lastPriceStr}
             </span>
           )}
+          <span
+            className="text-[11px] font-medium whitespace-nowrap"
+            style={{ color: statusColor }}
+          >
+            {statusLabel}
+          </span>
+          {pairedSymbols.length > 1 && (
+            <span className="hidden sm:inline text-[11px] opacity-55 whitespace-nowrap">
+              {pairedSymbols.join(" + ")}
+            </span>
+          )}
+          {conn === "disconnected" && (
+            <button
+              type="button"
+              onClick={() => setReconnectNonce((n) => n + 1)}
+              className="ml-1 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-white/25"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Command feedback toast (e.g. rate limited or offline) */}
+      {cmdNotice && (
+        <div
+          role="status"
+          className="fixed left-1/2 z-30 -translate-x-1/2 rounded-full border border-[#FF9F0A]/30 bg-[#141418]/92 px-3.5 py-1.5 text-[12px] font-medium text-[#FFD60A] backdrop-blur-xl shadow-[0_12px_28px_rgba(0,0,0,0.5)]"
+          style={{ bottom: "calc(env(safe-area-inset-bottom) + 74px)" }}
+        >
+          {cmdNotice}
         </div>
       )}
 
@@ -685,10 +796,13 @@ function RemoteChartInner() {
 
       {/* Session ended overlay when chart was already mounted */}
       {hasInitialSnap && conn === "ended" && (
-        <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center bg-[#0B0B0F]/70 backdrop-blur-md">
-          <div className="flex items-center gap-2.5 rounded-full border border-white/[0.12] bg-[#141418]/90 px-4 py-2.5 text-[14px] font-medium text-white shadow-[0_16px_40px_rgba(0,0,0,0.6)]">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: statusColor }} />
-            <span>Session ended</span>
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0B0B0F]/72 px-6 backdrop-blur-md">
+          <div className="flex max-w-[320px] flex-col items-center gap-2 rounded-2xl border border-white/[0.12] bg-[#141418]/94 px-5 py-4 text-center text-white shadow-[0_16px_40px_rgba(0,0,0,0.6)]">
+            <div className="flex items-center gap-2 text-[14px] font-semibold">
+              <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: statusColor }} />
+              <span>{revokeReason === "expired" ? "QR Code Expired" : "Session Disconnected"}</span>
+            </div>
+            <p className="text-[12px] text-white/65">{endedMessage}</p>
           </div>
         </div>
       )}
