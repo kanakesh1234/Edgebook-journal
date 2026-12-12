@@ -11,9 +11,13 @@ import {
   sliceProjectedCandles,
   timeframeToSeconds,
 } from "@/lib/backtesting/engine/candle-aggregator";
+import { evaluateConceptEngine } from "@/lib/concept-engine/engine";
+import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
+import type { ConceptObject, ConceptTimeframe } from "@/lib/concept-engine/types";
 import BacktestChart from "./chart";
 
 const EMPTY_CANDLES: CandleData[] = [];
+const EMPTY_CONCEPTS: ConceptObject[] = [];
 
 interface Props {
   pane: ChartPaneConfig;
@@ -38,6 +42,12 @@ export default function ChartPane({
   const currentTime = useBacktest((s) => s.currentTime);
   const symbolLoading = useBacktest((s) => s.symbolLoading);
 
+  const conceptEnabled = useConceptEngineUI((s) => s.enabled);
+  const conceptCategories = useConceptEngineUI((s) => s.categories);
+  const conceptTimeframes = useConceptEngineUI((s) => s.timeframes);
+  const showSwept = useConceptEngineUI((s) => s.showSwept);
+  const showUnqualifiedFpfvg = useConceptEngineUI((s) => s.showUnqualifiedFpfvg);
+
   const setActivePane = useBacktest((s) => s.setActivePane);
   const toggleExpandPane = useBacktest((s) => s.toggleExpandPane);
   const updatePositionRisk = useBacktest((s) => s.updatePositionRisk);
@@ -52,6 +62,28 @@ export default function ChartPane({
   const projectedBase = useMemo(
     () => (isSubMinute ? null : buildProjectedTimeframeBase(base1m, hist1m, dailyHist, pane.timeframe, hourlyHist)),
     [isSubMinute, base1m, hist1m, dailyHist, pane.timeframe, hourlyHist],
+  );
+
+  // Pre-build MTF bases for Concept Engine only when enabled (zero overhead in v1 mode)
+  const ceBase1m = useMemo(
+    () => (conceptEnabled ? buildProjectedTimeframeBase(base1m, hist1m, dailyHist, "1m", hourlyHist) : null),
+    [conceptEnabled, base1m, hist1m, dailyHist, hourlyHist],
+  );
+  const ceBase15m = useMemo(
+    () => (conceptEnabled ? buildProjectedTimeframeBase(base1m, hist1m, dailyHist, "15m", hourlyHist) : null),
+    [conceptEnabled, base1m, hist1m, dailyHist, hourlyHist],
+  );
+  const ceBase1h = useMemo(
+    () => (conceptEnabled ? buildProjectedTimeframeBase(base1m, hist1m, dailyHist, "1h", hourlyHist) : null),
+    [conceptEnabled, base1m, hist1m, dailyHist, hourlyHist],
+  );
+  const ceBase4h = useMemo(
+    () => (conceptEnabled ? buildProjectedTimeframeBase(base1m, hist1m, dailyHist, "4h", hourlyHist) : null),
+    [conceptEnabled, base1m, hist1m, dailyHist, hourlyHist],
+  );
+  const ceBase1D = useMemo(
+    () => (conceptEnabled ? buildProjectedTimeframeBase(base1m, hist1m, dailyHist, "1D", hourlyHist) : null),
+    [conceptEnabled, base1m, hist1m, dailyHist, hourlyHist],
   );
 
   const subAllTimes = useMemo(
@@ -70,6 +102,49 @@ export default function ChartPane({
   const allTimes = isSubMinute ? subAllTimes : (projectedBase?.allTimes ?? []);
   const anchorTime = isSubMinute ? (subBars[0]?.time ?? 0) : (base1m[0]?.time ?? 0);
   const tickSize = useMemo(() => resolveInstrumentSpec(pane.symbol).tickSize, [pane.symbol]);
+
+  const visibleConcepts = useMemo(() => {
+    if (!conceptEnabled || currentTime <= 0) return EMPTY_CONCEPTS;
+    const candlesByTimeframe: Partial<Record<ConceptTimeframe, readonly CandleData[]>> = {};
+    if (ceBase1m) candlesByTimeframe["1m"] = sliceProjectedCandles(ceBase1m, currentTime).slice(-1600);
+    if (ceBase15m) candlesByTimeframe["15m"] = sliceProjectedCandles(ceBase15m, currentTime).slice(-300);
+    if (ceBase1h) candlesByTimeframe["1h"] = sliceProjectedCandles(ceBase1h, currentTime).slice(-240);
+    if (ceBase4h) candlesByTimeframe["4h"] = sliceProjectedCandles(ceBase4h, currentTime).slice(-120);
+    if (ceBase1D) candlesByTimeframe["1D"] = sliceProjectedCandles(ceBase1D, currentTime).slice(-60);
+
+    const snap = evaluateConceptEngine({
+      symbol: pane.symbol,
+      candlesByTimeframe,
+      replayTime: currentTime,
+      tickSize,
+    });
+
+    return snap.concepts.filter((c) => {
+      if (!conceptCategories[c.category]) return false;
+      if (!conceptTimeframes[c.timeframe]) return false;
+      if (!showSwept && (c.status === "swept" || c.status === "mitigated" || c.status === "inverted")) {
+        return false;
+      }
+      if (!showUnqualifiedFpfvg && c.type === "fpfvg" && c.qualified === false) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    conceptEnabled,
+    currentTime,
+    ceBase1m,
+    ceBase15m,
+    ceBase1h,
+    ceBase4h,
+    ceBase1D,
+    pane.symbol,
+    tickSize,
+    conceptCategories,
+    conceptTimeframes,
+    showSwept,
+    showUnqualifiedFpfvg,
+  ]);
 
   const handleToggleExpand = useCallback(() => toggleExpandPane(pane.id), [toggleExpandPane, pane.id]);
   const handleFocusPane = useCallback(() => {
@@ -110,6 +185,9 @@ export default function ChartPane({
         symbol={pane.symbol}
         anchorTime={anchorTime}
         tickSize={tickSize}
+        concepts={visibleConcepts}
+        conceptsEnabled={conceptEnabled}
+        replayTime={currentTime}
         onLoadMoreHistory={handleLoadMoreHistory}
         onUpdatePositionRisk={handleUpdatePositionRisk}
         onUpdatePendingOrderPrice={handleUpdatePendingOrderPrice}

@@ -14,6 +14,7 @@ import { focusFirstItem, onMenuKeyDown, useOutside } from "./tv-ui";
 import { toast } from "./ej-toast";
 import AnimatedNumber from "./ej-number";
 import IndicatorsMenu from "./indicators-menu";
+import ConceptsMenu from "./concept-engine/concepts-menu";
 import EJMark from "./ej-mark";
 import MobileSheet, { useCompactDock, useMobileUI } from "./mobile-sheet";
 
@@ -233,8 +234,9 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
         </>
       )}
 
-      {/* Indicators */}
+      {/* Indicators & ICT Concept Engine */}
       <IndicatorsMenu />
+      <ConceptsMenu />
       {!compactDock && <i className="tv-sep" />}
 
       {/* Alert & Replay (moved inside ••• sheet on phone dock to keep all primary controls visible) */}

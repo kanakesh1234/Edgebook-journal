@@ -50,6 +50,8 @@ import ChartContextMenu, { type ContextTarget } from "./context-menu";
 import DrawingToolbar from "./drawing-toolbar";
 import { IndicatorLayer, IndicatorLegend } from "./indicators-layer";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
+import { ConceptOverlayPrimitive } from "./concept-engine/overlay-primitive";
+import type { ConceptObject } from "@/lib/concept-engine/types";
 
 /* New York wall-clock: lightweight-charts prints UTC unless told otherwise,
    and the whole app speaks America/New_York. */
@@ -129,6 +131,9 @@ interface ChartProps {
   /** First bar of the replay window — the chart re-frames when it changes. */
   anchorTime: number;
   tickSize?: number;
+  concepts?: ConceptObject[];
+  conceptsEnabled?: boolean;
+  replayTime?: number;
   onLoadMoreHistory?: () => void;
   onUpdatePositionRisk?: (positionOrderId: string, updates: { stopLoss?: number | null; takeProfit?: number | null }) => void;
   onUpdatePendingOrderPrice?: (orderId: string, price: number) => void;
@@ -318,6 +323,9 @@ export default function BacktestChart({
   symbol,
   anchorTime,
   tickSize = 0.25,
+  concepts,
+  conceptsEnabled = false,
+  replayTime = 0,
   onLoadMoreHistory,
   onUpdatePositionRisk,
   onUpdatePendingOrderPrice,
@@ -360,6 +368,7 @@ export default function BacktestChart({
   const seriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
   const timeGridSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const lastTimeGridRef = useRef<number[] | null>(null);
+  const conceptPrimitiveRef = useRef<ConceptOverlayPrimitive | null>(null);
   const primitiveRef = useRef<DrawingsPrimitive | null>(null);
   const projRef = useRef<Projector | null>(null);
   const markersRef = useRef<{ setMarkers: (m: SeriesMarker<Time>[]) => void } | null>(null);
@@ -504,6 +513,12 @@ export default function BacktestChart({
       getBarSec: () => barSecRef.current,
       getCandles: () => candlesRef.current,
     });
+    const conceptPrimitive = new ConceptOverlayPrimitive({
+      getProjector: () => proj,
+      isDark: () => darkRef.current,
+    });
+    series.attachPrimitive(conceptPrimitive);
+
     const primitive = new DrawingsPrimitive({
       getProjector: () => proj,
       getTick: () => tickRef.current,
@@ -635,6 +650,7 @@ export default function BacktestChart({
 
     chartRef.current = chart;
     seriesRef.current = series;
+    conceptPrimitiveRef.current = conceptPrimitive;
     primitiveRef.current = primitive;
     projRef.current = proj;
     controllerRef.current = controller;
@@ -663,6 +679,7 @@ export default function BacktestChart({
       seriesRef.current = null;
       timeGridSeriesRef.current = null;
       lastTimeGridRef.current = null;
+      conceptPrimitiveRef.current = null;
       primitiveRef.current = null;
       projRef.current = null;
       controllerRef.current = null;
@@ -865,13 +882,25 @@ export default function BacktestChart({
     }
   }, [playing, symbol]);
 
+  /* ---------------- concepts → primitive ---------------- */
+  useEffect(() => {
+    conceptPrimitiveRef.current?.set({
+      concepts: concepts ?? [],
+      replayTime,
+      enabled: conceptsEnabled,
+    });
+  }, [concepts, replayTime, conceptsEnabled, epoch]);
+
   /* ---------------- drawings → primitive ---------------- */
   useEffect(() => {
     primitiveRef.current?.set({ drawings, selectedId: isActive ? selectedId : null, hidden: drawingsHidden });
   }, [drawings, selectedId, drawingsHidden, isActive, epoch]);
 
   // Repaint when bars (and therefore x-positions / autoscale) change.
-  useEffect(() => { primitiveRef.current?.repaint(); }, [candles, allTimes, epoch]);
+  useEffect(() => {
+    conceptPrimitiveRef.current?.repaint();
+    primitiveRef.current?.repaint();
+  }, [candles, allTimes, epoch]);
 
   /* ---------------- order / position / alert lines ---------------- */
   useEffect(() => {
