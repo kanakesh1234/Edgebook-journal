@@ -688,4 +688,173 @@ function etSec(year: number, month: number, day: number, hour: number, minute: n
   assert.equal(conflictRes.conflict?.loserTf, "1h");
 }
 
-console.log("concept-engine Tier 1 + Trimmed Tier 2 + Teaching Layer + Tier 3 Step C tests passed");
+// ---------------------------------------------------------------------------
+// 13. Tier 3 Step D: Guided NY 9:30 Open Checklist (Settle, A++, Key-Level
+//     Registry Fallback, No Valid Setup, Zero Lookahead)
+// ---------------------------------------------------------------------------
+{
+  const { evaluateSmtSuite } = await import("../../src/lib/concept-engine/detectors/smt.ts");
+  const { evaluateNyOpenChecklist } = await import("../../src/lib/concept-engine/ny-open-checklist.ts");
+
+  const t0 = etSec(2026, 12, 4, 9, 30);
+  const h1Start = etSec(2026, 12, 4, 3, 0);
+  const h1 = 3600;
+  // 1H Bearish SMT backing
+  const mnq1h: CandleData[] = [
+    bar(h1Start + 0 * h1, 21000, 21015, 20990, 21010),
+    bar(h1Start + 1 * h1, 21010, 21060, 21005, 21045), // STH1 = 21060
+    bar(h1Start + 2 * h1, 21045, 21050, 21015, 21020),
+    bar(h1Start + 3 * h1, 21020, 21045, 21018, 21040),
+    bar(h1Start + 4 * h1, 21040, 21075, 21030, 21032), // sweeps 21060 -> Bearish 1H SMT!
+    bar(h1Start + 5 * h1, 21032, 21035, 21000, 21005),
+  ];
+  const mes1h: CandleData[] = [
+    bar(h1Start + 0 * h1, 7000, 7008, 6995, 7005),
+    bar(h1Start + 1 * h1, 7005, 7025, 7002, 7018),     // STH1 = 7025
+    bar(h1Start + 2 * h1, 7018, 7020, 7006, 7008),
+    bar(h1Start + 3 * h1, 7008, 7016, 7006, 7014),
+    bar(h1Start + 4 * h1, 7014, 7022, 7008, 7010),     // lower high 7022 -> Bearish 1H SMT!
+    bar(h1Start + 5 * h1, 7010, 7012, 7000, 7002),
+  ];
+
+  // 1m Bearish SMT at 09:34 ET
+  const mnq1m: CandleData[] = [
+    bar(t0 + 0, 21000, 21010, 20995, 21008),   // 09:30
+    bar(t0 + 60, 21008, 21030, 21005, 21020),  // 09:31 STH1 = 21030
+    bar(t0 + 120, 21020, 21022, 21002, 21005), // 09:32
+    bar(t0 + 180, 21005, 21018, 21000, 21015), // 09:33
+    bar(t0 + 240, 21015, 21038, 21010, 21012), // 09:34 sweeps 21030 -> Bearish 1m SMT once closed at 09:35!
+    bar(t0 + 300, 21012, 21014, 20980, 20982), // 09:35
+  ];
+  const mes1m: CandleData[] = [
+    bar(t0 + 0, 7000, 7004, 6998, 7003),
+    bar(t0 + 60, 7003, 7012, 7002, 7008),
+    bar(t0 + 120, 7008, 7009, 7000, 7002),
+    bar(t0 + 180, 7002, 7007, 7001, 7006),
+    bar(t0 + 240, 7006, 7010, 7002, 7003),     // MES fails to sweep 7012 -> non-sweeper!
+    bar(t0 + 300, 7003, 7004, 6990, 6992),
+  ];
+
+  // 13a. At 09:32 ET (inside settle window): MUST be "settling", Step 2 "waiting", Step 3 "not_yet" (zero lookahead!)
+  const t932 = etSec(2026, 12, 4, 9, 32);
+  const snap932 = evaluateConceptEngine({ symbol: "MNQ", candlesByTimeframe: { "1m": mnq1m, "1h": mnq1h }, replayTime: t932, tickSize: 0.25 });
+  const smt932 = evaluateSmtSuite("MNQ", "MES", { "1m": mnq1m, "1h": mnq1h }, { "1m": mes1m, "1h": mes1h }, t932);
+  const cl932 = evaluateNyOpenChecklist({
+    primarySymbol: "MNQ", peerSymbol: "MES", primarySnapshot: snap932, peerSnapshot: null, smtSuite: smt932,
+    primary1mCandles: mnq1m, peer1mCandles: mes1m, replayTime: t932, tickSize: 0.25,
+  });
+  assert.equal(cl932.overallStatus, "settling");
+  assert.equal(cl932.steps[1].status, "waiting");
+  assert.equal(cl932.steps[2].status, "not_yet");
+  assert.equal(cl932.tradePlan, null, "No trade plan leaked during settle window");
+
+  // 13b. At 09:35 ET (after 09:34 candle closed): Grade A++ Bearish Setup, non-sweeper = MES, RR >= 5
+  const t935 = etSec(2026, 12, 4, 9, 35);
+  const snap935 = evaluateConceptEngine({ symbol: "MNQ", candlesByTimeframe: { "1m": mnq1m, "1h": mnq1h }, replayTime: t935, tickSize: 0.25 });
+  const peer935 = evaluateConceptEngine({ symbol: "MES", candlesByTimeframe: { "1m": mes1m, "1h": mes1h }, replayTime: t935, tickSize: 0.25 });
+  const smt935 = evaluateSmtSuite("MNQ", "MES", { "1m": mnq1m, "1h": mnq1h }, { "1m": mes1m, "1h": mes1h }, t935);
+  const cl935 = evaluateNyOpenChecklist({
+    primarySymbol: "MNQ", peerSymbol: "MES", primarySnapshot: snap935, peerSnapshot: peer935, smtSuite: smt935,
+    primary1mCandles: mnq1m, peer1mCandles: mes1m, replayTime: t935, tickSize: 0.25,
+  });
+  assert.equal(cl935.overallStatus, "setup_ready");
+  assert.equal(cl935.grade, "A++");
+  assert.equal(cl935.path, "htf_backed");
+  assert.equal(cl935.tradePlan?.recommendedSymbol, "MES", "Entry recommended on sentiment side that did NOT take liquidity");
+  assert.equal(cl935.steps[2].status, "met");
+  assert.equal(cl935.steps[5].status, "met");
+
+  // 13b-ii. Prefix-equivalence check on checklist at 09:32 ET (truncated vs full stream)
+  const snap932Trunc = evaluateConceptEngine({ symbol: "MNQ", candlesByTimeframe: { "1m": mnq1m.slice(0, 3), "1h": mnq1h }, replayTime: t932, tickSize: 0.25 });
+  const smt932Trunc = evaluateSmtSuite("MNQ", "MES", { "1m": mnq1m.slice(0, 3), "1h": mnq1h }, { "1m": mes1m.slice(0, 3), "1h": mes1h }, t932);
+  const cl932Trunc = evaluateNyOpenChecklist({
+    primarySymbol: "MNQ", peerSymbol: "MES", primarySnapshot: snap932Trunc, peerSnapshot: null, smtSuite: smt932Trunc,
+    primary1mCandles: mnq1m.slice(0, 3), peer1mCandles: mes1m.slice(0, 3), replayTime: t932, tickSize: 0.25,
+  });
+  assert.deepEqual(
+    cl932Trunc.steps.map((s) => ({ number: s.number, status: s.status })),
+    cl932.steps.map((s) => ({ number: s.number, status: s.status })),
+    "NY 9:30 checklist must be strictly prefix-equivalent (zero lookahead)",
+  );
+
+  // 13b-iii. Path B (Key-Level Registry fallback without HTF SMT -> Grade A)
+  const prevDayBar = bar(etSec(2026, 12, 3, 15, 0), 21000, 21035, 20950, 21010); // PDH = 21035 tapped by 09:34 high 21038!
+  const mnqPathB = [prevDayBar, ...mnq1m];
+  const snapPathB = evaluateConceptEngine({ symbol: "MNQ", candlesByTimeframe: { "1m": mnqPathB }, replayTime: t935, tickSize: 0.25 });
+  const smtPathB = evaluateSmtSuite("MNQ", "MES", { "1m": mnq1m }, { "1m": mes1m }, t935);
+  const clPathB = evaluateNyOpenChecklist({
+    primarySymbol: "MNQ", peerSymbol: "MES", primarySnapshot: snapPathB, peerSnapshot: null, smtSuite: smtPathB,
+    primary1mCandles: mnqPathB, peer1mCandles: mes1m, replayTime: t935, tickSize: 0.25,
+  });
+  assert.equal(clPathB.overallStatus, "setup_ready");
+  assert.equal(clPathB.path, "key_level");
+  assert.equal(clPathB.grade, "A", "Key-level fallback produces lower grade (A) than A++");
+  assert.equal(clPathB.steps[2].status, "failed", "Step 3 (HTF-backed A++) failed when no HTF SMT");
+  assert.equal(clPathB.steps[3].status, "met", "Step 4 (Key-Level registry fallback) met via PDH");
+
+  // 13c. No valid setup after 11:30 ET when no divergence occurred
+  const t1145 = etSec(2026, 12, 4, 11, 45);
+  const flatBars = [bar(etSec(2026, 12, 4, 9, 30), 21000, 21005, 20995, 21002), bar(t1145, 21002, 21006, 20998, 21001)];
+  const snapFlat = evaluateConceptEngine({ symbol: "MNQ", candlesByTimeframe: { "1m": flatBars }, replayTime: t1145, tickSize: 0.25 });
+  const smtFlat = evaluateSmtSuite("MNQ", "MES", { "1m": flatBars }, { "1m": flatBars }, t1145);
+  const clNoSetup = evaluateNyOpenChecklist({
+    primarySymbol: "MNQ", peerSymbol: "MES", primarySnapshot: snapFlat, peerSnapshot: null, smtSuite: smtFlat,
+    primary1mCandles: flatBars, peer1mCandles: flatBars, replayTime: t1145, tickSize: 0.25,
+  });
+  assert.equal(clNoSetup.overallStatus, "no_valid_setup");
+  assert.equal(clNoSetup.headline, "No valid setup");
+  assert.ok(clNoSetup.noSetupReason && clNoSetup.noSetupReason.length > 0);
+  assert.equal(clNoSetup.steps[2].status, "failed");
+  assert.equal(clNoSetup.steps[3].status, "failed");
+
+  // ---------------------------------------------------------------------------
+  // 14. Tier 3 Step E: Light Trade Management Coaching & Post-Trade Review
+  // ---------------------------------------------------------------------------
+  const { evaluateLiveTradeCoaching, evaluateClosedTradeReview } = await import("../../src/lib/concept-engine/trade-coach.ts");
+
+  const mockPos = {
+    orderId: "pos-1",
+    symbol: "MES",
+    side: "sell" as const,
+    quantity: 1,
+    entryPrice: cl935.tradePlan!.entryPrice,
+    entryTime: t935,
+    stopLoss: cl935.tradePlan!.stopLoss,
+    takeProfit: cl935.tradePlan!.targetPrice,
+    unrealizedPnl: 250,
+    mae: -20,
+    mfe: 280,
+  };
+  const liveCoach = evaluateLiveTradeCoaching(mockPos, cl935.tradePlan!.entryPrice - 15, cl935);
+  assert.equal(liveCoach.stopStatus, "good");
+  assert.ok(liveCoach.liveR !== null && liveCoach.liveR > 0);
+  assert.ok(liveCoach.plannedRR !== null && liveCoach.plannedRR >= 5);
+
+  const mockClosed = {
+    id: "t-1",
+    orderId: "o-1",
+    symbol: "MES",
+    side: "sell" as const,
+    quantity: 1,
+    entryTime: t935,
+    entryPrice: cl935.tradePlan!.entryPrice,
+    exitTime: t935 + 900,
+    exitPrice: cl935.tradePlan!.targetPrice,
+    stopLoss: cl935.tradePlan!.stopLoss,
+    takeProfit: cl935.tradePlan!.targetPrice,
+    grossPnl: 1000,
+    commission: 1.5,
+    fees: 0.5,
+    netPnl: 998,
+    points: 40,
+    ticks: 160,
+    durationSeconds: 900,
+    mae: -20,
+    mfe: 1000,
+  };
+  const review = evaluateClosedTradeReview(mockClosed, cl935);
+  assert.equal(review.planFollowed, "Followed");
+  assert.ok(review.rrAchieved !== null && review.rrAchieved >= 5);
+}
+
+console.log("concept-engine Tier 1 + Trimmed Tier 2 + Teaching Layer + Tier 3 (C + D + E) tests passed");
