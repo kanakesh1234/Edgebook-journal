@@ -8,8 +8,8 @@ import {
 } from "@/lib/backtesting/engine/candle-aggregator";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import { useBacktest } from "@/lib/backtesting/store";
-import { evaluateSmtSuite, findCorrelatedSymbol } from "@/lib/concept-engine/detectors/smt";
-import { evaluateConceptEngine } from "@/lib/concept-engine/engine";
+import { findCorrelatedSymbol } from "@/lib/concept-engine/detectors/smt";
+import { evaluateConceptEngineCached, evaluateSmtSuiteCached } from "@/lib/concept-engine/eval-cache";
 import {
   evaluateNyOpenChecklist,
   type ChecklistStepStatus,
@@ -126,7 +126,7 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
     if (pProj4h) pByTf["4h"] = sliceProjectedCandles(pProj4h, currentTime).slice(-120);
     if (pProj1D) pByTf["1D"] = sliceProjectedCandles(pProj1D, currentTime).slice(-60);
 
-    const primarySnapshot = evaluateConceptEngine({
+    const primarySnapshot = evaluateConceptEngineCached({
       symbol: primarySymbol,
       candlesByTimeframe: pByTf,
       replayTime: currentTime,
@@ -144,7 +144,7 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
       if (cProj4h) peerByTf["4h"] = sliceProjectedCandles(cProj4h, currentTime).slice(-120);
       if (cProj1D) peerByTf["1D"] = sliceProjectedCandles(cProj1D, currentTime).slice(-60);
 
-      peerSnapshot = evaluateConceptEngine({
+      peerSnapshot = evaluateConceptEngineCached({
         symbol: peerSymbol,
         candlesByTimeframe: peerByTf,
         replayTime: currentTime,
@@ -152,7 +152,7 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
       });
     }
 
-    const smtSuite = evaluateSmtSuite(
+    const smtSuite = evaluateSmtSuiteCached(
       primarySymbol,
       peerSymbol,
       pByTf,

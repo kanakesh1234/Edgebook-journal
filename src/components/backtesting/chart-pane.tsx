@@ -12,8 +12,8 @@ import {
   timeframeToSeconds,
 } from "@/lib/backtesting/engine/candle-aggregator";
 import { DEFAULT_CONCEPT_ENGINE_CONFIG } from "@/lib/concept-engine/config";
-import { evaluateConceptEngine } from "@/lib/concept-engine/engine";
-import { evaluateSmtSuite, findCorrelatedSymbol } from "@/lib/concept-engine/detectors/smt";
+import { evaluateConceptEngineCached, evaluateSmtSuiteCached } from "@/lib/concept-engine/eval-cache";
+import { findCorrelatedSymbol } from "@/lib/concept-engine/detectors/smt";
 import { countPastExamples, findAnotherExample } from "@/lib/concept-engine/mentor-knowledge";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
 import type { ConceptObject, ConceptTimeframe, ReactionEvent } from "@/lib/concept-engine/types";
@@ -213,7 +213,7 @@ export default function ChartPane({
     if (ceBase4h) candlesByTimeframe["4h"] = sliceProjectedCandles(ceBase4h, currentTime).slice(-120);
     if (ceBase1D) candlesByTimeframe["1D"] = sliceProjectedCandles(ceBase1D, currentTime).slice(-60);
 
-    const snap = evaluateConceptEngine({
+    const snap = evaluateConceptEngineCached({
       symbol: pane.symbol,
       candlesByTimeframe,
       replayTime: currentTime,
@@ -233,7 +233,7 @@ export default function ChartPane({
       if (peerCe4h) peerByTf["4h"] = sliceProjectedCandles(peerCe4h, currentTime).slice(-120);
       if (peerCe1D) peerByTf["1D"] = sliceProjectedCandles(peerCe1D, currentTime).slice(-60);
 
-      const smtSuite = evaluateSmtSuite(
+      const smtSuite = evaluateSmtSuiteCached(
         pane.symbol,
         peerSymbol,
         candlesByTimeframe,

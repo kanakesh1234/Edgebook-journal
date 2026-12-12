@@ -242,6 +242,7 @@ interface HitTarget {
 export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
   private param: SeriesAttachedParameter<Time> | null = null;
   private hitTargets: HitTarget[] = [];
+  private rafId: number | null = null;
   concepts: ConceptObject[] = [];
   reactions: ReactionEvent[] = [];
   replayTime = 0;
@@ -257,8 +258,25 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
     this.param = param;
   }
   detached() {
+    if (this.rafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
     this.param = null;
     this.hitTargets = [];
+  }
+
+  private scheduleUpdate() {
+    if (!this.param) return;
+    if (typeof requestAnimationFrame !== "function") {
+      this.param.requestUpdate();
+      return;
+    }
+    if (this.rafId !== null) return;
+    this.rafId = requestAnimationFrame(() => {
+      this.rafId = null;
+      this.param?.requestUpdate();
+    });
   }
 
   set(
@@ -277,11 +295,11 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
     >,
   ) {
     Object.assign(this, state);
-    this.param?.requestUpdate();
+    this.scheduleUpdate();
   }
 
   repaint() {
-    this.param?.requestUpdate();
+    this.scheduleUpdate();
   }
 
   /** Hit-test media coordinates (x, y) against rendered concept pills & boxes (highest priority first). */
