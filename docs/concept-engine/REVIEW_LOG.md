@@ -147,3 +147,36 @@
 - `npm run typecheck` — **PASS**
 - `tests/backtesting/concept-engine.test.ts` (Sections 1–14, including SMT zero-lookahead prefix equivalence, HTF conflict weighting, NY 9:30 checklist prefix equivalence, Path A `A++`, Path B key-level registry fallback, `"No valid setup"` failed steps, and Step E live coaching + post-trade review) — **PASS**
 
+---
+
+# Pre-Merge Hardening Pass Review Log
+
+**Branch**: `feature/concept-engine`
+**Hardening Commits**: `e2399af` (logic, config cap, Step 6 mentor rule, partial-exit review, regression & edge-case tests), `cfcb19d` (caching, per-TF HTF memoization, rAF overlay coalescing)
+
+## 1. Day 4 Confirmation (`Fri Dec 4, 2026`, `MNQ + MES`)
+- **Screenshots Reviewed**: `09:30:00 ET` (settle), `09:44:00 ET` (at divergence), `09:48:00 ET` (at entry / follow-through), `09:54:00 ET` (`Full` density high-speed replay), `15m` timeframe switch while checklist open, `Concepts` OFF V1 parity (`09:55:00 ET`), and `390 × 1366` mobile sheet.
+- **Confirmed**: At `09:44:00 ET`, the checklist shows **`A++ Bearish Setup (MES)`** with **`HTF SMT Conflict: 1D bearish SMT overrides 4H bullish SMT (higher TF wins)`**, `Short MES (did not sweep) @ 7365.25`, `Stop 7371.25`, `Target 7328.00 (6.2R)`, and 4 suggested partials. By `09:48–09:50 ET`, MES dropped to `7328.00` (hitting the exact `6.2R` target).
+- **Hardening Guard (`e2399af`)**: Added explicit `!conflictsWithHtfBias` guard in `ny-open-checklist.ts` (Step 3) so a `1m` SMT conflicting with either the winning HTF SMT direction OR Step 1 `htfBias` can **never** be graded `A++`. Added regression test (Section 15a).
+
+## 2. Mentor-Rule Check on Step 6 (Partials When Nearer Liquidity < 5R)
+- **Mentor Notes Verified**:
+  - **2016 ICT Core Content — Month 02, Lecture 03 (`How To Make 10% Per Month`)** (`[01:58–03:33]`, `[08:46–09:02]`, `[12:28–13:02]`): Explicitly teaches taking setups and scaling partials ("Pay the Trader") at nearer liquidity pools (e.g., `3:1` just below `5m` buy stops to eliminate binary risk) while leaving a runner for HTF liquidity (`9R`/`15R`).
+  - **2016 ICT Core Content — Month 02, Lecture 04 (`No Fear Of Losing`)** (`[01:51–02:04]`, `[04:57–07:23]`): `3:1` R:R provides a profitable initial foundation, while `5:1` is the optimal benchmark.
+- **Change (`e2399af`)**: Exposed `maxIntradayTargetRR: 15` (`number | null`, `null` = no cap) and `limitedRoomMinRR: 1.5` in `config.ts`. Step 6 now marks **`Met with limited room (X.XR)`** (citing Month 02 Lec 03) when nearest opposing liquidity sits in `[1.5R, 5R)`, and fails only when room is `< 1.5R`.
+
+## 3. Performance (Before vs. After)
+- **Benchmark Workload**: 60 consecutive 1m replay ticks simulating `2x ChartPane (MNQ + MES) + NyOpenPanel` across full MTF stack (`1,600 1m + 400 5m + 300 15m + 240 1h + 120 4h + 60 1D` bars).
+- **Before (`BEFORE_UNCACHED_3X`)**: `avg 42.47 ms/tick` cold / `25.22 ms/tick` warm (`p95 45.40 ms` cold / `27.07 ms` warm; `max 112.22 ms` cold / `51.13 ms` warm) — exceeded the `16.67 ms` 60fps frame budget by `1.5x–6.7x`.
+- **Optimizations (`cfcb19d`)**:
+  1. `src/lib/concept-engine/eval-cache.ts`: Bounded LRU snapshot cache (`evaluateConceptEngineCached`) + pair-symmetric SMT cache (`evaluateSmtSuiteCached`) eliminating 2x–3x redundant evaluations across dual panes and `NyOpenPanel`.
+  2. `src/lib/concept-engine/engine.ts`: Lossless per-TF HTF memoization (`5m..1W`) keyed by exact bar fingerprint + completed bar count + replay day.
+  3. `src/components/backtesting/concept-engine/overlay-primitive.ts`: `requestAnimationFrame` redraw coalescing during fast replay.
+- **After (`AFTER_CACHED_PLUS_HTF_MEMO`)**: **`avg 9.93 ms/tick`**, **`p95 11.71 ms`**, **`max 31.43 ms`** (initial warm-up tick) — **2.5x–4.3x faster** and comfortably inside the `16.67 ms` 60fps budget.
+- **Live Safari Check**: Replayed `Fri Dec 4` in **`Full` density** at high speed with zero visible stutter.
+
+## 4. V1 Parity, Safety & Edge Cases
+- **Persistence Contract Diff**: `git diff backtest-engine-v1-stable..HEAD --stat -- src/lib/storage.ts src/lib/drive.ts src/lib/backtesting/store.ts src/lib/backtesting/persistence.ts` → **0 files changed**.
+- **Live Safari V1 Parity (`Concepts` OFF)**: Zero concept overlays, zero SMT lines, `NY 9:30` hidden, classic dual-pane replay + order controls + Drive sync (`PUT /api/drive/backtests 200`, `PUT /api/drive/data 200 readBackConfirmed=true`) verified.
+- **Automated Verification**: `npm run typecheck` **PASS**; all **13/13** test files in `tests/backtesting/*.test.ts` **PASS** (including Section 15 hardening tests for HTF-conflict `A++` guard, config `maxIntradayTargetRR` `15R` vs `null`, Step 6 `"Met with limited room"`, data gaps, half-session day, instrument/TF switching, backward/forward replay jumps, and multi-leg partial-exit closed trade review).
+

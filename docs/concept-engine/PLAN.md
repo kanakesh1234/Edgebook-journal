@@ -76,8 +76,9 @@ Feature Flag: `conceptEngineEnabled` (keeps v1 backtesting 100% intact and reach
 - [x] **Safari Verification**: Replayed 5 real days (`Dec 1, 2, 3, 4, 7` across `MNQ+MES` and single-instrument `NQ`), fixed dock clipping, `1m SMT` clutter, distant target cap, and cross-symbol coaching (`4eef999`, `98e8dbe`), verified `390px` mobile sheet
 - [ ] Deferred: Dedicated Test mode scoring
 
-### Milestone 3.4: Trade Management Coaching (Light), Post-Trade Review & Remaining Polish
+### Milestone 3.4: Trade Management Coaching (Light), Post-Trade Review & Pre-Merge Hardening
 - [x] Hook into `openPositions` for Light Live Trade Management Coaching (planned wick stop, suggested PD-array partials with reached checkmarks, live R & planned R:R, cross-symbol guard — zero changes to `storage.ts`/`drive.ts`/`store.ts` persistence) (`82075ad`, `98e8dbe`)
-- [x] Post-Trade Short Review card on trade close (entry vs recommended zone, stop placement, partials vs suggested, R:R achieved, plan followed) (`82075ad`, `98e8dbe`)
+- [x] Post-Trade Short Review card on trade close including multi-leg partial exit aggregation (`82075ad`, `98e8dbe`, `e2399af`)
+- [x] Pre-Merge Hardening Pass: config-driven `maxIntradayTargetRR` (`15R` / `null` no-cap), HTF-conflict `A++` guard + Day 4 confirmation, Step 6 `"Met with limited room"` (Month 02 Lec 03), LRU + symmetric SMT + HTF memoization + rAF coalescing (`42.47 ms` → `9.93 ms`), V1 parity & zero persistence diff, 6 edge-case unit tests, Safari check loop (`e2399af`, `cfcb19d`)
 - [ ] Remaining for next phase (pending approval): Per-user Concept Mastery tracker, `RECOMMENDED_PLAN.md`, and deferred Tier 2 blocks/FX clocks/IPDA
-- [ ] **GATE**: Present Tier 3 results & `REVIEW_LOG.md` to user — STOP before any production deploy or merge to `main`
+- [ ] **GATE**: Present Pre-Merge Hardening report & Preview URL to user — **STOP** before any merge to `main` or production deploy

@@ -26,7 +26,7 @@ All 9 Phase 1 questions have been answered and locked in by the user. One item (
 
 ---
 
-## Tier 3 Open Questions (Logged Without Guessing)
+## Tier 3 Open Questions (Resolved)
 
-1. **Intraday Max Target Range (`15R` cap vs. distant `PWH`/`PWL`)**: During `Wed Dec 2` replay, an old multi-week high sat `138.6R` away. We capped the Step 6 opposing-liquidity target selector to the nearest opposing liquidity pool within `[5R, 15R]` (projecting `5R` when price is in open air beyond `15R`). Confirm whether you want `maxReasonableRR` (`15R`) exposed in `config.ts` or tuned to a specific cap (e.g. `10R` or `20R`).
+1. **Intraday Max Target Range (`15R` cap vs. distant `PWH`/`PWL`)** — **RESOLVED (`e2399af`)**: Exposed `maxIntradayTargetRR` in `src/lib/concept-engine/config.ts` (default `15`, or `null` for `"no cap"`). Also verified against `2016 ICT Core Content — Month 02, Lecture 03 & 04`: when nearer opposing liquidity sits below `5R` (`>= 1.5R`), Step 6 now shows `"Met with limited room (X.XR)"` and recommends scaling partials rather than failing the setup.
 
