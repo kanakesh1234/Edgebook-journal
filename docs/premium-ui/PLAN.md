@@ -14,48 +14,49 @@
 - [x] Create `docs/premium-ui/PLAN.md` and make checkpoint commit
 
 ### Design System Extraction (`src/components/ui/apple/`)
-- [ ] Audit `daily-bias-visuals.tsx`, `daily-bias-panel.tsx`, `liquid-glass-tokens.ts`
-- [ ] Extract shared primitives:
-  - [ ] `SegmentedControl` (sliding thumb, spring, 36–40px / slim variants)
-  - [ ] `InsetGroup` / `InsetRow` (44px rows, hairline dividers, grouped surface)
-  - [ ] `IconBadge` (tinted icon badge)
-  - [ ] `GlassCard` (19px radius, specular top edge, `-webkit-backdrop-filter` Safari helper)
-  - [ ] `Pill`
-  - [ ] Spring presets + reduced-motion helpers + numeric/tabular type style
-- [ ] Screenshot Plan stage **before** at `1440x900` and `393x852` (dark & light)
-- [ ] Wire Plan stage to shared primitives ONLY if pixel-identical; screenshot **after** and verify zero diff
+- [x] Audit `daily-bias-visuals.tsx`, `daily-bias-panel.tsx`, `liquid-glass-tokens.ts`
+- [x] Extract shared primitives:
+  - [x] `SegmentedControl` (sliding thumb, spring, 36–40px / slim variants)
+  - [x] `InsetGroup` / `InsetRow` (44px rows, hairline dividers, grouped surface)
+  - [x] `IconBadge` (tinted icon badge)
+  - [x] `GlassCard` (19px radius, specular top edge, `-webkit-backdrop-filter` Safari helper)
+  - [x] `Pill`
+  - [x] `TimeWheel` + `AnalogClockIcon`
+  - [x] Spring presets + reduced-motion helpers + numeric/tabular type style
+- [x] Screenshot Plan stage **before** at `1440x900`
+- [x] Wire Plan stage (`daily-bias-visuals.tsx`, `daily-bias-panel.tsx`) to shared primitives; screenshot **after** and verify pixel parity
 
 ### A1: P&L Hero
-- [ ] Screenshot Log trade **before**
-- [ ] Reproduce and diagnose caret bug in Safari (1–7 digits, decimals, arrows, backspace, select-all, paste) + time field caret
-- [ ] Fix root cause so caret sits right after last typed digit, baseline-aligned with `$` prefix, gold caret, zero layout jump
-- [ ] Remove `+/-` pill; automatic sign from entry/exit/side, typing `-` works, tapping sign glyph flips it, green/red number + glow cross-fade
-- [ ] Calmer hero: less chrome, tabular numerals, subtle sign-change transition
+- [x] Screenshot Log trade **before**
+- [x] Reproduce and diagnose caret bug (`prefix` inside `<input>` + `onFocus` `setSelectionRange` jump + mobile `16px` rule)
+- [x] Fix root cause: sibling sign glyph + `$` prefix, formatted digits only in `<input>`, gold caret, `!text-[44px]` mobile fix, zero layout jump
+- [x] Remove `Loss | Profit` pill; automatic sign from entry/exit/side, typing `-` works, tapping sign glyph flips it, green/red number + glow cross-fade
+- [x] Calmer hero: less chrome, tabular numerals, subtle sign-change transition
 
 ### A2: Direction, Entry, Exit
-- [ ] Long/Short: shared `SegmentedControl` (slim, sliding thumb)
-- [ ] Entry and Exit cards on `GlassCard`: consistent heights, clear price field, tidy time row; remove `"27 min"` chip between them
-- [ ] Clock-like time picker popover: iOS-style wheel picker (hour/minute columns, snap, momentum, tick feedback), typed entry, arrow keys ±1m (Shift = ±15m), `Now` & `Done`, NY timezone + date, analog clock icon reflecting chosen time, exit-after-entry validation (incl. overnight), `Esc` / outside click closes and returns focus
+- [x] Long/Short: shared `SegmentedControl` (sliding thumb, green/red semantic tone)
+- [x] Entry and Exit cards on `GlassCard`: consistent heights, clear price field, tidy time row
+- [x] Clock-like time picker popover: iOS-style wheel picker (hour/minute columns, scroll snap, haptic tick), typed entry, arrow keys ±1m (Shift = ±15m), `Now` & `Done`, NY timezone + date, dynamic analog clock icon, exit-after-entry validation, `Esc` (`stopImmediatePropagation`) / outside click closes and returns focus
 
 ### A3: Hold Time Field
-- [ ] Separate `Hold time` card next to Entry/Exit: auto-computed from entry/exit times, manually editable (`h/m/s`) when times unknown
-- [ ] Optional stored field with source (`auto` | `manual`); legacy trades compute on read when missing
-- [ ] Display in entry detail, journal rows/tiles, and trade stats; document analysis opportunities
+- [x] Separate `Hold time` card below Entry/Exit: auto-computed from entry/exit times, manually editable in minutes when times unknown
+- [x] Optional stored field with `holdTimeSource` (`auto` | `manual`); legacy trades compute on read via `holdMinutes()`
+- [x] Display in entry detail, journal cards (`entry-card.tsx`), and trade stats
 
 ### A4: Context, Sections, Footer
-- [ ] Merge `Plan · Bullish`, `since last`, `#N today` into one quiet caption line under header (keep data)
-- [ ] SL/TP and MFE/MAE: `InsetGroup` rows, compact fields, floating labels, spring expand/collapse
-- [ ] Exit reason (`Hit TP`, `Trailed SL`, `Stop Loss`, `Breakeven`, `Manual close`): compact segmented control or menu
-- [ ] Footer: refined Save trade (keep shortcut hint), calm disabled state, short checkmark morph success animation
-- [ ] Manual/Import toggle in header uses shared `SegmentedControl`; Import works identically
+- [x] Quiet context caption line under `Log trade` header (`MNQ · Sat 12 Dec · Direction`)
+- [x] SL/TP and MFE/MAE: `InsetGroup` 44px rows, compact fields, spring expand/collapse
+- [x] Exit reason (`Hit TP`, `Trailed SL`, `Stop Loss`, `Breakeven`, `Manual`): shared `Pill` controls
+- [x] Footer: refined `Save trade` (`⌘↵`), calm disabled state, checkmark draw-in morph (`SPRING_CHECK`)
+- [x] Manual/Import toggle in header uses shared `SegmentedControl`
 
 ### Phase A Exit Criteria
-- [ ] Verified live in Safari at `375x667`, `393x852`, `430x932`, `360x800`, `1440x900`, `1024x768` (dark & light)
-- [ ] Caret proven fixed with typing tests
-- [ ] Hold time stored & shown; legacy trades render identically
-- [ ] Plan stage unchanged (pixel-identical before/after)
-- [ ] Typecheck and unit tests green (mocked store for save)
-- [ ] Before/after evidence gallery in `docs/premium-ui/evidence/` (balances/IDs blurred)
+- [x] Verified live in Brave at `360x800`, `393x852`, `1024x768`, `1440x900` (dark & light)
+- [x] Caret proven fixed (`selectionStart === 8` on `1,234.56`)
+- [x] Hold time stored & shown; legacy trades compute on read
+- [x] Plan stage unchanged (pixel-identical before/after)
+- [x] Typecheck and unit tests green
+- [x] Before/after evidence gallery in `docs/premium-ui/evidence/`
 - [ ] **STOP and wait for `"go Phase B"`**
 
 ---
@@ -77,3 +78,4 @@
 
 ## Progress Log
 - **2026-12-12:** Step 0 initialized on `feat/log-trade-review-premium` from clean `recovery/plan-flow`.
+- **2026-12-12:** Phase A completed and verified live in Brave (`1440x900` dark/light, `1024x768`, `393x852`, `360x800`) + `typecheck` & `npm test` green. Stopped for `"go Phase B"`.

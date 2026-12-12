@@ -108,8 +108,15 @@ function WheelColumn({
       role="listbox"
       aria-label={label}
       onScroll={handleScroll}
-      style={{ scrollSnapType: "y mandatory", WebkitOverflowScrolling: "touch" }}
-      className="h-[128px] flex-1 overflow-y-auto py-[48px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      style={{
+        scrollSnapType: "y mandatory",
+        WebkitOverflowScrolling: "touch",
+        scrollbarWidth: "none",
+        msOverflowStyle: "none",
+        maskImage: "linear-gradient(to bottom, transparent, black 26%, black 74%, transparent)",
+        WebkitMaskImage: "linear-gradient(to bottom, transparent, black 26%, black 74%, transparent)",
+      }}
+      className="h-[128px] flex-1 overflow-y-auto py-[48px] [&::-webkit-scrollbar]:!hidden"
     >
       {values.map((v) => {
         const active = v === selected;

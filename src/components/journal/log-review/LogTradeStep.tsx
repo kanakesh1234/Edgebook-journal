@@ -493,7 +493,7 @@ export function LogTradeStep(props: LogTradeStepProps) {
                       props.onTogglePnlSign();
                       inputRef.current?.focus();
                     }}
-                    className="inline-flex shrink-0 select-none items-baseline rounded-md px-0.5 text-[44px] sm:text-[50px] font-semibold leading-[1.05] tracking-[-0.035em] transition-colors duration-200 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/55"
+                    className="inline-flex shrink-0 select-none items-baseline rounded-md px-0.5 text-[44px] sm:text-[50px] font-semibold leading-[1.18] tracking-[-0.035em] transition-colors duration-200 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/55"
                     style={{
                       color: hasAnyPnl ? pnlColor : "var(--lr-text-placeholder)",
                       opacity: props.isPnlNegative ? 1 : 0.45,
@@ -503,7 +503,7 @@ export function LogTradeStep(props: LogTradeStepProps) {
                   </button>
                   <span
                     aria-hidden
-                    className="shrink-0 select-none pr-0.5 text-[44px] sm:text-[50px] font-semibold leading-[1.05] tracking-[-0.035em] transition-colors duration-200"
+                    className="shrink-0 select-none pr-0.5 text-[44px] sm:text-[50px] font-semibold leading-[1.18] tracking-[-0.035em] transition-colors duration-200"
                     style={{ color: hasAnyPnl ? pnlColor : "var(--lr-text-placeholder)" }}
                   >
                     {props.sym}
@@ -586,7 +586,7 @@ export function LogTradeStep(props: LogTradeStepProps) {
                         });
                       }
                     }}
-                    className="min-w-0 flex-1 border-0 bg-transparent p-0 text-left text-[44px] sm:text-[50px] font-semibold leading-[1.05] tracking-[-0.035em] tabular-nums transition-colors duration-200 placeholder:text-[var(--lr-text-placeholder)] !shadow-none !outline-none !ring-0"
+                    className="min-w-0 flex-1 border-0 bg-transparent p-0 text-left !text-[44px] sm:!text-[50px] font-semibold !leading-[1.18] tracking-[-0.035em] tabular-nums transition-colors duration-200 placeholder:!text-[44px] sm:placeholder:!text-[50px] placeholder:font-semibold placeholder:!leading-[1.18] placeholder:tracking-[-0.035em] placeholder:text-[var(--lr-text-placeholder)] !shadow-none !outline-none !ring-0"
                     style={{ color: pnlColor, caretColor: "var(--lr-accent)" }}
                   />
                 </motion.div>

@@ -1526,7 +1526,7 @@ export function TimeField({
     const el = triggerRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const popW = Math.max(256, Math.min(280, r.width + 56));
+    const popW = Math.max(276, Math.min(300, r.width + 64));
     const popH = 296;
     const spaceBelow = window.innerHeight - r.bottom;
     const top = spaceBelow >= popH + 12 ? r.bottom + 8 : Math.max(12, r.top - popH - 8);
@@ -1554,7 +1554,9 @@ export function TimeField({
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         setOpen(false);
         triggerRef.current?.focus();
       }
@@ -1660,7 +1662,7 @@ export function TimeField({
               value ? chipTextCls : "font-medium text-faint",
             )}
           >
-            {!value && <span>—</span>}
+            {!value && (<span>—</span>)}
             {value && <span>{value}</span>}
           </span>
         </button>
@@ -1706,10 +1708,10 @@ export function TimeField({
             className="rounded-[20px] border border-line/80 bg-surface/95 p-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.1)] dark:border-white/[0.1] dark:bg-[#1C1C21]/95"
           >
             <div className="flex items-center justify-between gap-2 pb-2.5">
-              <span className="truncate text-[13px] font-medium text-black/60 dark:text-white/60">
-                {label} · 24h (HH:MM)
+              <span className="truncate text-[13px] font-medium text-black/65 dark:text-white/65">
+                {label} · 24h
               </span>
-              <span className="text-[12px] font-medium text-black/40 dark:text-white/40">
+              <span className="shrink-0 whitespace-nowrap text-[12px] font-medium text-black/45 dark:text-white/45">
                 {tradingDateLabel ? `${tradingDateLabel} · NY` : "NY"}
               </span>
             </div>
