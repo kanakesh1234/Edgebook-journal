@@ -30,7 +30,6 @@ const ALWAYS_KEEP_TYPES = new Set([
   "fpfvg",
   "rth_org_gap",
   "suspension_block",
-  "smt_divergence",
   "pdh",
   "pdl",
   "pwh",
@@ -267,7 +266,11 @@ export default function ChartPane({
     const byRecency = [...filtered].sort((a, b) => b.startTime - a.startTime);
     const pruned: ConceptObject[] = [];
     for (const c of byRecency) {
-      if (ALWAYS_KEEP_TYPES.has(c.type)) {
+      // Always keep high-priority structural anchors and HTF (15m+) SMT divergences
+      if (
+        ALWAYS_KEEP_TYPES.has(c.type) ||
+        (c.type === "smt_divergence" && c.timeframe !== "1m" && c.timeframe !== "5m")
+      ) {
         pruned.push(c);
         continue;
       }
@@ -275,9 +278,11 @@ export default function ChartPane({
       const limit =
         c.type === "mss"
           ? preset.bucketLimitMss
-          : c.timeframe === "1m"
-            ? preset.bucketLimit1m
-            : preset.bucketLimitHtf;
+          : c.type === "smt_divergence"
+            ? Math.max(1, Math.min(2, preset.bucketLimit1m))
+            : c.timeframe === "1m"
+              ? preset.bucketLimit1m
+              : preset.bucketLimitHtf;
       const cur = bucketCounts.get(key) ?? 0;
       if (cur < limit) {
         bucketCounts.set(key, cur + 1);

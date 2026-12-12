@@ -248,7 +248,7 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
       className={
         compact
           ? "fixed inset-x-2 bottom-14 z-30 max-h-[56vh] overflow-y-auto rounded-2xl border border-white/12 bg-[#0d111a]/95 p-3 text-slate-100 shadow-2xl backdrop-blur-xl"
-          : "flex h-full w-[308px] flex-col overflow-y-auto border-l border-white/10 bg-[#0d111a]/95 p-3 text-slate-100 backdrop-blur-xl"
+          : "flex h-full w-full min-w-0 flex-col overflow-y-auto bg-[#0d111a]/95 p-3 text-slate-100 backdrop-blur-xl"
       }
     >
       {/* Header */}
