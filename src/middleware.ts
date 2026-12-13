@@ -1,4 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { getSupabaseConnectOrigins } from "@/lib/supabase/config";
+import { refreshSupabaseSessionIfPresent } from "@/lib/supabase/middleware";
 
 /**
  * Production-grade security middleware for Vercel & local environments:
@@ -9,6 +11,7 @@ import { NextResponse, type NextRequest } from "next/server";
  *     Permissions-Policy, COOP, CORP, X-Permitted-Cross-Domain-Policies).
  */
 const isDev = process.env.NODE_ENV !== "production";
+const supabaseConnectOrigins = getSupabaseConnectOrigins().join(" ");
 
 const CSP_DIRECTIVES = [
   "default-src 'self'",
@@ -17,7 +20,7 @@ const CSP_DIRECTIVES = [
   "img-src 'self' data: blob: https://*.googleusercontent.com",
   "media-src 'self' blob:",
   "font-src 'self' data:",
-  `connect-src 'self'${isDev ? " ws: wss:" : ""}`,
+  `connect-src 'self'${supabaseConnectOrigins ? ` ${supabaseConnectOrigins}` : ""}${isDev ? " ws: wss:" : ""}`,
   "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
   "worker-src 'self' blob:",
   "object-src 'none'",
@@ -82,7 +85,10 @@ export async function middleware(request: NextRequest) {
 
   const isEmbedPlanRoute = pathname === "/embed/plan-trade" || pathname.startsWith("/embed/plan-trade/");
   const isEmbedSessionApi = pathname === "/api/embed/session";
-  const res = NextResponse.next({ request: { headers: request.headers } });
+  let res = NextResponse.next({ request: { headers: request.headers } });
+  if (!pathname.startsWith("/api/")) {
+    res = await refreshSupabaseSessionIfPresent(request, res);
+  }
 
   res.headers.set("X-Content-Type-Options", "nosniff");
   if (!isEmbedPlanRoute) {

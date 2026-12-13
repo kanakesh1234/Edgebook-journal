@@ -1,7 +1,7 @@
 "use client";
 
 import { create } from "zustand";
-import type { DensityMode } from "./config";
+import type { CleanViewMode, ConceptProfileId, DensityMode } from "./config";
 import type { ConceptCategory, ConceptTimeframe } from "./types";
 
 const STORAGE_KEY = "edgebook:concept-engine:ui:v2";
@@ -11,6 +11,10 @@ export type TeachingMode = "learn" | "practice";
 export interface ConceptUiState {
   /** Master feature flag — OFF keeps v1 backtesting 100% untouched. */
   enabled: boolean;
+  /** Active setup profile: My Setup (importance-driven) vs Lecture (all audited rules). */
+  profile: ConceptProfileId;
+  /** Clean (anchors + SMT + top-K important HTF items) vs Show all. */
+  cleanMode: CleanViewMode;
   /** Learn (concepts + notes visible) vs Practice (hidden until Reveal & Compare). */
   mode: TeachingMode;
   /** In Practice mode, true when trader clicks "Reveal & Compare". */
@@ -27,6 +31,9 @@ export interface ConceptUiState {
   showUnqualifiedFpfvg: boolean;
   setEnabled: (enabled: boolean) => void;
   toggleEnabled: () => void;
+  setProfile: (profile: ConceptProfileId) => void;
+  setCleanMode: (cleanMode: CleanViewMode) => void;
+  toggleCleanMode: () => void;
   setMode: (mode: TeachingMode) => void;
   setPracticeRevealed: (revealed: boolean) => void;
   togglePracticeRevealed: () => void;
@@ -51,7 +58,7 @@ const DEFAULT_CATEGORIES: Record<ConceptCategory, boolean> = {
 
 const DEFAULT_TIMEFRAMES: Record<ConceptTimeframe, boolean> = {
   "1m": true,
-  "5m": true,
+  "5m": false,
   "15m": true,
   "1h": true,
   "4h": true,
@@ -67,6 +74,14 @@ function isMode(v: unknown): v is TeachingMode {
   return v === "learn" || v === "practice";
 }
 
+function isProfile(v: unknown): v is ConceptProfileId {
+  return v === "my_setup" || v === "lecture";
+}
+
+function isCleanMode(v: unknown): v is CleanViewMode {
+  return v === "clean" || v === "show_all";
+}
+
 function loadInitial(): Partial<ConceptUiState> {
   if (typeof window === "undefined") return {};
   try {
@@ -75,6 +90,8 @@ function loadInitial(): Partial<ConceptUiState> {
     const parsed = JSON.parse(raw);
     return {
       enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
+      profile: isProfile(parsed.profile) ? parsed.profile : "my_setup",
+      cleanMode: isCleanMode(parsed.cleanMode) ? parsed.cleanMode : "clean",
       mode: isMode(parsed.mode) ? parsed.mode : "learn",
       density: isDensity(parsed.density) ? parsed.density : "normal",
       showReactionNotes:
@@ -99,6 +116,8 @@ function persist(s: ConceptUiState) {
       STORAGE_KEY,
       JSON.stringify({
         enabled: s.enabled,
+        profile: s.profile,
+        cleanMode: s.cleanMode,
         mode: s.mode,
         density: s.density,
         showReactionNotes: s.showReactionNotes,
@@ -118,6 +137,8 @@ const init = loadInitial();
 
 export const useConceptEngineUI = create<ConceptUiState>((set) => ({
   enabled: init.enabled ?? true,
+  profile: init.profile ?? "my_setup",
+  cleanMode: init.cleanMode ?? "clean",
   mode: init.mode ?? "learn",
   practiceRevealed: false,
   density: init.density ?? "normal",
@@ -136,6 +157,35 @@ export const useConceptEngineUI = create<ConceptUiState>((set) => ({
   toggleEnabled: () =>
     set((s) => {
       const next = { ...s, enabled: !s.enabled };
+      persist(next);
+      return next;
+    }),
+  setProfile: (profile) =>
+    set((s) => {
+      const next = {
+        ...s,
+        profile,
+        // Hide 5m by default when switching into My Setup; preserve other TF choices
+        timeframes:
+          profile === "my_setup"
+            ? { ...s.timeframes, "5m": false }
+            : { ...s.timeframes, "5m": true },
+      };
+      persist(next);
+      return next;
+    }),
+  setCleanMode: (cleanMode) =>
+    set((s) => {
+      const next = { ...s, cleanMode };
+      persist(next);
+      return next;
+    }),
+  toggleCleanMode: () =>
+    set((s) => {
+      const next: ConceptUiState = {
+        ...s,
+        cleanMode: s.cleanMode === "clean" ? "show_all" : "clean",
+      };
       persist(next);
       return next;
     }),

@@ -1,0 +1,756 @@
+/* ================================================================== */
+/*  Concept Engine Apple Glass Surfaces (visionOS / macOS Sequoia)     */
+/*  Strictly scoped to .ce-* classes used by ConceptsMenu &            */
+/*  NyOpenPanel. Zero bleed into any other Edgebook screen.            */
+/* ================================================================== */
+
+.ce-surface,
+.ce-panel {
+  --ce-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ce-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", Inter, system-ui, sans-serif;
+  --ce-glass-bg: rgba(20, 21, 27, 0.76);
+  --ce-glass-border: rgba(255, 255, 255, 0.095);
+  --ce-glass-specular: rgba(255, 255, 255, 0.14);
+  --ce-glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 18px 46px rgba(0, 0, 0, 0.48);
+  --ce-card-bg: rgba(255, 255, 255, 0.045);
+  --ce-card-hover: rgba(255, 255, 255, 0.075);
+  --ce-sep: rgba(255, 255, 255, 0.08);
+  --ce-ink: var(--tv-text, #f4f1ea);
+  --ce-ink-2: color-mix(in srgb, var(--ce-ink) 55%, transparent);
+  --ce-ink-3: color-mix(in srgb, var(--ce-ink) 38%, transparent);
+  --ce-accent: var(--tv-active, #5b9dff);
+  --ce-accent-soft: color-mix(in srgb, var(--ce-accent) 18%, transparent);
+  --ce-seg-track: rgba(255, 255, 255, 0.07);
+  --ce-seg-thumb: rgba(255, 255, 255, 0.16);
+  --ce-seg-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+  --ce-switch-off: rgba(255, 255, 255, 0.16);
+  --ce-switch-on: var(--tv-up, #30d158);
+  --ce-green: #30d158;
+  --ce-red: #ff453a;
+  --ce-amber: #ff9f0a;
+  --ce-chip-bg: rgba(255, 255, 255, 0.06);
+  --ce-chip-border: rgba(255, 255, 255, 0.1);
+
+  font-family: var(--ce-font);
+  font-size: 13px;
+  color: var(--ce-ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.tv-root[data-tv-theme="light"] .ce-surface,
+.tv-root[data-tv-theme="light"] .ce-panel {
+  --ce-glass-bg: rgba(255, 254, 251, 0.84);
+  --ce-glass-border: rgba(38, 34, 26, 0.1);
+  --ce-glass-specular: rgba(255, 255, 255, 0.85);
+  --ce-glass-shadow: 0 1px 2px rgba(38, 34, 26, 0.08), 0 18px 44px rgba(38, 34, 26, 0.16);
+  --ce-card-bg: rgba(38, 34, 26, 0.038);
+  --ce-card-hover: rgba(38, 34, 26, 0.068);
+  --ce-sep: rgba(38, 34, 26, 0.085);
+  --ce-accent: var(--tv-active, #0a60d8);
+  --ce-accent-soft: color-mix(in srgb, var(--ce-accent) 13%, transparent);
+  --ce-seg-track: rgba(38, 34, 26, 0.065);
+  --ce-seg-thumb: #ffffff;
+  --ce-seg-thumb-shadow: 0 1px 3px rgba(38, 34, 26, 0.14), 0 0 0 0.5px rgba(38, 34, 26, 0.06);
+  --ce-switch-off: rgba(38, 34, 26, 0.18);
+  --ce-switch-on: var(--tv-up, #1f9d3f);
+  --ce-green: #1f9d3f;
+  --ce-red: #d92d20;
+  --ce-amber: #c76e00;
+  --ce-chip-bg: rgba(38, 34, 26, 0.045);
+  --ce-chip-border: rgba(38, 34, 26, 0.1);
+}
+
+/* --------------------- Concepts Popover shell -------------------- */
+.ce-popover.tv-menu {
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  padding: 0;
+  border-radius: 20px;
+  background: var(--ce-glass-bg);
+  -webkit-backdrop-filter: blur(34px) saturate(1.65);
+  backdrop-filter: blur(34px) saturate(1.65);
+  border: 1px solid var(--ce-glass-border);
+  box-shadow: inset 0 0.5px 0 var(--ce-glass-specular), var(--ce-glass-shadow);
+  transform-origin: top left;
+  animation: ce-popover-in 220ms var(--ce-ease) both;
+  overflow: hidden;
+}
+
+@keyframes ce-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ce-popover-scroll {
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.ce-popover-scroll--mobile {
+  max-height: none;
+  padding: 8px 14px 16px;
+}
+
+/* -------------------------- Press feel --------------------------- */
+.ce-tap {
+  transition: transform 160ms var(--ce-ease), background-color 160ms var(--ce-ease), color 160ms var(--ce-ease), opacity 160ms var(--ce-ease), border-color 160ms var(--ce-ease);
+}
+.ce-tap:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* ------------------------- Focus rings --------------------------- */
+.ce-surface button:focus-visible,
+.ce-panel button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ce-accent) 78%, transparent);
+  outline-offset: 1.5px;
+}
+
+/* ------------------------- Typography ---------------------------- */
+.ce-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  color: var(--ce-ink);
+}
+
+.ce-body {
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.35;
+  color: var(--ce-ink);
+}
+
+.ce-caption {
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ce-ink-2);
+  line-height: 1.2;
+}
+
+.ce-sub {
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--ce-ink-2);
+  line-height: 1.35;
+}
+
+/* --------------------- iOS-style Spring Switch ------------------- */
+.ce-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--ce-switch-off);
+  border: none;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 220ms var(--ce-ease), transform 160ms var(--ce-ease);
+}
+.ce-switch:active {
+  transform: scale(0.95);
+}
+.ce-switch[aria-checked="true"] {
+  background: var(--ce-switch-on);
+}
+.ce-switch-knob {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 0.5px 1px rgba(0, 0, 0, 0.14);
+  transform: translateX(0);
+  transition: transform 240ms var(--ce-ease);
+  pointer-events: none;
+}
+.ce-switch[aria-checked="true"] .ce-switch-knob {
+  transform: translateX(16px);
+}
+
+/* ---------------- Sliding-Thumb Segmented Control ---------------- */
+.ce-seg {
+  position: relative;
+  display: grid;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--ce-seg-track);
+  border: 0.5px solid var(--ce-glass-border);
+  isolation: isolate;
+}
+.ce-seg-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  border-radius: 8px;
+  background: var(--ce-seg-thumb);
+  box-shadow: var(--ce-seg-thumb-shadow);
+  transition: transform 240ms var(--ce-ease);
+  z-index: 0;
+  pointer-events: none;
+}
+.ce-seg-btn {
+  position: relative;
+  z-index: 1;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ce-ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  transition: color 180ms var(--ce-ease), transform 150ms var(--ce-ease);
+}
+.ce-seg-btn:hover {
+  color: var(--ce-ink);
+}
+.ce-seg-btn[aria-pressed="true"] {
+  color: var(--ce-ink);
+  font-weight: 600;
+}
+.ce-seg-btn:active {
+  transform: scale(0.97);
+}
+
+/* --------------------- Controls Grid & Rows ---------------------- */
+.ce-seg-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ce-seg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ce-seg-label {
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--ce-ink-2);
+  flex: none;
+}
+
+.ce-seg-control {
+  width: 176px;
+  flex: none;
+}
+
+/* --------------------- Inset Grouped Card ------------------------ */
+.ce-group {
+  border-radius: 14px;
+  background: var(--ce-card-bg);
+  border: 0.5px solid var(--ce-glass-border);
+  overflow: hidden;
+}
+
+.ce-group-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 12px;
+  width: 100%;
+  text-align: left;
+  position: relative;
+  transition: background-color 150ms var(--ce-ease);
+}
+.ce-group-row + .ce-group-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 0.5px;
+  background: var(--ce-sep);
+}
+.ce-group-row:hover {
+  background: var(--ce-card-hover);
+}
+
+.ce-layer-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+}
+
+/* ---------------------- Timeframe Pills -------------------------- */
+.ce-tf-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.ce-tf-pill {
+  height: 28px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--ce-chip-bg);
+  border: 0.5px solid transparent;
+  color: var(--ce-ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 180ms var(--ce-ease), color 180ms var(--ce-ease), border-color 180ms var(--ce-ease), transform 160ms var(--ce-ease);
+}
+.ce-tf-pill:hover {
+  background: var(--ce-card-hover);
+  color: var(--ce-ink);
+}
+.ce-tf-pill[aria-pressed="true"] {
+  background: var(--ce-accent);
+  color: #ffffff;
+  border-color: color-mix(in srgb, var(--ce-accent) 45%, transparent);
+}
+.ce-tf-pill:active {
+  transform: scale(0.95);
+}
+
+/* --------------------- Accordion / Disclosure -------------------- */
+.ce-disclosure-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--ce-card-bg);
+  border: 0.5px solid var(--ce-glass-border);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ce-ink);
+}
+.ce-disclosure-btn:hover {
+  background: var(--ce-card-hover);
+}
+
+.ce-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--ce-ink-2);
+  flex: none;
+  transition: transform 240ms var(--ce-ease);
+}
+.ce-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.ce-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 250ms var(--ce-ease), opacity 200ms var(--ce-ease);
+}
+.ce-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.ce-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* --------------------- Chips & Action Buttons -------------------- */
+.ce-chip {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  background: var(--ce-chip-bg);
+  border: 0.5px solid var(--ce-chip-border);
+  color: var(--ce-ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background-color 180ms var(--ce-ease), color 180ms var(--ce-ease), border-color 180ms var(--ce-ease), transform 160ms var(--ce-ease);
+}
+.ce-chip:hover {
+  color: var(--ce-ink);
+  background: var(--ce-card-hover);
+}
+.ce-chip[aria-pressed="true"] {
+  background: var(--ce-accent-soft);
+  border-color: color-mix(in srgb, var(--ce-accent) 42%, transparent);
+  color: var(--ce-accent);
+}
+.ce-chip:active {
+  transform: scale(0.96);
+}
+
+.ce-btn-primary {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 550;
+  background: var(--ce-accent-soft);
+  border: 0.5px solid color-mix(in srgb, var(--ce-accent) 34%, transparent);
+  color: var(--ce-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ce-btn-primary:hover {
+  background: color-mix(in srgb, var(--ce-accent) 24%, transparent);
+}
+
+.ce-btn-quiet-danger {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--ce-red) 10%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--ce-red) 24%, transparent);
+  color: var(--ce-red);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ce-btn-quiet-danger:hover {
+  background: color-mix(in srgb, var(--ce-red) 17%, transparent);
+}
+
+/* --------------------- Info Tooltip Button ----------------------- */
+.ce-info-btn {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ce-ink-2);
+  background: transparent;
+}
+.ce-info-btn:hover {
+  color: var(--ce-ink);
+  background: var(--ce-card-hover);
+}
+
+/* ================================================================== */
+/*  NY 9:30 Checklist Right Panel                                     */
+/* ================================================================== */
+.ce-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  background: var(--ce-glass-bg);
+  -webkit-backdrop-filter: blur(34px) saturate(1.65);
+  backdrop-filter: blur(34px) saturate(1.65);
+  border-left: 1px solid var(--ce-glass-border);
+  box-shadow: inset 1px 0 0 var(--ce-glass-specular);
+  overflow: hidden;
+}
+
+.ce-panel--compact {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: 56px;
+  z-index: 30;
+  height: auto;
+  max-height: 62vh;
+  border-radius: 20px;
+  border: 1px solid var(--ce-glass-border);
+  box-shadow: inset 0 0.5px 0 var(--ce-glass-specular), var(--ce-glass-shadow);
+}
+
+.ce-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 14px 12px;
+  border-bottom: 0.5px solid var(--ce-sep);
+  flex: none;
+}
+
+.ce-panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 14px), transparent 100%);
+}
+
+.ce-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ce-card-bg);
+  border: 0.5px solid var(--ce-glass-border);
+  color: var(--ce-ink-2);
+  flex: none;
+}
+.ce-close-btn:hover {
+  background: var(--ce-card-hover);
+  color: var(--ce-ink);
+}
+
+/* --------------------- Status Capsule Pill ----------------------- */
+.ce-status-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  border: 0.5px solid transparent;
+  flex: none;
+}
+.ce-status-pill--gold {
+  background: color-mix(in srgb, var(--ce-amber) 16%, transparent);
+  border-color: color-mix(in srgb, var(--ce-amber) 34%, transparent);
+  color: var(--ce-amber);
+}
+.ce-status-pill--green {
+  background: color-mix(in srgb, var(--ce-green) 16%, transparent);
+  border-color: color-mix(in srgb, var(--ce-green) 34%, transparent);
+  color: var(--ce-green);
+}
+.ce-status-pill--red {
+  background: color-mix(in srgb, var(--ce-red) 14%, transparent);
+  border-color: color-mix(in srgb, var(--ce-red) 28%, transparent);
+  color: var(--ce-red);
+}
+.ce-status-pill--blue {
+  background: var(--ce-accent-soft);
+  border-color: color-mix(in srgb, var(--ce-accent) 32%, transparent);
+  color: var(--ce-accent);
+}
+
+/* --------------------- Verdict Summary Card ---------------------- */
+.ce-verdict-card {
+  border-radius: 16px;
+  background: var(--ce-card-bg);
+  border: 0.5px solid var(--ce-glass-border);
+  overflow: hidden;
+}
+
+.ce-verdict-trigger {
+  width: 100%;
+  padding: 11px 12px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition: background-color 150ms var(--ce-ease);
+}
+.ce-verdict-trigger:hover {
+  background: var(--ce-card-hover);
+}
+
+.ce-progress-bar {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  flex: 1;
+}
+
+.ce-progress-seg {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ce-sep);
+  transition: background-color 240ms var(--ce-ease);
+}
+.ce-progress-seg--met { background: var(--ce-green); }
+.ce-progress-seg--failed { background: var(--ce-red); }
+.ce-progress-seg--waiting { background: var(--ce-amber); }
+
+/* --------------------- Compact SMT Emphasis Row ------------------ */
+.ce-smt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--ce-card-bg);
+  border: 0.5px solid var(--ce-glass-border);
+}
+
+.ce-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ce-chip-bg);
+  border: 0.5px solid var(--ce-chip-border);
+  color: var(--ce-ink-2);
+  flex: none;
+}
+.ce-icon-btn:hover {
+  background: var(--ce-card-hover);
+  color: var(--ce-ink);
+}
+.ce-icon-btn.is-up {
+  background: color-mix(in srgb, var(--ce-green) 16%, transparent);
+  border-color: color-mix(in srgb, var(--ce-green) 36%, transparent);
+  color: var(--ce-green);
+}
+.ce-icon-btn.is-down {
+  background: color-mix(in srgb, var(--ce-red) 15%, transparent);
+  border-color: color-mix(in srgb, var(--ce-red) 34%, transparent);
+  color: var(--ce-red);
+}
+
+/* --------------------- 6 Checklist Accordion Rows ---------------- */
+.ce-steps-card {
+  border-radius: 16px;
+  background: var(--ce-card-bg);
+  border: 0.5px solid var(--ce-glass-border);
+  overflow: hidden;
+}
+
+.ce-step {
+  position: relative;
+}
+.ce-step + .ce-step::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 0.5px;
+  background: var(--ce-sep);
+  z-index: 1;
+}
+
+.ce-step-accent {
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2.5px;
+  border-radius: 0 3px 3px 0;
+  opacity: 0.72;
+  transition: background-color 220ms var(--ce-ease), opacity 220ms var(--ce-ease);
+}
+.ce-step-accent--met { background: var(--ce-green); }
+.ce-step-accent--failed { background: var(--ce-red); }
+.ce-step-accent--waiting { background: var(--ce-amber); opacity: 0.65; }
+.ce-step-accent--upcoming { background: transparent; opacity: 0; }
+
+.ce-step-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 12px 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  transition: background-color 150ms var(--ce-ease);
+}
+.ce-step-btn:hover {
+  background: var(--ce-card-hover);
+}
+
+.ce-status-glyph {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.ce-status-glyph--pop {
+  animation: ce-status-pop 300ms var(--ce-ease);
+}
+
+@keyframes ce-status-pop {
+  0% { transform: scale(0.75); opacity: 0.6; }
+  55% { transform: scale(1.16); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.ce-step-detail {
+  padding: 0 14px 12px 42px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* --------------------- Signals Log Footer ------------------------ */
+.ce-signals-card {
+  border-radius: 14px;
+  background: var(--ce-card-bg);
+  border: 0.5px solid var(--ce-glass-border);
+  overflow: hidden;
+  margin-top: auto;
+}
+
+.ce-signals-btn {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  transition: background-color 150ms var(--ce-ease);
+}
+.ce-signals-btn:hover {
+  background: var(--ce-card-hover);
+}
+
+/* --------------------- Reduced Motion ---------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .ce-popover.tv-menu,
+  .ce-status-glyph--pop,
+  .ce-switch,
+  .ce-switch-knob,
+  .ce-seg-thumb,
+  .ce-chevron,
+  .ce-collapse,
+  .ce-tap,
+  .ce-tf-pill,
+  .ce-chip {
+    animation: none !important;
+    transition: none !important;
+  }
+}

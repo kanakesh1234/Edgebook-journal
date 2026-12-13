@@ -6,6 +6,45 @@
 import type { ConceptTimeframe, ConceptType } from "./types";
 
 export type DensityMode = "minimal" | "normal" | "full";
+export type ConceptProfileId = "my_setup" | "lecture";
+export type CleanViewMode = "clean" | "show_all";
+
+export interface TfVisualStyle {
+  strokeWidth: number;
+  strokeAlpha: number;
+  fillAlpha: number;
+}
+
+export interface ImportanceRenderConfig {
+  /** Base timeframe importance weight (Weekly > Daily > 4H > 1H > 15m > 1m > 5m). */
+  timeframeWeights: Record<ConceptTimeframe, number>;
+  /** Distance in ATR units where proximity score drops to 0.5. */
+  proximityHalfLifeAtr: number;
+  /** Half-life in hours for freshness decay per timeframe. */
+  freshnessHalfLifeHours: Record<ConceptTimeframe, number>;
+  /** Multiplier when a concept overlaps a higher-timeframe PD array or anchor level. */
+  confluenceBoost: number;
+  /** Extra multiplier for crucial 4H/1H OBs, FVGs, and IFVGs (especially after HTF sweeps). */
+  crucialHtfBoost: number;
+  /** Maximum non-anchor items shown per side of current price in Clean mode. */
+  topKPerSideClean: number;
+  /** Maximum non-anchor items shown per side of current price in Normal non-clean mode. */
+  topKPerSideNormal: number;
+  /** Max distance (in ATRs) for a qualified 1st Presented FVG to be considered nearby to setup validation. */
+  fpfvgValidationMaxAtr: number;
+  /** Fib ratios drawn on RTH ORG gap (user-specified: 0, 0.25, 0.5, 0.75, 1). */
+  rthOrgFibLevels: readonly number[];
+  /** Visual hierarchy per timeframe: higher TF = stronger outline & opacity, lower = fainter. */
+  tfVisualScale: Record<ConceptTimeframe, TfVisualStyle>;
+  /** Earliest ET minute of day for a VALID 1m SMT under My Setup (09:35 ET). */
+  smtValid1mStartMinuteET: number;
+  /** ATR tolerance when checking if a 1m SMT tapped a qualified FPFVG or HTF PD array. */
+  smtPreconditionTouchAtr: number;
+  /** Max age in hours for a 15m+ SMT from an earlier session to remain relevant in Clean view. */
+  smtCleanHtfMaxAgeHours: Record<ConceptTimeframe, number>;
+  /** Max distance in ATRs for an earlier-session 15m+ SMT to remain relevant in Clean view. */
+  smtCleanHtfMaxAtr: number;
+}
 
 export interface DensityPreset {
   maxBoxesDesktop: number;
@@ -123,6 +162,8 @@ export interface ConceptEngineConfig {
   smt: SmtScoringConfig;
   /** NY 9:30 Open Model parameters & extensible key-level registry (Tier 3). */
   nyOpen: NyOpenModelConfig;
+  /** Importance-based Clean Chart weights, top-K caps, and TF visual hierarchy. */
+  importance: ImportanceRenderConfig;
 }
 
 export const NY_OPEN_KEY_LEVEL_REGISTRY: readonly KeyLevelRegistryEntry[] = [
@@ -294,6 +335,54 @@ export const DEFAULT_CONCEPT_ENGINE_CONFIG: ConceptEngineConfig = {
     stopBufferTicks: 2,
     keyLevelTouchAtrTolerance: 0.6,
     keyLevelRegistry: NY_OPEN_KEY_LEVEL_REGISTRY,
+  },
+  importance: {
+    timeframeWeights: {
+      "1W": 1.35,
+      "1D": 1.15,
+      "4h": 0.95,
+      "1h": 0.78,
+      "15m": 0.45,
+      "5m": 0.2,
+      "1m": 0.35,
+    },
+    proximityHalfLifeAtr: 2.5,
+    freshnessHalfLifeHours: {
+      "1W": 24 * 14,
+      "1D": 24 * 5,
+      "4h": 48,
+      "1h": 18,
+      "15m": 6,
+      "5m": 2,
+      "1m": 1,
+    },
+    confluenceBoost: 1.45,
+    crucialHtfBoost: 1.35,
+    topKPerSideClean: 3,
+    topKPerSideNormal: 5,
+    fpfvgValidationMaxAtr: 3.0,
+    rthOrgFibLevels: [0, 0.25, 0.5, 0.75, 1],
+    tfVisualScale: {
+      "1W": { strokeWidth: 1.5, strokeAlpha: 0.9, fillAlpha: 0.065 },
+      "1D": { strokeWidth: 1.35, strokeAlpha: 0.84, fillAlpha: 0.058 },
+      "4h": { strokeWidth: 1.15, strokeAlpha: 0.74, fillAlpha: 0.05 },
+      "1h": { strokeWidth: 1.0, strokeAlpha: 0.64, fillAlpha: 0.042 },
+      "15m": { strokeWidth: 0.85, strokeAlpha: 0.52, fillAlpha: 0.032 },
+      "5m": { strokeWidth: 0.75, strokeAlpha: 0.42, fillAlpha: 0.025 },
+      "1m": { strokeWidth: 0.75, strokeAlpha: 0.46, fillAlpha: 0.028 },
+    },
+    smtValid1mStartMinuteET: 9 * 60 + 35,
+    smtPreconditionTouchAtr: 0.55,
+    smtCleanHtfMaxAgeHours: {
+      "1W": 24 * 14,
+      "1D": 24 * 5,
+      "4h": 48,
+      "1h": 18,
+      "15m": 6,
+      "5m": 0,
+      "1m": 0,
+    },
+    smtCleanHtfMaxAtr: 3.5,
   },
 };
 

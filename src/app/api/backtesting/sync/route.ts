@@ -31,6 +31,7 @@ import {
   isSupabaseSyncConfigured,
   mintSupabaseSyncJwt,
 } from "@/lib/server/supabase-sync-auth";
+import { clientKey, rateLimited, requiresAuth, sessionOf } from "@/lib/server/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -277,6 +278,15 @@ export async function GET(request: NextRequest) {
 
   /* ---- Supabase Realtime init handshake (mints short-lived channel-scoped ES256 JWT) ---- */
   if (mode === "supabase" && initOnly) {
+    if (rateLimited(`bt-sync-init:${clientKey(request)}`, 30, 60_000)) {
+      return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+    }
+    if (!isValidSyncToken(token)) {
+      return NextResponse.json(
+        { status: "not_found", mode, rev: 0, snapshot: null },
+        { status: 400, headers: { "Cache-Control": "no-store" } },
+      );
+    }
     pruneExpired();
     const memRec = isValidSyncToken(token) ? sessions.get(token) : undefined;
     if (memRec) {
@@ -600,6 +610,13 @@ export async function POST(request: NextRequest) {
   const mode: SyncTransportMode = forcePoll && baseMode === "supabase" ? "poll" : baseMode;
 
   if (action === "create") {
+    const session = sessionOf(request);
+    if (requiresAuth() && !session) {
+      return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+    }
+    if (rateLimited(`bt-sync-create:${clientKey(request, session?.email)}`, 20, 60_000)) {
+      return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+    }
     const paneId = String(body.paneId ?? "pane-1");
     const initialSnapshot = (body.snapshot as BacktestSyncSnapshot | undefined) ?? null;
     const token = crypto.randomBytes(16).toString("base64url");

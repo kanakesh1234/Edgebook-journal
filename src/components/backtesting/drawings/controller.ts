@@ -37,6 +37,14 @@ export interface ControllerDeps {
   onBlankDblClick?: () => void;
   /** Replay "Jump to": user clicked a bar while selecting. */
   pickBar: (time: number) => void;
+  /** Virtual auto-marked drawings rendered alongside user drawings. */
+  getVirtualDrawings?: () => DrawingObject[];
+  /** Adopt a virtual auto-marked drawing into persistent user storage on first touch. */
+  adoptVirtualDrawing?: (virtualDrawing: DrawingObject, patch?: Partial<DrawingObject>) => DrawingObject | null;
+  /** Delete a virtual auto-marked drawing (records tombstone in sidecar). */
+  deleteVirtualDrawing?: (virtualId: string) => void;
+  /** Notify sidecar when a user drawing is deleted (tombstones if it was adopted). */
+  onDeleteUserDrawing?: (drawingId: string) => void;
 }
 
 interface Creating {
@@ -100,7 +108,11 @@ export class DrawingController {
 
   private st() { return useBacktest.getState(); }
   private sym() { return this.d.getSymbol(); }
-  private list(): DrawingObject[] { return this.st().drawings[this.sym()] || []; }
+  private list(): DrawingObject[] {
+    const user = this.st().drawings[this.sym()] || [];
+    const virtuals = this.d.getVirtualDrawings?.() || [];
+    return virtuals.length > 0 ? [...virtuals, ...user] : user;
+  }
 
   private pos(e: { clientX: number; clientY: number }): Pt {
     const r = this.d.container.getBoundingClientRect();
@@ -257,7 +269,13 @@ export class DrawingController {
       const hit = this.pick(p);
       if (hit && !this.locked(hit.d)) {
         this.claim(e);
-        st.removeDrawing(this.sym(), hit.d.id);
+        if (hit.d.id.startsWith("auto::")) {
+          this.d.deleteVirtualDrawing?.(hit.d.id);
+          if (st.selectedDrawingId === hit.d.id) st.selectDrawing(null);
+        } else {
+          st.removeDrawing(this.sym(), hit.d.id);
+          this.d.onDeleteUserDrawing?.(hit.d.id);
+        }
         this.release(e);
       }
       return;
@@ -407,7 +425,18 @@ export class DrawingController {
     const proj = this.d.proj;
     const tick = this.d.getTick();
     if (!dr.recorded && dist(p, dr.start) < 2) return;
-    if (!dr.recorded) { st.beginDrawingEdit(this.sym()); dr.recorded = true; }
+    if (!dr.recorded) {
+      if (dr.id.startsWith("auto::")) {
+        const adopted = this.d.adoptVirtualDrawing?.(dr.orig);
+        if (!adopted) return;
+        dr.id = adopted.id;
+        dr.orig = adopted;
+        dr.recorded = true;
+      } else {
+        st.beginDrawingEdit(this.sym());
+        dr.recorded = true;
+      }
+    }
 
     const orig = dr.orig;
     let points = orig.points.map((q) => ({ ...q }));
@@ -575,7 +604,16 @@ export class DrawingController {
     }
     if ((e.key === "Delete" || e.key === "Backspace") && st.selectedDrawingId) {
       const d = this.list().find((x) => x.id === st.selectedDrawingId);
-      if (d && !this.locked(d)) { e.preventDefault(); st.removeDrawing(sym, d.id); }
+      if (d && !this.locked(d)) {
+        e.preventDefault();
+        if (d.id.startsWith("auto::")) {
+          this.d.deleteVirtualDrawing?.(d.id);
+          st.selectDrawing(null);
+        } else {
+          st.removeDrawing(sym, d.id);
+          this.d.onDeleteUserDrawing?.(d.id);
+        }
+      }
       return;
     }
     if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) st.redoDrawing(sym); else st.undoDrawing(sym); return; }

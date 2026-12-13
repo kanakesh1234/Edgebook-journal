@@ -329,3 +329,75 @@
 | **Day 3** | `Thu Dec 3, 2026` (`09:30`, `09:49 ET`) | `1m` dual-pane (`Normal` + `Full`) | `Normal`: `Thu FPFVG` + `"Thu FPFVG CE tap — price reversed"`, `Thu RTH ORG`, `1M`/`15M Bull Breaker`, `15M Bear Mit`, `5M Bull Mit`, exact wick-to-wick `1m`/`5m` SMTs, Step 4 HTF-conflict guard `FAIL`. `Full`: displacement-backed `4H Bull OB`, `1H Bull OB`, `5M Bear OB` (with dashed MT lines), `15M Void` (with 50% equilibrium line), `5M`/`15M`/`1H` BISI/SIBI with exact CE tap reactions. | **0** |
 
 - **Result**: **0 visual/geometry mismatches** across all 3 real days. All 6 detector fixes (displacement-required OBs, full-range single-candle Breakers, body-only single-candle Mitigation Blocks, closed-bar VI & Liquidity Void, and Step 4 HTF-conflict guard) matched mentor rules on live candles.
+
+---
+
+## New Step — Part 1: Clean Chart First (Importance-Based Rendering) — Safari Check Loop (2026-12-13)
+
+- **Branch / App**: `feature/device-sync-fixes` · Local Next.js (`http://localhost:3000/backtesting/session?id=bt_mxiwfdze_7u99nq`)
+- **Instruments / Days Benchmarked**: `MNQ + MES` across **3 real trading days** from live LSE `NQ.F` / `ES.F` history:
+  - `2026-09-15` (post-Sept 14 quarterly roll, EDT)
+  - `2026-12-10` (EST)
+  - `2026-12-11` (EST)
+- **Before ("Show all") vs. After ("Clean" under `My Setup`) Object Counts** (`09:30 → 09:35 → 09:50 → 10:30 ET`):
+
+| Real Day | Checkpoints (ET) | Show All Total | Clean Total | Non-SMT (Show All → Clean) | Clean Breakdown (`anchors` / `top-K above+below` / `SMT` / `5m non-SMT`) |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **2026-09-15** (post-roll, EDT) | `09:30 / 09:35 / 09:50 / 10:30` | `2,965 / 2,966 / 2,962 / 2,965` | `269 / 269 / 271 / 268` | `2,719 → 23` (**-99.2%**) | `14–15 anchors`, `3 above + 3 below`, `245–247 SMT` (~6–8 in 90m viewport), `0` 5m non-SMT |
+| **2026-12-10** (EST) | `09:30 / 09:35 / 09:50 / 10:30` | `3,150 / 3,157 / 3,169 / 3,163` | `255 / 254 / 250 / 252` | `2,920 → 25` (**-99.1%**) | `14–16 anchors`, `3 above + 3 below`, `227–230 SMT` (~6–8 in 90m viewport), `0` 5m non-SMT |
+| **2026-12-11** (EST) | `09:30 / 09:35 / 09:50 / 10:30` | `3,049 / 3,054 / 3,044 / 3,037` | `256 / 258 / 259 / 259` | `2,816 → 23` (**-99.2%**) | `14–15 anchors`, `3 above + 3 below`, `233–236 SMT` (~6–8 in 90m viewport), `0` 5m non-SMT |
+
+- **Screenshots Captured & Reviewed (`docs/concept-engine/screenshots/`)**:
+  1. `part1-showall-dark.png` (before: Show All dark — heavy visual clutter across both panes)
+  2. `part1-clean-dark.png` (initial Clean dark — caught 2 visual issues)
+  3. `part1-clean-dark-polished.png` (after polish: Clean dark — crisp HTF hierarchy, unobstructed candles)
+  4. `part1-clean-light.png` (after polish: Clean light — high contrast, crisp pills and RTH ORG fibs)
+  5. `part1-concepts-off.png` (Concepts OFF — 100% untouched v1 parity)
+- **Visual Issues Caught in Safari & Fixed (`overlay-primitive.ts`)**:
+  1. **1m SMT pill clutter starved HTF box labels**: All SMT lines stay visible until deleted, but labeling all 8 historical pre-open 1m SMTs in the viewport crowded MES candles and pushed `1H Bear OB` / `1H IFVG` / `4H IFVG` labels off the collision budget. **Fix**: Kept every SMT wick line drawn (`smtLimit = Infinity`), capped `1m`/`5m` SMT pill labels in Clean mode to the 3 most relevant (while always labeling HTF `15m+`, selected, and encouraged SMTs), and boosted HTF box/anchor label priority (`+6`).
+  2. **3 reaction notes stacked over center candles**: In Clean mode, 3 callout pills occasionally bridged across active NY open candles. **Fix**: Capped Clean-mode reaction notes to `2` on desktop (`1` on mobile).
+- **Verified Rules & Persistence**:
+  - `Clean | All` one-tap toggle in top toolbar + `Profile` (`My Setup | Lecture`) and `Chart View` (`Clean | Show all`) in Concepts menu persist across full page reload (`Cmd+R`) per device via `localStorage`.
+  - RTH ORG gap renders exact mentor fibs (`0`, `0.25`, `0.5 CE`, `0.75`, `1`).
+  - `5m` non-SMT objects hidden by default (`0` rendered); SMT in `1m+` stays visible always; `1st Presented FVG` renders only when qualified and nearby.
+  - `npm run typecheck && npm run test` — **PASS** (`0` errors, including new `tests/concept-engine/importance.test.ts` with prefix-equivalence zero-lookahead tests).
+  - Storage contracts (`storage.ts`, `drive.ts`, `store.ts`, `persistence.ts`) — **0 lines changed**.
+
+---
+
+## New Step — Item 1 (SMT Clutter Fix) + Part 2 (Auto-Marked Editable Tools) — Safari Check Loop (2026-12-13)
+
+- **Branch / App**: `feature/device-sync-fixes` · Local Next.js (`http://localhost:3000/backtesting/session?id=bt_mxiwfdze_7u99nq`)
+- **Instruments / Days Benchmarked**: `MNQ + MES` across the same **3 real trading days** from live LSE `NQ.F` / `ES.F` history (`2026-09-15` post-roll EDT, `2026-12-10` EST, `2026-12-11` EST) + live Safari checks on `Thu Dec 3` and `Fri Dec 4, 2026`.
+
+### Item 1 — SMT Counts Before vs. After (`09:30 → 09:35 → 09:50 → 10:30 ET`)
+
+| Real Day | Checkpoint (ET) | Show All Total | Clean Total | SMT Before → After | Reduction | Signals Log (Hidden SMTs) | Clean SMT Breakdown (`byTf`) | Virtual Auto-Marks |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- | :---: |
+| **2026-09-15** (post-roll, EDT) | `09:30` | `1,373` | `28` | `269 → 3` | **-98.9%** | `266` | `1h: 1, 15m: 2` | `13` |
+| **2026-09-15** (post-roll, EDT) | `09:35` | `1,378` | `28` | `269 → 3` | **-98.9%** | `266` | `1h: 1, 15m: 2` | `13` |
+| **2026-09-15** (post-roll, EDT) | `09:50` | `1,388` | `31` | `272 → 6` | **-97.8%** | `266` | `1h: 1, 15m: 2, 5m: 1, 1m: 2` | `14` |
+| **2026-09-15** (post-roll, EDT) | `10:30` | `1,423` | `33` | `275 → 8` | **-97.1%** | `267` | `1h: 1, 15m: 2, 1m: 5` | `14` |
+| **2026-12-10** (EST) | `09:30–10:30` | `2,896` | `35` | `571 → 10` | **-98.2%** | `561` | `4h: 2, 1h: 3, 15m: 5` | `17` |
+| **2026-12-11** (EST) | `09:30–10:30` | `2,962–2,964` | `28` | `566 → 7` | **-98.8%** | `559` | `4h: 3, 1h: 3, 15m: 1` | `12` |
+
+*(Raw divergences without a post-09:35 precondition and earlier-session SMTs are never deleted — they are logged in the collapsible **Signals Log** in `NY 9:30 Checklist` and remain visible in **Show All**.)*
+
+### Part 2 — Screenshots Captured & Reviewed (`docs/concept-engine/screenshots/`)
+1. `part2-clean-dark.png` — Polished Dark theme (`Thu Dec 3, 09:49 ET`, `MNQ + MES`): calm HTF opacity hierarchy, RTH ORG exact fibs (`0, 0.25, 0.5 CE, 0.75, 1`), only valid post-09:35 `1m SMT`s drawn, `Signals Log (223)` collapsed.
+2. `part2-menu-signals-log.png` — Expanded `Signals Log (223)` showing filtered pre-09:35 / stale SMTs with reasons + `Concepts` menu showing `AUTO-MARK TOOLS` per-type switches (`Liquidity`, `HTF OBs`, `HTF FVGs`, `1st FVG`, `RTH ORG`, `IFVG`), `Re-mark all`, and `Clear auto-marks`.
+3. `part2-adopt-delete-reload.png` — Live persistence proof after full reload (`Cmd+R`): adopted `4H Bear Breaker` (dragged to `10:04`) survived as a user `Rectangle` drawing, while deleted `4H Bear OB` stayed permanently hidden across `Clean/All`, density changes, rewind/forward, and full reload.
+4. `part2-clean-light.png` — Light theme (`Fri Dec 4, 15:59 ET`, `MNQ + MES`): crisp virtual HTF zones (`1D BISI`, `4H IFVG`, `1M IFVG`, `1H SSL`), readable `1m SMT` pills, unobstructed candles.
+5. `part2-concepts-off.png` — `Concepts OFF`: 100% untouched v1 parity (zero virtual auto-marks, zero SMTs, `NY 9:30` hidden).
+6. `part2-mobile-390.png` — `390px` mobile Responsive Design Mode: clean top `Clean | All` pill, readable candles + HTF zones, unobstructed `NY 9:30 Checklist (A++)` sheet.
+
+### Issues Caught in Safari & Fixed
+1. **Loud borders & duplicate text labels on virtual auto-marked rectangles**: Initial virtual drawings painted at `globalAlpha = 1.0` with `lineWidth: 1.5–2` and rendered both `render.ts` raw text and `drawPill`. **Fix**: Added timeframe-scaled calm opacity (`1W/1D: 0.62`, `4h: 0.52`, `1h: 0.44`, `15m: 0.36`, `faded: 0.26`) and refined line widths/fill opacities in `auto-mark.ts` & `drawings/primitive.ts`, suppressing raw `render.ts` text on virtual items so only the collision-avoided pill renders. Re-verified clean in Dark & Light themes.
+2. **Duplicate `stableId` concept leaked through `Clear auto-marks`**: In `buildVirtualAutoDrawings`, duplicate concepts sharing a `stableId` hit `continue` before `handledConceptIds.add(c.id)`, leaving one `1H IFVG` visible when `Clear auto-marks` was clicked. **Fix**: Added `handledConceptIds.add(c.id)` before `continue` in `src/lib/concept-engine/auto-mark.ts` so `Clear auto-marks` suppresses all virtual duplicates while leaving adopted user drawings untouched.
+
+### Verification Summary
+- **Delete + Reload + Rewind/Forward + Density + Clean/All**: Verified live in Safari (`4H Bear OB` deleted -> never returned) and by unit tests (`tests/concept-engine/auto-mark.test.ts`).
+- **Edit / Adopt + Reload**: Verified live in Safari (`4H Bear Breaker` dragged to `10:04` -> converted from `AUTO` to normal `Rectangle` drawing, survived full reload and `Clear auto-marks`).
+- **Zero Lookahead + Day Prep on Jump**: Jumped forward to `Fri Dec 4 09:30 ET` -> instant Day Prep HTF context with zero future items; prefix-equivalence tests pass.
+- **High-Speed Full-Density Replay**: Ran `10x` Instant replay in `Full` density across the entire `Fri Dec 4` session (`09:30 → 15:59 ET`) smoothly with zero jank.
+- **Automated Tests & Protected Storage**: `npm run typecheck` (**0 errors**), `npm run test` (**all suites pass**, including `tests/concept-engine/importance.test.ts` and `tests/concept-engine/auto-mark.test.ts`), and **0 changes** to protected files (`drive.ts`, `authed-drive.ts`, `admin-drive.ts`, `storage.ts`, `store.ts`, `persistence.ts`, `/api/drive/*`, Google auth routes). Drive sidecar persists IDs & switches only via `/api/backtesting/auto-mark` (`GET 200` confirmed in server logs).

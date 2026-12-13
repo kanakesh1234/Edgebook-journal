@@ -3,40 +3,154 @@
 import { useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
 import { SWATCHES, TOOLS } from "@/lib/backtesting/drawings/tools";
-import type { DrawingLineStyle } from "@/lib/backtesting/types";
+import type { DrawingLineStyle, DrawingObject } from "@/lib/backtesting/types";
+import { isVirtualAutoDrawingId } from "@/lib/concept-engine/auto-mark";
+import { uid } from "@/lib/utils";
 import { I } from "./tv-icons";
 import { toast } from "./ej-toast";
 import MobileSheet, { useMobileUI } from "./mobile-sheet";
 
+interface DrawingToolbarProps {
+  symbol: string;
+  virtualDrawings?: DrawingObject[];
+  onAdoptVirtual?: (d: DrawingObject, patch?: Partial<DrawingObject>) => DrawingObject | null;
+  onDeleteVirtual?: (virtualId: string) => void;
+  onDeleteUserDrawing?: (drawingId: string) => void;
+  onLearnSelected?: (drawingId: string) => void;
+  hasLearnForSelected?: boolean;
+}
+
 /** Floating properties bar shown when a drawing is selected (colour, width, style, lock, clone, delete). */
-export default function DrawingToolbar({ symbol }: { symbol: string }) {
+export default function DrawingToolbar({
+  symbol,
+  virtualDrawings = [],
+  onAdoptVirtual,
+  onDeleteVirtual,
+  onDeleteUserDrawing,
+  onLearnSelected,
+  hasLearnForSelected = false,
+}: DrawingToolbarProps) {
   const selectedId = useBacktest((s) => s.selectedDrawingId);
   const drawings = useBacktest((s) => s.drawings[symbol]);
   const updateDrawing = useBacktest((s) => s.updateDrawing);
   const removeDrawing = useBacktest((s) => s.removeDrawing);
   const cloneDrawing = useBacktest((s) => s.cloneDrawing);
+  const addDrawing = useBacktest((s) => s.addDrawing);
+  const selectDrawing = useBacktest((s) => s.selectDrawing);
   const setToolStyle = useBacktest((s) => s.setToolStyle);
   const globalLock = useBacktest((s) => s.drawingsLocked);
   const [open, setOpen] = useState<null | "color" | "width" | "style">(null);
   const mobile = useMobileUI();
 
-  const d = (drawings || []).find((x) => x.id === selectedId);
+  const d =
+    (drawings || []).find((x) => x.id === selectedId) ??
+    virtualDrawings.find((x) => x.id === selectedId);
   if (!d) return null;
+  const isVirtual = isVirtualAutoDrawingId(d.id);
   const def = TOOLS[d.type];
   const locked = !!d.locked || globalLock;
 
   const patch = (p: Parameters<typeof updateDrawing>[2]) => {
+    if (isVirtual) {
+      onAdoptVirtual?.(d, p);
+      setOpen(null);
+      return;
+    }
     updateDrawing(symbol, d.id, p, true);
     setToolStyle(d.type, p);
     setOpen(null);
   };
+
+  const handleClone = () => {
+    if (isVirtual) {
+      const copy: DrawingObject = { ...d, id: uid("drw"), locked: false };
+      addDrawing(symbol, copy);
+      selectDrawing(copy.id);
+      toast({ text: `${d.label || def.label} cloned` });
+      return;
+    }
+    cloneDrawing(symbol, d.id);
+    toast({ text: `${def.label} cloned` });
+  };
+
+  const handleToggleLock = () => {
+    if (isVirtual) {
+      onAdoptVirtual?.(d, { locked: !d.locked });
+      return;
+    }
+    updateDrawing(symbol, d.id, { locked: !d.locked });
+  };
+
+  const handleHide = () => {
+    if (isVirtual) {
+      const adopted = onAdoptVirtual?.(d, { hidden: true });
+      if (adopted) {
+        toast({
+          kind: "info",
+          text: `${d.label || def.label} hidden`,
+          action: { label: "Show", run: () => updateDrawing(symbol, adopted.id, { hidden: false }) },
+        });
+      }
+      return;
+    }
+    updateDrawing(symbol, d.id, { hidden: true });
+    toast({
+      kind: "info",
+      text: `${def.label} hidden`,
+      action: { label: "Show", run: () => updateDrawing(symbol, d.id, { hidden: false }) },
+    });
+  };
+
+  const handleRemove = () => {
+    if (isVirtual) {
+      onDeleteVirtual?.(d.id);
+      selectDrawing(null);
+      toast({ kind: "info", text: `${d.label || "Auto-mark"} removed` });
+      return;
+    }
+    removeDrawing(symbol, d.id);
+    onDeleteUserDrawing?.(d.id);
+    toast({
+      kind: "info",
+      text: `${def.label} removed`,
+      action: { label: "Undo", run: () => useBacktest.getState().undoDrawing(symbol) },
+    });
+  };
+
   const hasStroke = d.type !== "emoji";
   const hasFill = def.fillOpacity !== undefined;
   const isText = d.type === "text";
 
   return (
     <div className="tv-dtb" role="toolbar" aria-label={`${def.label} properties`} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(null); } }}>
-      <span className="tv-dtb-name">{def.label}</span>
+      <span className="tv-dtb-name">{isVirtual ? (d.label || `Auto · ${def.label}`) : def.label}</span>
+      {isVirtual && (
+        <span
+          style={{
+            fontSize: 9.5,
+            fontWeight: 600,
+            padding: "1px 5px",
+            borderRadius: 999,
+            background: "rgba(16, 185, 129, 0.16)",
+            color: "#10B981",
+            letterSpacing: "0.03em",
+          }}
+        >
+          AUTO
+        </span>
+      )}
+      {hasLearnForSelected && onLearnSelected && (
+        <button
+          type="button"
+          className="tv-tbtn"
+          data-tip="Explain this concept"
+          aria-label="Explain this concept"
+          style={{ fontSize: 11, fontWeight: 600, padding: "0 7px", color: "#38BDF8" }}
+          onClick={() => onLearnSelected(d.id)}
+        >
+          Learn
+        </button>
+      )}
       <i className="tv-dtb-sep" />
 
       <div className="tv-dtb-group">
@@ -156,12 +270,12 @@ export default function DrawingToolbar({ symbol }: { symbol: string }) {
       )}
 
       <i className="tv-dtb-sep" />
-      <button type="button" className="tv-tbtn" data-tip="Clone" aria-label="Clone" onClick={() => { cloneDrawing(symbol, d.id); toast({ text: `${def.label} cloned` }); }}><I name="clone" size={20} /></button>
-      <button type="button" className={`tv-tbtn${d.locked ? " is-on" : ""}`} data-tip={d.locked ? "Unlock" : "Lock"} aria-label={d.locked ? "Unlock" : "Lock"} aria-pressed={!!d.locked} onClick={() => updateDrawing(symbol, d.id, { locked: !d.locked })}>
+      <button type="button" className="tv-tbtn" data-tip="Clone" aria-label="Clone" onClick={handleClone}><I name="clone" size={20} /></button>
+      <button type="button" className={`tv-tbtn${d.locked ? " is-on" : ""}`} data-tip={d.locked ? "Unlock" : "Lock"} aria-label={d.locked ? "Unlock" : "Lock"} aria-pressed={!!d.locked} onClick={handleToggleLock}>
         <I name={d.locked ? "lock" : "unlock"} size={20} filled={!!d.locked} />
       </button>
-      <button type="button" className="tv-tbtn" data-tip="Hide" aria-label="Hide" onClick={() => { updateDrawing(symbol, d.id, { hidden: true }); toast({ kind: "info", text: `${def.label} hidden`, action: { label: "Show", run: () => updateDrawing(symbol, d.id, { hidden: false }) } }); }}><I name="eyeOff" size={20} /></button>
-      <button type="button" className="tv-tbtn tv-danger" data-tip="Remove (Del)" aria-label="Remove" disabled={locked} onClick={() => { removeDrawing(symbol, d.id); toast({ kind: "info", text: `${def.label} removed`, action: { label: "Undo", run: () => useBacktest.getState().undoDrawing(symbol) } }); }}><I name="trash" size={20} /></button>
+      <button type="button" className="tv-tbtn" data-tip="Hide" aria-label="Hide" onClick={handleHide}><I name="eyeOff" size={20} /></button>
+      <button type="button" className="tv-tbtn tv-danger" data-tip="Remove (Del)" aria-label="Remove" disabled={locked} onClick={handleRemove}><I name="trash" size={20} /></button>
     </div>
   );
 }

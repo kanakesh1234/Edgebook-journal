@@ -9,6 +9,8 @@ import { fmtPrice } from "./drawings/render";
 import { focusFirstItem, onMenuKeyDown } from "./tv-ui";
 import { toast } from "./ej-toast";
 import MobileSheet, { useMobileUI } from "./mobile-sheet";
+import { isVirtualAutoDrawingId } from "@/lib/concept-engine/auto-mark";
+import type { DrawingObject } from "@/lib/backtesting/types";
 
 export interface ContextTarget {
   price: number;
@@ -25,18 +27,43 @@ interface Props {
   canExpand?: boolean;
   isExpanded?: boolean;
   lastPrice: number | null;
+  virtualDrawings?: DrawingObject[];
+  onAdoptVirtual?: (d: DrawingObject, patch?: Partial<DrawingObject>) => DrawingObject | null;
+  onDeleteVirtual?: (virtualId: string) => void;
+  onDeleteUserDrawing?: (drawingId: string) => void;
+  onLearnDrawing?: (drawingId: string) => void;
   onClose: () => void;
 }
 
 /** Right-click / touch long-press menu: place orders at price, add alerts/lines, manage drawings. */
-export default function ChartContextMenu({ target, x, y, symbol, paneId, canExpand = false, isExpanded = false, lastPrice, onClose }: Props) {
+export default function ChartContextMenu({
+  target,
+  x,
+  y,
+  symbol,
+  paneId,
+  canExpand = false,
+  isExpanded = false,
+  lastPrice,
+  virtualDrawings = [],
+  onAdoptVirtual,
+  onDeleteVirtual,
+  onDeleteUserDrawing,
+  onLearnDrawing,
+  onClose,
+}: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const mobile = useMobileUI();
   const [pos, setPos] = useState<{ left: number; top: number }>(() => ({ left: Math.max(4, x), top: Math.max(4, y) }));
   const st = useBacktest.getState();
   const qty = st.orderQty;
   const canTrade = st.status === "paused" || st.status === "running";
-  const drawing = target.drawingId ? (st.drawings[symbol] || []).find((d) => d.id === target.drawingId) : null;
+  const drawing = target.drawingId
+    ? (st.drawings[symbol] || []).find((d) => d.id === target.drawingId) ??
+      virtualDrawings.find((d) => d.id === target.drawingId) ??
+      null
+    : null;
+  const isVirtual = drawing ? isVirtualAutoDrawingId(drawing.id) : false;
 
   useEffect(() => { if (!mobile) focusFirstItem(ref.current); }, [mobile]);
   useEffect(() => {
@@ -61,11 +88,52 @@ export default function ChartContextMenu({ target, x, y, symbol, paneId, canExpa
   const items: Array<{ label: string; hint?: string; onClick: () => void; disabled?: boolean; danger?: boolean } | "sep"> = [];
 
   if (drawing) {
+    if (onLearnDrawing && isVirtual) {
+      items.push({ label: `Learn · ${drawing.label || TOOLS[drawing.type].label}`, onClick: run(() => onLearnDrawing(drawing.id)) });
+    }
     items.push(
-      { label: `Clone ${TOOLS[drawing.type].label.toLowerCase()}`, hint: "Ctrl+V", onClick: run(() => st.cloneDrawing(symbol, drawing.id)) },
-      { label: drawing.locked ? "Unlock" : "Lock", onClick: run(() => st.updateDrawing(symbol, drawing.id, { locked: !drawing.locked })) },
-      { label: "Hide", onClick: run(() => st.updateDrawing(symbol, drawing.id, { hidden: true })) },
-      { label: "Remove", hint: "Del", danger: true, disabled: !!drawing.locked, onClick: run(() => st.removeDrawing(symbol, drawing.id)) },
+      {
+        label: `Clone ${TOOLS[drawing.type].label.toLowerCase()}`,
+        hint: "Ctrl+V",
+        onClick: run(() => {
+          if (isVirtual) {
+            const copy: DrawingObject = { ...drawing, id: uid("drw"), locked: false };
+            st.addDrawing(symbol, copy);
+            st.selectDrawing(copy.id);
+          } else {
+            st.cloneDrawing(symbol, drawing.id);
+          }
+        }),
+      },
+      {
+        label: drawing.locked ? "Unlock" : "Lock",
+        onClick: run(() => {
+          if (isVirtual) onAdoptVirtual?.(drawing, { locked: !drawing.locked });
+          else st.updateDrawing(symbol, drawing.id, { locked: !drawing.locked });
+        }),
+      },
+      {
+        label: "Hide",
+        onClick: run(() => {
+          if (isVirtual) onAdoptVirtual?.(drawing, { hidden: true });
+          else st.updateDrawing(symbol, drawing.id, { hidden: true });
+        }),
+      },
+      {
+        label: "Remove",
+        hint: "Del",
+        danger: true,
+        disabled: !!drawing.locked,
+        onClick: run(() => {
+          if (isVirtual) {
+            onDeleteVirtual?.(drawing.id);
+            st.selectDrawing(null);
+          } else {
+            st.removeDrawing(symbol, drawing.id);
+            onDeleteUserDrawing?.(drawing.id);
+          }
+        }),
+      },
       "sep",
     );
   }

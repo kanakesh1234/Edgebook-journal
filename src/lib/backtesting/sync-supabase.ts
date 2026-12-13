@@ -138,6 +138,8 @@ export function countRemotePeersFromPresence(
  */
 export class SupabaseRealtimeAdapter {
   private readonly factory: SupabaseClientFactory;
+  private readonly maxTransientRetries: number;
+  private readonly retryDelayMs: number;
   private readonly hostHandles = new Map<string, ActiveChannelHandle>();
   private readonly clientHandles = new Map<string, ActiveChannelHandle>();
   private readonly pendingAcks = new Map<
@@ -145,7 +147,12 @@ export class SupabaseRealtimeAdapter {
     { resolve: (res: SendControlResult) => void; timer: ReturnType<typeof setTimeout> }
   >();
 
-  constructor(factory?: SupabaseClientFactory) {
+  constructor(
+    factory?: SupabaseClientFactory,
+    opts?: { maxTransientRetries?: number; retryDelayMs?: number },
+  ) {
+    this.maxTransientRetries = opts?.maxTransientRetries ?? 1;
+    this.retryDelayMs = opts?.retryDelayMs ?? 600;
     this.factory =
       factory ??
       ((url, key) =>
@@ -228,7 +235,9 @@ export class SupabaseRealtimeAdapter {
     let fallbackFired = false;
     let lastConnected: boolean | null = null;
     let lastCount = -1;
+    let transientRetries = 0;
     let subscribeTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
     const triggerFallback = (reason: string) => {
@@ -365,13 +374,62 @@ export class SupabaseRealtimeAdapter {
       }, remainingMs);
     }
 
+    const attachSubscribe = () => {
+      if (stopped || handle.revoked) return;
+      armSubscribeTimeout();
+      channel.subscribe((status) => {
+        if (stopped || handle.revoked) return;
+        if (status === "SUBSCRIBED") {
+          if (subscribeTimer) { clearTimeout(subscribeTimer); subscribeTimer = null; }
+          if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+          transientRetries = 0;
+          handle.subscribed = true;
+          void channel.track({ role: "host", joinedAt: Date.now() }).catch(() => {});
+          updatePresenceCount();
+          if (handle.pendingSnapshot) {
+            const queued = handle.pendingSnapshot;
+            handle.pendingSnapshot = null;
+            void this.sendSnapshotOverChannel(handle, queued);
+          }
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          handle.subscribed = false;
+          if (typeof navigator !== "undefined" && navigator.onLine === false) {
+            handlers.onHostConnectionChange?.("disconnected");
+          } else if (transientRetries < this.maxTransientRetries) {
+            transientRetries += 1;
+            handlers.onHostConnectionChange?.("reconnecting");
+            if (retryTimer) clearTimeout(retryTimer);
+            retryTimer = setTimeout(() => {
+              retryTimer = null;
+              attachSubscribe();
+            }, this.retryDelayMs);
+          } else {
+            triggerFallback(`supabase_${status.toLowerCase()}`);
+          }
+        } else if (status === "CLOSED") {
+          handle.subscribed = false;
+          if (!stopped && !handle.revoked) {
+            handlers.onHostConnectionChange?.("reconnecting");
+          }
+        }
+      });
+    };
+
     const onOffline = () => {
-      if (!stopped) handlers.onHostConnectionChange?.("disconnected");
+      if (!stopped) {
+        handle.subscribed = false;
+        handlers.onHostConnectionChange?.("disconnected");
+      }
     };
     const onOnline = () => {
       if (!stopped && !handle.revoked) {
         handlers.onHostConnectionChange?.("reconnecting");
-        updatePresenceCount();
+        if (!handle.subscribed) {
+          transientRetries = 0;
+          attachSubscribe();
+        } else {
+          updatePresenceCount();
+        }
       }
     };
     if (typeof window !== "undefined") {
@@ -379,37 +437,14 @@ export class SupabaseRealtimeAdapter {
       window.addEventListener("online", onOnline);
     }
 
-    armSubscribeTimeout();
-    channel.subscribe((status) => {
-      if (stopped || handle.revoked) return;
-      if (status === "SUBSCRIBED") {
-        if (subscribeTimer) { clearTimeout(subscribeTimer); subscribeTimer = null; }
-        handle.subscribed = true;
-        void channel.track({ role: "host", joinedAt: Date.now() }).catch(() => {});
-        updatePresenceCount();
-        if (handle.pendingSnapshot) {
-          const queued = handle.pendingSnapshot;
-          handle.pendingSnapshot = null;
-          void this.sendSnapshotOverChannel(handle, queued);
-        }
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        if (typeof navigator !== "undefined" && navigator.onLine === false) {
-          handlers.onHostConnectionChange?.("disconnected");
-        } else {
-          triggerFallback(`supabase_${status.toLowerCase()}`);
-        }
-      } else if (status === "CLOSED") {
-        if (!stopped && !handle.revoked) {
-          handlers.onHostConnectionChange?.("reconnecting");
-        }
-      }
-    });
+    attachSubscribe();
 
     const cleanup = () => {
       if (stopped) return;
       stopped = true;
       handle.subscribed = false;
       if (subscribeTimer) { clearTimeout(subscribeTimer); subscribeTimer = null; }
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
       if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null; }
       if (handle.deferTimer) { clearTimeout(handle.deferTimer); handle.deferTimer = null; }
       if (typeof window !== "undefined") {
@@ -437,7 +472,9 @@ export class SupabaseRealtimeAdapter {
 
     let stopped = false;
     let fallbackFired = false;
+    let transientRetries = 0;
     let subscribeTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
     const triggerFallback = (reason: string) => {
@@ -533,14 +570,59 @@ export class SupabaseRealtimeAdapter {
       }, remainingMs);
     }
 
+    const attachSubscribe = () => {
+      if (stopped || handle.revoked) return;
+      armSubscribeTimeout();
+      channel.subscribe((status) => {
+        if (stopped || handle.revoked) return;
+        if (status === "SUBSCRIBED") {
+          if (subscribeTimer) { clearTimeout(subscribeTimer); subscribeTimer = null; }
+          if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+          transientRetries = 0;
+          handle.subscribed = true;
+          handlers.onConnectionChange("connected");
+          void channel
+            .track({ role: "client", clientId, joinedAt: Date.now() })
+            .catch(() => {});
+          // Ask host for a fresh full snapshot on connect/reconnect
+          void this.sendControl(token, { type: "request-resync" }, clientId, `cmd_init_${Date.now().toString(36)}`);
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          handle.subscribed = false;
+          if (typeof navigator !== "undefined" && navigator.onLine === false) {
+            handlers.onConnectionChange("disconnected");
+          } else if (transientRetries < this.maxTransientRetries) {
+            transientRetries += 1;
+            handlers.onConnectionChange("reconnecting");
+            if (retryTimer) clearTimeout(retryTimer);
+            retryTimer = setTimeout(() => {
+              retryTimer = null;
+              attachSubscribe();
+            }, this.retryDelayMs);
+          } else {
+            triggerFallback(`supabase_${status.toLowerCase()}`);
+          }
+        } else if (status === "CLOSED") {
+          handle.subscribed = false;
+          if (!stopped && !handle.revoked) {
+            handlers.onConnectionChange("reconnecting");
+          }
+        }
+      });
+    };
+
     const onOffline = () => {
-      if (!stopped && !handle.revoked) handlers.onConnectionChange("disconnected");
+      if (!stopped && !handle.revoked) {
+        handle.subscribed = false;
+        handlers.onConnectionChange("disconnected");
+      }
     };
     const onOnline = () => {
       if (!stopped && !handle.revoked) {
         handlers.onConnectionChange("reconnecting");
-        // Request a clean full resync once connection returns
-        if (handle.subscribed) {
+        if (!handle.subscribed) {
+          transientRetries = 0;
+          attachSubscribe();
+        } else {
           void this.sendControl(token, { type: "request-resync" }, clientId, `cmd_re_${Date.now().toString(36)}`);
         }
       }
@@ -551,36 +633,14 @@ export class SupabaseRealtimeAdapter {
     }
 
     handlers.onConnectionChange("connecting");
-    armSubscribeTimeout();
-    channel.subscribe((status) => {
-      if (stopped || handle.revoked) return;
-      if (status === "SUBSCRIBED") {
-        if (subscribeTimer) { clearTimeout(subscribeTimer); subscribeTimer = null; }
-        handle.subscribed = true;
-        handlers.onConnectionChange("connected");
-        void channel
-          .track({ role: "client", clientId, joinedAt: Date.now() })
-          .catch(() => {});
-        // Ask host for a fresh full snapshot on connect/reconnect
-        void this.sendControl(token, { type: "request-resync" }, clientId, `cmd_init_${Date.now().toString(36)}`);
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        if (typeof navigator !== "undefined" && navigator.onLine === false) {
-          handlers.onConnectionChange("disconnected");
-        } else {
-          triggerFallback(`supabase_${status.toLowerCase()}`);
-        }
-      } else if (status === "CLOSED") {
-        if (!stopped && !handle.revoked) {
-          handlers.onConnectionChange("reconnecting");
-        }
-      }
-    });
+    attachSubscribe();
 
     const cleanup = () => {
       if (stopped) return;
       stopped = true;
       handle.subscribed = false;
       if (subscribeTimer) { clearTimeout(subscribeTimer); subscribeTimer = null; }
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
       if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null; }
       if (typeof window !== "undefined") {
         window.removeEventListener("offline", onOffline);

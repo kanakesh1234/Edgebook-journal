@@ -8,7 +8,7 @@ import { DEFAULT_CONCEPT_ENGINE_CONFIG, type ConceptEngineConfig } from "./confi
 import { detectBlocks } from "./detectors/blocks";
 import { detectFvgs } from "./detectors/fvg";
 import { detectImbalancesAndSuspensionBlocks } from "./detectors/imbalances";
-import { detectSessionAndReferenceLevels, detectSwingLiquidity } from "./detectors/liquidity";
+import { detectLookbackRanges, detectSessionAndReferenceLevels, detectSwingLiquidity } from "./detectors/liquidity";
 import { detectIndexSessionClocks } from "./detectors/sessions";
 import { detectSwingsAndStructure, type SwingPoint } from "./detectors/swings";
 import { synthesizeReactionNotes } from "./reactions";
@@ -137,6 +137,12 @@ export function evaluateConceptEngine(
 
       const clocks = detectIndexSessionClocks(symbol, candles, replayTime, config);
       tfConcepts.push(...clocks);
+    }
+
+    // 7. IPDA 20 / 40 / 60 trading-day lookback ranges (1D base)
+    if (tf === "1D") {
+      const lookbacks = detectLookbackRanges(symbol, candles, replayTime);
+      tfConcepts.push(...lookbacks);
     }
 
     if (htfCacheKey) {

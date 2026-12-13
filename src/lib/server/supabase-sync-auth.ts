@@ -2,10 +2,20 @@
 /*  Server-Only Supabase Realtime Channel-Scoped ES256 JWT Authority  */
 /*  NEVER import this module from client components or browser code.  */
 /*  Uses Node's built-in node:crypto (zero extra dependencies).       */
+/*                                                                    */
+/*  KEY SEPARATION GUARANTEES:                                        */
+/*  - Distinct audience: `aud = "edgebook:bt-sync"` (not authenticated)*/
+/*  - Explicit purpose:  `token_use = "backtesting_sync"`             */
+/*  - NO `sub` claim:    Postgres `auth.uid()` evaluates to NULL so   */
+/*    backtesting tokens can NEVER satisfy any `auth.uid()` RLS rule. */
+/*  - Strict channel binding: `bt_channel = "bt-sync:<token>"`        */
 /* ------------------------------------------------------------------ */
 
 import crypto from "node:crypto";
 import { SYNC_SESSION_TTL_MS, isValidSyncId, isValidSyncToken } from "@/lib/backtesting/sync-protocol";
+
+export const BT_SYNC_JWT_AUDIENCE = "edgebook:bt-sync" as const;
+export const BT_SYNC_JWT_USE = "backtesting_sync" as const;
 
 export interface SupabaseSyncServerConfig {
   url: string;
@@ -26,14 +36,15 @@ export interface MintedChannelToken {
 
 export interface SyncChannelJwtClaims {
   iss: string;
-  aud: string;
+  aud: typeof BT_SYNC_JWT_AUDIENCE;
   role: "authenticated";
-  sub: string;
+  token_use: typeof BT_SYNC_JWT_USE;
   iat: number;
   exp: number;
   bt_channel: string;
   bt_role: "host" | "client";
   bt_token: string;
+  bt_client_id?: string;
 }
 
 function base64UrlEncode(input: Buffer | string): string {
@@ -84,7 +95,8 @@ export function isSupabaseSyncConfigured(env: NodeJS.ProcessEnv = process.env): 
 
 /**
  * Mints a short-lived (max 4h), channel-scoped ES256 JWT for a single QR sync session.
- * A minted JWT is strictly bound to `bt_channel = "bt-sync:<token>"` and `exp <= expiresAt`.
+ * Intentionally omits `sub` and uses `aud = "edgebook:bt-sync"` so it can NEVER satisfy
+ * any `auth.uid()`-based Postgres RLS table policy.
  */
 export function mintSupabaseSyncJwt(params: {
   token: string;
@@ -110,8 +122,7 @@ export function mintSupabaseSyncJwt(params: {
   }
 
   const channel = channelTopicForToken(params.token);
-  const safeClientId = params.clientId && isValidSyncId(params.clientId) ? params.clientId : "remote";
-  const sub = params.role === "host" ? `bt-host:${params.token}` : `bt-client:${safeClientId}`;
+  const safeClientId = params.clientId && isValidSyncId(params.clientId) ? params.clientId : undefined;
 
   const header = {
     alg: "ES256",
@@ -121,14 +132,15 @@ export function mintSupabaseSyncJwt(params: {
 
   const claims: SyncChannelJwtClaims = {
     iss: `${cfg.url}/auth/v1`,
-    aud: "authenticated",
+    aud: BT_SYNC_JWT_AUDIENCE,
     role: "authenticated",
-    sub,
+    token_use: BT_SYNC_JWT_USE,
     iat: Math.floor(nowMs / 1000),
     exp: Math.floor(clampedExpiresAt / 1000),
     bt_channel: channel,
     bt_role: params.role,
     bt_token: params.token,
+    ...(params.role === "client" && safeClientId ? { bt_client_id: safeClientId } : {}),
   };
 
   const signingInput = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(JSON.stringify(claims))}`;
@@ -148,8 +160,8 @@ export function mintSupabaseSyncJwt(params: {
 }
 
 /**
- * Verifies an ES256 channel-scoped JWT signature, expiry, and channel scope.
- * Used for server-side validation and automated security unit tests.
+ * Verifies an ES256 channel-scoped JWT signature, expiry, purpose/audience separation,
+ * absence of `sub`, and exact channel scope. Rejects user RLS tokens.
  */
 export function verifySupabaseSyncJwt(params: {
   jwt: string;
@@ -164,7 +176,7 @@ export function verifySupabaseSyncJwt(params: {
     const header = JSON.parse(base64UrlDecode(parts[0]).toString("utf8")) as { alg?: string; kid?: string };
     if (header.alg !== "ES256") return { valid: false, reason: "unsupported_alg" };
 
-    const claims = JSON.parse(base64UrlDecode(parts[1]).toString("utf8")) as SyncChannelJwtClaims;
+    const rawClaims = JSON.parse(base64UrlDecode(parts[1]).toString("utf8")) as Record<string, unknown>;
     const publicKey = crypto.createPublicKey(normalizePem(params.privateKeyPem));
     const ok = crypto.verify(
       "sha256",
@@ -174,14 +186,21 @@ export function verifySupabaseSyncJwt(params: {
     );
     if (!ok) return { valid: false, reason: "invalid_signature" };
 
+    const exp = rawClaims.exp;
     const nowSec = Math.floor((params.now ?? Date.now()) / 1000);
-    if (!Number.isFinite(claims.exp) || claims.exp <= nowSec) {
+    if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= nowSec) {
       return { valid: false, reason: "expired" };
     }
-    if (claims.bt_channel !== params.expectedChannel) {
+    if (rawClaims.aud !== BT_SYNC_JWT_AUDIENCE || rawClaims.token_use !== BT_SYNC_JWT_USE) {
+      return { valid: false, reason: "wrong_token_purpose" };
+    }
+    if ("sub" in rawClaims && rawClaims.sub !== undefined) {
+      return { valid: false, reason: "unexpected_sub_claim" };
+    }
+    if (rawClaims.bt_channel !== params.expectedChannel) {
       return { valid: false, reason: "channel_scope_mismatch" };
     }
-    return { valid: true, claims };
+    return { valid: true, claims: rawClaims as unknown as SyncChannelJwtClaims };
   } catch {
     return { valid: false, reason: "verify_error" };
   }

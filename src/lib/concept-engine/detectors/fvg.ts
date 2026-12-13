@@ -197,6 +197,7 @@ export function detectFvgs(
           label: `${ageLabel} IFVG`,
           reason: `${ageLabel} distal edge was closed through — flipped to ${flippedDir} IFVG.`,
           lectureRef: "Core SMC Lecture / Confirmed NY Open Model (FPFVG → IFVG)",
+          originConceptId: fpfvgId,
           priority: fpfvgQualified ? 8 : 3,
         });
       }
@@ -248,6 +249,7 @@ export function detectFvgs(
         label: `${tfShort(timeframe)} IFVG`,
         reason: `Candle body closed through ${tfShort(timeframe)} ${isBisi ? "BISI" : "SIBI"} distal edge, inverting polarity to ${flippedDir}.`,
         lectureRef: "Core SMC Lecture (Inversion Fair Value Gap)",
+        originConceptId: id,
         priority: timeframe === "1m" ? 4 : 6,
       });
     }

@@ -41,7 +41,10 @@ export type ConceptType =
   | "pdl"
   | "pwh"
   | "pwl"
+  | "pwc"
   | "pdc"
+  | "lookback_high"
+  | "lookback_low"
   | "session_high"
   | "session_low"
   | "ny_high"
@@ -174,8 +177,24 @@ export interface ConceptObject {
   reason: string;
   /** Exact mentor lecture/month citation. */
   lectureRef: string;
+  /** Optional origin concept ID (e.g. IFVG referencing the FVG it inverted). */
+  originConceptId?: string;
   /** Visual & collision-avoidance priority (1 = subtle, 10 = highest). */
   priority: number;
+}
+
+export interface SignalLogEntry {
+  id: string;
+  conceptId: string;
+  symbol: string;
+  timeframe: ConceptTimeframe;
+  type: ConceptType;
+  direction: ConceptDirection;
+  time: number;
+  price: number;
+  label: string;
+  reason: string;
+  source: "smt_filtered" | "ltf_pulse";
 }
 
 export type ReactionKind =

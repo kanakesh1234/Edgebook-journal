@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from "react";
 import type { CandleData } from "@/lib/backtesting/data/types";
 import type { ChartPaneConfig } from "@/lib/backtesting/layouts";
+import type { DrawingObject } from "@/lib/backtesting/types";
 import { useBacktest } from "@/lib/backtesting/store";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import {
@@ -11,8 +12,15 @@ import {
   sliceProjectedCandles,
   timeframeToSeconds,
 } from "@/lib/backtesting/engine/candle-aggregator";
+import { uid } from "@/lib/utils";
+import {
+  buildVirtualAutoDrawings,
+  extractConceptIdFromVirtualId,
+} from "@/lib/concept-engine/auto-mark";
+import { useAutoMarkStore } from "@/lib/concept-engine/auto-mark-store";
 import { DEFAULT_CONCEPT_ENGINE_CONFIG } from "@/lib/concept-engine/config";
 import { evaluateConceptEngineCached, evaluateSmtSuiteCached } from "@/lib/concept-engine/eval-cache";
+import { computeAtrAtReplay, selectCleanChartConcepts } from "@/lib/concept-engine/importance";
 import { findCorrelatedSymbol } from "@/lib/concept-engine/detectors/smt";
 import { countPastExamples, findAnotherExample } from "@/lib/concept-engine/mentor-knowledge";
 import {
@@ -32,6 +40,7 @@ import SmtFeedbackStrip from "./concept-engine/smt-feedback-strip";
 const EMPTY_CANDLES: CandleData[] = [];
 const EMPTY_CONCEPTS: ConceptObject[] = [];
 const EMPTY_REACTIONS: ReactionEvent[] = [];
+const EMPTY_DRAWINGS: DrawingObject[] = [];
 
 const ALWAYS_KEEP_TYPES = new Set([
   "fpfvg",
@@ -41,11 +50,14 @@ const ALWAYS_KEEP_TYPES = new Set([
   "pdl",
   "pwh",
   "pwl",
+  "pwc",
   "pdc",
   "ny_high",
   "ny_low",
   "session_high",
   "session_low",
+  "lookback_high",
+  "lookback_low",
   "midnight_open",
   "ny_open_930",
   "settle_window",
@@ -80,6 +92,7 @@ export default function ChartPane({
   const allCandlesMap = useBacktest((s) => s.allCandles);
   const loadedInstruments = useBacktest((s) => s.instruments);
   const panes = useBacktest((s) => s.panes);
+  const userDrawings = useBacktest((s) => s.drawings[pane.symbol]) ?? EMPTY_DRAWINGS;
 
   // Resolve paired correlated instrument for SMT (MNQ<->MES, NQ<->ES, YM<->RTY, etc.)
   const peerSymbol = useMemo(() => {
@@ -101,6 +114,8 @@ export default function ChartPane({
   const peerDailyHist = useBacktest((s) => (peerSymbol ? s.dailyHistoryCandles[peerSymbol] : undefined)) ?? EMPTY_CANDLES;
 
   const conceptEnabled = useConceptEngineUI((s) => s.enabled);
+  const conceptProfile = useConceptEngineUI((s) => s.profile);
+  const conceptCleanMode = useConceptEngineUI((s) => s.cleanMode);
   const conceptMode = useConceptEngineUI((s) => s.mode);
   const practiceRevealed = useConceptEngineUI((s) => s.practiceRevealed);
   const setPracticeRevealed = useConceptEngineUI((s) => s.setPracticeRevealed);
@@ -114,6 +129,11 @@ export default function ChartPane({
   const smtFeedbackProfile = useSmtFeedback((s) => s.profile);
   const recordSmtFeedback = useSmtFeedback((s) => s.recordFeedback);
   const resetSmtFeedback = useSmtFeedback((s) => s.resetFeedback);
+
+  const autoMarkSidecar = useAutoMarkStore((s) => s.sidecar);
+  const adoptConcept = useAutoMarkStore((s) => s.adoptConcept);
+  const deleteConcept = useAutoMarkStore((s) => s.deleteConcept);
+  const deleteAdoptedDrawing = useAutoMarkStore((s) => s.deleteAdoptedDrawing);
 
   // In Practice mode, hide overlays until trader clicks "Reveal & Compare"
   const overlayVisible = conceptEnabled && (conceptMode === "learn" || practiceRevealed);
@@ -206,14 +226,24 @@ export default function ChartPane({
   const allTimes = isSubMinute ? subAllTimes : (projectedBase?.allTimes ?? []);
   const anchorTime = isSubMinute ? (subBars[0]?.time ?? 0) : (base1m[0]?.time ?? 0);
   const tickSize = useMemo(() => resolveInstrumentSpec(pane.symbol).tickSize, [pane.symbol]);
+  const paneBarSec = timeframeToSeconds(pane.timeframe);
 
-  const { visibleConcepts, visibleReactions, allSnapshotConcepts, allSnapshotReactions } = useMemo(() => {
+  const {
+    visibleConcepts,
+    visibleReactions,
+    allSnapshotConcepts,
+    allSnapshotReactions,
+    conceptStats,
+    smtHiddenCount,
+  } = useMemo(() => {
     if (!overlayVisible || currentTime <= 0) {
       return {
         visibleConcepts: EMPTY_CONCEPTS,
         visibleReactions: EMPTY_REACTIONS,
         allSnapshotConcepts: EMPTY_CONCEPTS,
         allSnapshotReactions: EMPTY_REACTIONS,
+        conceptStats: { visibleCount: 0, totalDetected: 0 },
+        smtHiddenCount: 0,
       };
     }
     const candlesByTimeframe: Partial<Record<ConceptTimeframe, readonly CandleData[]>> = {};
@@ -222,7 +252,7 @@ export default function ChartPane({
     if (ceBase15m) candlesByTimeframe["15m"] = sliceProjectedCandles(ceBase15m, currentTime).slice(-300);
     if (ceBase1h) candlesByTimeframe["1h"] = sliceProjectedCandles(ceBase1h, currentTime).slice(-240);
     if (ceBase4h) candlesByTimeframe["4h"] = sliceProjectedCandles(ceBase4h, currentTime).slice(-120);
-    if (ceBase1D) candlesByTimeframe["1D"] = sliceProjectedCandles(ceBase1D, currentTime).slice(-60);
+    if (ceBase1D) candlesByTimeframe["1D"] = sliceProjectedCandles(ceBase1D, currentTime).slice(-75);
 
     const snap = evaluateConceptEngineCached({
       symbol: pane.symbol,
@@ -242,7 +272,7 @@ export default function ChartPane({
       if (peerCe15m) peerByTf["15m"] = sliceProjectedCandles(peerCe15m, currentTime).slice(-300);
       if (peerCe1h) peerByTf["1h"] = sliceProjectedCandles(peerCe1h, currentTime).slice(-240);
       if (peerCe4h) peerByTf["4h"] = sliceProjectedCandles(peerCe4h, currentTime).slice(-120);
-      if (peerCe1D) peerByTf["1D"] = sliceProjectedCandles(peerCe1D, currentTime).slice(-60);
+      if (peerCe1D) peerByTf["1D"] = sliceProjectedCandles(peerCe1D, currentTime).slice(-75);
 
       const smtSuite = evaluateSmtSuiteCached(
         pane.symbol,
@@ -256,12 +286,17 @@ export default function ChartPane({
     }
 
     const preset = DEFAULT_CONCEPT_ENGINE_CONFIG.density[conceptDensity];
+    const candles1mSlice = candlesByTimeframe["1m"] ?? EMPTY_CANDLES;
+    const currentPrice = candles1mSlice.at(-1)?.close ?? chartCandles.at(-1)?.close ?? NaN;
+    const atr1m = computeAtrAtReplay(candles1mSlice.length > 1 ? candles1mSlice : chartCandles, 14);
 
     const filtered = combinedConcepts.filter((c) => {
       if (!conceptCategories[c.category]) return false;
-      if (!conceptTimeframes[c.timeframe]) return false;
-      // Confirmed rule: 1m Mitigation Blocks show in Full density only (hidden in Minimal/Normal)
-      if (!preset.show1mMitigationBlocks && c.type === "mitigation_block" && c.timeframe === "1m") {
+      // HARD RULE: SMT in 1m or higher timeframe stays eligible even when 5m TF toggle is off
+      if (c.type !== "smt_divergence" && !conceptTimeframes[c.timeframe]) {
+        return false;
+      }
+      if (conceptCleanMode !== "show_all" && !preset.show1mMitigationBlocks && c.type === "mitigation_block" && c.timeframe === "1m") {
         return false;
       }
       if (!showSwept && (c.status === "swept" || c.status === "mitigated")) {
@@ -273,31 +308,43 @@ export default function ChartPane({
       return true;
     });
 
-    const bucketCounts = new Map<string, number>();
-    const byRecency = [...filtered].sort((a, b) => b.startTime - a.startTime);
-    const pruned: ConceptObject[] = [];
-    for (const c of byRecency) {
-      // Always keep high-priority structural anchors and HTF (15m+) SMT divergences
-      if (
-        ALWAYS_KEEP_TYPES.has(c.type) ||
-        (c.type === "smt_divergence" && c.timeframe !== "1m" && c.timeframe !== "5m")
-      ) {
-        pruned.push(c);
-        continue;
-      }
-      const key = `${c.timeframe}:${c.type}:${c.direction}`;
-      const limit =
-        c.type === "mss"
-          ? preset.bucketLimitMss
-          : c.type === "smt_divergence"
-            ? Math.max(1, Math.min(2, preset.bucketLimit1m))
+    let pruned: ConceptObject[];
+    let hiddenSmt = 0;
+    if (conceptProfile === "my_setup") {
+      const cleanRes = selectCleanChartConcepts({
+        concepts: filtered,
+        currentPrice,
+        atr: atr1m,
+        replayTime: currentTime,
+        profile: conceptProfile,
+        viewMode: conceptCleanMode,
+        selectedConceptId,
+      });
+      pruned = cleanRes.visible;
+      hiddenSmt = cleanRes.stats.smtFilteredToLogCount;
+    } else if (conceptCleanMode === "show_all") {
+      pruned = filtered;
+    } else {
+      const bucketCounts = new Map<string, number>();
+      const byRecency = [...filtered].sort((a, b) => b.startTime - a.startTime);
+      pruned = [];
+      for (const c of byRecency) {
+        if (ALWAYS_KEEP_TYPES.has(c.type) || c.type === "smt_divergence") {
+          pruned.push(c);
+          continue;
+        }
+        const key = `${c.timeframe}:${c.type}:${c.direction}`;
+        const limit =
+          c.type === "mss"
+            ? preset.bucketLimitMss
             : c.timeframe === "1m"
               ? preset.bucketLimit1m
               : preset.bucketLimitHtf;
-      const cur = bucketCounts.get(key) ?? 0;
-      if (cur < limit) {
-        bucketCounts.set(key, cur + 1);
-        pruned.push(c);
+        const cur = bucketCounts.get(key) ?? 0;
+        if (cur < limit) {
+          bucketCounts.set(key, cur + 1);
+          pruned.push(c);
+        }
       }
     }
 
@@ -322,6 +369,11 @@ export default function ChartPane({
       visibleReactions: rankedReactions,
       allSnapshotConcepts: combinedConcepts,
       allSnapshotReactions: combinedReactions,
+      conceptStats: {
+        visibleCount: rankedConcepts.length,
+        totalDetected: combinedConcepts.length,
+      },
+      smtHiddenCount: hiddenSmt,
     };
   }, [
     overlayVisible,
@@ -341,6 +393,9 @@ export default function ChartPane({
     peerCe1D,
     pane.symbol,
     tickSize,
+    chartCandles,
+    conceptProfile,
+    conceptCleanMode,
     conceptCategories,
     conceptTimeframes,
     conceptDensity,
@@ -349,6 +404,106 @@ export default function ChartPane({
     selectedConceptId,
     smtFeedbackProfile,
   ]);
+
+  // Part 2: Build virtual editable auto-marked drawings (computed, never stored until touched)
+  const autoMarkResult = useMemo(() => {
+    if (!overlayVisible || currentTime <= 0) {
+      return {
+        virtualDrawings: EMPTY_DRAWINGS,
+        handledConceptIds: new Set<string>(),
+        metaByDrawingId: new Map(),
+        conceptByDrawingId: new Map<string, ConceptObject>(),
+      };
+    }
+    return buildVirtualAutoDrawings({
+      concepts: visibleConcepts,
+      allConcepts: allSnapshotConcepts,
+      replayTime: currentTime,
+      sidecar: autoMarkSidecar,
+      userDrawings,
+      profile: conceptProfile,
+      viewMode: conceptCleanMode,
+      barSec: paneBarSec,
+    });
+  }, [
+    overlayVisible,
+    currentTime,
+    visibleConcepts,
+    allSnapshotConcepts,
+    autoMarkSidecar,
+    userDrawings,
+    conceptProfile,
+    conceptCleanMode,
+    paneBarSec,
+  ]);
+
+  const autoVisibleConceptIds = useMemo(() => {
+    const out = new Set<string>();
+    for (const c of autoMarkResult.conceptByDrawingId.values()) out.add(c.id);
+    return out;
+  }, [autoMarkResult]);
+
+  const autoMarkStats = useMemo(() => {
+    const smtVisibleCount = visibleConcepts.filter((c) => c.type === "smt_divergence").length;
+    return {
+      virtualCount: autoMarkResult.virtualDrawings.length,
+      adoptedCount: Object.keys(autoMarkSidecar.adopted).length,
+      deletedCount: autoMarkSidecar.deleted.length,
+      smtVisibleCount,
+      smtHiddenCount,
+    };
+  }, [autoMarkResult.virtualDrawings.length, autoMarkSidecar.adopted, autoMarkSidecar.deleted.length, visibleConcepts, smtHiddenCount]);
+
+  // Adopt a virtual drawing into persistent v1 user drawings on first touch (move / resize / restyle / lock / coord-edit)
+  const handleAdoptVirtual = useCallback(
+    (virtualDrawing: DrawingObject, patch?: Partial<DrawingObject>): DrawingObject | null => {
+      const stableId = extractConceptIdFromVirtualId(virtualDrawing.id);
+      if (!stableId) return null;
+      const adopted: DrawingObject = {
+        ...virtualDrawing,
+        ...(patch ?? {}),
+        id: uid("drw"),
+      };
+      const st = useBacktest.getState();
+      st.addDrawing(pane.symbol, adopted);
+      adoptConcept(stableId, adopted.id);
+      if (!adopted.hidden) st.selectDrawing(adopted.id);
+      else st.selectDrawing(null);
+      return adopted;
+    },
+    [pane.symbol, adoptConcept],
+  );
+
+  const handleDeleteVirtual = useCallback(
+    (virtualId: string) => {
+      const stableId = extractConceptIdFromVirtualId(virtualId);
+      if (!stableId) return;
+      deleteConcept(stableId);
+    },
+    [deleteConcept],
+  );
+
+  const handleDeleteUserDrawing = useCallback(
+    (drawingId: string) => {
+      deleteAdoptedDrawing(drawingId);
+    },
+    [deleteAdoptedDrawing],
+  );
+
+  const handleLearnDrawing = useCallback(
+    (drawingId: string) => {
+      const c = autoMarkResult.conceptByDrawingId.get(drawingId);
+      if (!c) return;
+      setSelectedConceptId(c.id);
+      setSeenExampleIds([c.id]);
+    },
+    [autoMarkResult.conceptByDrawingId],
+  );
+
+  const hasLearnForDrawing = useCallback(
+    (drawingId: string) => autoMarkResult.conceptByDrawingId.has(drawingId),
+    [autoMarkResult.conceptByDrawingId],
+  );
 
   const selectedConcept = useMemo(
     () => (overlayVisible && selectedConceptId ? allSnapshotConcepts.find((c) => c.id === selectedConceptId) ?? null : null),
@@ -444,11 +599,23 @@ export default function ChartPane({
         reactions={visibleReactions}
         conceptsEnabled={overlayVisible}
         conceptDensity={conceptDensity}
+        conceptCleanMode={conceptCleanMode}
+        conceptStats={conceptStats}
         showReactionNotes={showReactionNotes}
         selectedConceptId={selectedConcept?.id ?? null}
         onSelectConcept={handleSelectConcept}
         replayTime={currentTime}
         smtFeedbackProfile={overlayVisible ? smtFeedbackProfile : null}
+        virtualDrawings={autoMarkResult.virtualDrawings}
+        autoMeta={autoMarkResult.metaByDrawingId}
+        suppressedConceptIds={autoMarkResult.handledConceptIds}
+        autoVisibleConceptIds={autoVisibleConceptIds}
+        autoMarkStats={autoMarkStats}
+        onAdoptVirtual={handleAdoptVirtual}
+        onDeleteVirtual={handleDeleteVirtual}
+        onDeleteUserDrawing={handleDeleteUserDrawing}
+        onLearnDrawing={handleLearnDrawing}
+        hasLearnForDrawing={hasLearnForDrawing}
         onLoadMoreHistory={handleLoadMoreHistory}
         onUpdatePositionRisk={handleUpdatePositionRisk}
         onUpdatePendingOrderPrice={handleUpdatePendingOrderPrice}

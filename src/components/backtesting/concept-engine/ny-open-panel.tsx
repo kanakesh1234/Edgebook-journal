@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CandleData } from "@/lib/backtesting/data/types";
 import {
   buildProjectedTimeframeBase,
@@ -10,10 +10,18 @@ import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import { useBacktest } from "@/lib/backtesting/store";
 import { findCorrelatedSymbol } from "@/lib/concept-engine/detectors/smt";
 import { evaluateConceptEngineCached, evaluateSmtSuiteCached } from "@/lib/concept-engine/eval-cache";
+import { computeAtrAtReplay, selectCleanChartConcepts } from "@/lib/concept-engine/importance";
 import {
   evaluateNyOpenChecklist,
   type ChecklistStepStatus,
 } from "@/lib/concept-engine/ny-open-checklist";
+import {
+  smtTimeframeLabel,
+  summarizeSmtFeedbackProfile,
+  type SmtFeedbackReason,
+  type SmtFeedbackSentiment,
+} from "@/lib/concept-engine/smt-feedback";
+import type { SignalLogEntry } from "@/lib/concept-engine/types";
 import {
   evaluateClosedTradeReview,
   evaluateLiveTradeCoaching,
@@ -21,38 +29,145 @@ import {
 import type { ConceptTimeframe } from "@/lib/concept-engine/types";
 import { useSmtFeedback } from "@/lib/concept-engine/smt-feedback-store";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
-import SmtFeedbackControls, { type SmtFeedbackSubmitPayload } from "./smt-feedback-controls";
-import SmtFeedbackStrip from "./smt-feedback-strip";
+import type { SmtFeedbackSubmitPayload } from "./smt-feedback-controls";
+import "./concept-surfaces.css";
 
 const EMPTY_CANDLES: CandleData[] = [];
 
-function statusBadge(status: ChecklistStepStatus) {
+const SHORT_STEP_TITLES: Record<number, string> = {
+  1: "HTF Bias",
+  2: "Open & Settle",
+  3: "1m SMT + HTF",
+  4: "Key-Level + SMT",
+  5: "Entry Zone",
+  6: "Stop, Partials & ≥5R",
+};
+
+function statusLabel(status: ChecklistStepStatus): string {
   switch (status) {
     case "met":
-      return {
-        label: "MET",
-        cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-        dot: "bg-emerald-400",
-      };
+      return "MET";
     case "waiting":
-      return {
-        label: "WAIT",
-        cls: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-        dot: "bg-amber-400",
-      };
+      return "WAIT";
     case "failed":
-      return {
-        label: "FAIL",
-        cls: "bg-rose-500/15 text-rose-400 border-rose-500/30",
-        dot: "bg-rose-400",
-      };
+      return "FAIL";
     default:
-      return {
-        label: "SOON",
-        cls: "bg-slate-500/15 text-slate-400 border-slate-500/25",
-        dot: "bg-slate-500",
-      };
+      return "SOON";
   }
+}
+
+function StatusGlyph({ status, pop }: { status: ChecklistStepStatus; pop: boolean }) {
+  const label = statusLabel(status);
+  return (
+    <span
+      className={`ce-status-glyph${pop ? " ce-status-glyph--pop" : ""}`}
+      role="img"
+      aria-label={label}
+      title={label}
+    >
+      {status === "met" ? (
+        <svg width={18} height={18} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <circle cx="10" cy="10" r="8.5" fill="var(--ce-green)" />
+          <path
+            d="M6.5 10.2L8.9 12.6L13.6 7.6"
+            stroke="#ffffff"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ) : status === "failed" ? (
+        <svg width={18} height={18} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <circle cx="10" cy="10" r="8.5" fill="color-mix(in srgb, var(--ce-red) 18%, transparent)" stroke="var(--ce-red)" strokeWidth="1.4" />
+          <path
+            d="M7.3 7.3L12.7 12.7M12.7 7.3L7.3 12.7"
+            stroke="var(--ce-red)"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+        </svg>
+      ) : status === "waiting" ? (
+        <svg width={18} height={18} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <circle cx="10" cy="10" r="8" stroke="var(--ce-amber)" strokeWidth="1.5" strokeDasharray="3 2.5" />
+          <circle cx="10" cy="10" r="2.5" fill="var(--ce-amber)" />
+        </svg>
+      ) : (
+        <svg width={18} height={18} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <circle cx="10" cy="10" r="7.8" stroke="var(--ce-ink-3)" strokeWidth="1.4" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
+function ChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={`ce-chevron${open ? " is-open" : ""}`}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6 3.5L10.5 8L6 12.5" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg
+      width={12}
+      height={12}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M4 4L12 12M12 4L4 12" />
+    </svg>
+  );
+}
+
+function ThumbUpIcon() {
+  return (
+    <svg
+      width={13}
+      height={13}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6.5 9.5V16.5H3.8C3.35 16.5 3 16.15 3 15.7V10.3C3 9.85 3.35 9.5 3.8 9.5H6.5ZM6.5 9.5L9.6 3.9C10.1 3.1 11.4 3.45 11.4 4.4V7.8H15.3C16.35 7.8 17.1 8.8 16.85 9.8L15.75 14.8C15.55 15.8 14.65 16.5 13.65 16.5H6.5" />
+    </svg>
+  );
+}
+
+function ThumbDownIcon() {
+  return (
+    <svg
+      width={13}
+      height={13}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6.5 10.5V3.5H3.8C3.35 3.5 3 3.85 3 4.3V9.7C3 10.15 3.35 10.5 3.8 10.5H6.5ZM6.5 10.5L9.6 16.1C10.1 16.9 11.4 16.55 11.4 15.6V12.2H15.3C16.35 12.2 17.1 11.2 16.85 10.2L15.75 5.2C15.55 4.2 14.65 3.5 13.65 3.5H6.5" />
+    </svg>
+  );
 }
 
 interface Props {
@@ -70,11 +185,14 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
   const closedTrades = useBacktest((s) => s.closedTrades);
 
   const conceptEnabled = useConceptEngineUI((s) => s.enabled);
+  const conceptProfile = useConceptEngineUI((s) => s.profile);
+  const conceptCleanMode = useConceptEngineUI((s) => s.cleanMode);
   const conceptMode = useConceptEngineUI((s) => s.mode);
   const practiceRevealed = useConceptEngineUI((s) => s.practiceRevealed);
   const smtFeedbackProfile = useSmtFeedback((s) => s.profile);
   const recordSmtFeedback = useSmtFeedback((s) => s.recordFeedback);
   const resetSmtFeedback = useSmtFeedback((s) => s.resetFeedback);
+
   const handleSmtFeedback = (payload: SmtFeedbackSubmitPayload) => {
     recordSmtFeedback({
       sentiment: payload.sentiment,
@@ -90,6 +208,15 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
   };
 
   const [dismissedTradeId, setDismissedTradeId] = useState<string | null>(null);
+  const [signalsOpen, setSignalsOpen] = useState(false);
+  const [verdictExpanded, setVerdictExpanded] = useState(false);
+  const [openSteps, setOpenSteps] = useState<number[]>([]);
+  const [selectedReasons, setSelectedReasons] = useState<SmtFeedbackReason[]>(["timeframe"]);
+  const [lastSmtVote, setLastSmtVote] = useState<{ conceptId: string; sentiment: SmtFeedbackSentiment } | null>(null);
+
+  // Track status transitions per step so glyph pop runs ONLY on actual status changes (never on unrelated replay ticks)
+  const prevStatusesRef = useRef<Record<number, ChecklistStepStatus>>({});
+  const [poppedSteps, setPoppedSteps] = useState<Record<number, boolean>>({});
 
   const primarySymbol = activeInstrument || panes[0]?.symbol || "MNQ";
 
@@ -133,9 +260,9 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
   const primaryTick = useMemo(() => resolveInstrumentSpec(primarySymbol).tickSize, [primarySymbol]);
   const peerTick = useMemo(() => (peerSymbol ? resolveInstrumentSpec(peerSymbol).tickSize : primaryTick), [peerSymbol, primaryTick]);
 
-  const { checklist, curPrimaryPrice, curPeerPrice } = useMemo(() => {
+  const { checklist, curPrimaryPrice, curPeerPrice, hiddenSignals } = useMemo(() => {
     if (!conceptEnabled || currentTime <= 0) {
-      return { checklist: null, curPrimaryPrice: 0, curPeerPrice: 0 };
+      return { checklist: null, curPrimaryPrice: 0, curPeerPrice: 0, hiddenSignals: [] as SignalLogEntry[] };
     }
     const pByTf: Partial<Record<ConceptTimeframe, readonly CandleData[]>> = {};
     if (pProj1m) pByTf["1m"] = sliceProjectedCandles(pProj1m, currentTime).slice(-1600);
@@ -195,13 +322,27 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
       peerTickSize: peerTick,
     });
 
+    const curPx = p1m[p1m.length - 1]?.close ?? 0;
+    const atr1m = computeAtrAtReplay(p1m, 14);
+    const cleanRes = selectCleanChartConcepts({
+      concepts: [...primarySnapshot.concepts, ...smtSuite.primaryConcepts],
+      currentPrice: curPx,
+      atr: atr1m,
+      replayTime: currentTime,
+      profile: conceptProfile,
+      viewMode: conceptCleanMode,
+    });
+
     return {
       checklist: evaluated,
-      curPrimaryPrice: p1m[p1m.length - 1]?.close ?? 0,
+      curPrimaryPrice: curPx,
       curPeerPrice: c1m[c1m.length - 1]?.close ?? 0,
+      hiddenSignals: cleanRes.hiddenSignals,
     };
   }, [
     conceptEnabled,
+    conceptProfile,
+    conceptCleanMode,
     currentTime,
     primarySymbol,
     peerSymbol,
@@ -221,6 +362,26 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
     cProj1D,
   ]);
 
+  // Detect real status changes per step to pop the glyph once
+  const stepStatusSig = checklist ? checklist.steps.map((s) => `${s.number}:${s.status}`).join("|") : "";
+  useEffect(() => {
+    if (!checklist) return;
+    const prev = prevStatusesRef.current;
+    const changed: Record<number, boolean> = {};
+    let hasChanges = false;
+    for (const st of checklist.steps) {
+      if (prev[st.number] !== undefined && prev[st.number] !== st.status) {
+        changed[st.number] = true;
+        hasChanges = true;
+      }
+      prev[st.number] = st.status;
+    }
+    if (!hasChanges) return;
+    setPoppedSteps(changed);
+    const timer = setTimeout(() => setPoppedSteps({}), 340);
+    return () => clearTimeout(timer);
+  }, [stepStatusSig, checklist]);
+
   // Step E: Live trade coaching for active position
   const activePos = openPositions[0] ?? null;
   const liveCoaching = useMemo(() => {
@@ -236,19 +397,24 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
     return evaluateClosedTradeReview(lastClosed, checklist, undefined, closedTrades);
   }, [lastClosed, closedTrades, dismissedTradeId, checklist]);
 
+  const smtFeedbackSummary = useMemo(
+    () => summarizeSmtFeedbackProfile(smtFeedbackProfile).summaryText,
+    [smtFeedbackProfile],
+  );
+
   if (!conceptEnabled || !checklist) return null;
 
   // In Practice mode before Reveal, keep checklist answers hidden so nothing is spoiled
   const hiddenForPractice = conceptMode === "practice" && !practiceRevealed;
 
-  const gradeBadge =
+  const gradePillClass =
     checklist.grade === "A++"
-      ? "bg-amber-400/20 text-amber-300 border-amber-400/40"
+      ? "ce-status-pill ce-status-pill--gold"
       : checklist.grade === "A"
-        ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/35"
+        ? "ce-status-pill ce-status-pill--green"
         : checklist.overallStatus === "no_valid_setup"
-          ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
-          : "bg-sky-500/15 text-sky-300 border-sky-500/30";
+          ? "ce-status-pill ce-status-pill--red"
+          : "ce-status-pill ce-status-pill--blue";
 
   const gradeText =
     checklist.grade !== "NONE"
@@ -261,199 +427,616 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
             ? "PRE-OPEN"
             : "SCAN";
 
+  const metCount = checklist.steps.filter((s) => s.status === "met").length;
+  const totalSteps = checklist.steps.length || 6;
+  const primaryReason = checklist.noSetupReason || checklist.headline;
+
+  const toggleStep = (stepNumber: number, multi: boolean) => {
+    setOpenSteps((prev) => {
+      const isOpen = prev.includes(stepNumber);
+      if (multi) {
+        return isOpen ? prev.filter((n) => n !== stepNumber) : [...prev, stepNumber];
+      }
+      return isOpen ? [] : [stepNumber];
+    });
+  };
+
+  const toggleReason = (reason: SmtFeedbackReason) => {
+    setSelectedReasons((prev) =>
+      prev.includes(reason) ? prev.filter((r) => r !== reason) : [...prev, reason],
+    );
+  };
+
+  const submitSmtVote = (sentiment: SmtFeedbackSentiment) => {
+    const ref = checklist.primarySmtRef;
+    if (!ref) return;
+    handleSmtFeedback({
+      sentiment,
+      conceptId: ref.conceptId,
+      timeframe: ref.timeframe,
+      pairKey: ref.pairKey,
+      replayTime: currentTime,
+      source: "ny_checklist_grade",
+      reasons: selectedReasons,
+      recencyScore: ref.recencyScore,
+      proximityScore: ref.proximityScore,
+    });
+    setLastSmtVote({ conceptId: ref.conceptId, sentiment });
+  };
+
+  const activeVoteForRef =
+    checklist.primarySmtRef && lastSmtVote?.conceptId === checklist.primarySmtRef.conceptId
+      ? lastSmtVote.sentiment
+      : null;
+
   return (
     <section
       aria-label="Guided NY 9:30 Open Checklist"
-      className={
-        compact
-          ? "fixed inset-x-2 bottom-14 z-30 max-h-[56vh] overflow-y-auto rounded-2xl border border-white/12 bg-[#0d111a]/95 p-3 text-slate-100 shadow-2xl backdrop-blur-xl"
-          : "flex h-full w-full min-w-0 flex-col overflow-y-auto bg-[#0d111a]/95 p-3 text-slate-100 backdrop-blur-xl"
-      }
+      className={compact ? "ce-panel ce-panel--compact" : "ce-panel"}
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[12px] font-semibold tracking-tight text-slate-100">
+      <header className="ce-panel-header">
+        <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+            <h2 className="ce-title" style={{ margin: 0, whiteSpace: "nowrap" }}>
               NY 9:30 Checklist
-            </span>
-            {!hiddenForPractice && (
-              <span className={`rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide ${gradeBadge}`}>
-                {gradeText}
-              </span>
-            )}
+            </h2>
+            {!hiddenForPractice && <span className={gradePillClass}>{gradeText}</span>}
           </div>
-          <p className="mt-0.5 truncate text-[10.5px] text-slate-400">
+          <p
+            className="ce-sub"
+            style={{
+              margin: 0,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
             {primarySymbol}
-            {peerSymbol ? ` ↔ ${peerSymbol}` : " · Single instrument"}
+            {peerSymbol ? ` ⇔ ${peerSymbol}` : " · Single instrument"}
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close NY 9:30 Checklist"
-          className="rounded-md px-1.5 py-0.5 text-[12px] text-slate-400 hover:bg-white/10 hover:text-slate-100"
+          className="ce-close-btn ce-tap"
         >
-          ✕
+          <CloseIcon />
         </button>
-      </div>
+      </header>
 
-      {hiddenForPractice ? (
-        <div className="mt-3 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-[11px] text-amber-200">
-          Practice Mode active — mark your own NY 9:30 bias, SMT, and entry first, then click{" "}
-          <b>Reveal &amp; Compare</b>.
-        </div>
-      ) : (
-        <>
-          {/* Headline Status */}
-          <div className="mt-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-2">
-            <div className="text-[11.5px] font-semibold text-slate-100">{checklist.headline}</div>
-            {checklist.noSetupReason && (
-              <p className="mt-1 text-[10.5px] leading-snug text-rose-300/90">
-                {checklist.noSetupReason}
-              </p>
-            )}
-            {checklist.htfConflictSummary && (
-              <div className="mt-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[10px] leading-snug text-amber-200">
-                <b>HTF SMT Conflict:</b> {checklist.htfConflictSummary}
-              </div>
-            )}
-            {checklist.primarySmtRef && (
-              <div className="mt-2">
-                <SmtFeedbackControls
-                  conceptId={checklist.primarySmtRef.conceptId}
-                  timeframe={checklist.primarySmtRef.timeframe}
-                  pairKey={checklist.primarySmtRef.pairKey}
-                  replayTime={currentTime}
-                  source="ny_checklist_grade"
-                  recencyScore={checklist.primarySmtRef.recencyScore}
-                  proximityScore={checklist.primarySmtRef.proximityScore}
-                  compact
-                  onSubmit={handleSmtFeedback}
-                />
-              </div>
-            )}
-            {smtFeedbackProfile.events.length > 0 && (
-              <div className="mt-2">
-                <SmtFeedbackStrip profile={smtFeedbackProfile} onReset={resetSmtFeedback} compact />
-              </div>
-            )}
+      <div className="ce-panel-scroll">
+        {hiddenForPractice ? (
+          <div
+            style={{
+              borderRadius: 16,
+              padding: "12px 14px",
+              background: "color-mix(in srgb, var(--ce-amber) 11%, transparent)",
+              border: "0.5px solid color-mix(in srgb, var(--ce-amber) 28%, transparent)",
+              color: "var(--ce-ink)",
+            }}
+          >
+            <div className="ce-body" style={{ fontWeight: 600, color: "var(--ce-amber)" }}>
+              Practice Mode
+            </div>
+            <p className="ce-body" style={{ margin: "4px 0 0", color: "var(--ce-ink-2)" }}>
+              Mark your own NY 9:30 bias, SMT, and entry first, then click{" "}
+              <strong style={{ color: "var(--ce-ink)", fontWeight: 600 }}>Reveal &amp; Compare</strong>.
+            </p>
           </div>
-
-          {/* 6 Guided Steps */}
-          <ol className="mt-2.5 space-y-1.5">
-            {checklist.steps.map((st) => {
-              const badge = statusBadge(st.status);
-              return (
-                <li
-                  key={st.number}
-                  className="rounded-xl border border-white/8 bg-white/[0.025] px-2.5 py-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-slate-200">
-                      {st.number}. {st.title}
-                    </span>
-                    <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${badge.cls}`}>
-                      {badge.label}
-                    </span>
+        ) : (
+          <>
+            {/* Slim Verdict Summary Card */}
+            <div className="ce-verdict-card">
+              <button
+                type="button"
+                aria-expanded={verdictExpanded}
+                className="ce-verdict-trigger ce-tap"
+                onClick={() => setVerdictExpanded((v) => !v)}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10, width: "100%" }}>
+                  <div className="ce-progress-bar" aria-hidden="true">
+                    {checklist.steps.map((st) => (
+                      <span
+                        key={st.number}
+                        className={`ce-progress-seg ce-progress-seg--${st.status}`}
+                      />
+                    ))}
                   </div>
-                  <p className="mt-1 text-[10.5px] leading-snug text-slate-300">{st.reason}</p>
-                  {st.details && st.details.length > 0 && (
-                    <ul className="mt-1 space-y-0.5 border-t border-white/6 pt-1 text-[10px] text-slate-400">
-                      {st.details.map((d, idx) => (
-                        <li key={idx} className="truncate">
-                          · {d}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-
-          {/* Step E: Live Trade Management Coaching */}
-          {liveCoaching && (
-            <div className="mt-3 rounded-xl border border-sky-400/30 bg-sky-500/10 p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-sky-200">
-                  Live Coach · {liveCoaching.symbol} {liveCoaching.side.toUpperCase()}
-                </span>
-                {liveCoaching.liveR !== null && (
                   <span
-                    className={`font-mono text-[10.5px] font-semibold ${
-                      liveCoaching.liveR >= 0 ? "text-emerald-300" : "text-rose-300"
-                    }`}
+                    className="ce-sub"
+                    style={{
+                      flex: "none",
+                      fontVariantNumeric: "tabular-nums",
+                      fontWeight: 550,
+                    }}
                   >
-                    {liveCoaching.liveR >= 0 ? "+" : ""}
-                    {liveCoaching.liveR.toFixed(2)}R
+                    {metCount} of {totalSteps} met
                   </span>
-                )}
-              </div>
-              <p className="mt-1 text-[10.5px] text-slate-200">{liveCoaching.stopNote}</p>
-              <div className="mt-1.5 flex flex-wrap gap-2 font-mono text-[10px] text-slate-300">
-                <span>
-                  SL: {liveCoaching.actualStop !== null ? liveCoaching.actualStop.toFixed(2) : "None"}
-                </span>
-                {liveCoaching.plannedRR !== null && (
-                  <span>Plan R:R: {liveCoaching.plannedRR.toFixed(1)}R</span>
-                )}
-              </div>
-              {liveCoaching.partials.length > 0 && (
-                <div className="mt-1.5 border-t border-white/10 pt-1.5">
-                  <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
-                    Suggested Partials (you set size)
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, width: "100%" }}>
+                  <span
+                    className="ce-body"
+                    style={{
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      color: checklist.noSetupReason ? "var(--ce-ink)" : "var(--ce-ink-2)",
+                    }}
+                  >
+                    {primaryReason}
+                  </span>
+                  {checklist.htfConflictSummary && (
+                    <span
+                      className="ce-status-pill ce-status-pill--gold"
+                      style={{ height: 18, padding: "0 6px" }}
+                      title={checklist.htfConflictSummary}
+                    >
+                      HTF conflict
+                    </span>
+                  )}
+                </div>
+              </button>
+
+              <div className={`ce-collapse${verdictExpanded ? " is-open" : ""}`} aria-hidden={!verdictExpanded}>
+                <div className="ce-collapse-inner">
+                  <div
+                    style={{
+                      padding: "0 12px 11px",
+                      borderTop: "0.5px solid var(--ce-sep)",
+                      paddingTop: 9,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                    }}
+                  >
+                    <div className="ce-body" style={{ fontWeight: 550 }}>
+                      {checklist.headline}
+                    </div>
+                    {checklist.noSetupReason && (
+                      <p className="ce-sub" style={{ margin: 0, color: "var(--ce-red)" }}>
+                        {checklist.noSetupReason}
+                      </p>
+                    )}
+                    {checklist.htfConflictSummary && (
+                      <div
+                        className="ce-sub"
+                        style={{
+                          borderRadius: 10,
+                          padding: "6px 8px",
+                          background: "color-mix(in srgb, var(--ce-amber) 11%, transparent)",
+                          border: "0.5px solid color-mix(in srgb, var(--ce-amber) 28%, transparent)",
+                          color: "var(--ce-ink)",
+                        }}
+                      >
+                        <strong style={{ color: "var(--ce-amber)", fontWeight: 600 }}>HTF SMT Conflict: </strong>
+                        {checklist.htfConflictSummary}
+                      </div>
+                    )}
                   </div>
-                  <div className="mt-1 space-y-0.5 text-[10px]">
-                    {liveCoaching.partials.map((p) => (
-                      <div key={p.conceptId} className="flex items-center justify-between text-slate-200">
-                        <span className={p.reached ? "text-emerald-300 line-through" : ""}>
-                          {p.reached ? "✓ " : "○ "}
-                          {p.label}
+                </div>
+              </div>
+            </div>
+
+            {/* Compact 1-Row SMT Display Emphasis */}
+            {checklist.primarySmtRef && (
+              <div
+                className="ce-smt-row"
+                data-testid="smt-feedback-controls-ny_checklist_grade"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    data-testid="smt-reason-tf-ny_checklist_grade"
+                    aria-pressed={selectedReasons.includes("timeframe")}
+                    className="ce-chip"
+                    onClick={() => toggleReason("timeframe")}
+                  >
+                    {smtTimeframeLabel(checklist.primarySmtRef.timeframe)} SMT
+                  </button>
+                  {checklist.primarySmtRef.pairKey && (
+                    <button
+                      type="button"
+                      data-testid="smt-reason-pair-ny_checklist_grade"
+                      aria-pressed={selectedReasons.includes("pair")}
+                      className="ce-chip"
+                      onClick={() => toggleReason("pair")}
+                    >
+                      {checklist.primarySmtRef.pairKey}
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 5, flex: "none" }}>
+                  <button
+                    type="button"
+                    data-testid="smt-more-btn-ny_checklist_grade"
+                    aria-label="More like this"
+                    title="More like this"
+                    className={`ce-icon-btn ce-tap${activeVoteForRef === "more" ? " is-up" : ""}`}
+                    onClick={() => submitSmtVote("more")}
+                  >
+                    <ThumbUpIcon />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="smt-less-btn-ny_checklist_grade"
+                    aria-label="Less like this"
+                    title="Less like this"
+                    className={`ce-icon-btn ce-tap${activeVoteForRef === "less" ? " is-down" : ""}`}
+                    onClick={() => submitSmtVote("less")}
+                  >
+                    <ThumbDownIcon />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Compact SMT Feedback Summary & Reset */}
+            {smtFeedbackSummary && (
+              <div
+                role="status"
+                data-testid="smt-feedback-strip"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  padding: "6px 10px",
+                  borderRadius: 12,
+                  background: "color-mix(in srgb, var(--ce-amber) 10%, transparent)",
+                  border: "0.5px solid color-mix(in srgb, var(--ce-amber) 28%, transparent)",
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <span
+                  data-testid="smt-feedback-strip-text"
+                  className="ce-sub"
+                  style={{
+                    color: "var(--ce-ink)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    minWidth: 0,
+                  }}
+                >
+                  {smtFeedbackSummary}
+                </span>
+                <button
+                  type="button"
+                  data-testid="smt-feedback-reset-btn"
+                  onClick={resetSmtFeedback}
+                  className="ce-chip ce-tap"
+                  style={{ height: 22, padding: "0 8px", flex: "none" }}
+                >
+                  Reset
+                </button>
+              </div>
+            )}
+
+            {/* 6 Collapsed Checklist Steps (Accordion; Option-click for multi-open) */}
+            <ol className="ce-steps-card" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+              {checklist.steps.map((st) => {
+                const isOpen = openSteps.includes(st.number);
+                const shortTitle = SHORT_STEP_TITLES[st.number] ?? st.title;
+                const pop = Boolean(poppedSteps[st.number]);
+                return (
+                  <li key={st.number} className="ce-step">
+                    <span
+                      className={`ce-step-accent ce-step-accent--${st.status}`}
+                      aria-hidden="true"
+                    />
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      className="ce-step-btn ce-tap"
+                      onClick={(e) => toggleStep(st.number, e.altKey)}
+                      title="Click to expand · Option-click to open multiple"
+                    >
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                        <StatusGlyph status={st.status} pop={pop} />
+                        <span
+                          className="ce-sub"
+                          style={{
+                            width: 14,
+                            flex: "none",
+                            fontVariantNumeric: "tabular-nums",
+                            fontWeight: 550,
+                          }}
+                        >
+                          {st.number}
                         </span>
-                        <span className="font-mono text-slate-300">
+                        <span
+                          className="ce-body"
+                          style={{
+                            fontWeight: 500,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {shortTitle}
+                        </span>
+                      </span>
+                      <ChevronIcon open={isOpen} />
+                    </button>
+
+                    <div className={`ce-collapse${isOpen ? " is-open" : ""}`} aria-hidden={!isOpen}>
+                      <div className="ce-collapse-inner">
+                        <div className="ce-step-detail">
+                          <p className="ce-body" style={{ margin: 0, color: "var(--ce-ink-2)" }}>
+                            {st.reason}
+                          </p>
+                          {st.details && st.details.length > 0 && (
+                            <ul
+                              style={{
+                                listStyle: "none",
+                                margin: 0,
+                                padding: "6px 0 0",
+                                borderTop: "0.5px solid var(--ce-sep)",
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: 3,
+                              }}
+                            >
+                              {st.details.map((d, idx) => (
+                                <li
+                                  key={idx}
+                                  className="ce-sub"
+                                  style={{
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  · {d}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+
+            {/* Step E: Live Trade Management Coaching */}
+            {liveCoaching && (
+              <div
+                style={{
+                  borderRadius: 16,
+                  padding: "11px 12px",
+                  background: "var(--ce-accent-soft)",
+                  border: "0.5px solid color-mix(in srgb, var(--ce-accent) 30%, transparent)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <span className="ce-body" style={{ fontWeight: 600, color: "var(--ce-accent)" }}>
+                    Live Coach · {liveCoaching.symbol} {liveCoaching.side.toUpperCase()}
+                  </span>
+                  {liveCoaching.liveR !== null && (
+                    <span
+                      className="ce-sub"
+                      style={{
+                        fontWeight: 650,
+                        fontVariantNumeric: "tabular-nums",
+                        color: liveCoaching.liveR >= 0 ? "var(--ce-green)" : "var(--ce-red)",
+                      }}
+                    >
+                      {liveCoaching.liveR >= 0 ? "+" : ""}
+                      {liveCoaching.liveR.toFixed(2)}R
+                    </span>
+                  )}
+                </div>
+                <p className="ce-body" style={{ margin: 0, color: "var(--ce-ink)" }}>
+                  {liveCoaching.stopNote}
+                </p>
+                <div
+                  className="ce-sub"
+                  style={{ display: "flex", flexWrap: "wrap", gap: 10, fontVariantNumeric: "tabular-nums" }}
+                >
+                  <span>
+                    SL: {liveCoaching.actualStop !== null ? liveCoaching.actualStop.toFixed(2) : "None"}
+                  </span>
+                  {liveCoaching.plannedRR !== null && (
+                    <span>Plan R:R: {liveCoaching.plannedRR.toFixed(1)}R</span>
+                  )}
+                </div>
+                {liveCoaching.partials.length > 0 && (
+                  <div
+                    style={{
+                      borderTop: "0.5px solid var(--ce-sep)",
+                      paddingTop: 6,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                    }}
+                  >
+                    <span className="ce-caption">Suggested partials</span>
+                    {liveCoaching.partials.map((p) => (
+                      <div
+                        key={p.conceptId}
+                        className="ce-sub"
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          color: p.reached ? "var(--ce-green)" : "var(--ce-ink)",
+                          textDecoration: p.reached ? "line-through" : "none",
+                        }}
+                      >
+                        <span>{p.label}</span>
+                        <span style={{ fontVariantNumeric: "tabular-nums", color: "var(--ce-ink-2)" }}>
                           {p.price.toFixed(2)} ({p.rr.toFixed(1)}R)
                         </span>
                       </div>
                     ))}
                   </div>
-                </div>
-              )}
-            </div>
-          )}
+                )}
+              </div>
+            )}
 
-          {/* Step E: Post-Trade Short Review */}
-          {closedReview && (
-            <div className="mt-3 rounded-xl border border-violet-400/30 bg-violet-500/10 p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-violet-200">
-                  Trade Review · {closedReview.planFollowed}
-                </span>
+            {/* Step E: Post-Trade Short Review */}
+            {closedReview && (
+              <div
+                style={{
+                  borderRadius: 16,
+                  padding: "11px 12px",
+                  background: "var(--ce-card-bg)",
+                  border: "0.5px solid var(--ce-glass-border)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <span className="ce-body" style={{ fontWeight: 600 }}>
+                    Trade Review · {closedReview.planFollowed}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedTradeId(closedReview.tradeId)}
+                    className="ce-sub ce-tap"
+                    style={{ cursor: "pointer" }}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                <p className="ce-body" style={{ margin: 0 }}>{closedReview.summary}</p>
+                <ul
+                  style={{
+                    listStyle: "none",
+                    margin: 0,
+                    padding: "6px 0 0",
+                    borderTop: "0.5px solid var(--ce-sep)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 3,
+                  }}
+                >
+                  <li className="ce-sub">
+                    <strong style={{ color: "var(--ce-ink)", fontWeight: 550 }}>Entry:</strong> {closedReview.entryVerdict}
+                  </li>
+                  <li className="ce-sub">
+                    <strong style={{ color: "var(--ce-ink)", fontWeight: 550 }}>Stop:</strong> {closedReview.stopVerdict}
+                  </li>
+                  <li className="ce-sub">
+                    <strong style={{ color: "var(--ce-ink)", fontWeight: 550 }}>Partials:</strong> {closedReview.partialsVerdict}
+                  </li>
+                  {closedReview.rrAchieved !== null && (
+                    <li className="ce-sub" style={{ fontVariantNumeric: "tabular-nums" }}>
+                      <strong style={{ color: "var(--ce-ink)", fontWeight: 550 }}>R:R Achieved:</strong>{" "}
+                      {closedReview.rrAchieved >= 0 ? "+" : ""}
+                      {closedReview.rrAchieved.toFixed(2)}R
+                    </li>
+                  )}
+                </ul>
+              </div>
+            )}
+
+            {/* Quiet Signals Log Footer Row */}
+            {hiddenSignals.length > 0 && (
+              <div className="ce-signals-card">
                 <button
                   type="button"
-                  onClick={() => setDismissedTradeId(closedReview.tradeId)}
-                  className="text-[10px] text-slate-400 hover:text-slate-100"
+                  aria-expanded={signalsOpen}
+                  className="ce-signals-btn ce-tap"
+                  onClick={() => setSignalsOpen((o) => !o)}
                 >
-                  Dismiss
+                  <span className="ce-body" style={{ fontWeight: 500, color: "var(--ce-ink-2)" }}>
+                    Signals log ·{" "}
+                    <span style={{ color: "var(--ce-ink)", fontVariantNumeric: "tabular-nums" }}>
+                      {hiddenSignals.length}
+                    </span>
+                  </span>
+                  <ChevronIcon open={signalsOpen} />
                 </button>
+
+                <div className={`ce-collapse${signalsOpen ? " is-open" : ""}`} aria-hidden={!signalsOpen}>
+                  <div className="ce-collapse-inner">
+                    <ul
+                      style={{
+                        listStyle: "none",
+                        margin: 0,
+                        padding: "6px 8px 8px",
+                        borderTop: "0.5px solid var(--ce-sep)",
+                        maxHeight: 180,
+                        overflowY: "auto",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 4,
+                      }}
+                    >
+                      {hiddenSignals.slice(0, 30).map((sig) => {
+                        const tStr = new Intl.DateTimeFormat("en-US", {
+                          timeZone: "America/New_York",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        }).format(new Date(sig.time * 1000));
+                        return (
+                          <li
+                            key={sig.id}
+                            style={{
+                              display: "flex",
+                              alignItems: "flex-start",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              padding: "6px 8px",
+                              borderRadius: 10,
+                              background: "var(--ce-card-bg)",
+                            }}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <div
+                                className="ce-body"
+                                style={{
+                                  fontWeight: 500,
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {sig.label}
+                              </div>
+                              <div
+                                className="ce-sub"
+                                style={{
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {sig.reason}
+                              </div>
+                            </div>
+                            <span
+                              className="ce-sub"
+                              style={{ flex: "none", fontVariantNumeric: "tabular-nums" }}
+                            >
+                              {tStr}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                </div>
               </div>
-              <p className="mt-1 text-[10.5px] font-medium text-slate-100">{closedReview.summary}</p>
-              <ul className="mt-1.5 space-y-0.5 text-[10px] text-slate-300">
-                <li>· <b>Entry:</b> {closedReview.entryVerdict}</li>
-                <li>· <b>Stop:</b> {closedReview.stopVerdict}</li>
-                <li>· <b>Partials:</b> {closedReview.partialsVerdict}</li>
-                {closedReview.rrAchieved !== null && (
-                  <li>
-                    · <b>R:R Achieved:</b>{" "}
-                    {closedReview.rrAchieved >= 0 ? "+" : ""}
-                    {closedReview.rrAchieved.toFixed(2)}R
-                  </li>
-                )}
-              </ul>
-            </div>
-          )}
-        </>
-      )}
+            )}
+          </>
+        )}
+      </div>
     </section>
   );
 }

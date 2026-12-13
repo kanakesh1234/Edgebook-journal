@@ -9,6 +9,7 @@ import ChartPane from "@/components/backtesting/chart-pane";
 import NyOpenPanel from "@/components/backtesting/concept-engine/ny-open-panel";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
 import { useSmtFeedback } from "@/lib/concept-engine/smt-feedback-store";
+import { useAutoMarkStore } from "@/lib/concept-engine/auto-mark-store";
 import IntervalPrompt from "@/components/backtesting/interval-prompt";
 import TopToolbar from "@/components/backtesting/top-toolbar";
 import LeftToolbar from "@/components/backtesting/left-toolbar";
@@ -778,9 +779,11 @@ function BacktestWorkspaceInner() {
     }
   }, [sessionId, loadSession]);
 
-  // Bind per-session SMT feedback profile strictly to the active session ID
+  // Bind per-session SMT feedback & auto-mark sidecar strictly to the active session ID
   useEffect(() => {
-    useSmtFeedback.getState().bindSession(sessionId || storeSessionId || "");
+    const sid = sessionId || storeSessionId || "";
+    useSmtFeedback.getState().bindSession(sid);
+    useAutoMarkStore.getState().bindSession(sid);
   }, [sessionId, storeSessionId]);
 
   // Also check sessionStorage for new session handoff

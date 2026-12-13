@@ -225,7 +225,16 @@ export function detectSessionAndReferenceLevels(
 
   const weeks = new Map<
     string,
-    { weekKey: string; high: number; highTime: number; low: number; lowTime: number; lastTime: number }
+    {
+      weekKey: string;
+      high: number;
+      highTime: number;
+      low: number;
+      lowTime: number;
+      close: number;
+      closeTime: number;
+      lastTime: number;
+    }
   >();
   const weekOrder: string[] = [];
 
@@ -289,11 +298,22 @@ export function detectSessionAndReferenceLevels(
     // Weekly tracker
     let w = weeks.get(wc.weekKey);
     if (!w) {
-      w = { weekKey: wc.weekKey, high: c.high, highTime: c.time, low: c.low, lowTime: c.time, lastTime: c.time };
+      w = {
+        weekKey: wc.weekKey,
+        high: c.high,
+        highTime: c.time,
+        low: c.low,
+        lowTime: c.time,
+        close: c.close,
+        closeTime: c.time,
+        lastTime: c.time,
+      };
       weeks.set(wc.weekKey, w);
       weekOrder.push(wc.weekKey);
     }
     w.lastTime = c.time;
+    w.close = c.close;
+    w.closeTime = c.time;
     if (c.high > w.high) { w.high = c.high; w.highTime = c.time; }
     if (c.low < w.low) { w.low = c.low; w.lowTime = c.time; }
   }
@@ -623,6 +643,105 @@ export function detectSessionAndReferenceLevels(
       reason: `Previous Week Low external sell-side liquidity.`,
       lectureRef: "Month 5 / Month 7 (Weekly Range Liquidity)",
       priority: 9,
+    });
+    concepts.push({
+      id: `${symbol}:1W:pwc:${prevW.weekKey}`,
+      symbol,
+      type: "pwc",
+      category: "liquidity",
+      timeframe: "1W",
+      direction: "neutral",
+      status: "active",
+      startTime: prevW.closeTime,
+      endTime: null,
+      confirmedAt: confirmT,
+      high: prevW.close,
+      low: prevW.close,
+      label: "PWC",
+      reason: `Previous Week Closing Price (${prevW.weekKey}).`,
+      lectureRef: "Month 5 / Month 7 (Weekly Range Reference)",
+      priority: 8,
+    });
+  }
+
+  return concepts;
+}
+
+const LOOKBACK_WINDOWS = [20, 40, 60] as const;
+
+/**
+ * Detect 20 / 40 / 60 trading-day lookback range highs and lows from completed 1D candles.
+ * Strictly zero-lookahead: uses only daily bars strictly prior to the current replay day.
+ */
+export function detectLookbackRanges(
+  symbol: string,
+  candles1D: readonly CandleData[],
+  replayTime: number,
+): ConceptObject[] {
+  if (candles1D.length < 2) return [];
+  const barSec = tfDurationSec("1D");
+  const curDayKey = toNyWallClock(replayTime).dayKey;
+
+  // Completed prior daily bars only (never inspect the still-forming current day)
+  const completed: CandleData[] = [];
+  for (let i = 0; i < candles1D.length; i++) {
+    const c = candles1D[i];
+    if (c.time > replayTime) break;
+    if (toNyWallClock(c.time).dayKey === curDayKey) break;
+    completed.push(c);
+  }
+  if (completed.length < 20) return [];
+
+  const lastCompleted = completed[completed.length - 1];
+  const confirmT = Math.min(replayTime, lastCompleted.time + barSec);
+  const concepts: ConceptObject[] = [];
+
+  for (const win of LOOKBACK_WINDOWS) {
+    if (completed.length < win) continue;
+    const slice = completed.slice(-win);
+    let hiBar = slice[0];
+    let loBar = slice[0];
+    for (let i = 1; i < slice.length; i++) {
+      if (slice[i].high > hiBar.high) hiBar = slice[i];
+      if (slice[i].low < loBar.low) loBar = slice[i];
+    }
+
+    concepts.push({
+      id: `${symbol}:1D:lookback_high:${win}d:${hiBar.time}`,
+      symbol,
+      type: "lookback_high",
+      category: "liquidity",
+      timeframe: "1D",
+      direction: "bearish",
+      status: "active",
+      startTime: hiBar.time,
+      endTime: null,
+      confirmedAt: confirmT,
+      high: hiBar.high,
+      low: hiBar.high,
+      label: `${win}D High`,
+      reason: `${win}-trading-day IPDA lookback range high.`,
+      lectureRef: "Month 5 · IPDA Data Ranges (20 / 40 / 60 Day Lookback)",
+      priority: win === 20 ? 9 : 8,
+    });
+
+    concepts.push({
+      id: `${symbol}:1D:lookback_low:${win}d:${loBar.time}`,
+      symbol,
+      type: "lookback_low",
+      category: "liquidity",
+      timeframe: "1D",
+      direction: "bullish",
+      status: "active",
+      startTime: loBar.time,
+      endTime: null,
+      confirmedAt: confirmT,
+      high: loBar.low,
+      low: loBar.low,
+      label: `${win}D Low`,
+      reason: `${win}-trading-day IPDA lookback range low.`,
+      lectureRef: "Month 5 · IPDA Data Ranges (20 / 40 / 60 Day Lookback)",
+      priority: win === 20 ? 9 : 8,
     });
   }
 
