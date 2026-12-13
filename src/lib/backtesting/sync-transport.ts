@@ -91,6 +91,10 @@ export interface BacktestSyncSnapshot {
   trades: SimTrade[];
   /** Host-controlled switch: default false for new pairings. */
   allowRemoteOrders?: boolean;
+  /** Host-controlled switch: default true — auto-pauses replay while remote order confirm sheet is open. */
+  autoPauseWhileConfirming?: boolean;
+  /** True while host replay is temporarily auto-paused for a remote order confirm sheet. */
+  pausedForConfirm?: boolean;
   /** Recent host-authoritative order outcomes keyed by commandId. */
   recentOrderResults?: RemoteOrderResult[];
   /** Host account P&L summary so remote stays 1:1 with host. */

@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  AutoPauseConfirmTracker,
   CommandDeduplicator,
   PerDeviceRateLimiter,
   SYNC_MAX_CONCEPTS,
@@ -1468,4 +1469,50 @@ test("M4: findAdjacentConceptTime locates previous and next concepts within sess
   });
   assert.ok(prev && prev.time < midTime && prev.time >= mnq[0].time);
   assert.ok(next && next.time > midTime && next.time <= mnq[mnq.length - 1].time);
+});
+
+test("M4.1: AutoPauseConfirmTracker pauses on confirm open, resumes exact prior speed on close/disconnect, and preserves stale-candle safety net", () => {
+  assert.equal(isAllowedBacktestControl({ type: "order-confirm-state", active: true }), true);
+  assert.equal(isAllowedBacktestControl({ type: "order-confirm-state", active: false }), true);
+  assert.equal(isAllowedBacktestControl({ type: "order-confirm-state", active: "yes" }), false);
+
+  const tracker = new AutoPauseConfirmTracker();
+
+  // 1. When auto-pause is OFF, opening confirm sheet does NOT pause replay (stale-candle net still guards orders)
+  const offRes = tracker.beginConfirm("dev_phone1", { enabled: false, playing: true, speed: 5 });
+  assert.deepEqual(offRes, { shouldPause: false, pausedForConfirm: false });
+  assert.equal(tracker.isPausedForConfirm(), false);
+
+  // 2. When replay is already paused, opening confirm sheet does NOT mark pausedForConfirm or auto-resume later
+  const alreadyPaused = tracker.beginConfirm("dev_phone1", { enabled: true, playing: false, speed: 5 });
+  assert.deepEqual(alreadyPaused, { shouldPause: false, pausedForConfirm: false });
+  const closeAfterPaused = tracker.endConfirm("dev_phone1");
+  assert.deepEqual(closeAfterPaused, { shouldResume: false, resumeSpeed: null, pausedForConfirm: false });
+
+  // 3. When playing at 5x and auto-pause is ON, opening sheet pauses and cancel/confirm resumes at 5x
+  const pause5x = tracker.beginConfirm("dev_phone1", { enabled: true, playing: true, speed: 5 });
+  assert.deepEqual(pause5x, { shouldPause: true, pausedForConfirm: true });
+  assert.equal(tracker.isPausedForConfirm(), true);
+
+  // Another client closing its sheet cannot prematurely resume phone1's active confirm
+  const otherClose = tracker.endConfirm("dev_ipad2");
+  assert.deepEqual(otherClose, { shouldResume: false, resumeSpeed: null, pausedForConfirm: true });
+
+  const resume5x = tracker.endConfirm("dev_phone1");
+  assert.deepEqual(resume5x, { shouldResume: true, resumeSpeed: 5, pausedForConfirm: false });
+  assert.equal(tracker.isPausedForConfirm(), false);
+
+  // 4. Playing at 20x, remote disconnects (no clientId passed) -> host unconditionally resumes at 20x
+  const pause20x = tracker.beginConfirm("dev_phone1", { enabled: true, playing: true, speed: 20 });
+  assert.deepEqual(pause20x, { shouldPause: true, pausedForConfirm: true });
+  const resumeOnDisconnect = tracker.endConfirm();
+  assert.deepEqual(resumeOnDisconnect, { shouldResume: true, resumeSpeed: 20, pausedForConfirm: false });
+
+  // 5. Stale-candle rejection still works as a second safety net when auto-pause is OFF
+  const stale = validateRemoteOrderCommand(
+    mkOrderReq({ expectedReplayTime: 1_760_000_120, expectedCandleIndex: 42 }),
+    mkOrderCtx({ hostReplayTime: 1_760_000_180, hostCandleIndex: 43 }),
+  );
+  assert.equal(stale.ok, false);
+  if (!stale.ok) assert.equal(stale.reasonCode, "stale_replay_time");
 });

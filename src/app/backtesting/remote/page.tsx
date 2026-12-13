@@ -340,6 +340,43 @@ function RemoteChartInner() {
     }
   }, [conn]);
 
+  // Notify host whenever the remote order confirm sheet opens or closes so host
+  // can auto-pause replay while confirming and resume cleanly on cancel/unmount.
+  const confirmSheetNotifiedRef = useRef(false);
+  useEffect(() => {
+    const isOpen = orderSheetAction !== null && conn === "connected" && Boolean(token);
+    if (isOpen && !confirmSheetNotifiedRef.current) {
+      confirmSheetNotifiedRef.current = true;
+      void backtestSyncTransport.sendControl(
+        token,
+        { type: "order-confirm-state", active: true },
+        { clientId: clientIdRef.current || undefined, mode: syncModeRef.current },
+      );
+    } else if (!isOpen && confirmSheetNotifiedRef.current) {
+      confirmSheetNotifiedRef.current = false;
+      if (token && conn !== "ended") {
+        void backtestSyncTransport.sendControl(
+          token,
+          { type: "order-confirm-state", active: false },
+          { clientId: clientIdRef.current || undefined, mode: syncModeRef.current },
+        );
+      }
+    }
+  }, [orderSheetAction, conn, token]);
+
+  useEffect(() => {
+    return () => {
+      if (confirmSheetNotifiedRef.current && token) {
+        confirmSheetNotifiedRef.current = false;
+        void backtestSyncTransport.sendControl(
+          token,
+          { type: "order-confirm-state", active: false },
+          { clientId: clientIdRef.current || undefined, mode: syncModeRef.current },
+        );
+      }
+    };
+  }, [token]);
+
   // Resolve in-flight order when host publishes outcome on snapshot
   useEffect(() => {
     const pending = pendingOrderRef.current;
@@ -1335,6 +1372,7 @@ function RemoteChartInner() {
             data-sync-grade={checklist?.grade ?? "NONE"}
             data-sync-practice-hidden={hiddenForPractice ? "true" : "false"}
             data-sync-allow-orders={ordersAllowed ? "true" : "false"}
+            data-sync-paused-for-confirm={snap.pausedForConfirm ? "true" : "false"}
             data-sync-open-qty={openPositionQty}
             data-sync-last-order-rtt-ms={lastOrderRttMs ?? ""}
             className={`absolute left-2.5 top-2.5 z-20 flex max-w-[calc(100%-122px)] items-center gap-1.5 rounded-full border px-2.5 py-1.5 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.28)] ${pillGlass}`}
@@ -2172,6 +2210,7 @@ function RemoteChartInner() {
           openPositionAvgEntry={openPositionAvgEntry}
           openPositionPnl={openPositionPnl}
           checklist={checklist}
+          pausedForConfirm={Boolean(snap.pausedForConfirm)}
           sending={isSendingOrder}
           onConfirm={handleConfirmOrder}
           onCancel={() => {

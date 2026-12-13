@@ -47,6 +47,7 @@ export interface RemoteOrderSheetProps {
   openPositionAvgEntry: number | null;
   openPositionPnl: number;
   checklist: NyOpenChecklistState | null;
+  pausedForConfirm?: boolean;
   sending: boolean;
   onConfirm: (order: RemoteOrderRequest) => void;
   onCancel: () => void;
@@ -65,6 +66,7 @@ export default function RemoteOrderSheet({
   openPositionAvgEntry,
   openPositionPnl,
   checklist,
+  pausedForConfirm = false,
   sending,
   onConfirm,
   onCancel,
@@ -83,6 +85,9 @@ export default function RemoteOrderSheet({
       : 1;
 
   const [qty, setQty] = useState<number>(initialQty);
+  const [selectedPartialChip, setSelectedPartialChip] = useState<string | null>(
+    isPartial ? "50%" : null,
+  );
   const [slText, setSlText] = useState<string>(() => {
     if (!isEntry || !Number.isFinite(marketPrice) || marketPrice <= 0) return "";
     const defaultStop = action === "buy"
@@ -284,6 +289,17 @@ export default function RemoteOrderSheet({
           </button>
         </div>
 
+        {/* Auto-pause notice while confirming */}
+        {pausedForConfirm && (
+          <div
+            data-testid="remote-paused-for-confirm"
+            className="mt-2.5 flex items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3 py-1.5 text-[11.5px] font-semibold text-amber-200"
+          >
+            <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
+            <span>Replay paused while confirming</span>
+          </div>
+        )}
+
         {/* NY 9:30 Checklist Grade badge */}
         {checklist && (
           <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-[11.5px]">
@@ -334,7 +350,10 @@ export default function RemoteOrderSheet({
               <button
                 type="button"
                 disabled={sending || qty <= 1}
-                onClick={() => setQty((q) => Math.max(1, q - 1))}
+                onClick={() => {
+                  setSelectedPartialChip(null);
+                  setQty((q) => Math.max(1, q - 1));
+                }}
                 aria-label="Decrease contracts"
                 className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/12 bg-white/[0.05] text-[18px] font-semibold text-white active:scale-[0.95] disabled:opacity-35"
               >
@@ -349,7 +368,10 @@ export default function RemoteOrderSheet({
               <button
                 type="button"
                 disabled={sending || qty >= maxQty}
-                onClick={() => setQty((q) => Math.min(maxQty, q + 1))}
+                onClick={() => {
+                  setSelectedPartialChip(null);
+                  setQty((q) => Math.min(maxQty, q + 1));
+                }}
                 aria-label="Increase contracts"
                 className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/12 bg-white/[0.05] text-[18px] font-semibold text-white active:scale-[0.95] disabled:opacity-35"
               >
@@ -363,21 +385,29 @@ export default function RemoteOrderSheet({
                     { label: "50%", val: Math.max(1, Math.round(openPositionQty * 0.5)) },
                     { label: "75%", val: Math.max(1, Math.round(openPositionQty * 0.75)) },
                     { label: "All", val: openPositionQty },
-                  ].map((chip) => (
-                    <button
-                      key={chip.label}
-                      type="button"
-                      disabled={sending}
-                      onClick={() => setQty(Math.min(maxQty, Math.max(1, chip.val)))}
-                      className={`h-9 rounded-lg border text-[11.5px] font-semibold ${
-                        qty === chip.val
-                          ? "border-amber-400/50 bg-amber-500/20 text-amber-100"
-                          : "border-white/10 bg-white/[0.03] text-slate-300"
-                      }`}
-                    >
-                      {chip.label}
-                    </button>
-                  ))
+                  ].map((chip) => {
+                    const isSelected = selectedPartialChip === chip.label;
+                    return (
+                      <button
+                        key={chip.label}
+                        type="button"
+                        disabled={sending}
+                        aria-pressed={isSelected}
+                        data-partial-chip={chip.label}
+                        onClick={() => {
+                          setSelectedPartialChip(chip.label);
+                          setQty(Math.min(maxQty, Math.max(1, chip.val)));
+                        }}
+                        className={`h-9 rounded-lg border text-[11.5px] font-semibold ${
+                          isSelected
+                            ? "border-amber-400/50 bg-amber-500/20 text-amber-100"
+                            : "border-white/10 bg-white/[0.03] text-slate-300"
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })
                 : [1, 2, 5, 10].map((n) => (
                     <button
                       key={n}

@@ -163,6 +163,7 @@ export type BacktestSyncControl =
   | { type: "set-concept-category"; category: ConceptCategory; enabled: boolean }
   | { type: "set-show-reactions"; show: boolean }
   | { type: "set-checklist-open"; open: boolean }
+  | { type: "order-confirm-state"; active: boolean }
   | { type: "place-order"; order: RemoteOrderRequest };
 
 export interface SyncCommandEnvelope {
@@ -268,6 +269,8 @@ export function isAllowedBacktestControl(control: unknown): control is BacktestS
       return typeof c.show === "boolean";
     case "set-checklist-open":
       return typeof c.open === "boolean";
+    case "order-confirm-state":
+      return typeof c.active === "boolean";
     case "place-order": {
       if (!c.order || typeof c.order !== "object") return false;
       const o = c.order as Record<string, unknown>;
@@ -548,6 +551,67 @@ export class PerDeviceRateLimiter {
   reset(clientId?: string): void {
     if (clientId) this.buckets.delete(clientId);
     else this.buckets.clear();
+  }
+}
+
+/**
+ * Host-side auto-pause state machine while a remote device has an order
+ * confirm sheet open. Restores the exact prior play state and speed on
+ * confirm, cancel, disconnect, revoke, or when the host turns the option off.
+ */
+export class AutoPauseConfirmTracker {
+  private activeClientId: string | null = null;
+  private pausedForConfirm = false;
+  private wasPlayingBeforePause = false;
+  private savedSpeed: number | null = null;
+
+  isPausedForConfirm(): boolean {
+    return this.pausedForConfirm;
+  }
+
+  beginConfirm(
+    clientId: string,
+    opts: { enabled: boolean; playing: boolean; speed: number },
+  ): { shouldPause: boolean; pausedForConfirm: boolean } {
+    if (!opts.enabled) {
+      return { shouldPause: false, pausedForConfirm: this.pausedForConfirm };
+    }
+    if (this.pausedForConfirm) {
+      return { shouldPause: false, pausedForConfirm: true };
+    }
+    if (!opts.playing) {
+      return { shouldPause: false, pausedForConfirm: false };
+    }
+    this.activeClientId = clientId;
+    this.pausedForConfirm = true;
+    this.wasPlayingBeforePause = true;
+    this.savedSpeed = opts.speed;
+    return { shouldPause: true, pausedForConfirm: true };
+  }
+
+  endConfirm(
+    clientId?: string,
+  ): { shouldResume: boolean; resumeSpeed: number | null; pausedForConfirm: boolean } {
+    if (!this.pausedForConfirm) {
+      return { shouldResume: false, resumeSpeed: null, pausedForConfirm: false };
+    }
+    if (clientId && this.activeClientId && clientId !== this.activeClientId) {
+      return { shouldResume: false, resumeSpeed: null, pausedForConfirm: true };
+    }
+    const shouldResume = this.wasPlayingBeforePause;
+    const resumeSpeed = this.savedSpeed;
+    this.activeClientId = null;
+    this.pausedForConfirm = false;
+    this.wasPlayingBeforePause = false;
+    this.savedSpeed = null;
+    return { shouldResume, resumeSpeed, pausedForConfirm: false };
+  }
+
+  reset(): void {
+    this.activeClientId = null;
+    this.pausedForConfirm = false;
+    this.wasPlayingBeforePause = false;
+    this.savedSpeed = null;
   }
 }
 
