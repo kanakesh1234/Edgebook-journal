@@ -36,6 +36,8 @@ interface QrSyncPopoverProps {
   peerCount: number;
   slowConnection?: boolean;
   regenerating?: boolean;
+  allowRemoteOrders?: boolean;
+  onToggleAllowRemoteOrders?: (allow: boolean) => void;
   onClose: () => void;
   onRegenerate: () => void;
   onDisconnect: () => void;
@@ -53,6 +55,8 @@ export function QrSyncPopover({
   peerCount,
   slowConnection = false,
   regenerating = false,
+  allowRemoteOrders = false,
+  onToggleAllowRemoteOrders,
   onClose,
   onRegenerate,
   onDisconnect,
@@ -213,6 +217,42 @@ export function QrSyncPopover({
             </div>
           )}
 
+          {/* Host-side switch: Allow orders from remote (default OFF for new pairings) */}
+          {onToggleAllowRemoteOrders && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={allowRemoteOrders}
+              data-testid="host-allow-remote-orders-toggle"
+              onClick={() => onToggleAllowRemoteOrders(!allowRemoteOrders)}
+              className={`mt-2.5 flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition active:scale-[0.98] ${
+                allowRemoteOrders
+                  ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-100"
+                  : "border-white/[0.10] bg-white/[0.04] text-white/80 hover:bg-white/[0.08]"
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="text-[11.5px] font-semibold leading-tight">
+                  Allow orders from remote
+                </div>
+                <div className="mt-0.5 text-[10px] text-white/55">
+                  {allowRemoteOrders ? "Remote can submit validated orders" : "Off by default for new pairings"}
+                </div>
+              </div>
+              <span
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  allowRemoteOrders ? "bg-emerald-500" : "bg-white/20"
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                    allowRemoteOrders ? "translate-x-[18px]" : "translate-x-[3px]"
+                  }`}
+                />
+              </span>
+            </button>
+          )}
+
           {/* Action row: Regenerate QR, Copy link, Disconnect device */}
           <div className="mt-2.5 flex items-center justify-between gap-1.5">
             <button
@@ -266,6 +306,7 @@ interface PhoneSyncPillProps {
   hostStatus: HostConnectionState;
   peerCount: number;
   slowConnection?: boolean;
+  allowRemoteOrders?: boolean;
   onShowQr: () => void;
   onDisconnect: () => void;
 }
@@ -276,6 +317,7 @@ export function PhoneSyncPill({
   hostStatus,
   peerCount,
   slowConnection = false,
+  allowRemoteOrders = false,
   onShowQr,
   onDisconnect,
 }: PhoneSyncPillProps) {
@@ -288,6 +330,7 @@ export function PhoneSyncPill({
           data-host-sync-status={hostStatus}
           data-host-peer-count={peerCount}
           data-slow-connection={slowConnection ? "true" : "false"}
+          data-allow-remote-orders={allowRemoteOrders ? "true" : "false"}
           initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.94 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={reduced ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.94 }}
@@ -307,6 +350,14 @@ export function PhoneSyncPill({
             <span>{title}</span>
             <span className="text-white/50">·</span>
             <span style={{ color: meta.color }}>{meta.label}</span>
+            {allowRemoteOrders && (
+              <span
+                data-testid="host-pill-orders-on"
+                className="ml-0.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"
+              >
+                Orders ON
+              </span>
+            )}
             {slowConnection && (
               <span
                 data-testid="host-slow-connection"

@@ -269,3 +269,27 @@
   - **Local Density & Layers Override Sheet (`Layers` pill)**: Switched Remote to `Minimal` + `FVGs OFF` + `Reaction Notes OFF` → Remote updated immediately with `LOCAL` badge & `Match Host` button while Host stayed untouched on `Normal` density; `Match Host` restored full parity cleanly.
   - **Practice Mode + `Reveal & Compare`**: Switching Host to Practice redacted concepts/checklist on Remote (`PRAC` badge + `Reveal & Compare` button); tapping `Reveal & Compare` on Remote revealed BOTH Remote and Host simultaneously.
   - **20× Live Playback + Pause + Rewind**: Verified smooth live delta streaming and step-back resync across Host and Remote.
+
+---
+
+## M4: Remote Controls + Safe Order Execution — Safari LAN SSE Check Loop (2026-12-13)
+
+- **Branch / Transport**: `feature/device-sync-fixes` · LAN SSE (`http://localhost:3010/backtesting/remote?t=...` paired with Host `MNQ + MES` on `Dec 1, 2026`)
+- **Measured LAN Order Round-Trip Lag**:
+  - `POST /api/backtesting/sync` command (`16–20 ms`) + Host `OrderEngine` execution & ACK/result `POST` (`13–14 ms`) = **`~30–33 ms` server-hop RTT** (`BUY 2 MNQ`: `20 + 13 = 33 ms`; `Partial Close 1 MNQ`: `19 + 14 = 33 ms`; `Full Close 1 MNQ`: `16 + 14 = 30 ms`).
+  - Host `DELETE /api/backtesting/sync` revocation closed both host & client SSE streams immediately.
+- **Part A & Part B Verified in Safari (Side-by-Side Host + Remote)**:
+  - **Host `Allow orders from remote` Toggle**: Verified **OFF by default** on new QR pairings (`Orders disabled by host · READ-ONLY` banner on Remote); toggling ON immediately enabled `Buy` / `Sell` on Remote while `Partial` / `Close` stayed disabled at 0 open qty.
+  - **Replay & Chart Controls**: Play/Pause, Step Forward/Back 1 candle, Speed cycle (`1×..20×`), Jump to Time (`09:35 ET`), Prev/Next Concept filter & jump, Timeframe switch (`1m ↔ 5m`), Dual-pane Instrument switch (`MNQ ↔ MES`), Concepts ON/OFF, Learn/Practice, Density, Layer toggles, NY 9:30 panel toggle.
+  - **Concepts OFF V1 Parity**: Toggling `Concepts: OFF` from Remote stripped all concept overlays, SMT lines, and NY 9:30 panel on both Host and Remote, collapsed dock Row 2 cleanly to 7 columns, and sent 0 B concept payload.
+  - **Order Confirm Sheet & Accidental-Tap Guard**: Single-tap and fast swipe across `Hold to Confirm BUY` did NOT submit and surfaced `"Hold button for 0.65s to confirm order"`. Deliberate 650ms hold (`pointer` or keyboard `Space`/`Enter`) submitted and filled `BUY 2 MNQ @ 27,180.50` / `27,178.75`, rendering `TP` / `Long 2` / `SL` price lines, `LONG 2 MNQ` position strip, `+0.0R · Coach` pill, and matching Host Live Trade Coach (`SL 27175.50 · Plan R:R 3.0R`).
+  - **Stop-Out, Partial Close & Full Close**: Stepping forward 1 candle (`09:35 → 09:36`) triggered the real Host stop-loss (`-1.00R`) and surfaced matching `Post-Trade Review · Partial` on both devices; re-entering `BUY 2 MNQ`, executing `Partial Close 1 MNQ` (`Long 2 → Long 1`, `Partial` auto-disabled), and `Close 1 MNQ` (`0` open qty, `Post-Trade Review · Partial (+0.0R)` with `"Scaled out across 2 exits"`) stayed 100% in sync with Host Paper Trading balance.
+  - **Disconnect / Revocation**: Clicking Disconnect on Host immediately revoked the session and closed both SSE streams.
+- **Defects Caught in Safari & Fixed**:
+  1. **Dual-pane instrument switch collapsed Host `MNQ + MES` into `MES + MES`**: Clicking `MES` on Remote previously overwrote Pane 1's symbol instead of switching `qrSession.paneId` to the existing `MES` pane. **Fix**: Added `availableInstruments` to `BacktestSyncSnapshot`, switched `qrPaneIdRef` / `qrSession.paneId` cleanly in `session/page.tsx` without tearing down SSE, and preserved both instruments in Remote's switcher. Re-verified clean in Safari.
+  2. **390px bottom dock Row 2 overflow & faint concept-jump glyphs**: Fixed 8× `w-11` flex buttons (~400px) overflowed 390px and Unicode `⟨✦`/`✦⟩` glyphs were hard to read. **Fix**: Converted Row 2 to responsive `grid-cols-8` (`grid-cols-7` when Concepts OFF) with crisp SVG icons.
+  3. **Keyboard accessibility on 650ms hold-to-confirm**: Added `onKeyDown` / `onKeyUp` (`Space`/`Enter`) + `onBlur` + focus-on-pointer-down to `RemoteOrderSheet` so keyboard/iPad users get the same 650ms deliberate-action guard.
+- **Candid Mentor-Trader Critique & Remaining Edge Quirks**:
+  - **Minor UX quirk on 2-contract Partial Close**: When `openPositionQty === 2`, both `25%` (`Math.round(0.5) = 1`) and `50%` (`Math.round(1) = 1`) map to `1` contract, so both quick-size chips highlight gold simultaneously (harmless, but deduping chips or disabling `25%`/`75%` when `qty < 4` would be cleaner).
+  - **1-candle market fill & live-tick replay timing**: While replay is actively playing at `5×–20×`, `expectedReplayTime` / `expectedCandleIndex` can advance during the 650ms hold + network RTT, causing valid rejections (`"Chart moved on — confirm again at current price"`). That is intentional anti-stale safety, though on real mobile data over Supabase (`150–300 ms` RTT), traders should pause or stay at `1×` before placing remote orders.
+  - **Not production-ready yet**: M4 was verified on **LAN SSE** only. Cloud production readiness requires repeating the same order, stale-rejection, dedupe, and revocation checks over **Supabase Realtime** once the signing key import is complete.

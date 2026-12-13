@@ -93,6 +93,57 @@ export interface SyncPaneSummary {
   chartType: ChartType;
 }
 
+export type ConceptJumpFilter = "all" | "reaction" | "fvg" | "smt" | "session";
+
+export type RemoteOrderAction = "buy" | "sell" | "close" | "partial_close";
+
+export interface RemoteOrderRequest {
+  action: RemoteOrderAction;
+  symbol: string;
+  quantity: number;
+  /** Exact replay timestamp (UTC epoch seconds) confirmed on the remote. */
+  expectedReplayTime: number;
+  /** Exact 0-based candle index in the host's base 1m series confirmed on the remote. */
+  expectedCandleIndex: number;
+  /** Optional planned stop-loss price (for buy / sell). */
+  stopLoss?: number | null;
+  /** Optional planned take-profit price (for buy / sell). */
+  takeProfit?: number | null;
+}
+
+export type RemoteOrderRejectReason =
+  | "orders_disabled"
+  | "token_invalid"
+  | "token_expired"
+  | "token_revoked"
+  | "stale_replay_time"
+  | "stale_candle_index"
+  | "wrong_instrument"
+  | "session_not_tradable"
+  | "no_open_position"
+  | "invalid_quantity"
+  | "exceeds_open_quantity"
+  | "invalid_stop_loss"
+  | "invalid_take_profit"
+  | "no_market_price"
+  | "duplicate";
+
+export interface RemoteOrderResult {
+  commandId: string;
+  clientId: string;
+  action: RemoteOrderAction;
+  symbol: string;
+  status: "filled" | "rejected";
+  fillPrice?: number;
+  fillTime?: number;
+  quantity?: number;
+  remainingQuantity?: number;
+  reasonCode?: RemoteOrderRejectReason;
+  /** Plain-English outcome rendered on the remote ("Filled ..." or "Rejected: ..."). */
+  message: string;
+  handledAt: number;
+}
+
 export type BacktestSyncControl =
   | { type: "play" }
   | { type: "pause" }
@@ -101,7 +152,18 @@ export type BacktestSyncControl =
   | { type: "step-back" }
   | { type: "set-speed"; speed: number }
   | { type: "request-resync"; lastSeq?: number }
-  | { type: "set-practice-reveal"; revealed: boolean };
+  | { type: "set-practice-reveal"; revealed: boolean }
+  | { type: "jump-to-time"; time: number }
+  | { type: "jump-concept"; direction: "prev" | "next"; filter?: ConceptJumpFilter }
+  | { type: "set-timeframe"; timeframe: Timeframe }
+  | { type: "switch-instrument"; symbol: string }
+  | { type: "set-concepts-enabled"; enabled: boolean }
+  | { type: "set-teaching-mode"; mode: TeachingMode }
+  | { type: "set-density"; density: DensityMode }
+  | { type: "set-concept-category"; category: ConceptCategory; enabled: boolean }
+  | { type: "set-show-reactions"; show: boolean }
+  | { type: "set-checklist-open"; open: boolean }
+  | { type: "place-order"; order: RemoteOrderRequest };
 
 export interface SyncCommandEnvelope {
   commandId: string;
@@ -128,11 +190,20 @@ export const SYNC_MAX_CANDLES = 450;
 export const SYNC_MAX_DELTA_CANDLES = 60;
 export const SYNC_MAX_CONCEPTS = 60;
 export const SYNC_MAX_REACTIONS = 30;
+export const SYNC_MAX_ORDER_QTY = 50;
+export const SYNC_MAX_STOP_TARGET_PCT = 0.25; // 25% sanity guard on stop/target distance
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{12,64}$/;
 const ID_RE = /^[A-Za-z0-9_-]{6,80}$/;
+const SYMBOL_RE = /^[A-Za-z0-9!._-]{1,16}$/;
 
 const ALLOWED_SPEEDS = new Set([0.25, 0.5, 1, 2, 3, 5, 10, 20, 50]);
+const ALLOWED_TIMEFRAMES = new Set<string>(["1m", "2m", "3m", "5m", "15m", "30m", "1h", "4h", "1D"]);
+const ALLOWED_DENSITIES = new Set<string>(["minimal", "normal", "full"]);
+const ALLOWED_TEACHING_MODES = new Set<string>(["learn", "practice"]);
+const ALLOWED_CATEGORIES = new Set<string>(["liquidity", "fvg", "blocks", "structure", "smt", "sessions"]);
+const ALLOWED_JUMP_FILTERS = new Set<string>(["all", "reaction", "fvg", "smt", "session"]);
+const ALLOWED_ORDER_ACTIONS = new Set<string>(["buy", "sell", "close", "partial_close"]);
 
 export function isValidSyncToken(token: unknown): token is string {
   return typeof token === "string" && TOKEN_RE.test(token);
@@ -144,6 +215,10 @@ export function isValidSyncId(id: unknown): id is string {
 
 export function isSessionExpired(expiresAt: number, now = Date.now()): boolean {
   return !Number.isFinite(expiresAt) || expiresAt <= now;
+}
+
+function isValidOptionalPrice(v: unknown): boolean {
+  return v === undefined || v === null || (typeof v === "number" && Number.isFinite(v) && v > 0);
 }
 
 /**
@@ -166,9 +241,197 @@ export function isAllowedBacktestControl(control: unknown): control is BacktestS
       return c.lastSeq === undefined || (typeof c.lastSeq === "number" && Number.isFinite(c.lastSeq) && c.lastSeq >= 0);
     case "set-practice-reveal":
       return typeof c.revealed === "boolean";
+    case "jump-to-time":
+      return typeof c.time === "number" && Number.isFinite(c.time) && c.time > 0;
+    case "jump-concept":
+      return (
+        (c.direction === "prev" || c.direction === "next") &&
+        (c.filter === undefined || (typeof c.filter === "string" && ALLOWED_JUMP_FILTERS.has(c.filter)))
+      );
+    case "set-timeframe":
+      return typeof c.timeframe === "string" && ALLOWED_TIMEFRAMES.has(c.timeframe);
+    case "switch-instrument":
+      return typeof c.symbol === "string" && SYMBOL_RE.test(c.symbol);
+    case "set-concepts-enabled":
+      return typeof c.enabled === "boolean";
+    case "set-teaching-mode":
+      return typeof c.mode === "string" && ALLOWED_TEACHING_MODES.has(c.mode);
+    case "set-density":
+      return typeof c.density === "string" && ALLOWED_DENSITIES.has(c.density);
+    case "set-concept-category":
+      return (
+        typeof c.category === "string" &&
+        ALLOWED_CATEGORIES.has(c.category) &&
+        typeof c.enabled === "boolean"
+      );
+    case "set-show-reactions":
+      return typeof c.show === "boolean";
+    case "set-checklist-open":
+      return typeof c.open === "boolean";
+    case "place-order": {
+      if (!c.order || typeof c.order !== "object") return false;
+      const o = c.order as Record<string, unknown>;
+      return (
+        typeof o.action === "string" &&
+        ALLOWED_ORDER_ACTIONS.has(o.action) &&
+        typeof o.symbol === "string" &&
+        SYMBOL_RE.test(o.symbol) &&
+        typeof o.quantity === "number" &&
+        Number.isFinite(o.quantity) &&
+        typeof o.expectedReplayTime === "number" &&
+        Number.isFinite(o.expectedReplayTime) &&
+        typeof o.expectedCandleIndex === "number" &&
+        Number.isFinite(o.expectedCandleIndex) &&
+        isValidOptionalPrice(o.stopLoss) &&
+        isValidOptionalPrice(o.takeProfit)
+      );
+    }
     default:
       return false;
   }
+}
+
+export interface RemoteOrderValidationContext {
+  tokenValid: boolean;
+  tokenRevoked: boolean;
+  expiresAt: number;
+  now?: number;
+  allowRemoteOrders: boolean;
+  sessionStatus: string;
+  hostSymbol: string;
+  hostReplayTime: number;
+  hostCandleIndex: number;
+  marketPrice: number | null;
+  tickSize: number;
+  openPositionQty: number;
+  maxOrderQty?: number;
+}
+
+export type RemoteOrderValidationOutcome =
+  | { ok: true }
+  | { ok: false; reasonCode: RemoteOrderRejectReason; message: string };
+
+/**
+ * Host-authoritative order re-validation before touching the order engine.
+ * Every rejection returns a plain-English message starting with "Rejected: ".
+ */
+export function validateRemoteOrderCommand(
+  order: RemoteOrderRequest,
+  ctx: RemoteOrderValidationContext,
+): RemoteOrderValidationOutcome {
+  const now = ctx.now ?? Date.now();
+  if (ctx.tokenRevoked) {
+    return { ok: false, reasonCode: "token_revoked", message: "Rejected: session disconnected by host" };
+  }
+  if (!ctx.tokenValid) {
+    return { ok: false, reasonCode: "token_invalid", message: "Rejected: invalid session token" };
+  }
+  if (isSessionExpired(ctx.expiresAt, now)) {
+    return { ok: false, reasonCode: "token_expired", message: "Rejected: QR code expired" };
+  }
+  if (!ctx.allowRemoteOrders) {
+    return { ok: false, reasonCode: "orders_disabled", message: "Rejected: orders disabled by host" };
+  }
+  if (ctx.sessionStatus !== "paused" && ctx.sessionStatus !== "running") {
+    return { ok: false, reasonCode: "session_not_tradable", message: "Rejected: session is not active for trading" };
+  }
+  if (order.symbol !== ctx.hostSymbol) {
+    return {
+      ok: false,
+      reasonCode: "wrong_instrument",
+      message: `Rejected: instrument mismatch (host is on ${ctx.hostSymbol})`,
+    };
+  }
+  if (order.expectedReplayTime !== ctx.hostReplayTime) {
+    return {
+      ok: false,
+      reasonCode: "stale_replay_time",
+      message: "Rejected: stale order — replay time has moved",
+    };
+  }
+  if (order.expectedCandleIndex !== ctx.hostCandleIndex) {
+    return {
+      ok: false,
+      reasonCode: "stale_candle_index",
+      message: "Rejected: stale order — candle has advanced",
+    };
+  }
+  if (ctx.marketPrice === null || !Number.isFinite(ctx.marketPrice) || ctx.marketPrice <= 0) {
+    return { ok: false, reasonCode: "no_market_price", message: "Rejected: no market price available" };
+  }
+
+  const maxQty = ctx.maxOrderQty ?? SYNC_MAX_ORDER_QTY;
+
+  if (order.action === "close") {
+    if (ctx.openPositionQty <= 0) {
+      return { ok: false, reasonCode: "no_open_position", message: "Rejected: no open position to close" };
+    }
+    return { ok: true };
+  }
+
+  if (order.action === "partial_close") {
+    if (ctx.openPositionQty <= 0) {
+      return { ok: false, reasonCode: "no_open_position", message: "Rejected: no open position to close" };
+    }
+    if (!Number.isInteger(order.quantity) || order.quantity < 1) {
+      return { ok: false, reasonCode: "invalid_quantity", message: "Rejected: partial close size must be at least 1" };
+    }
+    if (order.quantity > ctx.openPositionQty) {
+      return {
+        ok: false,
+        reasonCode: "exceeds_open_quantity",
+        message: `Rejected: size (${order.quantity}) exceeds open position (${ctx.openPositionQty})`,
+      };
+    }
+    return { ok: true };
+  }
+
+  // Buy / Sell validation
+  if (!Number.isInteger(order.quantity) || order.quantity < 1 || order.quantity > maxQty) {
+    return {
+      ok: false,
+      reasonCode: "invalid_quantity",
+      message: `Rejected: size must be between 1 and ${maxQty} contracts`,
+    };
+  }
+
+  const px = ctx.marketPrice;
+  const minDist = Math.max(ctx.tickSize || 0.25, 1e-6);
+  const maxDist = px * SYNC_MAX_STOP_TARGET_PCT;
+
+  if (order.stopLoss !== undefined && order.stopLoss !== null) {
+    if (!Number.isFinite(order.stopLoss) || order.stopLoss <= 0) {
+      return { ok: false, reasonCode: "invalid_stop_loss", message: "Rejected: invalid stop-loss price" };
+    }
+    if (order.action === "buy" && order.stopLoss >= px) {
+      return { ok: false, reasonCode: "invalid_stop_loss", message: "Rejected: stop loss must be below entry for Buy" };
+    }
+    if (order.action === "sell" && order.stopLoss <= px) {
+      return { ok: false, reasonCode: "invalid_stop_loss", message: "Rejected: stop loss must be above entry for Sell" };
+    }
+    const dist = Math.abs(px - order.stopLoss);
+    if (dist < minDist || dist > maxDist) {
+      return { ok: false, reasonCode: "invalid_stop_loss", message: "Rejected: stop loss is outside reasonable price limits" };
+    }
+  }
+
+  if (order.takeProfit !== undefined && order.takeProfit !== null) {
+    if (!Number.isFinite(order.takeProfit) || order.takeProfit <= 0) {
+      return { ok: false, reasonCode: "invalid_take_profit", message: "Rejected: invalid take-profit price" };
+    }
+    if (order.action === "buy" && order.takeProfit <= px) {
+      return { ok: false, reasonCode: "invalid_take_profit", message: "Rejected: target must be above entry for Buy" };
+    }
+    if (order.action === "sell" && order.takeProfit >= px) {
+      return { ok: false, reasonCode: "invalid_take_profit", message: "Rejected: target must be below entry for Sell" };
+    }
+    const dist = Math.abs(order.takeProfit - px);
+    if (dist < minDist || dist > maxDist) {
+      return { ok: false, reasonCode: "invalid_take_profit", message: "Rejected: target is outside reasonable price limits" };
+    }
+  }
+
+  return { ok: true };
 }
 
 export function formatExpiryCountdown(expiresAt: number, now = Date.now()): string {

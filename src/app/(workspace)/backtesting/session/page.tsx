@@ -27,12 +27,13 @@ import EJMark from "@/components/backtesting/ej-mark";
 import { I } from "@/components/backtesting/tv-icons";
 import { QrSyncPopover, PhoneSyncPill } from "@/components/backtesting/qr-sync-popover";
 import { backtestSyncTransport, getPaneVisibleRange, subscribePaneVisibleRange, type BacktestSyncSnapshot, type HostConnectionState, type SyncTransportMode } from "@/lib/backtesting/sync-transport";
-import { CommandDeduplicator, buildIncrementalSyncPayload, clampCandlesToReplayTime, type PublishedSyncMeta } from "@/lib/backtesting/sync-protocol";
-import { buildConceptOverlayForSync } from "@/lib/backtesting/sync-concepts";
+import { CommandDeduplicator, buildIncrementalSyncPayload, clampCandlesToReplayTime, isSessionExpired, validateRemoteOrderCommand, type PublishedSyncMeta, type RemoteOrderResult } from "@/lib/backtesting/sync-protocol";
+import { buildConceptOverlayForSync, findAdjacentConceptTime } from "@/lib/backtesting/sync-concepts";
 import { publishDebounceMsForMode } from "@/lib/backtesting/sync-supabase";
 import { getChartAppearance, subscribeChartAppearance } from "@/lib/backtesting/appearance";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
+import { getLiveExecutionPrice } from "@/lib/backtesting/live-tick";
 import {
   buildProjectedTimeframeBase,
   candleIdxAtOrBefore,
@@ -107,6 +108,7 @@ function BacktestWorkspaceInner() {
     hostStatus: HostConnectionState;
     regenerating: boolean;
     mode: SyncTransportMode;
+    allowRemoteOrders: boolean;
   } | null>(null);
   const qrTokenRef = useRef<string | null>(null);
   qrTokenRef.current = qrSession?.token ?? null;
@@ -114,12 +116,29 @@ function BacktestWorkspaceInner() {
   qrPaneIdRef.current = qrSession?.paneId ?? null;
   const qrExpiresAtRef = useRef<number>(0);
   qrExpiresAtRef.current = qrSession?.expiresAt ?? 0;
+  const qrAllowOrdersRef = useRef<boolean>(false);
+  qrAllowOrdersRef.current = Boolean(qrSession?.allowRemoteOrders);
+  const qrRevokedRef = useRef<boolean>(false);
+  const recentOrderResultsRef = useRef<RemoteOrderResult[]>([]);
   const qrReqSeqRef = useRef(0);
   const syncSeqRef = useRef(0);
   const lastPublishedMetaRef = useRef<PublishedSyncMeta | null>(null);
   const seededQrTokenRef = useRef<string | null>(null);
   const hostDedupeRef = useRef<CommandDeduplicator>(new CommandDeduplicator());
   const schedulePublishRef = useRef<((immediate?: boolean, forceFull?: boolean) => void) | null>(null);
+
+  const pushOrderResult = (res: RemoteOrderResult) => {
+    const next = recentOrderResultsRef.current.filter((r) => r.commandId !== res.commandId);
+    next.push(res);
+    recentOrderResultsRef.current = next.slice(-12);
+    schedulePublishRef.current?.(true, false);
+  };
+
+  const toggleAllowRemoteOrders = (next: boolean) => {
+    qrAllowOrdersRef.current = next;
+    setQrSession((cur) => (cur ? { ...cur, allowRemoteOrders: next } : null));
+    schedulePublishRef.current?.(true, false);
+  };
 
   const buildSyncSnapshotForPane = (paneId: string): BacktestSyncSnapshot | null => {
     const st = useBacktest.getState();
@@ -128,13 +147,17 @@ function BacktestWorkspaceInner() {
     const sym = pane.symbol || st.activeInstrument;
     const tf = pane.timeframe;
     const isSub = timeframeToSeconds(tf) < 60;
+    const base1m = st.allCandles[sym] ?? [];
+    const candleIndex = candleIdxAtOrBefore(base1m, st.currentTime);
+    const sessionRange = base1m.length > 0
+      ? { startTime: base1m[0].time, endTime: base1m[base1m.length - 1].time }
+      : null;
     let candles = [] as BacktestSyncSnapshot["candles"];
     if (isSub) {
       const sub = st.subCandles[`${sym}:${tf}`] ?? [];
       const idx = candleIdxAtOrBefore(sub, st.currentTime + 59);
       candles = idx >= 0 ? sub.slice(0, idx + 1) : [];
     } else {
-      const base1m = st.allCandles[sym] ?? [];
       const hist1m = st.historyCandles[sym] ?? [];
       const hourly = st.hourlyHistoryCandles[sym] ?? [];
       const daily = st.dailyHistoryCandles[sym] ?? [];
@@ -145,6 +168,7 @@ function BacktestWorkspaceInner() {
     const spec = resolveInstrumentSpec(sym);
     const vp = getPaneVisibleRange(pane.id);
     const now = Date.now();
+    const conceptUi = useConceptEngineUI.getState();
     return {
       kind: "full",
       seq: ++syncSeqRef.current,
@@ -157,6 +181,12 @@ function BacktestWorkspaceInner() {
         timeframe: p.timeframe,
         chartType: p.chartType,
       })),
+      availableInstruments: Array.from(
+        new Set([
+          ...st.instruments,
+          ...st.panes.map((p) => p.symbol).filter(Boolean),
+        ]),
+      ),
       symbol: sym,
       timeframe: tf,
       chartType: pane.chartType,
@@ -166,6 +196,8 @@ function BacktestWorkspaceInner() {
       visibleRange: vp ? { from: vp.from, to: vp.to } : null,
       viewport: vp,
       currentTime: st.currentTime,
+      candleIndex,
+      sessionRange,
       playing: st.playing,
       speed: st.speed,
       status: st.status,
@@ -177,6 +209,17 @@ function BacktestWorkspaceInner() {
       indicators: useIndicators.getState().list,
       positions: st.openPositions.filter((p) => p.symbol === sym),
       trades: st.closedTrades.filter((t) => t.symbol === sym),
+      allowRemoteOrders: qrAllowOrdersRef.current,
+      recentOrderResults: [...recentOrderResultsRef.current],
+      accountSummary: st.accountState
+        ? {
+            balance: st.accountState.balance,
+            equity: st.accountState.equity,
+            openPnl: st.accountState.openPnl,
+            netPnl: st.accountState.netPnl,
+          }
+        : null,
+      checklistOpenOnHost: conceptUi.checklistOpen,
       conceptOverlay: buildConceptOverlayForSync({
         symbol: sym,
         chartTimeframe: tf,
@@ -191,7 +234,7 @@ function BacktestWorkspaceInner() {
         ],
         openPositions: st.openPositions,
         closedTrades: st.closedTrades,
-        ui: useConceptEngineUI.getState(),
+        ui: conceptUi,
         visibleWindow:
           trimmed.length > 0
             ? { minTime: trimmed[0].time, maxTime: st.currentTime }
@@ -204,6 +247,9 @@ function BacktestWorkspaceInner() {
   const startQrSession = (paneId: string, x: number, y: number, keepOpen = true) => {
     const seq = ++qrReqSeqRef.current;
     const prevTok = qrTokenRef.current;
+    qrRevokedRef.current = false;
+    qrAllowOrdersRef.current = false; // Default OFF for every new pairing
+    recentOrderResultsRef.current = [];
     setQrSession((cur) => (cur ? { ...cur, regenerating: true } : cur));
     void (async () => {
       if (prevTok) void backtestSyncTransport.revokeSession(prevTok);
@@ -237,6 +283,7 @@ function BacktestWorkspaceInner() {
           hostStatus: "waiting",
           regenerating: false,
           mode: created.mode ?? "sse",
+          allowRemoteOrders: false,
         });
       } catch {
         if (qrReqSeqRef.current === seq) {
@@ -248,10 +295,13 @@ function BacktestWorkspaceInner() {
   };
 
   const endQrSession = () => {
+    qrRevokedRef.current = true;
+    qrAllowOrdersRef.current = false;
     const tok = qrTokenRef.current;
     if (tok) void backtestSyncTransport.revokeSession(tok);
     hostDedupeRef.current.clear();
     lastPublishedMetaRef.current = null;
+    recentOrderResultsRef.current = [];
     setQrSession(null);
   };
 
@@ -316,8 +366,8 @@ function BacktestWorkspaceInner() {
   useEffect(() => {
     if (!qrSession?.token) return;
     const token = qrSession.token;
-    const paneId = qrSession.paneId;
     const mode = qrSession.mode;
+    const activeSyncedPaneId = () => qrPaneIdRef.current ?? qrSession.paneId;
     let autoHideTimer: ReturnType<typeof setTimeout> | null = null;
     let pubTimer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
@@ -333,7 +383,7 @@ function BacktestWorkspaceInner() {
           const forceFull = pendingForceFull;
           dirty = false;
           pendingForceFull = false;
-          const fullSnap = buildSyncSnapshotForPane(paneId);
+          const fullSnap = buildSyncSnapshotForPane(activeSyncedPaneId());
           if (!fullSnap) break;
           const { payload, meta } = buildIncrementalSyncPayload(lastPublishedMetaRef.current, fullSnap, forceFull);
           const res = await backtestSyncTransport.publishSnapshot(token, payload, mode);
@@ -376,9 +426,35 @@ function BacktestWorkspaceInner() {
 
     const unsubHost = backtestSyncTransport.subscribeHost(token, {
       onControl: (envelope) => {
+        if (qrRevokedRef.current || qrTokenRef.current !== token) return;
+        if (isSessionExpired(qrExpiresAtRef.current)) return;
         if (!hostDedupeRef.current.markIfNew(envelope.commandId)) return;
         const ctrl = envelope.control;
         const st = useBacktest.getState();
+        const curPaneId = activeSyncedPaneId();
+        const pane = st.panes.find((p) => p.id === curPaneId) ?? st.panes[0];
+        const syncedSym = pane?.symbol || st.activeInstrument;
+
+        const jumpHostToTime = (rawTarget: number) => {
+          const base1m = st.allCandles[syncedSym] ?? [];
+          if (base1m.length === 0) return;
+          const minT = base1m[0].time;
+          const maxT = base1m[base1m.length - 1].time;
+          const target = Math.max(minT, Math.min(maxT, rawTarget));
+          if (target > st.currentTime) {
+            st.advanceTo(target);
+          } else if (target < st.currentTime) {
+            const idx = candleIdxAtOrBefore(base1m, target);
+            if (idx >= 0) {
+              st.setPlaying(false);
+              st.setCurrentTime(base1m[idx].time);
+              st.updateVisibleCandles();
+              st.syncEngineState();
+            }
+          }
+          schedulePublish(true, true);
+        };
+
         if (ctrl.type === "play") st.setPlaying(true);
         else if (ctrl.type === "pause") st.setPlaying(false);
         else if (ctrl.type === "toggle-play") {
@@ -389,11 +465,158 @@ function BacktestWorkspaceInner() {
           if (!st.playing) st.stepBack();
         } else if (ctrl.type === "set-speed") {
           st.setSpeed(ctrl.speed as Parameters<typeof st.setSpeed>[0]);
+        } else if (ctrl.type === "jump-to-time") {
+          jumpHostToTime(ctrl.time);
+        } else if (ctrl.type === "jump-concept") {
+          const hit = findAdjacentConceptTime({
+            symbol: syncedSym,
+            currentTime: st.currentTime,
+            direction: ctrl.direction,
+            filter: ctrl.filter,
+            allCandles: st.allCandles,
+            historyCandles: st.historyCandles,
+            hourlyHistoryCandles: st.hourlyHistoryCandles,
+            dailyHistoryCandles: st.dailyHistoryCandles,
+            availableSymbols: [
+              ...st.panes.map((p) => p.symbol).filter(Boolean),
+              ...st.instruments,
+            ],
+          });
+          if (hit) jumpHostToTime(hit.time);
+        } else if (ctrl.type === "set-timeframe") {
+          st.updatePane(curPaneId, { timeframe: ctrl.timeframe });
+          schedulePublish(true, true);
+        } else if (ctrl.type === "switch-instrument") {
+          const allowedSyms = new Set([
+            ...st.instruments,
+            ...st.panes.map((p) => p.symbol).filter(Boolean),
+          ]);
+          if (allowedSyms.has(ctrl.symbol)) {
+            const existingPane = st.panes.find((p) => (p.symbol || st.activeInstrument) === ctrl.symbol);
+            if (existingPane) {
+              qrPaneIdRef.current = existingPane.id;
+              setQrSession((cur) => (cur ? { ...cur, paneId: existingPane.id } : null));
+              st.setActivePane(existingPane.id);
+            } else {
+              st.updatePane(curPaneId, { symbol: ctrl.symbol });
+            }
+            schedulePublish(true, true);
+          }
+        } else if (ctrl.type === "set-concepts-enabled") {
+          useConceptEngineUI.getState().setEnabled(ctrl.enabled);
+          schedulePublish(true, true);
+        } else if (ctrl.type === "set-teaching-mode") {
+          useConceptEngineUI.getState().setMode(ctrl.mode);
+          schedulePublish(true, false);
+        } else if (ctrl.type === "set-density") {
+          useConceptEngineUI.getState().setDensity(ctrl.density);
+          schedulePublish(true, false);
+        } else if (ctrl.type === "set-concept-category") {
+          const ui = useConceptEngineUI.getState();
+          if (ui.categories[ctrl.category] !== ctrl.enabled) {
+            ui.toggleCategory(ctrl.category);
+          }
+          schedulePublish(true, false);
+        } else if (ctrl.type === "set-show-reactions") {
+          useConceptEngineUI.getState().setShowReactionNotes(ctrl.show);
+          schedulePublish(true, false);
+        } else if (ctrl.type === "set-checklist-open") {
+          useConceptEngineUI.getState().setChecklistOpen(ctrl.open);
+          schedulePublish(true, false);
         } else if (ctrl.type === "set-practice-reveal") {
           useConceptEngineUI.getState().setPracticeRevealed(ctrl.revealed);
           schedulePublish(true, false);
         } else if (ctrl.type === "request-resync") {
           schedulePublish(true, true);
+        } else if (ctrl.type === "place-order") {
+          const ord = ctrl.order;
+          const spec = resolveInstrumentSpec(syncedSym);
+          const base1m = st.allCandles[syncedSym] ?? [];
+          const hostCandleIndex = candleIdxAtOrBefore(base1m, st.currentTime);
+          const marketPrice =
+            getLiveExecutionPrice(syncedSym, st.currentTime, spec.tickSize) ??
+            (hostCandleIndex >= 0 ? base1m[hostCandleIndex].close : null);
+          const symPositions = st.openPositions.filter((p) => p.symbol === syncedSym);
+          const openPositionQty = symPositions.reduce((sum, p) => sum + p.quantity, 0);
+
+          const verdict = validateRemoteOrderCommand(ord, {
+            tokenValid: qrTokenRef.current === token,
+            tokenRevoked: qrRevokedRef.current,
+            expiresAt: qrExpiresAtRef.current,
+            allowRemoteOrders: qrAllowOrdersRef.current,
+            sessionStatus: st.status,
+            hostSymbol: syncedSym,
+            hostReplayTime: st.currentTime,
+            hostCandleIndex,
+            marketPrice,
+            tickSize: spec.tickSize,
+            openPositionQty,
+          });
+
+          if (!verdict.ok) {
+            pushOrderResult({
+              commandId: envelope.commandId,
+              clientId: envelope.clientId,
+              action: ord.action,
+              symbol: ord.symbol,
+              status: "rejected",
+              reasonCode: verdict.reasonCode,
+              message: verdict.message,
+              handledAt: Date.now(),
+            });
+            return;
+          }
+
+          const fillPrice = marketPrice as number;
+          const fillTime = st.currentTime;
+          const fmtPx = fillPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+          if (ord.action === "buy" || ord.action === "sell") {
+            st.placeOrder(ord.action, ord.quantity, {
+              symbol: syncedSym,
+              type: "market",
+              price: fillPrice,
+              stopLoss: ord.stopLoss ?? undefined,
+              takeProfit: ord.takeProfit ?? undefined,
+            });
+          } else if (ord.action === "close") {
+            st.closePositionForSymbol(syncedSym);
+          } else if (ord.action === "partial_close") {
+            const openSide = symPositions[0]?.side ?? "buy";
+            const closingSide = openSide === "buy" ? "sell" : "buy";
+            st.placeOrder(closingSide, ord.quantity, {
+              symbol: syncedSym,
+              type: "market",
+              price: fillPrice,
+            });
+          }
+
+          const afterPositions = useBacktest.getState().openPositions.filter((p) => p.symbol === syncedSym);
+          const remainingQty = afterPositions.reduce((sum, p) => sum + p.quantity, 0);
+          const executedQty = ord.action === "close" ? openPositionQty : ord.quantity;
+          const label =
+            ord.action === "buy"
+              ? `Filled BUY ${executedQty} ${syncedSym} @ ${fmtPx}`
+              : ord.action === "sell"
+                ? `Filled SELL ${executedQty} ${syncedSym} @ ${fmtPx}`
+                : ord.action === "partial_close"
+                  ? `Filled Partial Close ${executedQty} ${syncedSym} @ ${fmtPx} (${remainingQty} left)`
+                  : `Filled Close ${executedQty} ${syncedSym} @ ${fmtPx}`;
+
+          toast({ kind: "info", text: `Remote: ${label}`, ms: 3200 });
+          pushOrderResult({
+            commandId: envelope.commandId,
+            clientId: envelope.clientId,
+            action: ord.action,
+            symbol: syncedSym,
+            status: "filled",
+            fillPrice,
+            fillTime,
+            quantity: executedQty,
+            remainingQuantity: remainingQty,
+            message: label,
+            handledAt: Date.now(),
+          });
         }
       },
       onPeerStatus: (connected, count) => {
@@ -432,7 +655,7 @@ function BacktestWorkspaceInner() {
     const unsubConceptUi = useConceptEngineUI.subscribe(() => schedulePublish(false, false));
     const unsubAppearance = subscribeChartAppearance(() => schedulePublish(false, false));
     const unsubViewport = subscribePaneVisibleRange(
-      paneId,
+      activeSyncedPaneId(),
       () => schedulePublish(false, false),
       mode === "poll" ? 350 : 90,
     );
@@ -452,7 +675,7 @@ function BacktestWorkspaceInner() {
       if (pubTimer) clearTimeout(pubTimer);
       if (autoHideTimer) clearTimeout(autoHideTimer);
     };
-  }, [qrSession?.token, qrSession?.paneId, qrSession?.mode]);
+  }, [qrSession?.token, qrSession?.mode]);
 
   // Publish theme changes without tearing down the host SSE connection
   useEffect(() => {
@@ -860,6 +1083,8 @@ function BacktestWorkspaceInner() {
               peerCount={qrSession.peerCount}
               slowConnection={qrSession.mode === "poll"}
               regenerating={qrSession.regenerating}
+              allowRemoteOrders={qrSession.allowRemoteOrders}
+              onToggleAllowRemoteOrders={toggleAllowRemoteOrders}
               onClose={() => setQrSession((cur) => (cur ? { ...cur, popoverOpen: false } : null))}
               onRegenerate={() => startQrSession(qrSession.paneId, qrSession.x, qrSession.y, true)}
               onDisconnect={() => endQrSession()}
@@ -870,6 +1095,7 @@ function BacktestWorkspaceInner() {
               hostStatus={qrSession.hostStatus}
               peerCount={qrSession.peerCount}
               slowConnection={qrSession.mode === "poll"}
+              allowRemoteOrders={qrSession.allowRemoteOrders}
               onShowQr={() => setQrSession((cur) => (cur ? { ...cur, popoverOpen: true } : null))}
               onDisconnect={() => endQrSession()}
             />

@@ -263,3 +263,35 @@ with check (
 - **Protocol (`src/lib/backtesting/sync-protocol.ts`)**: `SyncConceptOverlayDelta`, `buildConceptOverlayDelta`, `applyConceptOverlayDelta`, `clampConceptOverlayToReplayTime` (strict zero-lookahead + Practice-mode redaction), allowlisted `set-practice-reveal` control, and zero concept payload when Concepts are OFF.
 - **Packaging & Shared Filter (`src/lib/backtesting/sync-concepts.ts`)**: `filterConceptsForDisplay` (chart-TF eligibility, visible-window overlap, density bucket caps) shared between host packaging and remote local overrides; recency + SMT prioritization before `SYNC_MAX_CONCEPTS = 60`.
 - **Remote UI (`src/app/backtesting/remote/page.tsx`, `concept-learn-popover.tsx`)**: Reuses `ConceptOverlayPrimitive` directly (no copy), adds touch-friendly Click-to-Learn bottom sheet (`presentation="sheet"`), compact NY 9:30 Checklist + Live/Closed Trade Coach drawer, Local Density & Layers Override Sheet (never mutates host), Practice Mode `Reveal & Compare` button, and single-instrument SMT hint.
+
+---
+
+## M4: Remote Controls + Safe Order Execution (2026-12-13)
+
+### Implemented Scope
+- **Part A — Touch-Friendly Replay & Chart Controls (`remote/page.tsx`, `session/page.tsx`)**:
+  - Dedicated 2-row bottom control dock (`>= 44px` tap targets, physically separated from the chart pan canvas, never covering the live right edge):
+    - Row 1: `Buy`, `Sell`, `Partial`, `Close` (or `"Orders disabled by host · READ-ONLY"` bar when host switch is OFF).
+    - Row 2: Prev Concept, Step Back, Play/Pause, Step Forward, Next Concept, Speed (`1×..20×`), `9:30` Checklist toggle (hidden when Concepts OFF), and `⚙` Controls Drawer (Instrument switcher within paired pair, Timeframe `1m..1D`, Jump to Time ET, Concept Jump filter `All/Reactions/FVGs/SMT/Sessions`, Concepts ON/OFF, Learn/Practice, Density, Layer toggles, NY 9:30 Panel toggle).
+  - Dual-pane instrument switch switches `qrSession.paneId` between existing paired panes (`MNQ ↔ MES`) without mutating the host's dual-pane layout or tearing down the sync stream.
+- **Part B — Safe Remote Order Execution (`remote-order-sheet.tsx`, `sync-protocol.ts`, `session/page.tsx`, `qr-sync-popover.tsx`)**:
+  - **Host-side opt-in**: `"Allow orders from remote"` switch in `QrSyncPopover`, **OFF by default** for every new pairing.
+  - **Explicit Confirm Sheet + Deliberate 650ms Hold**: Shows instrument, side, size (`1..50`), market price at current replay time, planned SL/TP, live planned R:R, and NY 9:30 checklist grade (plus opposing-bias warning). Single tap or quick swipe never submits (`"Hold button for 0.65s to confirm order"`).
+  - **Host-Authoritative Re-Validation (`validateRemoteOrderCommand`)**: Before calling the existing `OrderEngine` (`placeOrder` / `closePositionForSymbol`), the host verifies: session token active & unrevoked/unexpired, `allowRemoteOrders === true`, `expectedReplayTime` & `expectedCandleIndex` match current host state (rejects stale candles), `symbol` matches active paired pane, open position state allows `close`/`partial_close` (`qty <= openQty`), `qty` within `1..50`, and SL/TP price sanity.
+  - **In-Flight Locking, Dedupe & Results**: Order buttons disable with `"Sending…"` while in flight; duplicate `commandId`s are ignored by `CommandDeduplicator`; per-device rate limits remain active; host returns `RemoteOrderResult` (`"Filled ..."` with price & time, or `"Rejected: <plain reason>"`). Live Trade Coach and Post-Trade Review sync automatically after fills and closes.
+- **Part C — Safety Limits & Standing Storage Rule**:
+  - Command allowlist strictly scopes remote commands to the paired backtesting session (zero access to journal, Drive, or app settings).
+  - Revoking (`Disconnect`) or token expiry immediately aborts further commands and rejects in-flight orders.
+  - Google Drive remains primary storage (`drive.ts`, `authed-drive.ts`, `admin-drive.ts`, `storage.ts`, `store.ts`, `persistence.ts`, `/api/drive/*`, and Google auth routes untouched).
+
+### Measured Order Round-Trip Lag (LAN SSE)
+- **Server-hop RTT**: **`30–33 ms`** (`POST /api/backtesting/sync` command `16–20 ms` + host `OrderEngine` execution & result `POST` `13–14 ms`) across `BUY 2 MNQ`, `Partial Close 1 MNQ`, and `Full Close 1 MNQ`.
+
+### Extra Checks Required Once Supabase Cloud Signing Key Import Is Done
+M4 is **verified on LAN SSE only** — do **not** treat remote orders as production-ready until these checks pass over **Supabase Realtime** (phone on mobile data / 4G/5G):
+1. **Live Order RTT & Stale-Rejection Behavior**: Measure Buy / Partial Close / Full Close RTT over Supabase Broadcast (`target < 350 ms`) and verify that placing an order during `1×` or `5×` playback either fills cleanly on the exact candle or cleanly returns `"Rejected: Chart moved on..."` without double-filling.
+2. **Double-Tap / Retry Dedupe Over Cloud Broadcast**: Simulate duplicate broadcast delivery of the same `commandId` and confirm `CommandDeduplicator` blocks any second fill.
+3. **Host `Allow orders from remote` Live Toggle**: Toggle OFF on Host while Remote has the Confirm Sheet open → confirm Hold-to-Confirm returns `"Rejected: Orders are disabled by the host."`.
+4. **Mid-Order Revocation (`Disconnect`)**: Click `Disconnect` on Host while an order is in flight or sheet is open → confirm `revoked` broadcast immediately locks Remote (`Session Disconnected`), rejects the order, and prevents re-joining on reload.
+5. **Private Channel RLS Enforcement**: Once `realtime.messages` policies are applied and `SUPABASE_SYNC_PRIVATE_CHANNEL=true`, confirm a token minted for Session A cannot subscribe to or broadcast orders onto Session B's channel.
+6. **Automatic Drive Fallback Under Order Load**: Confirm that if Supabase drops mid-session and falls back to `mode: "poll"` (`Slow connection`), stale-candle protection still prevents accidental late fills.

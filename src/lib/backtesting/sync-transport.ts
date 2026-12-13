@@ -14,8 +14,13 @@ import {
   SYNC_STALE_WATCHDOG_MS,
   computeReconnectDelayMs,
   type BacktestSyncControl,
+  type ConceptJumpFilter,
   type HostConnectionState,
   type RemoteConnectionState,
+  type RemoteOrderAction,
+  type RemoteOrderRejectReason,
+  type RemoteOrderRequest,
+  type RemoteOrderResult,
   type SupabaseChannelAuth,
   type SyncCommandEnvelope,
   type SyncConceptOverlayDelta,
@@ -30,8 +35,13 @@ import { SupabaseRealtimeAdapter } from "./sync-supabase";
 
 export type {
   BacktestSyncControl,
+  ConceptJumpFilter,
   HostConnectionState,
   RemoteConnectionState,
+  RemoteOrderAction,
+  RemoteOrderRejectReason,
+  RemoteOrderRequest,
+  RemoteOrderResult,
   SupabaseChannelAuth,
   SyncCommandEnvelope,
   SyncConceptOverlayDelta,
@@ -52,6 +62,8 @@ export interface BacktestSyncSnapshot {
   expiresAt?: number;
   paneId: string;
   availablePanes?: SyncPaneSummary[];
+  /** All paired instruments in the host session (e.g. ["MNQ", "MES"]), preserved across pane switches. */
+  availableInstruments?: string[];
   symbol: string;
   timeframe: Timeframe;
   chartType: ChartType;
@@ -61,6 +73,10 @@ export interface BacktestSyncSnapshot {
   visibleRange?: { from: number; to: number } | null;
   viewport?: SyncViewportRange | null;
   currentTime: number;
+  /** Exact 0-based candle index in the host's base 1m series at `currentTime`. */
+  candleIndex?: number;
+  /** Loaded session time bounds for remote Jump-to-Time controls. */
+  sessionRange?: { startTime: number; endTime: number } | null;
   playing: boolean;
   speed: number;
   status: string;
@@ -73,6 +89,18 @@ export interface BacktestSyncSnapshot {
   indicators: IndicatorInst[];
   positions: SimPosition[];
   trades: SimTrade[];
+  /** Host-controlled switch: default false for new pairings. */
+  allowRemoteOrders?: boolean;
+  /** Recent host-authoritative order outcomes keyed by commandId. */
+  recentOrderResults?: RemoteOrderResult[];
+  /** Host account P&L summary so remote stays 1:1 with host. */
+  accountSummary?: {
+    balance: number;
+    equity: number;
+    openPnl: number;
+    netPnl: number;
+  } | null;
+  checklistOpenOnHost?: boolean;
   conceptOverlay?: SyncConceptOverlayPayload | null;
   conceptDelta?: SyncConceptOverlayDelta | null;
   updatedAt: number;

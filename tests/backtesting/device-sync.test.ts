@@ -21,12 +21,17 @@ import {
   isValidSyncToken,
   mapHostViewportToRemote,
   pruneActivePeers,
+  validateRemoteOrderCommand,
+  type RemoteOrderRequest,
+  type RemoteOrderValidationContext,
   type SupabaseChannelAuth,
   type SyncConceptOverlayPayload,
   type SyncPayloadBase,
   type SyncTransportMode,
 } from "@/lib/backtesting/sync-protocol";
-import { buildConceptOverlayForSync, filterConceptsForDisplay, type SyncConceptUiPrefs } from "@/lib/backtesting/sync-concepts";
+import { buildConceptOverlayForSync, filterConceptsForDisplay, findAdjacentConceptTime, type SyncConceptUiPrefs } from "@/lib/backtesting/sync-concepts";
+import { OrderEngine } from "@/lib/backtesting/engine/order-engine";
+import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
 import {
   getPaneVisibleRange,
@@ -1238,4 +1243,229 @@ test("M3: chartTimeframe filtering runs before SYNC_MAX_CONCEPTS cap so 1m conce
       `expected ${id} to survive 5m chartTimeframe filtering without being evicted by 1m concepts`,
     );
   }
+});
+
+/* ---------------- M4: Remote Controls, Allowlist & Safe Order Lifecycle ---------------- */
+
+function mkOrderCtx(overrides: Partial<RemoteOrderValidationContext> = {}): RemoteOrderValidationContext {
+  const now = 1_760_000_000_000;
+  return {
+    tokenValid: true,
+    tokenRevoked: false,
+    expiresAt: now + 60 * 60 * 1000,
+    now,
+    allowRemoteOrders: true,
+    sessionStatus: "paused",
+    hostSymbol: "MNQ",
+    hostReplayTime: 1_760_000_120,
+    hostCandleIndex: 42,
+    marketPrice: 21_450.25,
+    tickSize: 0.25,
+    openPositionQty: 0,
+    ...overrides,
+  };
+}
+
+function mkOrderReq(overrides: Partial<RemoteOrderRequest> = {}): RemoteOrderRequest {
+  return {
+    action: "buy",
+    symbol: "MNQ",
+    quantity: 2,
+    expectedReplayTime: 1_760_000_120,
+    expectedCandleIndex: 42,
+    stopLoss: 21_440.25,
+    takeProfit: 21_480.25,
+    ...overrides,
+  };
+}
+
+test("M4: control allowlist accepts all Part A/B remote controls and blocks journal/Drive/settings", () => {
+  assert.equal(isAllowedBacktestControl({ type: "jump-to-time", time: 1_760_000_120 }), true);
+  assert.equal(isAllowedBacktestControl({ type: "jump-concept", direction: "next", filter: "smt" }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-timeframe", timeframe: "5m" }), true);
+  assert.equal(isAllowedBacktestControl({ type: "switch-instrument", symbol: "MES" }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-concepts-enabled", enabled: false }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-teaching-mode", mode: "practice" }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-density", density: "full" }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-concept-category", category: "fvg", enabled: false }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-show-reactions", show: false }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-checklist-open", open: true }), true);
+  assert.equal(isAllowedBacktestControl({ type: "place-order", order: mkOrderReq() }), true);
+
+  // Invalid parameters & out-of-scope mutations must be rejected
+  assert.equal(isAllowedBacktestControl({ type: "set-timeframe", timeframe: "99m" }), false);
+  assert.equal(isAllowedBacktestControl({ type: "jump-concept", direction: "sideways" }), false);
+  assert.equal(isAllowedBacktestControl({ type: "place-order", order: { ...mkOrderReq(), action: "withdraw" } }), false);
+  assert.equal(isAllowedBacktestControl({ type: "place-order", order: { ...mkOrderReq(), stopLoss: -10 } }), false);
+  assert.equal(isAllowedBacktestControl({ type: "write-drive-file" }), false);
+  assert.equal(isAllowedBacktestControl({ type: "edit-journal-entry" }), false);
+});
+
+test("M4: validateRemoteOrderCommand enforces orders_disabled, revoked/expired tokens, stale time/index, wrong instrument, position state, size & SL/TP sanity", () => {
+  // Valid buy passes
+  assert.deepEqual(validateRemoteOrderCommand(mkOrderReq(), mkOrderCtx()), { ok: true });
+
+  // Orders disabled by host (default OFF)
+  const disabled = validateRemoteOrderCommand(mkOrderReq(), mkOrderCtx({ allowRemoteOrders: false }));
+  assert.equal(disabled.ok, false);
+  if (!disabled.ok) assert.equal(disabled.reasonCode, "orders_disabled");
+
+  // Revoked token (Disconnect during order) & expired token
+  const revoked = validateRemoteOrderCommand(mkOrderReq(), mkOrderCtx({ tokenRevoked: true }));
+  assert.equal(revoked.ok, false);
+  if (!revoked.ok) assert.equal(revoked.reasonCode, "token_revoked");
+
+  const expired = validateRemoteOrderCommand(mkOrderReq(), mkOrderCtx({ expiresAt: 1_760_000_000_000 - 1 }));
+  assert.equal(expired.ok, false);
+  if (!expired.ok) assert.equal(expired.reasonCode, "token_expired");
+
+  // Stale order (replay time moved or candle index advanced)
+  const staleTime = validateRemoteOrderCommand(mkOrderReq(), mkOrderCtx({ hostReplayTime: 1_760_000_180 }));
+  assert.equal(staleTime.ok, false);
+  if (!staleTime.ok) assert.equal(staleTime.reasonCode, "stale_replay_time");
+
+  const staleIdx = validateRemoteOrderCommand(mkOrderReq(), mkOrderCtx({ hostCandleIndex: 43 }));
+  assert.equal(staleIdx.ok, false);
+  if (!staleIdx.ok) assert.equal(staleIdx.reasonCode, "stale_candle_index");
+
+  // Wrong instrument
+  const wrongSym = validateRemoteOrderCommand(mkOrderReq({ symbol: "MES" }), mkOrderCtx({ hostSymbol: "MNQ" }));
+  assert.equal(wrongSym.ok, false);
+  if (!wrongSym.ok) assert.equal(wrongSym.reasonCode, "wrong_instrument");
+
+  // Close / partial_close with no open position
+  const closeFlat = validateRemoteOrderCommand(mkOrderReq({ action: "close", quantity: 1 }), mkOrderCtx({ openPositionQty: 0 }));
+  assert.equal(closeFlat.ok, false);
+  if (!closeFlat.ok) assert.equal(closeFlat.reasonCode, "no_open_position");
+
+  const partialOver = validateRemoteOrderCommand(mkOrderReq({ action: "partial_close", quantity: 3 }), mkOrderCtx({ openPositionQty: 2 }));
+  assert.equal(partialOver.ok, false);
+  if (!partialOver.ok) assert.equal(partialOver.reasonCode, "exceeds_open_quantity");
+
+  // Size limits
+  const zeroQty = validateRemoteOrderCommand(mkOrderReq({ quantity: 0 }), mkOrderCtx());
+  assert.equal(zeroQty.ok, false);
+  if (!zeroQty.ok) assert.equal(zeroQty.reasonCode, "invalid_quantity");
+
+  const hugeQty = validateRemoteOrderCommand(mkOrderReq({ quantity: 51 }), mkOrderCtx());
+  assert.equal(hugeQty.ok, false);
+  if (!hugeQty.ok) assert.equal(hugeQty.reasonCode, "invalid_quantity");
+
+  // Stop / Target sanity
+  const badBuySl = validateRemoteOrderCommand(mkOrderReq({ action: "buy", stopLoss: 21_460 }), mkOrderCtx());
+  assert.equal(badBuySl.ok, false);
+  if (!badBuySl.ok) assert.equal(badBuySl.reasonCode, "invalid_stop_loss");
+
+  const badBuyTp = validateRemoteOrderCommand(mkOrderReq({ action: "buy", takeProfit: 21_440 }), mkOrderCtx());
+  assert.equal(badBuyTp.ok, false);
+  if (!badBuyTp.ok) assert.equal(badBuyTp.reasonCode, "invalid_take_profit");
+
+  const badSellSl = validateRemoteOrderCommand(mkOrderReq({ action: "sell", stopLoss: 21_440, takeProfit: 21_420 }), mkOrderCtx());
+  assert.equal(badSellSl.ok, false);
+  if (!badSellSl.ok) assert.equal(badSellSl.reasonCode, "invalid_stop_loss");
+
+  const insaneSl = validateRemoteOrderCommand(mkOrderReq({ action: "buy", stopLoss: 1_000 }), mkOrderCtx());
+  assert.equal(insaneSl.ok, false);
+  if (!insaneSl.ok) assert.equal(insaneSl.reasonCode, "invalid_stop_loss");
+});
+
+test("M4: end-to-end order lifecycle — dedupe prevents double-fill, partial close & full close keep host/remote positions equal, disconnect aborts in-flight", () => {
+  const engine = new OrderEngine(resolveInstrumentSpec("MNQ"));
+  const dedupe = new CommandDeduplicator();
+  let hostRevoked = false;
+  const now = 1_760_000_000_000;
+  const replayTime = 1_760_000_120;
+  const candleIndex = 10;
+
+  const runHostOrder = (commandId: string, req: RemoteOrderRequest, price: number) => {
+    if (hostRevoked) return { status: "rejected" as const, reasonCode: "token_revoked" };
+    if (!dedupe.markIfNew(commandId, now)) return { status: "duplicate" as const };
+    const openQty = engine.openPositions.reduce((s, p) => s + p.quantity, 0);
+    const v = validateRemoteOrderCommand(req, {
+      tokenValid: true,
+      tokenRevoked: hostRevoked,
+      expiresAt: now + 3_600_000,
+      now,
+      allowRemoteOrders: true,
+      sessionStatus: "paused",
+      hostSymbol: "MNQ",
+      hostReplayTime: replayTime,
+      hostCandleIndex: candleIndex,
+      marketPrice: price,
+      tickSize: 0.25,
+      openPositionQty: openQty,
+    });
+    if (!v.ok) return { status: "rejected" as const, reasonCode: v.reasonCode };
+    if (req.action === "buy" || req.action === "sell") {
+      engine.executeMarket(req.action, req.quantity, price, replayTime, req.stopLoss ?? undefined, req.takeProfit ?? undefined);
+    } else if (req.action === "partial_close") {
+      const closeSide = engine.openPositions[0].side === "buy" ? "sell" : "buy";
+      engine.executeMarket(closeSide, req.quantity, price, replayTime);
+    } else if (req.action === "close") {
+      for (const pos of [...engine.openPositions]) engine.closePosition(pos.orderId, price, replayTime);
+    }
+    return { status: "filled" as const, openQty: engine.openPositions.reduce((s, p) => s + p.quantity, 0) };
+  };
+
+  // 1. Buy 3 MNQ, then duplicate retry of same commandId -> must NOT double-fill
+  const buyReq = mkOrderReq({ action: "buy", quantity: 3, expectedReplayTime: replayTime, expectedCandleIndex: candleIndex });
+  assert.equal(runHostOrder("cmd_buy_001", buyReq, 21_450.25).status, "filled");
+  assert.equal(runHostOrder("cmd_buy_001", buyReq, 21_450.25).status, "duplicate");
+  assert.equal(engine.openPositions.reduce((s, p) => s + p.quantity, 0), 3);
+
+  // 2. Partial close 1 MNQ -> remaining open qty = 2, 1 closed trade recorded
+  const partialReq = mkOrderReq({ action: "partial_close", quantity: 1, expectedReplayTime: replayTime, expectedCandleIndex: candleIndex, stopLoss: null, takeProfit: null });
+  assert.equal(runHostOrder("cmd_part_001", partialReq, 21_460.25).status, "filled");
+  assert.equal(engine.openPositions.reduce((s, p) => s + p.quantity, 0), 2);
+  assert.equal(engine.closedTrades.length, 1);
+
+  // 3. Full close remaining 2 MNQ -> flat (0 open), 2 closed trades
+  const closeReq = mkOrderReq({ action: "close", quantity: 2, expectedReplayTime: replayTime, expectedCandleIndex: candleIndex, stopLoss: null, takeProfit: null });
+  assert.equal(runHostOrder("cmd_close_001", closeReq, 21_470.25).status, "filled");
+  assert.equal(engine.openPositions.length, 0);
+  assert.equal(engine.closedTrades.length, 2);
+
+  // 4. Host disconnects during an in-flight order -> rejected immediately, zero fill
+  hostRevoked = true;
+  const inFlight = runHostOrder("cmd_inflight_001", buyReq, 21_470.25);
+  assert.equal(inFlight.status, "rejected");
+  assert.equal(engine.openPositions.length, 0);
+});
+
+test("M4: findAdjacentConceptTime locates previous and next concepts within session bounds", () => {
+  const startTs = Math.floor(Date.parse("2026-12-01T08:00:00-05:00") / 1000);
+  const mnq: CandleData[] = [];
+  let p = 21200;
+  for (let i = 0; i < 180; i++) {
+    const t = startTs + i * 60;
+    const open = p;
+    const close = +(p + Math.sin(i / 5) * 8 + (i % 10 === 0 ? 15 : -1)).toFixed(2);
+    mnq.push({ time: t, open, high: Math.max(open, close) + 6, low: Math.min(open, close) - 6, close, volume: 200 });
+    p = close;
+  }
+  const midTime = mnq[90].time;
+  const prev = findAdjacentConceptTime({
+    symbol: "MNQ",
+    currentTime: midTime,
+    direction: "prev",
+    filter: "all",
+    allCandles: { MNQ: mnq },
+    historyCandles: {},
+    hourlyHistoryCandles: {},
+    dailyHistoryCandles: {},
+    availableSymbols: ["MNQ"],
+  });
+  const next = findAdjacentConceptTime({
+    symbol: "MNQ",
+    currentTime: midTime,
+    direction: "next",
+    filter: "all",
+    allCandles: { MNQ: mnq },
+    historyCandles: {},
+    hourlyHistoryCandles: {},
+    dailyHistoryCandles: {},
+    availableSymbols: ["MNQ"],
+  });
+  assert.ok(prev && prev.time < midTime && prev.time >= mnq[0].time);
+  assert.ok(next && next.time > midTime && next.time <= mnq[mnq.length - 1].time);
 });

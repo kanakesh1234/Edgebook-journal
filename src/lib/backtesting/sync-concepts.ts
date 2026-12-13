@@ -388,3 +388,97 @@ export function buildConceptOverlayForSync(
     currentTime,
   );
 }
+
+/**
+ * Host-only helper for M4 "jump to previous / next concept" control.
+ * Locates the nearest confirmed concept, reaction, FVG, SMT, or session event
+ * within the loaded session window without ever leaking future concepts to the remote.
+ */
+export function findAdjacentConceptTime(input: {
+  symbol: string;
+  currentTime: number;
+  direction: "prev" | "next";
+  filter?: "all" | "reaction" | "fvg" | "smt" | "session";
+  allCandles: Record<string, CandleData[]>;
+  historyCandles: Record<string, CandleData[]>;
+  hourlyHistoryCandles: Record<string, CandleData[]>;
+  dailyHistoryCandles: Record<string, CandleData[]>;
+  availableSymbols: readonly string[];
+}): { time: number; label: string } | null {
+  const { symbol, currentTime, direction, filter = "all" } = input;
+  const base1m = input.allCandles[symbol] ?? [];
+  if (base1m.length === 0) return null;
+  const sessionStart = base1m[0].time;
+  const sessionEnd = base1m[base1m.length - 1].time;
+  const evalTime = direction === "prev" ? currentTime : sessionEnd;
+
+  const candidateSyms = Array.from(
+    new Set([symbol, ...input.availableSymbols, ...Object.keys(input.allCandles)].filter(Boolean)),
+  );
+  const partner = findCorrelatedSymbol(symbol, candidateSyms);
+  const peerSymbol = partner && (input.allCandles[partner]?.length ?? 0) > 0 ? partner : null;
+
+  const primaryTick = resolveInstrumentSpec(symbol).tickSize;
+  const pByTf = buildMtfSlices(
+    symbol,
+    evalTime,
+    input.allCandles,
+    input.historyCandles,
+    input.hourlyHistoryCandles,
+    input.dailyHistoryCandles,
+  );
+  const primarySnap = evaluateConceptEngineCached({
+    symbol,
+    candlesByTimeframe: pByTf,
+    replayTime: evalTime,
+    tickSize: primaryTick,
+  });
+
+  const concepts: ConceptObject[] = [...primarySnap.concepts];
+  const reactions: ReactionEvent[] = [...primarySnap.reactions];
+  if (peerSymbol) {
+    const peerByTf = buildMtfSlices(
+      peerSymbol,
+      evalTime,
+      input.allCandles,
+      input.historyCandles,
+      input.hourlyHistoryCandles,
+      input.dailyHistoryCandles,
+    );
+    const smtSuite = evaluateSmtSuiteCached(symbol, peerSymbol, pByTf, peerByTf, evalTime);
+    concepts.push(...smtSuite.primaryConcepts);
+    reactions.push(...smtSuite.primaryReactions);
+  }
+
+  const events: Array<{ time: number; label: string }> = [];
+  if (filter === "all" || filter === "reaction") {
+    for (const r of reactions) {
+      if (r.time >= sessionStart && r.time <= sessionEnd) {
+        events.push({ time: r.time, label: r.headline || "Reaction" });
+      }
+    }
+  }
+  if (filter !== "reaction") {
+    for (const c of concepts) {
+      const t = Number.isFinite(c.confirmedAt) ? c.confirmedAt : c.startTime;
+      if (t < sessionStart || t > sessionEnd) continue;
+      if (filter === "fvg" && c.category !== "fvg") continue;
+      if (filter === "smt" && c.type !== "smt_divergence") continue;
+      if (filter === "session" && c.category !== "sessions") continue;
+      events.push({ time: t, label: c.label || c.type });
+    }
+  }
+
+  if (events.length === 0) return null;
+
+  if (direction === "prev") {
+    const earlier = events
+      .filter((e) => e.time < currentTime)
+      .sort((a, b) => b.time - a.time);
+    return earlier[0] ?? null;
+  }
+  const later = events
+    .filter((e) => e.time > currentTime)
+    .sort((a, b) => a.time - b.time);
+  return later[0] ?? null;
+}
