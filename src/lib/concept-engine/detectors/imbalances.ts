@@ -5,7 +5,7 @@
 
 import type { CandleData } from "@/lib/backtesting/data/types";
 import { DEFAULT_CONCEPT_ENGINE_CONFIG, type ConceptEngineConfig } from "../config";
-import { tradingDaysBetween } from "../timezone";
+import { tfDurationSec, tradingDaysBetween } from "../timezone";
 import type {
   ConceptObject,
   ConceptStatus,
@@ -86,6 +86,10 @@ export function detectImbalancesAndSuspensionBlocks(
   const reactions: ReactionEvent[] = [];
   if (candles.length < 2) return { concepts, reactions };
 
+  const barSec = tfDurationSec(timeframe);
+  const isClosed = (idx: number) =>
+    idx < candles.length - 1 || candles[idx].time + barSec <= replayTime;
+
   const isLtf = timeframe === "1m" || timeframe === "5m";
   const minViGapAt = (idx: number) =>
     timeframe === "1m"
@@ -100,7 +104,7 @@ export function detectImbalancesAndSuspensionBlocks(
   for (let i = 1; i < candles.length; i++) {
     const gap = detectAdjacentGap(candles[i - 1], candles[i], minViGapAt(i));
     adjacentGaps[i] = gap;
-    if (!gap) continue;
+    if (!gap || !isClosed(i)) continue;
 
     const mid = (gap.high + gap.low) / 2;
     let status: ConceptStatus = "active";
@@ -109,6 +113,7 @@ export function detectImbalancesAndSuspensionBlocks(
     let ceTouched = false;
 
     for (let j = i + 1; j < candles.length; j++) {
+      if (!isClosed(j)) break;
       const c = candles[j];
       if (!ceTouched && c.low <= mid && c.high >= mid) {
         ceTouched = true;
@@ -119,8 +124,8 @@ export function detectImbalancesAndSuspensionBlocks(
         gap.direction === "bullish" ? c.close < gap.low : c.close > gap.high;
       if (closedThrough) {
         status = "mitigated";
-        endTime = c.time;
-        mitigatedAt = c.time;
+        endTime = c.time + barSec;
+        mitigatedAt = c.time + barSec;
         break;
       }
     }
@@ -135,7 +140,7 @@ export function detectImbalancesAndSuspensionBlocks(
       status,
       startTime: candles[i - 1].time,
       endTime,
-      confirmedAt: candles[i].time,
+      confirmedAt: candles[i].time + barSec,
       mitigatedAt,
       high: gap.high,
       low: gap.low,
@@ -152,6 +157,7 @@ export function detectImbalancesAndSuspensionBlocks(
   /* ---------------------------------------------------------------- */
   let voidSkipUntil = 0;
   for (let i = 2; i < candles.length; i++) {
+    if (!isClosed(i)) break;
     if (i <= voidSkipUntil) continue;
     const atr = atrSeries[i] || 0;
     if (atr <= 0) continue;
@@ -183,6 +189,7 @@ export function detectImbalancesAndSuspensionBlocks(
     let mitigatedAt: number | undefined;
 
     for (let j = i + 1; j < candles.length; j++) {
+      if (!isClosed(j)) break;
       const c = candles[j];
       if (status === "active" && c.low <= mid && c.high >= mid) {
         status = "touched";
@@ -190,8 +197,8 @@ export function detectImbalancesAndSuspensionBlocks(
       const filled = dir === "bullish" ? c.close <= voidLow : c.close >= voidHigh;
       if (filled) {
         status = "mitigated";
-        endTime = c.time;
-        mitigatedAt = c.time;
+        endTime = c.time + barSec;
+        mitigatedAt = c.time + barSec;
         break;
       }
     }
@@ -206,7 +213,7 @@ export function detectImbalancesAndSuspensionBlocks(
       status,
       startTime: candles[startIdx].time,
       endTime,
-      confirmedAt: candles[i].time,
+      confirmedAt: candles[i].time + barSec,
       mitigatedAt,
       high: voidHigh,
       low: voidLow,

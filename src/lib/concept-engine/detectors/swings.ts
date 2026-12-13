@@ -111,7 +111,7 @@ export function detectSwingsAndStructure(
       const mid = candles[i - 1];
       const right = c;
 
-      if (mid.high > left.high && mid.high >= right.high && mid.high > right.high) {
+      if (mid.high > left.high && mid.high > right.high) {
         const sp: SwingPoint = {
           index: i - 1,
           time: mid.time,

@@ -313,3 +313,19 @@
   4. **Host compact reason chips looked borderless & duplicate heading on reaction row**: **Fix**: Added explicit pill borders/backgrounds in `smt-feedback-controls.tsx` and labeled reaction controls `"SMT Reaction Emphasis"` — re-verified crisp on Host.
 - **Candid Remaining Notes**:
   - Live `Reset`, mid-session reconnect, Practice unrevealed, and Concepts OFF toggles for M5 were verified via unit tests (`38/38`) and code inspection; final interactive Safari re-tap on Remote after the `bottom-9` move plus all 6 Supabase cloud checks on mobile data remain before any production approval.
+
+---
+
+## Phase A: Lecture-Accuracy Rule Audit — 3-Real-Day Safari Visual Verification (2026-12-13)
+
+- **Branch**: `feature/device-sync-fixes` · Local Next.js (`http://localhost:3010/backtesting/session?id=bt_mxiwfdze_7u99nq`)
+- **Instruments / Days Checked**: `MNQ + MES` across **3 real trading days** (`Tue Dec 1`, `Wed Dec 2`, `Thu Dec 3, 2026`), covering `1m`, `15m`, and `1D` views in both `Normal` and `Full` density.
+- **Audit Scope**: Visually verify every drawn box, midpoint line, wick anchor, session band, and NY 9:30 checklist step against the mentor rules in `docs/concept-engine/RULE_AUDIT.md`, specifically confirming all 6 Phase A detector fixes live on real market data.
+
+| Day | Date & Times Checked | Views & Density | Verified Live on Chart | Visual Mismatches |
+| :--- | :--- | :--- | :--- | :--- |
+| **Day 1** | `Tue Dec 1, 2026` (`09:36–09:40 ET`) | `1m` dual-pane, `15m` MNQ, `1D` MNQ (`Normal`) | `5M Bull Breaker` (full single-candle wick-to-wick range), `5M Bear Mit` (single-candle body-only), `Tue RTH ORG` + 50% CE, `Tue FPFVG` CE tap + body-close flip to `Tue FPFVG IFVG` on MES, `1H Bull Mit`, exact wick-to-wick `1m`/`5m`/`15m`/`1H`/`1D` SMTs, `London L` / `1H EQL` / `15M EQL` / `1D EQH` / `PDL` / `1D EQL`, zero intraday leakage on `15m` & `1D`. | **0** |
+| **Day 2** | `Wed Dec 2, 2026` (`09:30`, `10:40 ET`) | `1m` dual-pane (`Normal`) | `09:30` settle window zero-lookahead, `15M Bear Breaker` (full candle range), `15M Bull Mit` & `5M Bull Mit` (body-only), `Wed RTH ORG` + CE, `1D SIBI`, `15M`/`5M EQH`, `"Tapped 15M Bull Breaker — held"` (`27,300` exact bounce), and **Phase A Fix #6 live**: `NY 9:30 Checklist` Step 4 cleanly showed `FAIL` (`"Rejected — 1m bullish SMT conflicts with bearish HTF direction"`) instead of promoting a counter-trend Grade A setup. | **0** |
+| **Day 3** | `Thu Dec 3, 2026` (`09:30`, `09:49 ET`) | `1m` dual-pane (`Normal` + `Full`) | `Normal`: `Thu FPFVG` + `"Thu FPFVG CE tap — price reversed"`, `Thu RTH ORG`, `1M`/`15M Bull Breaker`, `15M Bear Mit`, `5M Bull Mit`, exact wick-to-wick `1m`/`5m` SMTs, Step 4 HTF-conflict guard `FAIL`. `Full`: displacement-backed `4H Bull OB`, `1H Bull OB`, `5M Bear OB` (with dashed MT lines), `15M Void` (with 50% equilibrium line), `5M`/`15M`/`1H` BISI/SIBI with exact CE tap reactions. | **0** |
+
+- **Result**: **0 visual/geometry mismatches** across all 3 real days. All 6 detector fixes (displacement-required OBs, full-range single-candle Breakers, body-only single-candle Mitigation Blocks, closed-bar VI & Liquidity Void, and Step 4 HTF-conflict guard) matched mentor rules on live candles.

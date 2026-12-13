@@ -294,10 +294,10 @@ function etSec(year: number, month: number, day: number, hour: number, minute: n
   const viSnap = evaluateConceptEngine({
     symbol: "MNQ",
     candlesByTimeframe: { "1m": ltfCandles.slice(0, 2) },
-    replayTime: tIntraday + 60,
+    replayTime: tIntraday + 120,
     tickSize: 0.25,
   });
-  assert.equal(viSnap.concepts.filter((c) => c.type === "volume_imbalance").length, 1, "1m Volume Imbalance still detected");
+  assert.equal(viSnap.concepts.filter((c) => c.type === "volume_imbalance").length, 1, "1m Volume Imbalance detected after bar closes");
 
   // 7b. Daily Suspension Block: zero lookahead + carry-forward age label + 50% reaction + Daily body-close invalidation
   const d0 = etSec(2026, 11, 30, 0, 0); // Mon Nov 30

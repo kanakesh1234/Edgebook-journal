@@ -68,6 +68,28 @@ function buildBlockGeometry(candles: readonly CandleData[], startIdx: number, en
   return { high, low, mt, startTime: candles[startIdx].time };
 }
 
+function buildFullRangeGeometry(candles: readonly CandleData[], idx: number) {
+  const c = candles[idx];
+  return {
+    high: c.high,
+    low: c.low,
+    mt: (c.high + c.low) / 2,
+    startTime: c.time,
+  };
+}
+
+function buildBodyOnlyGeometry(candles: readonly CandleData[], idx: number) {
+  const c = candles[idx];
+  const high = Math.max(c.open, c.close);
+  const low = Math.min(c.open, c.close);
+  return {
+    high,
+    low,
+    mt: (high + low) / 2,
+    startTime: c.time,
+  };
+}
+
 export function detectBlocks(
   symbol: string,
   timeframe: ConceptTimeframe,
@@ -90,71 +112,74 @@ export function detectBlocks(
   for (const mss of mssEvents) {
     const bullish = mss.direction === "bullish";
 
-    // 1. Order Block: last consecutive opposing candle(s) prior to MSS displacement leg
-    const obSpan = findConsecutiveOpposingCandles(candles, mss.index - 1, bullish);
-    if (obSpan) {
-      const geom = buildBlockGeometry(candles, obSpan.startIdx, obSpan.endIdx, bullish);
-      if (!seenObTimes.has(geom.startTime)) {
-        seenObTimes.add(geom.startTime);
+    // 1. Order Block: last consecutive opposing candle(s) prior to a DISPLACEMENT MSS leg
+    // (Month 3 L4 / Month 4 L3: an OB requires energetic displacement breaking structure.)
+    if (mss.isDisplacement) {
+      const obSpan = findConsecutiveOpposingCandles(candles, mss.index - 1, bullish);
+      if (obSpan) {
+        const geom = buildBlockGeometry(candles, obSpan.startIdx, obSpan.endIdx, bullish);
+        if (!seenObTimes.has(geom.startTime)) {
+          seenObTimes.add(geom.startTime);
 
-        let status: ConceptObject["status"] = "active";
-        let invalidatedAt: number | undefined;
-        let mtLogged = false;
+          let status: ConceptObject["status"] = "active";
+          let invalidatedAt: number | undefined;
+          let mtLogged = false;
 
-        for (let j = mss.index + 1; j < candles.length; j++) {
-          if (!isClosed(j)) break;
-          const cj = candles[j];
-          // Invalidated if body closes through distal edge
-          if (bullish && cj.close < geom.low) {
-            status = "mitigated";
-            invalidatedAt = cj.time + barSec;
-            break;
+          for (let j = mss.index + 1; j < candles.length; j++) {
+            if (!isClosed(j)) break;
+            const cj = candles[j];
+            // Invalidated if body closes through distal edge
+            if (bullish && cj.close < geom.low) {
+              status = "mitigated";
+              invalidatedAt = cj.time + barSec;
+              break;
+            }
+            if (!bullish && cj.close > geom.high) {
+              status = "mitigated";
+              invalidatedAt = cj.time + barSec;
+              break;
+            }
+            // Mean Threshold respect
+            const touchesMt = cj.low <= geom.mt && cj.high >= geom.mt;
+            const respectsMt = bullish ? cj.close >= geom.mt : cj.close <= geom.mt;
+            if (touchesMt && respectsMt && !mtLogged) {
+              mtLogged = true;
+              status = "touched";
+              reactions.push({
+                id: `${symbol}:${timeframe}:mt:${geom.startTime}:${cj.time}`,
+                conceptId: `${symbol}:${timeframe}:order_block:${geom.startTime}`,
+                symbol,
+                time: cj.time,
+                price: geom.mt,
+                kind: "mt_respect",
+                headline: `Respected ${tfShort(timeframe)} ${bullish ? "Bull" : "Bear"} OB Mean Threshold`,
+                detail: `Price tested the 50% body Mean Threshold of the ${tfShort(timeframe)} Order Block and closed back on the ${mss.direction} side.`,
+                confluenceIds: [],
+              });
+            }
           }
-          if (!bullish && cj.close > geom.high) {
-            status = "mitigated";
-            invalidatedAt = cj.time + barSec;
-            break;
-          }
-          // Mean Threshold respect
-          const touchesMt = cj.low <= geom.mt && cj.high >= geom.mt;
-          const respectsMt = bullish ? cj.close >= geom.mt : cj.close <= geom.mt;
-          if (touchesMt && respectsMt && !mtLogged) {
-            mtLogged = true;
-            status = "touched";
-            reactions.push({
-              id: `${symbol}:${timeframe}:mt:${geom.startTime}:${cj.time}`,
-              conceptId: `${symbol}:${timeframe}:order_block:${geom.startTime}`,
-              symbol,
-              time: cj.time,
-              price: geom.mt,
-              kind: "mt_respect",
-              headline: `Respected ${tfShort(timeframe)} ${bullish ? "Bull" : "Bear"} OB Mean Threshold`,
-              detail: `Price tested the 50% body Mean Threshold of the ${tfShort(timeframe)} Order Block and closed back on the ${mss.direction} side.`,
-              confluenceIds: [],
-            });
-          }
+
+          concepts.push({
+            id: `${symbol}:${timeframe}:order_block:${geom.startTime}`,
+            symbol,
+            type: "order_block",
+            category: "blocks",
+            timeframe,
+            direction: mss.direction,
+            status,
+            startTime: geom.startTime,
+            endTime: invalidatedAt ?? null,
+            confirmedAt: mss.confirmedAt,
+            mitigatedAt: invalidatedAt,
+            high: geom.high,
+            low: geom.low,
+            midpoint: geom.mt,
+            label: `${tfShort(timeframe)} ${bullish ? "Bull" : "Bear"} OB`,
+            reason: `Last opposing candle(s) prior to ${tfShort(timeframe)} ${mss.direction} displacement MSS (MT = 50% body).`,
+            lectureRef: "Month 3 · Lecture 4 / Month 4 · Lecture 3 (Order Blocks)",
+            priority: timeframe === "1m" ? 5 : timeframe === "1D" || timeframe === "4h" ? 8 : 7,
+          });
         }
-
-        concepts.push({
-          id: `${symbol}:${timeframe}:order_block:${geom.startTime}`,
-          symbol,
-          type: "order_block",
-          category: "blocks",
-          timeframe,
-          direction: mss.direction,
-          status,
-          startTime: geom.startTime,
-          endTime: invalidatedAt ?? null,
-          confirmedAt: mss.confirmedAt,
-          mitigatedAt: invalidatedAt,
-          high: geom.high,
-          low: geom.low,
-          midpoint: geom.mt,
-          label: `${tfShort(timeframe)} ${bullish ? "Bull" : "Bear"} OB`,
-          reason: `Last opposing candle(s) prior to ${tfShort(timeframe)} ${mss.direction} MSS (MT = 50% body).`,
-          lectureRef: "Month 3 · Lecture 4 / Month 4 · Lecture 3 (Order Blocks)",
-          priority: timeframe === "1m" ? 5 : timeframe === "1D" || timeframe === "4h" ? 8 : 7,
-        });
       }
     }
 
@@ -178,10 +203,14 @@ export function detectBlocks(
         ? legSwing.price < prevExtreme.price
         : legSwing.price > prevExtreme.price;
 
-      // Zone: last opposing candle(s) at the broken intervening swing
+      // Last opposing candle at the broken intervening swing:
+      // - Breaker Block (Month 4 L5): entire range [wickLow, wickHigh] of the last opposing candle at the broken swing.
+      // - Mitigation Block (Month 4 L4): entire body [bodyLow, bodyHigh] of the last opposing candle at the broken swing.
       const zoneSpan = findConsecutiveOpposingCandles(candles, broken.index, !bullish, 5);
       if (zoneSpan) {
-        const geom = buildBlockGeometry(candles, zoneSpan.startIdx, zoneSpan.endIdx, bullish);
+        const geom = sweptPriorExtreme
+          ? buildFullRangeGeometry(candles, zoneSpan.endIdx)
+          : buildBodyOnlyGeometry(candles, zoneSpan.endIdx);
         let status: ConceptObject["status"] = "active";
         let invalidatedAt: number | undefined;
         for (let j = mss.index + 1; j < candles.length; j++) {
@@ -216,7 +245,7 @@ export function detectBlocks(
             low: geom.low,
             midpoint: geom.mt,
             label: `${tfShort(timeframe)} ${bullish ? "Bull" : "Bear"} Breaker`,
-            reason: `Stop run swept prior ${oppKind} followed by ${tfShort(timeframe)} MSS — Breaker takes highest PD array precedence.`,
+            reason: `Stop run swept prior ${oppKind} followed by ${tfShort(timeframe)} MSS — entire range of last opposing candle at broken swing (highest PD array precedence).`,
             lectureRef: "Month 4 · Lecture 5 / Month 5 · Lecture 7 (Breaker Block)",
             priority: timeframe === "1m" ? 9 : 10,
           });
@@ -237,7 +266,7 @@ export function detectBlocks(
             low: geom.low,
             midpoint: geom.mt,
             label: `${tfShort(timeframe)} ${bullish ? "Bull" : "Bear"} Mit`,
-            reason: `Failure swing (did not sweep prior ${oppKind}) followed by ${tfShort(timeframe)} MSS.`,
+            reason: `Failure swing (did not sweep prior ${oppKind}) followed by ${tfShort(timeframe)} MSS — entire body of last opposing candle at broken swing.`,
             lectureRef: "Month 4 · Lecture 4 (Mitigation Block)",
             priority: timeframe === "1m" ? 6 : 8,
           });

@@ -493,6 +493,11 @@ export function evaluateNyOpenChecklist(
     config,
   );
 
+  const conflictsWithHtfSmt =
+    active1mSmt !== null &&
+    smtSuite.dominantHtfDirection !== null &&
+    smtSuite.dominantHtfDirection !== active1mSmt.direction;
+
   if (path === "htf_backed") {
     step4 = {
       number: 4,
@@ -513,6 +518,14 @@ export function evaluateNyOpenChecklist(
       title: "Key-Level + SMT Fallback",
       status: "not_yet",
       reason: "Active from 09:34 ET if no HTF SMT backing is present.",
+    };
+  } else if (active1mSmt && (conflictsWithHtfBias || conflictsWithHtfSmt)) {
+    const htfDir = smtSuite.dominantHtfDirection ?? htfBias;
+    step4 = {
+      number: 4,
+      title: "Key-Level + SMT Fallback",
+      status: "failed",
+      reason: `Rejected — 1m ${active1mSmt.direction} SMT conflicts with ${htfDir} HTF direction.`,
     };
   } else if (tappedKeyLevel && active1mSmt && (active1mSmt.anchors?.t2 ?? active1mSmt.startTime) >= tappedKeyLevel.tapTime) {
     path = "key_level";
