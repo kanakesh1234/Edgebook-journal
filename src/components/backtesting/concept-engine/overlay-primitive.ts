@@ -15,9 +15,14 @@ import type {
 } from "lightweight-charts";
 import {
   DEFAULT_CONCEPT_ENGINE_CONFIG,
+  type CleanViewMode,
   type DensityMode,
 } from "@/lib/concept-engine/config";
 import { tfDurationSec } from "@/lib/concept-engine/timezone";
+import {
+  computeSmtDisplayRank,
+  type SmtFeedbackProfile,
+} from "@/lib/concept-engine/smt-feedback";
 import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
 import type { Timeframe } from "@/lib/backtesting/types";
 import { timeframeSeconds, type Projector } from "../drawings/projector";
@@ -249,8 +254,12 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
   chartTimeframe: Timeframe = "1m";
   enabled = false;
   density: DensityMode = "normal";
+  cleanMode: CleanViewMode = "clean";
   showReactionNotes = true;
   selectedConceptId: string | null = null;
+  smtFeedbackProfile: SmtFeedbackProfile | null = null;
+  suppressedConceptIds: Set<string> = new Set();
+  autoVisibleConceptIds: Set<string> = new Set();
 
   constructor(private opts: ConceptPrimitiveOptions) {}
 
@@ -289,8 +298,12 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
         | "chartTimeframe"
         | "enabled"
         | "density"
+        | "cleanMode"
         | "showReactionNotes"
         | "selectedConceptId"
+        | "smtFeedbackProfile"
+        | "suppressedConceptIds"
+        | "autoVisibleConceptIds"
       >
     >,
   ) {
@@ -330,19 +343,41 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
 
           const dark = this.opts.isDark();
           const pal = getPalette(dark);
-          const preset = DEFAULT_CONCEPT_ENGINE_CONFIG.density[this.density];
+          const effectiveDensity: DensityMode =
+            this.cleanMode === "show_all" ? "full" : this.density;
+          const preset = DEFAULT_CONCEPT_ENGINE_CONFIG.density[effectiveDensity];
           const isNarrow = w < 520;
           const rightEdgeX = w - 6;
           const replayX = proj.toX(this.replayTime);
           const boxRightLimit =
             replayX !== null ? Math.min(rightEdgeX, replayX + preset.boxRightExtensionPx) : rightEdgeX;
 
-          const maxBoxes = isNarrow ? preset.maxBoxesMobile : preset.maxBoxesDesktop;
-          const maxLines = isNarrow ? preset.maxLinesMobile : preset.maxLinesDesktop;
-          const maxLabels = isNarrow ? preset.maxLabelsMobile : preset.maxLabelsDesktop;
-          const maxNotes = isNarrow
-            ? Math.min(2, preset.maxReactionNotesMobile)
-            : preset.maxReactionNotesDesktop;
+          const maxBoxes =
+            this.cleanMode === "show_all"
+              ? 60
+              : isNarrow
+                ? preset.maxBoxesMobile
+                : preset.maxBoxesDesktop;
+          const maxLines =
+            this.cleanMode === "show_all"
+              ? 60
+              : isNarrow
+                ? preset.maxLinesMobile
+                : preset.maxLinesDesktop;
+          const maxLabels =
+            this.cleanMode === "show_all"
+              ? 40
+              : isNarrow
+                ? preset.maxLabelsMobile
+                : preset.maxLabelsDesktop;
+          const maxNotes =
+            this.cleanMode === "clean"
+              ? isNarrow
+                ? 1
+                : 2
+              : isNarrow
+                ? Math.min(2, preset.maxReactionNotesMobile)
+                : preset.maxReactionNotesDesktop;
 
           const eligibleConcepts = this.concepts.filter((c) =>
             isConceptEligibleForChartTf(c, this.chartTimeframe),
@@ -481,6 +516,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
 
           for (const c of prioritized) {
             if (c.type === "dealing_range" || SESSION_BAND_TYPES.has(c.type)) continue;
+            if (this.suppressedConceptIds.has(c.id)) continue;
             const yHigh = proj.toY(c.high);
             const yLow = proj.toY(c.low);
             if (yHigh === null || yLow === null) continue;
@@ -512,7 +548,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
           }
 
           const toDraw = [...visibleBoxes, ...visibleLines].sort((a, b) => a.priority - b.priority);
-          const drawnConceptIds = new Set<string>();
+          const drawnConceptIds = new Set<string>(this.autoVisibleConceptIds);
 
           for (const c of toDraw) {
             const yHigh = proj.toY(c.high)!;
@@ -574,22 +610,42 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                       ? pal.bearText
                       : pal.neutralText;
 
+            const tfStyle = DEFAULT_CONCEPT_ENGINE_CONFIG.importance.tfVisualScale[c.timeframe] ?? {
+              strokeWidth: 0.9,
+              strokeAlpha: 0.6,
+              fillAlpha: 0.04,
+            };
+
             ctx.save();
-            if (faded && !isSelected) ctx.globalAlpha = isUnqual ? 0.35 : 0.42;
+            const baseAlpha = isSelected
+              ? 1
+              : faded
+                ? isUnqual
+                  ? 0.3
+                  : 0.38
+                : tfStyle.strokeAlpha;
+            ctx.globalAlpha = baseAlpha;
 
             if (isBox) {
               const boxH = Math.max(2, botY - topY);
               if (boxH <= h * preset.maxBoxFillViewportHeightRatio) {
+                ctx.save();
+                ctx.globalAlpha = isSelected
+                  ? Math.min(1, tfStyle.fillAlpha * 16)
+                  : faded
+                    ? 0.25
+                    : Math.min(1, tfStyle.fillAlpha * 14);
                 ctx.fillStyle = fill;
                 ctx.fillRect(x1, topY, x2 - x1, boxH);
+                ctx.restore();
               }
 
               ctx.strokeStyle = stroke;
               ctx.lineWidth = isSelected
                 ? 1.8
                 : isSuspension || c.type === "fpfvg" || c.type === "rth_org_gap" || c.type === "breaker_block"
-                  ? 1.15
-                  : 0.8;
+                  ? Math.max(1.15, tfStyle.strokeWidth)
+                  : tfStyle.strokeWidth;
               if (isUnqual || c.type === "ifvg" || c.type === "liquidity_void") ctx.setLineDash([4, 3]);
               ctx.strokeRect(x1, topY, x2 - x1, boxH);
               ctx.setLineDash([]);
@@ -632,8 +688,39 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                 ctx.restore();
               }
 
-              // Dotted CE / Mean Threshold midpoint line
-              if (c.midpoint !== undefined && boxH >= 10) {
+              // RTH ORG Gap: draw exact fib levels 0, 0.25, 0.5 (CE), 0.75, 1
+              if (c.type === "rth_org_gap" && c.high > c.low) {
+                const span = c.high - c.low;
+                const fibs = DEFAULT_CONCEPT_ENGINE_CONFIG.importance.rthOrgFibLevels;
+                ctx.save();
+                ctx.font = "500 9px 'JetBrains Mono', -apple-system, BlinkMacSystemFont, sans-serif";
+                ctx.textBaseline = "middle";
+                for (const ratio of fibs) {
+                  const price = c.low + span * ratio;
+                  const fy = proj.toY(price);
+                  if (fy === null || fy < 0 || fy > h) continue;
+                  const isMid = Math.abs(ratio - 0.5) < 1e-6;
+                  const isEdge = ratio === 0 || ratio === 1;
+                  if (!isEdge) {
+                    ctx.beginPath();
+                    ctx.strokeStyle = stroke;
+                    ctx.lineWidth = isMid ? 0.95 : 0.65;
+                    ctx.setLineDash(isMid ? [3, 3] : [2, 4]);
+                    ctx.moveTo(x1, fy);
+                    ctx.lineTo(x2, fy);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                  }
+                  if (boxH >= 32 && x2 - x1 >= 44) {
+                    const fibText = isMid ? "0.5 CE" : String(ratio);
+                    const tw = ctx.measureText(fibText).width;
+                    ctx.fillStyle = textColor;
+                    ctx.fillText(fibText, Math.max(x1 + 3, x2 - tw - 4), fy - (ratio === 1 ? -6 : ratio === 0 ? 6 : 0));
+                  }
+                }
+                ctx.restore();
+              } else if (c.midpoint !== undefined && boxH >= 10) {
+                // Dotted CE / Mean Threshold midpoint line
                 const yMid = proj.toY(c.midpoint);
                 if (yMid !== null && yMid >= 0 && yMid <= h) {
                   ctx.beginPath();
@@ -656,12 +743,16 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
                 priority: c.priority,
               });
 
+              const htfLabelBoost =
+                c.timeframe === "1W" || c.timeframe === "1D" || c.timeframe === "4h" || c.timeframe === "1h" || c.type === "rth_org_gap" || c.type === "fpfvg"
+                  ? 6
+                  : 0;
               pendingLabels.push({
                 x: Math.min(x2 - 4, rightEdgeX - 4),
                 y: topY + Math.min(boxH / 2, 11),
                 text: c.label,
                 color: textColor,
-                priority: c.priority,
+                priority: c.priority + htfLabelBoost,
                 faded,
                 alignRight: true,
                 concept: c,
@@ -671,8 +762,10 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               if (y >= 0 && y <= h) {
                 ctx.beginPath();
                 ctx.strokeStyle = stroke;
-                ctx.lineWidth = isSelected ? 1.8 : c.priority >= 8 ? 1.1 : 0.8;
-                if (c.type === "mss" || c.type === "midnight_open" || c.type === "pdc") {
+                ctx.lineWidth = isSelected ? 1.8 : Math.max(tfStyle.strokeWidth, c.priority >= 8 ? 1.1 : 0.75);
+                if (isSwept) {
+                  ctx.setLineDash([2, 3]);
+                } else if (c.type === "mss" || c.type === "midnight_open" || c.type === "pdc") {
                   ctx.setLineDash([4, 3]);
                 } else if (c.type === "bsl" || c.type === "ssl") {
                   ctx.setLineDash([2, 3]);
@@ -710,13 +803,23 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
           /* ------------------------------------------------------------ */
           /*  Pass 2b: SMT Divergence Wick Slope Lines (Both Panes)       */
           /* ------------------------------------------------------------ */
+          const emphasisOrder = { encouraged: 2, neutral: 1, discouraged: 0 } as const;
           const smtCandidates = eligibleConcepts
             .filter((c) => c.type === "smt_divergence" && c.anchors)
-            .sort((a, b) => b.priority - a.priority || b.confirmedAt - a.confirmedAt);
-          const smtLimit = isNarrow ? 3 : this.density === "minimal" ? 3 : this.density === "normal" ? 6 : 10;
+            .map((c) => ({ concept: c, rank: computeSmtDisplayRank(c, this.smtFeedbackProfile) }))
+            .sort((a, b) => {
+              const empDiff = emphasisOrder[b.rank.emphasis] - emphasisOrder[a.rank.emphasis];
+              if (empDiff !== 0) return empDiff;
+              const scoreDiff = b.rank.adjustedScore - a.rank.adjustedScore;
+              if (Math.abs(scoreDiff) > 1e-6) return scoreDiff;
+              return b.concept.priority - a.concept.priority || b.concept.confirmedAt - a.concept.confirmedAt;
+            });
+          // HARD RULE: SMT in 1m or higher timeframe stays visible always until deleted
+          const smtLimit = Number.POSITIVE_INFINITY;
           let smtDrawn = 0;
+          let ltfSmtPills = 0;
 
-          for (const c of smtCandidates) {
+          for (const { concept: c, rank } of smtCandidates) {
             if (smtDrawn >= smtLimit) break;
             const a = c.anchors!;
             const x1 = proj.toX(a.t1);
@@ -732,12 +835,24 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               opacity: 0.8,
             };
             const isSelected = this.selectedConceptId === c.id;
+            const isEncouraged = rank.emphasis === "encouraged";
+            const isDiscouraged = rank.emphasis === "discouraged";
             const color = c.direction === "bullish" ? pal.cyanText : pal.violetText;
+            const baseWidth = isEncouraged
+              ? style.lineWidth + 1.1
+              : isDiscouraged
+                ? Math.max(0.9, style.lineWidth * 0.85)
+                : style.lineWidth;
+            const baseAlpha = isEncouraged
+              ? Math.min(1, style.opacity + 0.16)
+              : isDiscouraged
+                ? Math.max(0.32, style.opacity * 0.55)
+                : style.opacity;
 
             ctx.save();
-            ctx.globalAlpha = isSelected ? 1 : style.opacity;
+            ctx.globalAlpha = isSelected ? 1 : baseAlpha;
             ctx.strokeStyle = color;
-            ctx.lineWidth = isSelected ? style.lineWidth + 0.9 : style.lineWidth;
+            ctx.lineWidth = isSelected ? baseWidth + 0.8 : baseWidth;
             ctx.beginPath();
             ctx.moveTo(x1, y1);
             ctx.lineTo(x2, y2);
@@ -745,7 +860,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
 
             // Exact wick-extreme anchor dots
             ctx.fillStyle = color;
-            const dotR = style.lineWidth >= 2 ? 3.2 : 2.5;
+            const dotR = baseWidth >= 2.2 ? 3.5 : baseWidth >= 2 ? 3.2 : 2.5;
             ctx.beginPath();
             ctx.arc(x1, y1, dotR, 0, Math.PI * 2);
             ctx.fill();
@@ -767,21 +882,34 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               y1: minY,
               x2: maxX,
               y2: maxY,
-              priority: c.priority + 5,
+              priority: c.priority + (isEncouraged ? 9 : isDiscouraged ? 2 : 5),
             });
 
-            // Offset label away from the wick extreme so it stays clear of candles
-            const labelOffsetY = c.direction === "bearish" ? -14 : 14;
-            pendingLabels.push({
-              x: Math.min(Math.max(x2 + 6, 48), rightEdgeX - 4),
-              y: y2 + labelOffsetY,
-              text: c.label,
-              color,
-              priority: c.priority + 2,
-              faded: false,
-              alignRight: x2 > w - 88,
-              concept: c,
-            });
+            // Offset label away from the wick extreme so it stays clear of candles.
+            // In Clean mode, keep all SMT wick lines drawn, but cap 1m/5m SMT pills to the 3 most relevant
+            // so historical 1m SMT pills do not crowd candles or starve HTF PD-array labels.
+            const isLtfSmt = c.timeframe === "1m" || c.timeframe === "5m";
+            const allowSmtPill =
+              this.cleanMode !== "clean" ||
+              !isLtfSmt ||
+              isSelected ||
+              isEncouraged ||
+              ltfSmtPills < 3;
+            if (allowSmtPill) {
+              if (isLtfSmt) ltfSmtPills++;
+              const labelOffsetY = c.direction === "bearish" ? -14 : 14;
+              const smtLabel = isEncouraged ? `${c.label} · Encouraged by you` : c.label;
+              pendingLabels.push({
+                x: Math.min(Math.max(x2 + 6, 48), rightEdgeX - 4),
+                y: y2 + labelOffsetY,
+                text: smtLabel,
+                color,
+                priority: c.priority + (isEncouraged ? 6 : isDiscouraged ? -1 : isLtfSmt ? 0 : 4),
+                faded: isDiscouraged,
+                alignRight: x2 > w - 88,
+                concept: c,
+              });
+            }
           }
 
           /* ------------------------------------------------------------ */
@@ -870,8 +998,18 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             const recentNotes = [...this.reactions]
               .filter((r) => r.time <= this.replayTime && drawnConceptIds.has(r.conceptId))
               .sort((a, b) => {
-                const aPri = eligibleById.get(a.conceptId)?.priority ?? 0;
-                const bPri = eligibleById.get(b.conceptId)?.priority ?? 0;
+                const aConcept = eligibleById.get(a.conceptId);
+                const bConcept = eligibleById.get(b.conceptId);
+                if (a.kind === "smt_confirm" && b.kind === "smt_confirm" && aConcept && bConcept) {
+                  const aRank = computeSmtDisplayRank(aConcept, this.smtFeedbackProfile);
+                  const bRank = computeSmtDisplayRank(bConcept, this.smtFeedbackProfile);
+                  const empDiff = emphasisOrder[bRank.emphasis] - emphasisOrder[aRank.emphasis];
+                  if (empDiff !== 0) return empDiff;
+                  const scoreDiff = bRank.adjustedScore - aRank.adjustedScore;
+                  if (Math.abs(scoreDiff) > 1e-6) return scoreDiff;
+                }
+                const aPri = aConcept?.priority ?? 0;
+                const bPri = bConcept?.priority ?? 0;
                 if (aPri !== bPri) return bPri - aPri;
                 return b.time - a.time;
               });

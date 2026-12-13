@@ -16,6 +16,8 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource/instrument-serif": "^5.3.0",
     "@fontsource/spectral": "^5.3.0",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
     "@tiptap/core": "^3.31.4",
     "@tiptap/extension-highlight": "^3.31.4",
     "@tiptap/extension-image": "^3.31.4",
@@ -50,6 +52,7 @@
     "@types/react-dom": "^19.1.5",
     "@types/sanitize-html": "^2.16.2",
     "puppeteer-core": "^25.8.0",
+    "supabase": "^3.6.0",
     "tailwindcss": "^4.1.7",
     "typescript": "^5.8.3"
   }

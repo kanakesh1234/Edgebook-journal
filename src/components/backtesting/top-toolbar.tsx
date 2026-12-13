@@ -152,6 +152,8 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
   const tradePanelOpen = useBacktest((s) => s.tradePanelOpen);
   const setTradePanelOpen = useBacktest((s) => s.setTradePanelOpen);
   const conceptEnabled = useConceptEngineUI((s) => s.enabled);
+  const cleanMode = useConceptEngineUI((s) => s.cleanMode);
+  const setCleanMode = useConceptEngineUI((s) => s.setCleanMode);
   const checklistOpen = useConceptEngineUI((s) => s.checklistOpen);
   const toggleChecklist = useConceptEngineUI((s) => s.toggleChecklist);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -241,6 +243,60 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
       {/* Indicators & ICT Concept Engine */}
       <IndicatorsMenu />
       <ConceptsMenu />
+      {conceptEnabled && (
+        <div
+          role="group"
+          aria-label="Concept chart view mode"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            borderRadius: 7,
+            border: "1px solid var(--tv-hair)",
+            padding: 2,
+            gap: 1,
+            marginLeft: 2,
+          }}
+        >
+          <button
+            type="button"
+            aria-pressed={cleanMode === "clean"}
+            data-tip="Clean chart: anchors + SMT + top important HTF items only"
+            onClick={() => setCleanMode("clean")}
+            style={{
+              padding: "2px 7px",
+              borderRadius: 5,
+              fontSize: 11,
+              fontWeight: cleanMode === "clean" ? 600 : 500,
+              border: "none",
+              background: cleanMode === "clean" ? "rgba(16, 185, 129, 0.2)" : "transparent",
+              color: cleanMode === "clean" ? "#10B981" : "var(--tv-muted)",
+              cursor: "pointer",
+              touchAction: "manipulation",
+            }}
+          >
+            Clean
+          </button>
+          <button
+            type="button"
+            aria-pressed={cleanMode === "show_all"}
+            data-tip="Show all detected concepts"
+            onClick={() => setCleanMode("show_all")}
+            style={{
+              padding: "2px 7px",
+              borderRadius: 5,
+              fontSize: 11,
+              fontWeight: cleanMode === "show_all" ? 600 : 500,
+              border: "none",
+              background: cleanMode === "show_all" ? "rgba(41, 98, 255, 0.22)" : "transparent",
+              color: cleanMode === "show_all" ? "var(--tv-ink, currentColor)" : "var(--tv-muted)",
+              cursor: "pointer",
+              touchAction: "manipulation",
+            }}
+          >
+            All
+          </button>
+        </div>
+      )}
       {conceptEnabled && !compactDock && (
         <button
           type="button"

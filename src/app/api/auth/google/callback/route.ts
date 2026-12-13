@@ -24,11 +24,27 @@ const LOG = (event: string, detail?: Record<string, unknown>) => {
  * Returning users: Google auto-approves (no re-consent); the stored
  * refresh token is kept when Google doesn't issue a new one.
  */
+function getPublicOrigin(request: Request): string {
+  const url = new URL(request.url);
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = forwardedHost || request.headers.get("host")?.trim();
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const proto = forwardedProto || url.protocol.replace(":", "") || "http";
+  if (host && !host.startsWith("0.0.0.0")) {
+    return `${proto}://${host}`;
+  }
+  if (url.hostname === "0.0.0.0") {
+    return `${proto}://localhost${url.port ? `:${url.port}` : ""}`;
+  }
+  return url.origin;
+}
+
 export async function GET(request: Request) {
-  console.log(`[AUTH-TRACE] stage=OAUTH_CALLBACK_ENTERED origin=${new URL(request.url).origin} stateCookiePresent=${request.headers.get("cookie")?.includes(OAUTH_STATE_COOKIE) ? "yes" : "no"}`);
+  const origin = getPublicOrigin(request);
+  console.log(`[AUTH-TRACE] stage=OAUTH_CALLBACK_ENTERED origin=${origin} stateCookiePresent=${request.headers.get("cookie")?.includes(OAUTH_STATE_COOKIE) ? "yes" : "no"}`);
   const config = getGoogleConfig();
   if (!config) {
-    return NextResponse.redirect(new URL("/login?drive=not_configured", request.url));
+    return NextResponse.redirect(new URL("/login?drive=not_configured", origin));
   }
 
   const url = new URL(request.url);
@@ -37,7 +53,7 @@ export async function GET(request: Request) {
   const error = url.searchParams.get("error");
   const stateCookie = readCookie(request, OAUTH_STATE_COOKIE);
 
-  const fail = (reason: string) => NextResponse.redirect(new URL(`/login?drive=${encodeURIComponent(reason)}`, request.url));
+  const fail = (reason: string) => NextResponse.redirect(new URL(`/login?drive=${encodeURIComponent(reason)}`, origin));
 
   if (error) { LOG("GOOGLE_CONSENT_DENIED", { error }); return fail(error); }
   if (!code || !state || !stateCookie) {
@@ -130,7 +146,7 @@ export async function GET(request: Request) {
   LOG("ACCOUNT_STORED");
   console.log(`[AUTH-TRACE] stage=ACCOUNT_UPSERT result=ok`);
   // Edge Book app session — identity only, no tokens.
-  const res = NextResponse.redirect(new URL(next, request.url));
+  const res = NextResponse.redirect(new URL(next, origin));
   LOG("SESSION_COOKIE_SET", { next });
   console.log(`[AUTH-TRACE] stage=SESSION_CREATED result=ok`);
   res.cookies.set(

@@ -51,7 +51,9 @@ import DrawingToolbar from "./drawing-toolbar";
 import { IndicatorLayer, IndicatorLegend } from "./indicators-layer";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
 import { ConceptOverlayPrimitive } from "./concept-engine/overlay-primitive";
-import type { DensityMode } from "@/lib/concept-engine/config";
+import type { AutoDrawingRenderMeta } from "@/lib/concept-engine/auto-mark";
+import type { CleanViewMode, DensityMode } from "@/lib/concept-engine/config";
+import type { SmtFeedbackProfile } from "@/lib/concept-engine/smt-feedback";
 import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
 
 /* New York wall-clock: lightweight-charts prints UTC unless told otherwise,
@@ -136,10 +138,23 @@ interface ChartProps {
   reactions?: ReactionEvent[];
   conceptsEnabled?: boolean;
   conceptDensity?: DensityMode;
+  conceptCleanMode?: CleanViewMode;
+  conceptStats?: { visibleCount: number; totalDetected: number } | null;
   showReactionNotes?: boolean;
   selectedConceptId?: string | null;
   onSelectConcept?: (concept: ConceptObject | null, pos?: { x: number; y: number }) => void;
   replayTime?: number;
+  smtFeedbackProfile?: SmtFeedbackProfile | null;
+  virtualDrawings?: DrawingObject[];
+  autoMeta?: Map<string, AutoDrawingRenderMeta>;
+  suppressedConceptIds?: Set<string>;
+  autoVisibleConceptIds?: Set<string>;
+  autoMarkStats?: { virtualCount: number; adoptedCount: number; deletedCount: number; smtVisibleCount: number; smtHiddenCount: number } | null;
+  onAdoptVirtual?: (d: DrawingObject, patch?: Partial<DrawingObject>) => DrawingObject | null;
+  onDeleteVirtual?: (virtualId: string) => void;
+  onDeleteUserDrawing?: (drawingId: string) => void;
+  onLearnDrawing?: (drawingId: string) => void;
+  hasLearnForDrawing?: (drawingId: string) => boolean;
   onLoadMoreHistory?: () => void;
   onUpdatePositionRisk?: (positionOrderId: string, updates: { stopLoss?: number | null; takeProfit?: number | null }) => void;
   onUpdatePendingOrderPrice?: (orderId: string, price: number) => void;
@@ -333,10 +348,23 @@ export default function BacktestChart({
   reactions,
   conceptsEnabled = false,
   conceptDensity = "normal",
+  conceptCleanMode = "clean",
+  conceptStats = null,
   showReactionNotes = true,
   selectedConceptId = null,
   onSelectConcept,
   replayTime = 0,
+  smtFeedbackProfile = null,
+  virtualDrawings,
+  autoMeta,
+  suppressedConceptIds,
+  autoVisibleConceptIds,
+  autoMarkStats = null,
+  onAdoptVirtual,
+  onDeleteVirtual,
+  onDeleteUserDrawing,
+  onLearnDrawing,
+  hasLearnForDrawing,
   onLoadMoreHistory,
   onUpdatePositionRisk,
   onUpdatePendingOrderPrice,
@@ -419,6 +447,10 @@ export default function BacktestChart({
   const loadMoreCbRef = useRef(onLoadMoreHistory); loadMoreCbRef.current = onLoadMoreHistory;
   const riskCbRef = useRef(onUpdatePositionRisk); riskCbRef.current = onUpdatePositionRisk;
   const orderCbRef = useRef(onUpdatePendingOrderPrice); orderCbRef.current = onUpdatePendingOrderPrice;
+  const virtualDrawingsRef = useRef<DrawingObject[]>(virtualDrawings ?? []); virtualDrawingsRef.current = virtualDrawings ?? [];
+  const adoptVirtualCbRef = useRef(onAdoptVirtual); adoptVirtualCbRef.current = onAdoptVirtual;
+  const deleteVirtualCbRef = useRef(onDeleteVirtual); deleteVirtualCbRef.current = onDeleteVirtual;
+  const deleteUserDrawingCbRef = useRef(onDeleteUserDrawing); deleteUserDrawingCbRef.current = onDeleteUserDrawing;
 
   const [epoch, setEpoch] = useState(0);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
@@ -548,10 +580,12 @@ export default function BacktestChart({
       }
     });
 
-    // Progressive infinite backward scroll + track visible range for QR remote sync.
+    // Progressive infinite backward scroll + track tip-relative visible range for QR remote sync.
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-      setPaneVisibleRange(paneIdRef.current, range ? { from: range.from, to: range.to } : null);
-      if (!range || candlesRef.current.length === 0) return;
+      const cs = candlesRef.current;
+      const tipIdx = tipLogicalIdx(timesRef.current, cs[cs.length - 1]?.time, Math.max(0, cs.length - 1));
+      setPaneVisibleRange(paneIdRef.current, range ? { from: range.from, to: range.to } : null, tipIdx);
+      if (!range || cs.length === 0) return;
       if (range.from < 20) {
         loadMoreCbRef.current?.();
       }
@@ -581,7 +615,9 @@ export default function BacktestChart({
         }
       },
       editDrawing: (id) => {
-        const d = (useBacktest.getState().drawings[symbolRef.current] || []).find((x) => x.id === id);
+        const d =
+          (useBacktest.getState().drawings[symbolRef.current] || []).find((x) => x.id === id) ??
+          virtualDrawingsRef.current.find((x) => x.id === id);
         if (!d || d.points.length === 0) return;
         const p = proj.toPt(d.points[0].time, d.points[0].price);
         const { w, h } = proj.paneSize();
@@ -591,7 +627,7 @@ export default function BacktestChart({
         const dec = dot >= 0 ? Math.min(6, String(tickRef.current).length - dot - 1) : 2;
         setPriceEdit({
           id,
-          title: TOOLS[d.type]?.label ?? "Drawing",
+          title: d.label || (TOOLS[d.type]?.label ?? "Drawing"),
           x,
           y,
           labels: coordLabelsFor(d),
@@ -606,6 +642,10 @@ export default function BacktestChart({
         st.setSelectingBar(false);
         if (time > st.currentTime) st.advanceTo(time);
       },
+      getVirtualDrawings: () => virtualDrawingsRef.current,
+      adoptVirtualDrawing: (vd, patch) => adoptVirtualCbRef.current?.(vd, patch) ?? null,
+      deleteVirtualDrawing: (vid) => deleteVirtualCbRef.current?.(vid),
+      onDeleteUserDrawing: (did) => deleteUserDrawingCbRef.current?.(did),
     });
     const detachController = controller.attach();
 
@@ -905,10 +945,14 @@ export default function BacktestChart({
       chartTimeframe: timeframe,
       enabled: conceptsEnabled,
       density: conceptDensity,
+      cleanMode: conceptCleanMode,
       showReactionNotes,
       selectedConceptId,
+      smtFeedbackProfile,
+      suppressedConceptIds: suppressedConceptIds ?? new Set(),
+      autoVisibleConceptIds: autoVisibleConceptIds ?? new Set(),
     });
-  }, [concepts, reactions, replayTime, timeframe, conceptsEnabled, conceptDensity, showReactionNotes, selectedConceptId, epoch]);
+  }, [concepts, reactions, replayTime, timeframe, conceptsEnabled, conceptDensity, conceptCleanMode, showReactionNotes, selectedConceptId, smtFeedbackProfile, suppressedConceptIds, autoVisibleConceptIds, epoch]);
 
   /* ---------------- click-to-learn concept hit-test ---------------- */
   useEffect(() => {
@@ -955,8 +999,14 @@ export default function BacktestChart({
 
   /* ---------------- drawings → primitive ---------------- */
   useEffect(() => {
-    primitiveRef.current?.set({ drawings, selectedId: isActive ? selectedId : null, hidden: drawingsHidden });
-  }, [drawings, selectedId, drawingsHidden, isActive, epoch]);
+    primitiveRef.current?.set({
+      drawings,
+      virtualDrawings: conceptsEnabled ? (virtualDrawings ?? []) : [],
+      autoMeta: conceptsEnabled ? (autoMeta ?? new Map()) : new Map(),
+      selectedId: isActive ? selectedId : null,
+      hidden: drawingsHidden,
+    });
+  }, [drawings, virtualDrawings, autoMeta, conceptsEnabled, selectedId, drawingsHidden, isActive, epoch]);
 
   // Repaint when bars (and therefore x-positions / autoscale) change.
   useEffect(() => {
@@ -1498,13 +1548,19 @@ export default function BacktestChart({
   const commitPriceEdit = () => {
     if (!priceEdit) return;
     const st = useBacktest.getState();
-    const d = (st.drawings[symbol] || []).find((x) => x.id === priceEdit.id);
+    const userD = (st.drawings[symbol] || []).find((x) => x.id === priceEdit.id);
+    const virtualD = userD ? null : (virtualDrawings ?? []).find((x) => x.id === priceEdit.id) ?? null;
+    const d = userD ?? virtualD;
     if (!d) { setPriceEdit(null); return; }
     const nextPoints = d.points.map((pt, i) => {
       const parsed = parseFloat(priceEdit.values[i] ?? "");
       return Number.isFinite(parsed) ? { ...pt, price: snapPriceToTick(parsed, tickSize) } : pt;
     });
-    st.updateDrawing(symbol, priceEdit.id, { points: nextPoints }, true);
+    if (virtualD) {
+      onAdoptVirtual?.(virtualD, { points: nextPoints });
+    } else {
+      st.updateDrawing(symbol, priceEdit.id, { points: nextPoints }, true);
+    }
     setPriceEdit(null);
   };
 
@@ -1523,6 +1579,15 @@ export default function BacktestChart({
     <div
       ref={wrapRef}
       className="tv-chart-wrap"
+      data-symbol={symbol}
+      data-concept-view-mode={conceptsEnabled ? conceptCleanMode : "off"}
+      data-concept-visible-count={conceptsEnabled ? (conceptStats?.visibleCount ?? concepts?.length ?? 0) : 0}
+      data-concept-total-count={conceptsEnabled ? (conceptStats?.totalDetected ?? concepts?.length ?? 0) : 0}
+      data-auto-mark-virtual-count={conceptsEnabled ? (autoMarkStats?.virtualCount ?? 0) : 0}
+      data-auto-mark-adopted-count={conceptsEnabled ? (autoMarkStats?.adoptedCount ?? 0) : 0}
+      data-auto-mark-deleted-count={conceptsEnabled ? (autoMarkStats?.deletedCount ?? 0) : 0}
+      data-smt-visible-count={conceptsEnabled ? (autoMarkStats?.smtVisibleCount ?? 0) : 0}
+      data-smt-hidden-count={conceptsEnabled ? (autoMarkStats?.smtHiddenCount ?? 0) : 0}
       style={{ background: pal.bg }}
       onPointerDownCapture={() => focusCbRef.current?.()}
     >
@@ -1618,7 +1683,17 @@ export default function BacktestChart({
         />
 
         {/* Properties toolbar for the selected drawing (focused pane only) */}
-        {isActive && <DrawingToolbar symbol={symbol} />}
+        {isActive && (
+          <DrawingToolbar
+            symbol={symbol}
+            virtualDrawings={conceptsEnabled ? virtualDrawings : undefined}
+            onAdoptVirtual={onAdoptVirtual}
+            onDeleteVirtual={onDeleteVirtual}
+            onDeleteUserDrawing={onDeleteUserDrawing}
+            onLearnSelected={onLearnDrawing}
+            hasLearnForSelected={Boolean(selectedId && hasLearnForDrawing?.(selectedId))}
+          />
+        )}
 
         {/* Replay "Jump to" guide */}
         <div ref={selectLineRef} className={cn("tv-select-line", selectingBar && "is-on")}>
@@ -1705,6 +1780,11 @@ export default function BacktestChart({
             canExpand={isMulti || isExpanded}
             isExpanded={isExpanded}
             lastPrice={menu.lastPrice}
+            virtualDrawings={conceptsEnabled ? virtualDrawings : undefined}
+            onAdoptVirtual={onAdoptVirtual}
+            onDeleteVirtual={onDeleteVirtual}
+            onDeleteUserDrawing={onDeleteUserDrawing}
+            onLearnDrawing={onLearnDrawing}
             onClose={() => setMenu(null)}
           />
         )}

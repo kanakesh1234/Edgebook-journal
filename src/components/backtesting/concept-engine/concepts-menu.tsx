@@ -1,33 +1,166 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DensityMode } from "@/lib/concept-engine/config";
+import type { ConceptProfileId, DensityMode } from "@/lib/concept-engine/config";
+import type { AutoMarkSwitchKey } from "@/lib/concept-engine/auto-mark";
+import { useAutoMarkStore } from "@/lib/concept-engine/auto-mark-store";
 import { useConceptEngineUI, type TeachingMode } from "@/lib/concept-engine/ui-store";
 import type { ConceptCategory, ConceptTimeframe } from "@/lib/concept-engine/types";
-import { focusFirstItem, onMenuKeyDown, useOutside } from "../tv-ui";
+import { focusFirstItem, useOutside } from "../tv-ui";
 import MobileSheet, { useMobileUI } from "../mobile-sheet";
+import "./concept-surfaces.css";
 
-const CATEGORIES: Array<{ id: ConceptCategory; label: string; hint: string }> = [
-  { id: "liquidity", label: "Liquidity & Levels", hint: "PDH/PDL, RTH ORG, EQH/EQL, BSL/SSL" },
-  { id: "fvg", label: "FVG / Imbalance", hint: "BISI/SIBI, IFVG, FPFVG, VI, Voids" },
-  { id: "blocks", label: "Order & Suspension Blocks", hint: "OB + MT, Breaker, Mitigation, Suspension" },
-  { id: "structure", label: "Structure & MSS", hint: "MSS, ITH/ITL" },
-  { id: "sessions", label: "Time & Sessions", hint: "09:30 Open, Settle, NY OR, AM/Lunch/PM" },
+const AUTO_MARK_SWITCHES: Array<{ key: AutoMarkSwitchKey; label: string }> = [
+  { key: "liquidity", label: "Liquidity" },
+  { key: "orderBlocks", label: "HTF OBs" },
+  { key: "fvgs", label: "HTF FVGs" },
+  { key: "fpfvg", label: "1st FVG" },
+  { key: "rthOrg", label: "RTH ORG" },
+  { key: "ifvg", label: "IFVG" },
+];
+
+const CATEGORIES: Array<{ id: ConceptCategory; label: string; hint: string; color: string }> = [
+  { id: "liquidity", label: "Liquidity", hint: "PDH/PDL, RTH ORG, EQH/EQL, BSL/SSL", color: "#38bdf8" },
+  { id: "fvg", label: "FVG", hint: "BISI/SIBI, IFVG, FPFVG, VI, Voids", color: "#a78bfa" },
+  { id: "blocks", label: "Blocks", hint: "OB + MT, Breaker, Mitigation, Suspension", color: "#f59e0b" },
+  { id: "structure", label: "Structure", hint: "MSS, ITH/ITL", color: "#34d399" },
+  { id: "sessions", label: "Time", hint: "09:30 Open, Settle, NY OR, AM/Lunch/PM", color: "#94a3b8" },
 ];
 
 const TIMEFRAMES: ConceptTimeframe[] = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
-const DENSITIES: Array<{ id: DensityMode; label: string }> = [
-  { id: "minimal", label: "Minimal" },
-  { id: "normal", label: "Normal" },
-  { id: "full", label: "Full" },
+
+const DENSITIES: Array<{ id: DensityMode; label: string; title: string }> = [
+  { id: "minimal", label: "Min", title: "Minimal density" },
+  { id: "normal", label: "Norm", title: "Normal density" },
+  { id: "full", label: "Full", title: "Full density" },
 ];
+
 const MODES: Array<{ id: TeachingMode; label: string }> = [
   { id: "learn", label: "Learn" },
   { id: "practice", label: "Practice" },
 ];
 
+const PROFILES: Array<{ id: ConceptProfileId; label: string }> = [
+  { id: "my_setup", label: "My Setup" },
+  { id: "lecture", label: "Lecture" },
+];
+
+function AppleSwitch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className="ce-switch"
+      onClick={(e) => {
+        e.stopPropagation();
+        onChange();
+      }}
+    >
+      <span className="ce-switch-knob" aria-hidden="true" />
+    </button>
+  );
+}
+
+function SegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  options: Array<{ id: T; label: string; title?: string }>;
+  value: T;
+  onChange: (next: T) => void;
+  ariaLabel: string;
+}) {
+  const activeIdx = Math.max(
+    0,
+    options.findIndex((o) => o.id === value),
+  );
+  const count = options.length;
+  return (
+    <div
+      className="ce-seg ce-seg-control"
+      role="group"
+      aria-label={ariaLabel}
+      style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
+    >
+      <span
+        className="ce-seg-thumb"
+        aria-hidden="true"
+        style={{
+          width: `calc((100% - 4px) / ${count})`,
+          transform: `translateX(${activeIdx * 100}%)`,
+        }}
+      />
+      {options.map((opt) => {
+        const active = opt.id === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            aria-pressed={active}
+            title={opt.title}
+            className="ce-seg-btn"
+            onClick={() => onChange(opt.id)}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ChevronRightIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={`ce-chevron${open ? " is-open" : ""}`}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6 3.5L10.5 8L6 12.5" />
+    </svg>
+  );
+}
+
+function InfoCircleIcon() {
+  return (
+    <svg
+      width={13}
+      height={13}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M8 7.25V11" />
+      <circle cx="8" cy="4.9" r="0.65" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export default function ConceptsMenu() {
   const enabled = useConceptEngineUI((s) => s.enabled);
+  const profile = useConceptEngineUI((s) => s.profile);
   const mode = useConceptEngineUI((s) => s.mode);
   const density = useConceptEngineUI((s) => s.density);
   const showReactionNotes = useConceptEngineUI((s) => s.showReactionNotes);
@@ -37,6 +170,7 @@ export default function ConceptsMenu() {
   const showUnqualifiedFpfvg = useConceptEngineUI((s) => s.showUnqualifiedFpfvg);
 
   const toggleEnabled = useConceptEngineUI((s) => s.toggleEnabled);
+  const setProfile = useConceptEngineUI((s) => s.setProfile);
   const setMode = useConceptEngineUI((s) => s.setMode);
   const setDensity = useConceptEngineUI((s) => s.setDensity);
   const setShowReactionNotes = useConceptEngineUI((s) => s.setShowReactionNotes);
@@ -45,7 +179,15 @@ export default function ConceptsMenu() {
   const setShowSwept = useConceptEngineUI((s) => s.setShowSwept);
   const setShowUnqualifiedFpfvg = useConceptEngineUI((s) => s.setShowUnqualifiedFpfvg);
 
+  const autoMarkSidecar = useAutoMarkStore((s) => s.sidecar);
+  const setAutoMarkSwitch = useAutoMarkStore((s) => s.setSwitch);
+  const remarkAll = useAutoMarkStore((s) => s.remarkAll);
+  const clearAutoMarks = useAutoMarkStore((s) => s.clearAutoMarks);
+  const adoptedCount = Object.keys(autoMarkSidecar.adopted).length;
+  const deletedCount = autoMarkSidecar.deleted.length;
+
   const [open, setOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -56,198 +198,256 @@ export default function ConceptsMenu() {
     if (open && !mobile) focusFirstItem(menuRef.current);
   }, [open, mobile]);
 
+  const infoTip = enabled
+    ? "ICT Concept Engine · Zero-lookahead overlays active"
+    : "ICT Concept Engine · Classic v1 replay mode";
+
   const content = (
-    <div style={{ padding: "8px 10px", minWidth: mobile ? undefined : 272 }}>
-      {/* Master Feature Flag */}
+    <div className={`ce-surface ce-popover-scroll${mobile ? " ce-popover-scroll--mobile" : ""}`}>
+      {/* Header row */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "6px 6px 10px",
-          borderBottom: "1px solid var(--tv-hair)",
-          marginBottom: 8,
+          gap: 10,
+          paddingBottom: 2,
         }}
       >
-        <div>
-          <div style={{ fontSize: 12.5, fontWeight: 600 }}>ICT Concept Engine</div>
-          <div style={{ fontSize: 11, color: "var(--tv-muted)" }}>
-            {enabled ? "Zero-lookahead overlays active" : "Classic v1 replay mode"}
-          </div>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+          <span className="ce-title">Concepts</span>
+          <span
+            className="ce-info-btn"
+            title={infoTip}
+            aria-label={infoTip}
+            role="img"
+          >
+            <InfoCircleIcon />
+          </span>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          onClick={toggleEnabled}
-          style={{
-            padding: "4px 10px",
-            borderRadius: 999,
-            fontSize: 11,
-            fontWeight: 600,
-            border: "1px solid var(--tv-hair)",
-            background: enabled ? "rgba(16, 185, 129, 0.16)" : "transparent",
-            color: enabled ? "#10B981" : "var(--tv-muted)",
-            cursor: "pointer",
-          }}
-        >
-          {enabled ? "ON" : "OFF"}
-        </button>
+        <AppleSwitch
+          checked={enabled}
+          onChange={toggleEnabled}
+          label="Enable ICT Concept Engine"
+        />
       </div>
 
-      <div style={{ opacity: enabled ? 1 : 0.45, pointerEvents: enabled ? "auto" : "none" }}>
-        {/* Teaching Mode: Learn vs Practice */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "2px 4px 8px", gap: 8 }}>
-          <span style={{ fontSize: 11, color: "var(--tv-muted)", fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase" }}>
-            Mode
+      {/* Main controls — dimmed cleanly when OFF */}
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 11,
+          opacity: enabled ? 1 : 0.42,
+          pointerEvents: enabled ? "auto" : "none",
+          transition: "opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+        }}
+      >
+        {/* Sliding-thumb segmented controls */}
+        <div className="ce-seg-stack">
+          <div className="ce-seg-row">
+            <span className="ce-seg-label">Profile</span>
+            <SegmentedControl
+              options={PROFILES}
+              value={profile}
+              onChange={setProfile}
+              ariaLabel="Profile"
+            />
+          </div>
+          <div className="ce-seg-row">
+            <span className="ce-seg-label">Mode</span>
+            <SegmentedControl
+              options={MODES}
+              value={mode}
+              onChange={setMode}
+              ariaLabel="Teaching Mode"
+            />
+          </div>
+          <div className="ce-seg-row">
+            <span className="ce-seg-label">Density</span>
+            <SegmentedControl
+              options={DENSITIES}
+              value={density}
+              onChange={setDensity}
+              ariaLabel="Overlay Density"
+            />
+          </div>
+        </div>
+
+        {/* Layers — inset grouped card */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+          <span className="ce-caption" style={{ paddingLeft: 4 }}>
+            Layers
           </span>
-          <div style={{ display: "inline-flex", borderRadius: 8, border: "1px solid var(--tv-hair)", padding: 2, gap: 2 }}>
-            {MODES.map((m) => {
-              const active = mode === m.id;
+          <div className="ce-group">
+            {CATEGORIES.map((cat) => {
+              const on = categories[cat.id];
+              return (
+                <div
+                  key={cat.id}
+                  className="ce-group-row"
+                  title={cat.hint}
+                  onClick={() => toggleCategory(cat.id)}
+                  style={{ cursor: "pointer" }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+                    <span
+                      className="ce-layer-dot"
+                      style={{
+                        background: cat.color,
+                        opacity: on ? 1 : 0.35,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span className="ce-body" style={{ fontWeight: 500 }}>
+                      {cat.label}
+                    </span>
+                  </span>
+                  <AppleSwitch
+                    checked={on}
+                    onChange={() => toggleCategory(cat.id)}
+                    label={`Toggle ${cat.label} layer`}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Timeframes — single 7-pill row */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+          <span className="ce-caption" style={{ paddingLeft: 4 }}>
+            Timeframes
+          </span>
+          <div className="ce-tf-grid" role="group" aria-label="Timeframes">
+            {TIMEFRAMES.map((tf) => {
+              const on = timeframes[tf];
               return (
                 <button
-                  key={m.id}
+                  key={tf}
                   type="button"
-                  aria-pressed={active}
-                  onClick={() => setMode(m.id)}
-                  style={{
-                    padding: "3px 9px",
-                    borderRadius: 6,
-                    fontSize: 11,
-                    fontWeight: active ? 600 : 500,
-                    border: "none",
-                    background: active ? "rgba(41, 98, 255, 0.22)" : "transparent",
-                    color: active ? "var(--tv-ink, currentColor)" : "var(--tv-muted)",
-                    cursor: "pointer",
-                  }}
+                  aria-pressed={on}
+                  className="ce-tf-pill"
+                  onClick={() => toggleTimeframe(tf)}
                 >
-                  {m.label}
+                  {tf}
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Density: Minimal / Normal / Full */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 4px 10px", gap: 8, borderBottom: "1px solid var(--tv-hair)", marginBottom: 6 }}>
-          <span style={{ fontSize: 11, color: "var(--tv-muted)", fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase" }}>
-            Density
-          </span>
-          <div style={{ display: "inline-flex", borderRadius: 8, border: "1px solid var(--tv-hair)", padding: 2, gap: 2 }}>
-            {DENSITIES.map((d) => {
-              const active = density === d.id;
-              return (
-                <button
-                  key={d.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setDensity(d.id)}
-                  style={{
-                    padding: "3px 8px",
-                    borderRadius: 6,
-                    fontSize: 11,
-                    fontWeight: active ? 600 : 500,
-                    border: "none",
-                    background: active ? "rgba(41, 98, 255, 0.22)" : "transparent",
-                    color: active ? "var(--tv-ink, currentColor)" : "var(--tv-muted)",
-                    cursor: "pointer",
-                  }}
-                >
-                  {d.label}
-                </button>
-              );
-            })}
+        {/* More disclosure (collapsed by default) */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <button
+            type="button"
+            aria-expanded={moreOpen}
+            className="ce-disclosure-btn ce-tap"
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            <span>More</span>
+            <ChevronRightIcon open={moreOpen} />
+          </button>
+
+          <div className={`ce-collapse${moreOpen ? " is-open" : ""}`} aria-hidden={!moreOpen}>
+            <div className="ce-collapse-inner">
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, paddingTop: 2 }}>
+                {/* Display options inset card */}
+                <div className="ce-group">
+                  <div
+                    className="ce-group-row"
+                    onClick={() => setShowReactionNotes(!showReactionNotes)}
+                    style={{ cursor: "pointer" }}
+                  >
+                    <span className="ce-body">Reaction notes</span>
+                    <AppleSwitch
+                      checked={showReactionNotes}
+                      onChange={() => setShowReactionNotes(!showReactionNotes)}
+                      label="Reaction notes"
+                    />
+                  </div>
+                  <div
+                    className="ce-group-row"
+                    onClick={() => setShowUnqualifiedFpfvg(!showUnqualifiedFpfvg)}
+                    style={{ cursor: "pointer" }}
+                  >
+                    <span className="ce-body">Faded unqualified FPFVG</span>
+                    <AppleSwitch
+                      checked={showUnqualifiedFpfvg}
+                      onChange={() => setShowUnqualifiedFpfvg(!showUnqualifiedFpfvg)}
+                      label="Show faded unqualified FPFVG"
+                    />
+                  </div>
+                  <div
+                    className="ce-group-row"
+                    onClick={() => setShowSwept(!showSwept)}
+                    style={{ cursor: "pointer" }}
+                  >
+                    <span className="ce-body">Swept / mitigated levels</span>
+                    <AppleSwitch
+                      checked={showSwept}
+                      onChange={() => setShowSwept(!showSwept)}
+                      label="Show swept or mitigated levels"
+                    />
+                  </div>
+                </div>
+
+                {/* Auto-mark tools */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      padding: "0 4px",
+                    }}
+                  >
+                    <span className="ce-caption">Auto-mark tools</span>
+                    <span className="ce-sub">
+                      {adoptedCount > 0 ? `${adoptedCount} edited` : "Editable"}
+                      {deletedCount > 0 ? ` · ${deletedCount} hidden` : ""}
+                    </span>
+                  </div>
+
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                    {AUTO_MARK_SWITCHES.map((sw) => {
+                      const on = !autoMarkSidecar.cleared && autoMarkSidecar.switches[sw.key];
+                      return (
+                        <button
+                          key={sw.key}
+                          type="button"
+                          aria-pressed={on}
+                          className="ce-chip"
+                          onClick={() =>
+                            setAutoMarkSwitch(sw.key, !autoMarkSidecar.switches[sw.key])
+                          }
+                        >
+                          {sw.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, paddingTop: 2 }}>
+                    <button
+                      type="button"
+                      className="ce-btn-primary ce-tap"
+                      onClick={remarkAll}
+                    >
+                      Re-mark all
+                    </button>
+                    <button
+                      type="button"
+                      className="ce-btn-quiet-danger ce-tap"
+                      onClick={clearAutoMarks}
+                    >
+                      Clear auto-marks
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-
-        {/* Category toggles */}
-        <div className="tv-menu-head" style={{ paddingLeft: 4 }}>Layers</div>
-        {CATEGORIES.map((cat) => {
-          const on = categories[cat.id];
-          return (
-            <button
-              key={cat.id}
-              type="button"
-              role="menuitemcheckbox"
-              aria-checked={on}
-              className={`tv-menu-item${on ? " is-active" : ""}`}
-              style={{ width: "100%", justifyContent: "space-between", padding: "5px 8px" }}
-              onClick={() => toggleCategory(cat.id)}
-            >
-              <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 1 }}>
-                <span style={{ fontSize: 12 }}>{cat.label}</span>
-                <span style={{ fontSize: 10.5, color: "var(--tv-muted)" }}>{cat.hint}</span>
-              </span>
-              <span style={{ fontSize: 11, fontWeight: 600, color: on ? "#10B981" : "var(--tv-muted)" }}>
-                {on ? "✓" : "—"}
-              </span>
-            </button>
-          );
-        })}
-
-        {/* Timeframe filter pills */}
-        <div className="tv-menu-head" style={{ paddingLeft: 4, marginTop: 8 }}>Timeframes</div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, padding: "2px 4px 8px" }}>
-          {TIMEFRAMES.map((tf) => {
-            const on = timeframes[tf];
-            return (
-              <button
-                key={tf}
-                type="button"
-                aria-pressed={on}
-                onClick={() => toggleTimeframe(tf)}
-                style={{
-                  padding: "3px 7px",
-                  borderRadius: 6,
-                  fontSize: 11,
-                  fontFamily: "'JetBrains Mono', monospace",
-                  border: "1px solid var(--tv-hair)",
-                  background: on ? "rgba(41, 98, 255, 0.16)" : "transparent",
-                  color: on ? "var(--tv-ink, currentColor)" : "var(--tv-muted)",
-                  cursor: "pointer",
-                }}
-              >
-                {tf}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Display options */}
-        <div style={{ borderTop: "1px solid var(--tv-hair)", paddingTop: 6, display: "flex", flexDirection: "column", gap: 2 }}>
-          <button
-            type="button"
-            className="tv-menu-item"
-            style={{ width: "100%", justifyContent: "space-between", padding: "5px 8px", fontSize: 11.5 }}
-            onClick={() => setShowReactionNotes(!showReactionNotes)}
-          >
-            <span>Reaction notes</span>
-            <span style={{ color: showReactionNotes ? "#10B981" : "var(--tv-muted)" }}>
-              {showReactionNotes ? "ON" : "OFF"}
-            </span>
-          </button>
-          <button
-            type="button"
-            className="tv-menu-item"
-            style={{ width: "100%", justifyContent: "space-between", padding: "5px 8px", fontSize: 11.5 }}
-            onClick={() => setShowUnqualifiedFpfvg(!showUnqualifiedFpfvg)}
-          >
-            <span>Show faded unqualified FPFVG</span>
-            <span style={{ color: showUnqualifiedFpfvg ? "#10B981" : "var(--tv-muted)" }}>
-              {showUnqualifiedFpfvg ? "ON" : "OFF"}
-            </span>
-          </button>
-          <button
-            type="button"
-            className="tv-menu-item"
-            style={{ width: "100%", justifyContent: "space-between", padding: "5px 8px", fontSize: 11.5 }}
-            onClick={() => setShowSwept(!showSwept)}
-          >
-            <span>Show swept / mitigated levels</span>
-            <span style={{ color: showSwept ? "#10B981" : "var(--tv-muted)" }}>
-              {showSwept ? "ON" : "OFF"}
-            </span>
-          </button>
         </div>
       </div>
     </div>
@@ -274,22 +474,24 @@ export default function ConceptsMenu() {
       </button>
 
       {mobile ? (
-        <MobileSheet open={open} onClose={close} title="ICT Concept Engine">
+        <MobileSheet open={open} onClose={close} title="Concepts">
           {content}
         </MobileSheet>
       ) : (
         open && (
           <div
             ref={menuRef}
-            className="tv-menu"
-            role="menu"
-            aria-label="ICT Concept Engine"
-            onKeyDown={(e) =>
-              onMenuKeyDown(e, menuRef.current, () => {
+            className="tv-menu ce-popover"
+            role="dialog"
+            aria-label="Concepts settings"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
                 close();
                 (ref.current?.querySelector("button") as HTMLElement | null)?.focus();
-              })
-            }
+              }
+            }}
           >
             {content}
           </div>

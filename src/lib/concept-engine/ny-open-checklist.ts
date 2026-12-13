@@ -13,8 +13,10 @@ import { toNyWallClock } from "./timezone";
 import type {
   ConceptEngineSnapshot,
   ConceptObject,
+  ConceptTimeframe,
   SmtSuiteResult,
 } from "./types";
+import { canonicalPairKey } from "./smt-feedback";
 
 export type ChecklistStepStatus = "not_yet" | "waiting" | "met" | "failed";
 
@@ -60,6 +62,15 @@ export interface NyOpenChecklistState {
   steps: ChecklistStep[];
   tradePlan: NyOpenTradePlan | null;
   pairedSymbol: string | null;
+  /** Read-only reference to the primary SMT behind this checklist card for M5 display-only feedback. */
+  primarySmtRef?: {
+    conceptId: string;
+    timeframe: ConceptTimeframe;
+    pairKey: string;
+    label: string;
+    recencyScore?: number;
+    proximityScore?: number;
+  } | null;
 }
 
 export interface NyOpenChecklistInput {
@@ -482,6 +493,11 @@ export function evaluateNyOpenChecklist(
     config,
   );
 
+  const conflictsWithHtfSmt =
+    active1mSmt !== null &&
+    smtSuite.dominantHtfDirection !== null &&
+    smtSuite.dominantHtfDirection !== active1mSmt.direction;
+
   if (path === "htf_backed") {
     step4 = {
       number: 4,
@@ -502,6 +518,14 @@ export function evaluateNyOpenChecklist(
       title: "Key-Level + SMT Fallback",
       status: "not_yet",
       reason: "Active from 09:34 ET if no HTF SMT backing is present.",
+    };
+  } else if (active1mSmt && (conflictsWithHtfBias || conflictsWithHtfSmt)) {
+    const htfDir = smtSuite.dominantHtfDirection ?? htfBias;
+    step4 = {
+      number: 4,
+      title: "Key-Level + SMT Fallback",
+      status: "failed",
+      reason: `Rejected — 1m ${active1mSmt.direction} SMT conflicts with ${htfDir} HTF direction.`,
     };
   } else if (tappedKeyLevel && active1mSmt && (active1mSmt.anchors?.t2 ?? active1mSmt.startTime) >= tappedKeyLevel.tapTime) {
     path = "key_level";
@@ -758,6 +782,18 @@ export function evaluateNyOpenChecklist(
     headline = "Scanning NY Open (09:34+ ET)";
   }
 
+  const primarySmt = chosenSmt ?? active1mSmt ?? smtSuite.activeHtfSmts[0] ?? null;
+  const primarySmtRef = primarySmt
+    ? {
+        conceptId: primarySmt.id,
+        timeframe: primarySmt.timeframe,
+        pairKey: canonicalPairKey(primarySmt.symbol, primarySmt.correlatedSymbol ?? peerSymbol),
+        label: primarySmt.label,
+        recencyScore: primarySmt.smtMeta?.recencyScore,
+        proximityScore: primarySmt.smtMeta?.proximityScore,
+      }
+    : null;
+
   return {
     overallStatus,
     grade,
@@ -771,5 +807,6 @@ export function evaluateNyOpenChecklist(
     steps: [step1, step2, step3, step4, step5, step6],
     tradePlan,
     pairedSymbol: peerSymbol,
+    primarySmtRef,
   };
 }
