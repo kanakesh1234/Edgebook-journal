@@ -8,6 +8,7 @@ import { useTheme } from "@/lib/theme";
 import ChartPane from "@/components/backtesting/chart-pane";
 import NyOpenPanel from "@/components/backtesting/concept-engine/ny-open-panel";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
+import { useSmtFeedback } from "@/lib/concept-engine/smt-feedback-store";
 import IntervalPrompt from "@/components/backtesting/interval-prompt";
 import TopToolbar from "@/components/backtesting/top-toolbar";
 import LeftToolbar from "@/components/backtesting/left-toolbar";
@@ -267,6 +268,7 @@ function BacktestWorkspaceInner() {
         openPositions: st.openPositions,
         closedTrades: st.closedTrades,
         ui: conceptUi,
+        smtFeedbackProfile: useSmtFeedback.getState().profile,
         visibleWindow:
           trimmed.length > 0
             ? { minTime: trimmed[0].time, maxTime: st.currentTime }
@@ -563,6 +565,22 @@ function BacktestWorkspaceInner() {
         } else if (ctrl.type === "set-practice-reveal") {
           useConceptEngineUI.getState().setPracticeRevealed(ctrl.revealed);
           schedulePublish(true, false);
+        } else if (ctrl.type === "smt-feedback") {
+          useSmtFeedback.getState().recordFeedback({
+            sentiment: ctrl.sentiment,
+            conceptId: ctrl.conceptId,
+            timeframe: ctrl.timeframe,
+            pairKey: ctrl.pairKey,
+            replayTime: ctrl.replayTime,
+            source: ctrl.source,
+            reasons: ctrl.reasons,
+            recencyScore: ctrl.recencyScore,
+            proximityScore: ctrl.proximityScore,
+          });
+          schedulePublish(true, false);
+        } else if (ctrl.type === "smt-feedback-reset") {
+          useSmtFeedback.getState().resetFeedback();
+          schedulePublish(true, false);
         } else if (ctrl.type === "request-resync") {
           schedulePublish(true, true);
         } else if (ctrl.type === "order-confirm-state") {
@@ -713,6 +731,7 @@ function BacktestWorkspaceInner() {
     const unsubStore = useBacktest.subscribe(() => schedulePublish(false, false));
     const unsubInd = useIndicators.subscribe(() => schedulePublish(false, false));
     const unsubConceptUi = useConceptEngineUI.subscribe(() => schedulePublish(false, false));
+    const unsubSmtFeedback = useSmtFeedback.subscribe(() => schedulePublish(false, false));
     const unsubAppearance = subscribeChartAppearance(() => schedulePublish(false, false));
     const unsubViewport = subscribePaneVisibleRange(
       activeSyncedPaneId(),
@@ -729,6 +748,7 @@ function BacktestWorkspaceInner() {
       unsubStore();
       unsubInd();
       unsubConceptUi();
+      unsubSmtFeedback();
       unsubAppearance();
       unsubViewport();
       window.removeEventListener("pagehide", onPageHide);
@@ -749,12 +769,19 @@ function BacktestWorkspaceInner() {
     };
   }, []);
 
+  const storeSessionId = useBacktest((s) => s.sessionId);
+
   // Load session from IndexedDB if we have an ID (or switched session ID)
   useEffect(() => {
     if (sessionId && useBacktest.getState().sessionId !== sessionId) {
       void loadSession(sessionId);
     }
   }, [sessionId, loadSession]);
+
+  // Bind per-session SMT feedback profile strictly to the active session ID
+  useEffect(() => {
+    useSmtFeedback.getState().bindSession(sessionId || storeSessionId || "");
+  }, [sessionId, storeSessionId]);
 
   // Also check sessionStorage for new session handoff
   useEffect(() => {

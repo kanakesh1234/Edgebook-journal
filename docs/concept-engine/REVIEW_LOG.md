@@ -293,3 +293,23 @@
   - **Minor UX quirk on 2-contract Partial Close**: When `openPositionQty === 2`, both `25%` (`Math.round(0.5) = 1`) and `50%` (`Math.round(1) = 1`) map to `1` contract, so both quick-size chips highlight gold simultaneously (harmless, but deduping chips or disabling `25%`/`75%` when `qty < 4` would be cleaner).
   - **1-candle market fill & live-tick replay timing**: While replay is actively playing at `5×–20×`, `expectedReplayTime` / `expectedCandleIndex` can advance during the 650ms hold + network RTT, causing valid rejections (`"Chart moved on — confirm again at current price"`). That is intentional anti-stale safety, though on real mobile data over Supabase (`150–300 ms` RTT), traders should pause or stay at `1×` before placing remote orders.
   - **Not production-ready yet**: M4 was verified on **LAN SSE** only. Cloud production readiness requires repeating the same order, stale-rejection, dedupe, and revocation checks over **Supabase Realtime** once the signing key import is complete.
+
+---
+
+## M5: Per-Session SMT Feedback — Safari LAN SSE Check Loop (2026-12-13)
+
+- **Branch / Transport**: `feature/device-sync-fixes` · LAN SSE (`http://localhost:3010/backtesting/session?id=bt_mxiwfdze_7u99nq` + separate Remote Safari window, `MNQ + MES`, `Dec 1, 2026`).
+- **Unit Verification (`38/38` passing, `tsc --noEmit` 0 errors)**:
+  - `tests/backtesting/smt-feedback.test.ts` proves all 6 hard guardrails: (1) detection & validity untouched, (2) prefix-equivalence zero lookahead with feedback ON, (3) HTF-conflicting setup never graded `A++`, (4) `DEFAULT_CONCEPT_ENGINE_CONFIG` & mentor rules untouched, (5) strictly bounded nudges & exact baseline on `Reset`, (6) strict per-session isolation (`Session A` never affects `Session B`), plus concrete before/after ranking, Practice redaction, Concepts OFF zero payload, and sync allowlist/delta propagation.
+- **Safari Live Sync Checks Reviewed**:
+  - **Before feedback (`MNQ 1h` & `1m`)**: Neutral SMT line strokes, no `"Encouraged by you"` badge, no profile strip on either Host or Remote.
+  - **`"More like this"` on `1H SMT` (`MNQ/MES`) from Remote**: Clicked `1H SMT` slope line → Click-to-Learn bottom sheet → tapped `MNQ/MES` + `More like this` → instant sync to Host (`You encouraged: 1H SMT, MNQ/MES · Reset` strip, thicker `1H SMT` stroke + `"Encouraged by you"` label).
+  - **`"Less like this"` on `1m SMT` from Host**: Clicked `1m SMT` line → Click-to-Learn popover → `Less like this` → strip updated to `You encouraged: 1H SMT, MNQ/MES · Less: 1m SMT` and `1m SMT` stroke softened without hiding.
+  - **Host Reload Persistence**: Restarted dev server and reloaded Host (`bt_mxiwfdze_7u99nq`) → `You encouraged: 1H SMT, MNQ/MES` restored cleanly from `edgebook:smt-feedback:bt_mxiwfdze_7u99nq`.
+- **Defects Caught in Safari & Fixed (Mentor-Trader Critique)**:
+  1. **Pair nudge falsely stamped unrelated timeframes as `"Encouraged by you"`**: Encouraging `1H SMT + MNQ/MES` gave `pairNudge = +0.15`, which exceeded the emphasis threshold (`0.10`) on `1m`, `5m`, `4H`, and `1D` SMTs — cluttering the chart and making lower-TF SMTs look promoted when only `1H` was encouraged. **Fix**: Updated `computeSmtDisplayRank` in `src/lib/concept-engine/smt-feedback.ts` so when timeframe preferences exist, emphasis requires a matching timeframe nudge (pair nudge still assists ranking without bleeding `"Encouraged by you"` onto unrelated timeframes). Added regression assertion in `tests/backtesting/smt-feedback.test.ts` and re-verified on Host (`1m`/`5m` stayed neutral while `1H SMT, MNQ/MES` remained active).
+  2. **Host `SmtFeedbackStrip` overlapped the MNQ OHLC header bar**: `top-2.5 left-1/2 -translate-x-1/2` covered `O/H/L/C` values. **Fix**: Moved to `bottom-9 left-14` in `chart-pane.tsx` (above time axis, right of TV watermark) — re-verified clean.
+  3. **Remote `SmtFeedbackStrip` overlapped the time axis (`7:00`)**: **Fix**: Moved to `bottom-9 left-2.5` in `remote/page.tsx`.
+  4. **Host compact reason chips looked borderless & duplicate heading on reaction row**: **Fix**: Added explicit pill borders/backgrounds in `smt-feedback-controls.tsx` and labeled reaction controls `"SMT Reaction Emphasis"` — re-verified crisp on Host.
+- **Candid Remaining Notes**:
+  - Live `Reset`, mid-session reconnect, Practice unrevealed, and Concepts OFF toggles for M5 were verified via unit tests (`38/38`) and code inspection; final interactive Safari re-tap on Remote after the `bottom-9` move plus all 6 Supabase cloud checks on mobile data remain before any production approval.

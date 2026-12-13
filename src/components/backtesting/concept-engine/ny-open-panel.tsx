@@ -19,7 +19,10 @@ import {
   evaluateLiveTradeCoaching,
 } from "@/lib/concept-engine/trade-coach";
 import type { ConceptTimeframe } from "@/lib/concept-engine/types";
+import { useSmtFeedback } from "@/lib/concept-engine/smt-feedback-store";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
+import SmtFeedbackControls, { type SmtFeedbackSubmitPayload } from "./smt-feedback-controls";
+import SmtFeedbackStrip from "./smt-feedback-strip";
 
 const EMPTY_CANDLES: CandleData[] = [];
 
@@ -69,6 +72,22 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
   const conceptEnabled = useConceptEngineUI((s) => s.enabled);
   const conceptMode = useConceptEngineUI((s) => s.mode);
   const practiceRevealed = useConceptEngineUI((s) => s.practiceRevealed);
+  const smtFeedbackProfile = useSmtFeedback((s) => s.profile);
+  const recordSmtFeedback = useSmtFeedback((s) => s.recordFeedback);
+  const resetSmtFeedback = useSmtFeedback((s) => s.resetFeedback);
+  const handleSmtFeedback = (payload: SmtFeedbackSubmitPayload) => {
+    recordSmtFeedback({
+      sentiment: payload.sentiment,
+      conceptId: payload.conceptId,
+      timeframe: payload.timeframe,
+      pairKey: payload.pairKey,
+      replayTime: payload.replayTime,
+      source: payload.source,
+      reasons: payload.reasons,
+      recencyScore: payload.recencyScore,
+      proximityScore: payload.proximityScore,
+    });
+  };
 
   const [dismissedTradeId, setDismissedTradeId] = useState<string | null>(null);
 
@@ -297,6 +316,26 @@ export default function NyOpenPanel({ compact = false, onClose }: Props) {
             {checklist.htfConflictSummary && (
               <div className="mt-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[10px] leading-snug text-amber-200">
                 <b>HTF SMT Conflict:</b> {checklist.htfConflictSummary}
+              </div>
+            )}
+            {checklist.primarySmtRef && (
+              <div className="mt-2">
+                <SmtFeedbackControls
+                  conceptId={checklist.primarySmtRef.conceptId}
+                  timeframe={checklist.primarySmtRef.timeframe}
+                  pairKey={checklist.primarySmtRef.pairKey}
+                  replayTime={currentTime}
+                  source="ny_checklist_grade"
+                  recencyScore={checklist.primarySmtRef.recencyScore}
+                  proximityScore={checklist.primarySmtRef.proximityScore}
+                  compact
+                  onSubmit={handleSmtFeedback}
+                />
+              </div>
+            )}
+            {smtFeedbackProfile.events.length > 0 && (
+              <div className="mt-2">
+                <SmtFeedbackStrip profile={smtFeedbackProfile} onReset={resetSmtFeedback} compact />
               </div>
             )}
           </div>

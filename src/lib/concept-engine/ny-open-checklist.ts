@@ -13,8 +13,10 @@ import { toNyWallClock } from "./timezone";
 import type {
   ConceptEngineSnapshot,
   ConceptObject,
+  ConceptTimeframe,
   SmtSuiteResult,
 } from "./types";
+import { canonicalPairKey } from "./smt-feedback";
 
 export type ChecklistStepStatus = "not_yet" | "waiting" | "met" | "failed";
 
@@ -60,6 +62,15 @@ export interface NyOpenChecklistState {
   steps: ChecklistStep[];
   tradePlan: NyOpenTradePlan | null;
   pairedSymbol: string | null;
+  /** Read-only reference to the primary SMT behind this checklist card for M5 display-only feedback. */
+  primarySmtRef?: {
+    conceptId: string;
+    timeframe: ConceptTimeframe;
+    pairKey: string;
+    label: string;
+    recencyScore?: number;
+    proximityScore?: number;
+  } | null;
 }
 
 export interface NyOpenChecklistInput {
@@ -758,6 +769,18 @@ export function evaluateNyOpenChecklist(
     headline = "Scanning NY Open (09:34+ ET)";
   }
 
+  const primarySmt = chosenSmt ?? active1mSmt ?? smtSuite.activeHtfSmts[0] ?? null;
+  const primarySmtRef = primarySmt
+    ? {
+        conceptId: primarySmt.id,
+        timeframe: primarySmt.timeframe,
+        pairKey: canonicalPairKey(primarySmt.symbol, primarySmt.correlatedSymbol ?? peerSymbol),
+        label: primarySmt.label,
+        recencyScore: primarySmt.smtMeta?.recencyScore,
+        proximityScore: primarySmt.smtMeta?.proximityScore,
+      }
+    : null;
+
   return {
     overallStatus,
     grade,
@@ -771,5 +794,6 @@ export function evaluateNyOpenChecklist(
     steps: [step1, step2, step3, step4, step5, step6],
     tradePlan,
     pairedSymbol: peerSymbol,
+    primarySmtRef,
   };
 }

@@ -2,7 +2,13 @@
 
 import { useEffect } from "react";
 import { getConceptLesson } from "@/lib/concept-engine/mentor-knowledge";
+import {
+  canonicalPairKey,
+  computeSmtDisplayRank,
+  type SmtFeedbackProfile,
+} from "@/lib/concept-engine/smt-feedback";
 import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
+import SmtFeedbackControls, { type SmtFeedbackSubmitPayload } from "./smt-feedback-controls";
 
 interface Props {
   concept: ConceptObject;
@@ -12,6 +18,9 @@ interface Props {
   onClose: () => void;
   /** Desktop renders as a corner popover; phone remote renders as a touch-friendly bottom sheet. */
   presentation?: "popover" | "sheet";
+  smtFeedbackProfile?: SmtFeedbackProfile | null;
+  replayTime?: number;
+  onSmtFeedback?: (payload: SmtFeedbackSubmitPayload) => void;
 }
 
 const etTimeFmt = new Intl.DateTimeFormat("en-US", {
@@ -34,8 +43,16 @@ export default function ConceptLearnPopover({
   onShowAnotherExample,
   onClose,
   presentation = "popover",
+  smtFeedbackProfile = null,
+  replayTime,
+  onSmtFeedback,
 }: Props) {
   const lesson = getConceptLesson(concept);
+  const isSmt = concept.type === "smt_divergence";
+  const smtPairKey = isSmt ? canonicalPairKey(concept.symbol, concept.correlatedSymbol) : "";
+  const smtRank = isSmt
+    ? computeSmtDisplayRank(concept, smtFeedbackProfile)
+    : null;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -85,6 +102,11 @@ export default function ConceptLearnPopover({
             <span className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
               {concept.timeframe.toUpperCase()}
             </span>
+            {smtRank?.emphasis === "encouraged" && (
+              <span className="rounded-md border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                Encouraged by you
+              </span>
+            )}
           </div>
           <h3 className="mt-1.5 text-[13px] font-semibold leading-snug text-white">
             {lesson.title}
@@ -131,6 +153,24 @@ export default function ConceptLearnPopover({
         <div className="mt-1 text-[11px] leading-snug text-slate-300">{concept.reason}</div>
       </div>
 
+      {/* Per-session SMT display emphasis feedback (never alters detection/grading) */}
+      {isSmt && onSmtFeedback && (
+        <div className="mt-2.5">
+          <SmtFeedbackControls
+            conceptId={concept.id}
+            timeframe={concept.timeframe}
+            pairKey={smtPairKey}
+            replayTime={replayTime ?? concept.endTime ?? concept.startTime}
+            source="smt_line"
+            recencyScore={concept.smtMeta?.recencyScore}
+            proximityScore={concept.smtMeta?.proximityScore}
+            emphasis={smtRank?.emphasis ?? "neutral"}
+            compact={presentation === "sheet"}
+            onSubmit={onSmtFeedback}
+          />
+        </div>
+      )}
+
       {/* Logged reactions (strictly past/current) */}
       {reactions.length > 0 && (
         <div className="mt-2.5 space-y-1">
@@ -144,6 +184,22 @@ export default function ConceptLearnPopover({
             >
               <div>{r.headline}</div>
               <div className="mt-0.5 font-mono text-[10px] text-slate-400">{formatEt(r.time)}</div>
+              {r.kind === "smt_confirm" && onSmtFeedback && (
+                <div className="mt-1.5">
+                  <SmtFeedbackControls
+                    conceptId={r.conceptId}
+                    timeframe={concept.timeframe}
+                    pairKey={smtPairKey}
+                    replayTime={replayTime ?? r.time}
+                    source="smt_reaction"
+                    recencyScore={concept.smtMeta?.recencyScore}
+                    proximityScore={concept.smtMeta?.proximityScore}
+                    emphasis={smtRank?.emphasis ?? "neutral"}
+                    compact
+                    onSubmit={onSmtFeedback}
+                  />
+                </div>
+              )}
             </div>
           ))}
         </div>

@@ -18,6 +18,10 @@ import {
   type DensityMode,
 } from "@/lib/concept-engine/config";
 import { tfDurationSec } from "@/lib/concept-engine/timezone";
+import {
+  computeSmtDisplayRank,
+  type SmtFeedbackProfile,
+} from "@/lib/concept-engine/smt-feedback";
 import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
 import type { Timeframe } from "@/lib/backtesting/types";
 import { timeframeSeconds, type Projector } from "../drawings/projector";
@@ -251,6 +255,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
   density: DensityMode = "normal";
   showReactionNotes = true;
   selectedConceptId: string | null = null;
+  smtFeedbackProfile: SmtFeedbackProfile | null = null;
 
   constructor(private opts: ConceptPrimitiveOptions) {}
 
@@ -291,6 +296,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
         | "density"
         | "showReactionNotes"
         | "selectedConceptId"
+        | "smtFeedbackProfile"
       >
     >,
   ) {
@@ -710,13 +716,21 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
           /* ------------------------------------------------------------ */
           /*  Pass 2b: SMT Divergence Wick Slope Lines (Both Panes)       */
           /* ------------------------------------------------------------ */
+          const emphasisOrder = { encouraged: 2, neutral: 1, discouraged: 0 } as const;
           const smtCandidates = eligibleConcepts
             .filter((c) => c.type === "smt_divergence" && c.anchors)
-            .sort((a, b) => b.priority - a.priority || b.confirmedAt - a.confirmedAt);
+            .map((c) => ({ concept: c, rank: computeSmtDisplayRank(c, this.smtFeedbackProfile) }))
+            .sort((a, b) => {
+              const empDiff = emphasisOrder[b.rank.emphasis] - emphasisOrder[a.rank.emphasis];
+              if (empDiff !== 0) return empDiff;
+              const scoreDiff = b.rank.adjustedScore - a.rank.adjustedScore;
+              if (Math.abs(scoreDiff) > 1e-6) return scoreDiff;
+              return b.concept.priority - a.concept.priority || b.concept.confirmedAt - a.concept.confirmedAt;
+            });
           const smtLimit = isNarrow ? 3 : this.density === "minimal" ? 3 : this.density === "normal" ? 6 : 10;
           let smtDrawn = 0;
 
-          for (const c of smtCandidates) {
+          for (const { concept: c, rank } of smtCandidates) {
             if (smtDrawn >= smtLimit) break;
             const a = c.anchors!;
             const x1 = proj.toX(a.t1);
@@ -732,12 +746,24 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               opacity: 0.8,
             };
             const isSelected = this.selectedConceptId === c.id;
+            const isEncouraged = rank.emphasis === "encouraged";
+            const isDiscouraged = rank.emphasis === "discouraged";
             const color = c.direction === "bullish" ? pal.cyanText : pal.violetText;
+            const baseWidth = isEncouraged
+              ? style.lineWidth + 1.1
+              : isDiscouraged
+                ? Math.max(0.9, style.lineWidth * 0.85)
+                : style.lineWidth;
+            const baseAlpha = isEncouraged
+              ? Math.min(1, style.opacity + 0.16)
+              : isDiscouraged
+                ? Math.max(0.32, style.opacity * 0.55)
+                : style.opacity;
 
             ctx.save();
-            ctx.globalAlpha = isSelected ? 1 : style.opacity;
+            ctx.globalAlpha = isSelected ? 1 : baseAlpha;
             ctx.strokeStyle = color;
-            ctx.lineWidth = isSelected ? style.lineWidth + 0.9 : style.lineWidth;
+            ctx.lineWidth = isSelected ? baseWidth + 0.8 : baseWidth;
             ctx.beginPath();
             ctx.moveTo(x1, y1);
             ctx.lineTo(x2, y2);
@@ -745,7 +771,7 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
 
             // Exact wick-extreme anchor dots
             ctx.fillStyle = color;
-            const dotR = style.lineWidth >= 2 ? 3.2 : 2.5;
+            const dotR = baseWidth >= 2.2 ? 3.5 : baseWidth >= 2 ? 3.2 : 2.5;
             ctx.beginPath();
             ctx.arc(x1, y1, dotR, 0, Math.PI * 2);
             ctx.fill();
@@ -767,18 +793,19 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
               y1: minY,
               x2: maxX,
               y2: maxY,
-              priority: c.priority + 5,
+              priority: c.priority + (isEncouraged ? 9 : isDiscouraged ? 2 : 5),
             });
 
             // Offset label away from the wick extreme so it stays clear of candles
             const labelOffsetY = c.direction === "bearish" ? -14 : 14;
+            const smtLabel = isEncouraged ? `${c.label} · Encouraged by you` : c.label;
             pendingLabels.push({
               x: Math.min(Math.max(x2 + 6, 48), rightEdgeX - 4),
               y: y2 + labelOffsetY,
-              text: c.label,
+              text: smtLabel,
               color,
-              priority: c.priority + 2,
-              faded: false,
+              priority: c.priority + (isEncouraged ? 6 : isDiscouraged ? -1 : 2),
+              faded: isDiscouraged,
               alignRight: x2 > w - 88,
               concept: c,
             });
@@ -870,8 +897,18 @@ export class ConceptOverlayPrimitive implements ISeriesPrimitive<Time> {
             const recentNotes = [...this.reactions]
               .filter((r) => r.time <= this.replayTime && drawnConceptIds.has(r.conceptId))
               .sort((a, b) => {
-                const aPri = eligibleById.get(a.conceptId)?.priority ?? 0;
-                const bPri = eligibleById.get(b.conceptId)?.priority ?? 0;
+                const aConcept = eligibleById.get(a.conceptId);
+                const bConcept = eligibleById.get(b.conceptId);
+                if (a.kind === "smt_confirm" && b.kind === "smt_confirm" && aConcept && bConcept) {
+                  const aRank = computeSmtDisplayRank(aConcept, this.smtFeedbackProfile);
+                  const bRank = computeSmtDisplayRank(bConcept, this.smtFeedbackProfile);
+                  const empDiff = emphasisOrder[bRank.emphasis] - emphasisOrder[aRank.emphasis];
+                  if (empDiff !== 0) return empDiff;
+                  const scoreDiff = bRank.adjustedScore - aRank.adjustedScore;
+                  if (Math.abs(scoreDiff) > 1e-6) return scoreDiff;
+                }
+                const aPri = aConcept?.priority ?? 0;
+                const bPri = bConcept?.priority ?? 0;
                 if (aPri !== bPri) return bPri - aPri;
                 return b.time - a.time;
               });

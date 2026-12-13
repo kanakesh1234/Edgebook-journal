@@ -48,6 +48,8 @@ import { DrawingsPrimitive } from "@/components/backtesting/drawings/primitive";
 import { Projector, timeframeSeconds } from "@/components/backtesting/drawings/projector";
 import { ConceptOverlayPrimitive } from "@/components/backtesting/concept-engine/overlay-primitive";
 import ConceptLearnPopover from "@/components/backtesting/concept-engine/concept-learn-popover";
+import SmtFeedbackControls, { type SmtFeedbackSubmitPayload } from "@/components/backtesting/concept-engine/smt-feedback-controls";
+import SmtFeedbackStrip from "@/components/backtesting/concept-engine/smt-feedback-strip";
 import RemoteOrderSheet from "@/components/backtesting/remote-order-sheet";
 import { filterConceptsForDisplay } from "@/lib/backtesting/sync-concepts";
 import type { DensityMode } from "@/lib/concept-engine/config";
@@ -899,6 +901,7 @@ function RemoteChartInner() {
       density: activeDensity,
       showReactionNotes: activeShowReactions,
       selectedConceptId,
+      smtFeedbackProfile: overlayVisible ? (overlay?.smtFeedbackProfile ?? null) : null,
     });
 
     // Memoized overlay indicators
@@ -1077,6 +1080,7 @@ function RemoteChartInner() {
   const isPracticeMode = Boolean(conceptEnabled && conceptOverlay?.mode === "practice");
   const hiddenForPractice = Boolean(isPracticeMode && !conceptOverlay?.practiceRevealed);
   const conceptOverlayVisible = conceptEnabled && !hiddenForPractice;
+  const smtFeedbackProfile = conceptOverlayVisible ? (conceptOverlay?.smtFeedbackProfile ?? null) : null;
 
   const effectiveDensity: DensityMode = conceptOverlay?.density ?? "normal";
   const effectiveCategories = useMemo<Record<ConceptCategory, boolean>>(
@@ -1207,6 +1211,28 @@ function RemoteChartInner() {
     },
     [token, conn, flashNotice],
   );
+
+  const handleRemoteSmtFeedback = useCallback(
+    (payload: SmtFeedbackSubmitPayload) => {
+      send({
+        type: "smt-feedback",
+        sentiment: payload.sentiment,
+        conceptId: payload.conceptId,
+        timeframe: payload.timeframe,
+        pairKey: payload.pairKey,
+        replayTime: payload.replayTime,
+        source: payload.source,
+        reasons: payload.reasons,
+        recencyScore: payload.recencyScore,
+        proximityScore: payload.proximityScore,
+      });
+    },
+    [send],
+  );
+
+  const handleRemoteSmtReset = useCallback(() => {
+    send({ type: "smt-feedback-reset" });
+  }, [send]);
 
   const handleConfirmOrder = useCallback(
     (order: RemoteOrderRequest) => {
@@ -1375,6 +1401,7 @@ function RemoteChartInner() {
             data-sync-paused-for-confirm={snap.pausedForConfirm ? "true" : "false"}
             data-sync-open-qty={openPositionQty}
             data-sync-last-order-rtt-ms={lastOrderRttMs ?? ""}
+            data-sync-smt-feedback-events={smtFeedbackProfile?.events.length ?? 0}
             className={`absolute left-2.5 top-2.5 z-20 flex max-w-[calc(100%-122px)] items-center gap-1.5 rounded-full border px-2.5 py-1.5 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.28)] ${pillGlass}`}
           >
             <span
@@ -1553,6 +1580,15 @@ function RemoteChartInner() {
           </div>
         )}
 
+        {/* Compact active SMT feedback profile strip with 1-tap Reset */}
+        {conceptOverlayVisible && conn !== "ended" && !selectedConcept && !checklistDrawerOpen && !controlsDrawerOpen && !orderBanner && !cmdNotice && (
+          <div className="pointer-events-none absolute bottom-9 left-2.5 z-20">
+            <div className="pointer-events-auto">
+              <SmtFeedbackStrip profile={smtFeedbackProfile} onReset={handleRemoteSmtReset} compact />
+            </div>
+          </div>
+        )}
+
         {/* Click-to-Learn bottom sheet */}
         {selectedConcept && conn !== "ended" && (
           <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-40">
@@ -1564,6 +1600,9 @@ function RemoteChartInner() {
                 onShowAnotherExample={handleShowAnotherExample}
                 onClose={() => setSelectedConceptId(null)}
                 presentation="sheet"
+                smtFeedbackProfile={smtFeedbackProfile}
+                replayTime={snap?.currentTime}
+                onSmtFeedback={handleRemoteSmtFeedback}
               />
             </div>
           </div>
@@ -1900,6 +1939,26 @@ function RemoteChartInner() {
                   {checklist.htfConflictSummary && (
                     <div className="mt-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[10px] leading-snug text-amber-200">
                       <b>HTF SMT Conflict:</b> {checklist.htfConflictSummary}
+                    </div>
+                  )}
+                  {checklist.primarySmtRef && snap && (
+                    <div className="mt-2">
+                      <SmtFeedbackControls
+                        conceptId={checklist.primarySmtRef.conceptId}
+                        timeframe={checklist.primarySmtRef.timeframe}
+                        pairKey={checklist.primarySmtRef.pairKey}
+                        replayTime={snap.currentTime}
+                        source="ny_checklist_grade"
+                        recencyScore={checklist.primarySmtRef.recencyScore}
+                        proximityScore={checklist.primarySmtRef.proximityScore}
+                        compact
+                        onSubmit={handleRemoteSmtFeedback}
+                      />
+                    </div>
+                  )}
+                  {smtFeedbackProfile && smtFeedbackProfile.events.length > 0 && (
+                    <div className="mt-2">
+                      <SmtFeedbackStrip profile={smtFeedbackProfile} onReset={handleRemoteSmtReset} compact />
                     </div>
                   )}
                 </div>

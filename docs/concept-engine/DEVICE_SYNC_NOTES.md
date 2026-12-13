@@ -295,3 +295,21 @@ M4 is **verified on LAN SSE only** — do **not** treat remote orders as product
 4. **Mid-Order Revocation (`Disconnect`)**: Click `Disconnect` on Host while an order is in flight or sheet is open → confirm `revoked` broadcast immediately locks Remote (`Session Disconnected`), rejects the order, and prevents re-joining on reload.
 5. **Private Channel RLS Enforcement**: Once `realtime.messages` policies are applied and `SUPABASE_SYNC_PRIVATE_CHANNEL=true`, confirm a token minted for Session A cannot subscribe to or broadcast orders onto Session B's channel.
 6. **Automatic Drive Fallback Under Order Load**: Confirm that if Supabase drops mid-session and falls back to `mode: "poll"` (`Slow connection`), stale-candle protection still prevents accidental late fills.
+
+## M5: Per-Session SMT Feedback (2026-12-13)
+
+- **Core Engine (`src/lib/concept-engine/smt-feedback.ts`, `smt-feedback-store.ts`)**: Pure, deterministic, per-session display-emphasis & suggestion-ranking profile persisted under `edgebook:smt-feedback:<sessionId>` (`localStorage` only; Google Drive / `storage.ts` / `store.ts` untouched). Every feedback event logs `replayTime` and `conceptId`.
+- **Host-Authoritative Sync (`sync-protocol.ts`, `sync-concepts.ts`, `session/page.tsx`, `remote/page.tsx`)**:
+  - Remote sends allowlisted `smt-feedback` and `smt-feedback-reset` commands through the same `commandId` / `CommandDeduplicator` / `PerDeviceRateLimiter` pipeline.
+  - Host updates the session profile and broadcasts `smtFeedbackProfile` via incremental `conceptDelta` (redacted to `null` in Practice unrevealed; omitted entirely with zero payload when Concepts OFF).
+- **UI Surfaces (`smt-feedback-controls.tsx`, `smt-feedback-strip.tsx`, `overlay-primitive.ts`, `concept-learn-popover.tsx`, `ny-open-panel.tsx`, `chart-pane.tsx`, `remote/page.tsx`)**:
+  - `"More like this"` / `"Less like this"` with one-tap `timeframe` and `pair` reason chips on SMT lines (Click-to-Learn), SMT reaction notes (`SMT Reaction Emphasis`), and the NY 9:30 checklist grade card (`primarySmtRef`).
+  - Encouraged SMTs draw thicker (`lineWidth + 1.1`) with `"Encouraged by you"` label and rank first; discouraged SMTs soften visually without being hidden.
+  - Compact active-profile strip with 1-tap `Reset` on both Host (`bottom-9 left-14`) and Remote (`bottom-9 left-2.5`).
+- **6 Hard Guardrails (`tests/backtesting/smt-feedback.test.ts`, 38/38 total backtesting tests passing)**:
+  1. Detection & validity unchanged.
+  2. Strict prefix-equivalence zero lookahead with feedback ON.
+  3. HTF-conflicting setup never graded `A++`.
+  4. `config.ts` and mentor rules never mutated.
+  5. Strictly bounded nudges; `Reset` returns exact baseline output.
+  6. Session A's profile can never affect Session B.

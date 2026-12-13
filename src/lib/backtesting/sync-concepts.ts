@@ -33,6 +33,11 @@ import type {
   ReactionEvent,
 } from "@/lib/concept-engine/types";
 import type { TeachingMode } from "@/lib/concept-engine/ui-store";
+import {
+  rankSmtConceptsForDisplay,
+  rankSmtReactionsForDisplay,
+  type SmtFeedbackProfile,
+} from "@/lib/concept-engine/smt-feedback";
 import type { Timeframe } from "./types";
 import { timeframeToSeconds } from "./engine/candle-aggregator";
 
@@ -111,6 +116,8 @@ export interface SyncConceptBuildInput {
   ui: SyncConceptUiPrefs;
   /** Optional visible candle time range on the synced pane so off-screen clutter is omitted. */
   visibleWindow?: { minTime: number; maxTime: number } | null;
+  /** Optional M5 per-session SMT display-emphasis profile (host-authoritative). */
+  smtFeedbackProfile?: SmtFeedbackProfile | null;
 }
 
 export interface DisplayConceptFilterOpts {
@@ -256,6 +263,7 @@ export function buildConceptOverlayForSync(
       checklist: null,
       liveCoach: null,
       closedReview: null,
+      smtFeedbackProfile: null,
     };
   }
 
@@ -319,7 +327,7 @@ export function buildConceptOverlayForSync(
 
   // Prioritize current-session / visible-range concepts (incl. SMT & active chart TF) over older-day anchors
   const recentCutoff = currentTime - 18 * 3600;
-  const prioritized = [...pruned]
+  const prioritizedRaw = [...pruned]
     .sort((a, b) => {
       const aRecent = a.startTime >= recentCutoff ? 1 : 0;
       const bRecent = b.startTime >= recentCutoff ? 1 : 0;
@@ -330,11 +338,18 @@ export function buildConceptOverlayForSync(
       return b.startTime - a.startTime || b.priority - a.priority;
     })
     .slice(0, SYNC_MAX_CONCEPTS);
+  const prioritized = rankSmtConceptsForDisplay(prioritizedRaw, input.smtFeedbackProfile);
+  const conceptsById = new Map(prioritized.map((c) => [c.id, c]));
   const visibleIds = new Set(prioritized.map((c) => c.id));
-  const filteredReactions = combinedReactions
+  const filteredReactionsRaw = combinedReactions
     .filter((r) => visibleIds.has(r.conceptId) && r.time <= currentTime)
     .sort((a, b) => b.time - a.time)
     .slice(0, SYNC_MAX_REACTIONS);
+  const filteredReactions = rankSmtReactionsForDisplay(
+    filteredReactionsRaw,
+    conceptsById,
+    input.smtFeedbackProfile,
+  );
 
   const p1m = pByTf["1m"] ?? [];
   const c1m = peerByTf?.["1m"] ?? [];
@@ -384,6 +399,7 @@ export function buildConceptOverlayForSync(
       checklist,
       liveCoach,
       closedReview,
+      smtFeedbackProfile: input.smtFeedbackProfile ?? null,
     },
     currentTime,
   );

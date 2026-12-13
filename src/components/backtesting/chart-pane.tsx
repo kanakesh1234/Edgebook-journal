@@ -15,12 +15,19 @@ import { DEFAULT_CONCEPT_ENGINE_CONFIG } from "@/lib/concept-engine/config";
 import { evaluateConceptEngineCached, evaluateSmtSuiteCached } from "@/lib/concept-engine/eval-cache";
 import { findCorrelatedSymbol } from "@/lib/concept-engine/detectors/smt";
 import { countPastExamples, findAnotherExample } from "@/lib/concept-engine/mentor-knowledge";
+import {
+  rankSmtConceptsForDisplay,
+  rankSmtReactionsForDisplay,
+} from "@/lib/concept-engine/smt-feedback";
+import { useSmtFeedback } from "@/lib/concept-engine/smt-feedback-store";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
 import type { ConceptObject, ConceptTimeframe, ReactionEvent } from "@/lib/concept-engine/types";
 import BacktestChart from "./chart";
 import { emitChartCommand } from "./chart-bus";
 import ConceptLearnPopover from "./concept-engine/concept-learn-popover";
 import PracticeBar from "./concept-engine/practice-bar";
+import type { SmtFeedbackSubmitPayload } from "./concept-engine/smt-feedback-controls";
+import SmtFeedbackStrip from "./concept-engine/smt-feedback-strip";
 
 const EMPTY_CANDLES: CandleData[] = [];
 const EMPTY_CONCEPTS: ConceptObject[] = [];
@@ -103,6 +110,10 @@ export default function ChartPane({
   const conceptTimeframes = useConceptEngineUI((s) => s.timeframes);
   const showSwept = useConceptEngineUI((s) => s.showSwept);
   const showUnqualifiedFpfvg = useConceptEngineUI((s) => s.showUnqualifiedFpfvg);
+
+  const smtFeedbackProfile = useSmtFeedback((s) => s.profile);
+  const recordSmtFeedback = useSmtFeedback((s) => s.recordFeedback);
+  const resetSmtFeedback = useSmtFeedback((s) => s.resetFeedback);
 
   // In Practice mode, hide overlays until trader clicks "Reveal & Compare"
   const overlayVisible = conceptEnabled && (conceptMode === "learn" || practiceRevealed);
@@ -298,10 +309,17 @@ export default function ChartPane({
 
     const visibleIds = new Set(pruned.map((c) => c.id));
     const filteredReactions = combinedReactions.filter((r) => visibleIds.has(r.conceptId));
+    const rankedConcepts = rankSmtConceptsForDisplay(pruned, smtFeedbackProfile);
+    const conceptsById = new Map(rankedConcepts.map((c) => [c.id, c]));
+    const rankedReactions = rankSmtReactionsForDisplay(
+      filteredReactions,
+      conceptsById,
+      smtFeedbackProfile,
+    );
 
     return {
-      visibleConcepts: pruned,
-      visibleReactions: filteredReactions,
+      visibleConcepts: rankedConcepts,
+      visibleReactions: rankedReactions,
       allSnapshotConcepts: combinedConcepts,
       allSnapshotReactions: combinedReactions,
     };
@@ -329,6 +347,7 @@ export default function ChartPane({
     showSwept,
     showUnqualifiedFpfvg,
     selectedConceptId,
+    smtFeedbackProfile,
   ]);
 
   const selectedConcept = useMemo(
@@ -364,6 +383,23 @@ export default function ChartPane({
     setSeenExampleIds((prev) => (prev.includes(next.id) ? [next.id] : [...prev, next.id]));
     emitChartCommand({ type: "goto", time: next.startTime, paneId: pane.id });
   }, [selectedConcept, allSnapshotConcepts, currentTime, seenExampleIds, pane.id]);
+
+  const handleSmtFeedback = useCallback(
+    (payload: SmtFeedbackSubmitPayload) => {
+      recordSmtFeedback({
+        sentiment: payload.sentiment,
+        conceptId: payload.conceptId,
+        timeframe: payload.timeframe,
+        pairKey: payload.pairKey,
+        replayTime: payload.replayTime,
+        source: payload.source,
+        reasons: payload.reasons,
+        recencyScore: payload.recencyScore,
+        proximityScore: payload.proximityScore,
+      });
+    },
+    [recordSmtFeedback],
+  );
 
   const handleToggleExpand = useCallback(() => toggleExpandPane(pane.id), [toggleExpandPane, pane.id]);
   const handleFocusPane = useCallback(() => {
@@ -412,10 +448,19 @@ export default function ChartPane({
         selectedConceptId={selectedConcept?.id ?? null}
         onSelectConcept={handleSelectConcept}
         replayTime={currentTime}
+        smtFeedbackProfile={overlayVisible ? smtFeedbackProfile : null}
         onLoadMoreHistory={handleLoadMoreHistory}
         onUpdatePositionRisk={handleUpdatePositionRisk}
         onUpdatePendingOrderPrice={handleUpdatePendingOrderPrice}
       />
+
+      {overlayVisible && isActive && (
+        <div className="pointer-events-none absolute bottom-9 left-14 z-20">
+          <div className="pointer-events-auto">
+            <SmtFeedbackStrip profile={smtFeedbackProfile} onReset={resetSmtFeedback} />
+          </div>
+        </div>
+      )}
 
       {overlayVisible && isActive && conceptCategories.smt && !peerSymbol && (
         <div
@@ -440,6 +485,9 @@ export default function ChartPane({
           pastExampleCount={pastExampleCount}
           onShowAnotherExample={handleShowAnotherExample}
           onClose={() => setSelectedConceptId(null)}
+          smtFeedbackProfile={smtFeedbackProfile}
+          replayTime={currentTime}
+          onSmtFeedback={handleSmtFeedback}
         />
       )}
     </div>

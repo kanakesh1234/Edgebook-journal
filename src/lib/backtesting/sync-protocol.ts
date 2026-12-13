@@ -8,9 +8,15 @@ import type { Timeframe, ChartType } from "./types";
 import type { CandleData } from "./data/types";
 import type { DensityMode } from "@/lib/concept-engine/config";
 import type { TeachingMode } from "@/lib/concept-engine/ui-store";
-import type { ConceptCategory, ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
+import type { ConceptCategory, ConceptObject, ConceptTimeframe, ReactionEvent } from "@/lib/concept-engine/types";
 import type { NyOpenChecklistState } from "@/lib/concept-engine/ny-open-checklist";
 import type { ClosedTradeReview, LiveTradeCoaching } from "@/lib/concept-engine/trade-coach";
+import type {
+  SmtFeedbackProfile,
+  SmtFeedbackReason,
+  SmtFeedbackSentiment,
+  SmtFeedbackSource,
+} from "@/lib/concept-engine/smt-feedback";
 
 export type SyncTransportMode = "sse" | "supabase" | "poll";
 
@@ -27,6 +33,8 @@ export interface SyncConceptOverlayPayload {
   checklist: NyOpenChecklistState | null;
   liveCoach: LiveTradeCoaching | null;
   closedReview: ClosedTradeReview | null;
+  /** Per-session M5 SMT display-emphasis profile (host-authoritative; null in Practice unrevealed). */
+  smtFeedbackProfile?: SmtFeedbackProfile | null;
   /** Compact fingerprint so unchanged overlays can be omitted on delta ticks. */
   fingerprint?: string;
 }
@@ -46,6 +54,7 @@ export interface SyncConceptOverlayDelta {
   checklist?: NyOpenChecklistState | null;
   liveCoach?: LiveTradeCoaching | null;
   closedReview?: ClosedTradeReview | null;
+  smtFeedbackProfile?: SmtFeedbackProfile | null;
   fingerprint?: string;
 }
 
@@ -164,7 +173,20 @@ export type BacktestSyncControl =
   | { type: "set-show-reactions"; show: boolean }
   | { type: "set-checklist-open"; open: boolean }
   | { type: "order-confirm-state"; active: boolean }
-  | { type: "place-order"; order: RemoteOrderRequest };
+  | { type: "place-order"; order: RemoteOrderRequest }
+  | {
+      type: "smt-feedback";
+      sentiment: SmtFeedbackSentiment;
+      conceptId: string;
+      timeframe: ConceptTimeframe;
+      pairKey: string;
+      replayTime: number;
+      source: SmtFeedbackSource;
+      reasons?: SmtFeedbackReason[];
+      recencyScore?: number;
+      proximityScore?: number;
+    }
+  | { type: "smt-feedback-reset" };
 
 export interface SyncCommandEnvelope {
   commandId: string;
@@ -205,6 +227,9 @@ const ALLOWED_TEACHING_MODES = new Set<string>(["learn", "practice"]);
 const ALLOWED_CATEGORIES = new Set<string>(["liquidity", "fvg", "blocks", "structure", "smt", "sessions"]);
 const ALLOWED_JUMP_FILTERS = new Set<string>(["all", "reaction", "fvg", "smt", "session"]);
 const ALLOWED_ORDER_ACTIONS = new Set<string>(["buy", "sell", "close", "partial_close"]);
+const ALLOWED_CONCEPT_TFS = new Set<string>(["1m", "5m", "15m", "1h", "4h", "1D", "1W"]);
+const ALLOWED_SMT_SOURCES = new Set<string>(["smt_line", "smt_reaction", "ny_checklist_grade"]);
+const ALLOWED_SMT_REASONS = new Set<string>(["timeframe", "pair"]);
 
 export function isValidSyncToken(token: unknown): token is string {
   return typeof token === "string" && TOKEN_RE.test(token);
@@ -289,6 +314,33 @@ export function isAllowedBacktestControl(control: unknown): control is BacktestS
         isValidOptionalPrice(o.takeProfit)
       );
     }
+    case "smt-feedback": {
+      const reasonsOk =
+        c.reasons === undefined ||
+        (Array.isArray(c.reasons) &&
+          c.reasons.length <= 4 &&
+          c.reasons.every((r) => typeof r === "string" && ALLOWED_SMT_REASONS.has(r)));
+      return (
+        (c.sentiment === "more" || c.sentiment === "less") &&
+        typeof c.conceptId === "string" &&
+        c.conceptId.length > 0 &&
+        c.conceptId.length <= 160 &&
+        typeof c.timeframe === "string" &&
+        ALLOWED_CONCEPT_TFS.has(c.timeframe) &&
+        typeof c.pairKey === "string" &&
+        c.pairKey.length <= 32 &&
+        typeof c.replayTime === "number" &&
+        Number.isFinite(c.replayTime) &&
+        c.replayTime >= 0 &&
+        typeof c.source === "string" &&
+        ALLOWED_SMT_SOURCES.has(c.source) &&
+        reasonsOk &&
+        (c.recencyScore === undefined || (typeof c.recencyScore === "number" && Number.isFinite(c.recencyScore))) &&
+        (c.proximityScore === undefined || (typeof c.proximityScore === "number" && Number.isFinite(c.proximityScore)))
+      );
+    }
+    case "smt-feedback-reset":
+      return true;
     default:
       return false;
   }
@@ -707,6 +759,7 @@ export function clampConceptOverlayToReplayTime(
       checklist: null,
       liveCoach: null,
       closedReview: null,
+      smtFeedbackProfile: null,
     };
   }
 
@@ -754,7 +807,10 @@ export function computeConceptOverlayFingerprint(
   const cr = overlay.closedReview
     ? `${overlay.closedReview.tradeId}:${overlay.closedReview.planFollowed}:${overlay.closedReview.rrAchieved ?? ""}`
     : "none";
-  return `${overlay.mode}|${overlay.practiceRevealed ? 1 : 0}|${overlay.density}|${overlay.showReactionNotes ? 1 : 0}|${categoriesSig(overlay.categories)}|${overlay.pairedSymbol ?? ""}|${cIds}|${rIds}|${chk}|${lc}|${cr}`;
+  const smtFb = overlay.smtFeedbackProfile
+    ? `${overlay.smtFeedbackProfile.sessionId}:${overlay.smtFeedbackProfile.version}:${overlay.smtFeedbackProfile.updatedAt}:${overlay.smtFeedbackProfile.events.length}`
+    : "none";
+  return `${overlay.mode}|${overlay.practiceRevealed ? 1 : 0}|${overlay.density}|${overlay.showReactionNotes ? 1 : 0}|${categoriesSig(overlay.categories)}|${overlay.pairedSymbol ?? ""}|${cIds}|${rIds}|${chk}|${lc}|${cr}|${smtFb}`;
 }
 
 /**
@@ -789,6 +845,9 @@ export function buildConceptOverlayDelta(
   if (JSON.stringify(prev.checklist) !== JSON.stringify(next.checklist)) delta.checklist = next.checklist;
   if (JSON.stringify(prev.liveCoach) !== JSON.stringify(next.liveCoach)) delta.liveCoach = next.liveCoach;
   if (JSON.stringify(prev.closedReview) !== JSON.stringify(next.closedReview)) delta.closedReview = next.closedReview;
+  if (JSON.stringify(prev.smtFeedbackProfile ?? null) !== JSON.stringify(next.smtFeedbackProfile ?? null)) {
+    delta.smtFeedbackProfile = next.smtFeedbackProfile ?? null;
+  }
   if (next.fingerprint) delta.fingerprint = next.fingerprint;
   return delta;
 }
@@ -831,6 +890,8 @@ export function applyConceptOverlayDelta(
     checklist: delta.checklist !== undefined ? delta.checklist : base.checklist,
     liveCoach: delta.liveCoach !== undefined ? delta.liveCoach : base.liveCoach,
     closedReview: delta.closedReview !== undefined ? delta.closedReview : base.closedReview,
+    smtFeedbackProfile:
+      delta.smtFeedbackProfile !== undefined ? delta.smtFeedbackProfile : base.smtFeedbackProfile,
     fingerprint: delta.fingerprint ?? base.fingerprint,
   };
   return clampConceptOverlayToReplayTime(merged, currentTime);

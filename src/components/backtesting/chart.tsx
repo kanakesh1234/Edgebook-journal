@@ -52,6 +52,7 @@ import { IndicatorLayer, IndicatorLegend } from "./indicators-layer";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
 import { ConceptOverlayPrimitive } from "./concept-engine/overlay-primitive";
 import type { DensityMode } from "@/lib/concept-engine/config";
+import type { SmtFeedbackProfile } from "@/lib/concept-engine/smt-feedback";
 import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
 
 /* New York wall-clock: lightweight-charts prints UTC unless told otherwise,
@@ -140,6 +141,7 @@ interface ChartProps {
   selectedConceptId?: string | null;
   onSelectConcept?: (concept: ConceptObject | null, pos?: { x: number; y: number }) => void;
   replayTime?: number;
+  smtFeedbackProfile?: SmtFeedbackProfile | null;
   onLoadMoreHistory?: () => void;
   onUpdatePositionRisk?: (positionOrderId: string, updates: { stopLoss?: number | null; takeProfit?: number | null }) => void;
   onUpdatePendingOrderPrice?: (orderId: string, price: number) => void;
@@ -337,6 +339,7 @@ export default function BacktestChart({
   selectedConceptId = null,
   onSelectConcept,
   replayTime = 0,
+  smtFeedbackProfile = null,
   onLoadMoreHistory,
   onUpdatePositionRisk,
   onUpdatePendingOrderPrice,
@@ -909,8 +912,9 @@ export default function BacktestChart({
       density: conceptDensity,
       showReactionNotes,
       selectedConceptId,
+      smtFeedbackProfile,
     });
-  }, [concepts, reactions, replayTime, timeframe, conceptsEnabled, conceptDensity, showReactionNotes, selectedConceptId, epoch]);
+  }, [concepts, reactions, replayTime, timeframe, conceptsEnabled, conceptDensity, showReactionNotes, selectedConceptId, smtFeedbackProfile, epoch]);
 
   /* ---------------- click-to-learn concept hit-test ---------------- */
   useEffect(() => {
