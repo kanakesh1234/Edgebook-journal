@@ -162,4 +162,85 @@ Checked `package.json`, `next.config.ts`, `.env.example`, and `.env.local` (vari
 ### Recommendation
 - **Recommended option: Supabase Realtime (Broadcast + Presence)** — it is **already provisioned in `.env.local`** (including your ES256 JWT signing keys for private channels), delivers **~40–120 ms** push latency on Vercel (well under the 300 ms target), costs **\$0** on your existing project, removes all Drive write/quota pressure, and drops cleanly behind `BacktestSyncTransport` without changing any chart or UI code.
 - **Caveat to note**: Supabase Free tier pauses projects after 7 days of complete inactivity; keeping it active or adding a lightweight health ping avoids cold-pause surprises.
-- **Current status**: No service or dependency has been added yet. Drive remains the Vercel fallback until you approve switching.
+- **Current status**: Implemented in **M2.5** (see Section 6 below). Drive remains the automatic fallback with a visible `"Slow connection"` badge.
+
+---
+
+## 6. M2.5: Supabase Realtime Cloud Relay, Message Budget, Security & Vercel Setup
+
+### Architecture & Transport Routing
+- **Dependency**: Added only `@supabase/supabase-js` (zero other new packages).
+- **Transport Adapter (`src/lib/backtesting/sync-supabase.ts` + `HybridSyncTransport` in `src/lib/backtesting/sync-transport.ts`)**:
+  - `localhost` dev continues to default to **`mode: "sse"`** (LAN SSE).
+  - Vercel production (or local dev with `EDGEBOOK_SYNC_STORE=supabase`) selects **`mode: "supabase"`** when Supabase env vars are present.
+  - If Supabase is unreachable (`CHANNEL_ERROR`, `TIMED_OUT`, `7.5s` subscribe timeout), rate-limited, exceeds the per-session message budget, or env vars are missing, both host and remote **automatically fall back to Admin Drive (`mode: "poll"`)** and display a visible amber **`Slow connection`** badge.
+- **Presence**: Connected remote devices track `{ role: "client", clientId }` in Supabase Presence; host derives `Connected (N)` / `Reconnecting` / `Disconnected` from `countRemotePeersFromPresence()`, replacing Drive poll-based peer counting in production.
+
+### Token, Channel & Command Security
+- **Server-Only ES256 JWT Authority (`src/lib/server/supabase-sync-auth.ts`)**:
+  - Uses Node's built-in `node:crypto` (`ES256`, `ieee-p1363`) with `SUPABASE_RLS_JWT_PRIVATE_KEY` and `SUPABASE_RLS_JWT_KEY_ID` to mint a short-lived (**max 4h**, `exp <= expiresAt`) JWT bound strictly to `bt_channel: "bt-sync:<token>"`, `bt_role`, and `bt_token`.
+  - Only imported by the Next.js server route handler `src/app/api/backtesting/sync/route.ts`. Verified via `grep` across `src/` and production `.next/static/` that zero secret keys or server auth code ever reach the browser bundle.
+- **Revocation & Expiry**:
+  - Clicking **Disconnect** on the host broadcasts a `revoked` event over the Supabase channel, tears down the host channel, and marks the token in the server-side `revokedTokens` set + deletes the Drive fallback file.
+  - The remote immediately enters `ended` ("Session Disconnected"), tears down its channel, rejects any subsequent `sendControl`, and reloading the remote URL returns `404/410` (cannot re-mint a JWT).
+- **Preserved M1/M2 Host Controls**: Every command arriving over Supabase Broadcast still carries `token`, `commandId`, `clientId`, and `sentAt` and passes through `isAllowedBacktestControl`, `PerDeviceRateLimiter` (25 cmds / 5s per device), `CommandDeduplicator`, and session expiry checks on the host before execution.
+
+### Message Budget Math (Supabase Free Tier: 2,000,000 messages / month)
+- **Coalescing & Rate Caps**:
+  - Publish debounce: **`95 ms`** at normal speeds (`1×–2×`), **`180 ms`** at fast speeds (`5×–20×`, batching 3–4 replay ticks into a single incremental delta).
+  - Hard per-session cap: **`8 msg/s`** (`SyncMessageBudget`) with trailing coalescing, plus **`50,000 msg/session`** circuit breaker.
+- **Estimated Usage**:
+  - **Typical 1-hour backtest session** (`1×–2×` playback, pauses for chart analysis, ~1–2 updates/sec active ~50% of the time + ~150 remote controls/acks + Presence): **~3,500–6,000 messages/hour** (1 remote). That fits **~330–570 hours/month** inside the 2M free tier.
+  - **1-hour continuous `20×` replay** (worst-case non-stop playback, coalesced at `180 ms` = ~5.5 updates/sec): **~19,800 messages/hour** (1 remote) — still ~100 hours/month of non-stop `20×` replay within 2M/month.
+- **What happens at the limit**:
+  - If a session hits the `50,000`-message safety cap or Supabase returns `rate_limited` / `CHANNEL_ERROR`, `SupabaseRealtimeAdapter` automatically triggers `onFallbackMode("poll")`, switches both host and remote cleanly to Admin Drive polling, and shows **`Slow connection`** — the session never breaks.
+
+### Vercel Environment Variables (Production & Preview)
+Add these in **Vercel Project Settings → Environment Variables** (Production & Preview):
+
+| Variable | Scope | Visibility | Purpose |
+| --- | --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Server + Client | Public (`NEXT_PUBLIC_`) | Supabase project URL (`https://<ref>.supabase.co`) |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Server + Client | Public (`NEXT_PUBLIC_`) | Supabase publishable key (`sb_publishable_...`) |
+| `SUPABASE_RLS_JWT_PRIVATE_KEY` | **Server-only** | Secret (no `NEXT_PUBLIC_`) | ES256 PEM private key for minting 4h channel-scoped JWTs |
+| `SUPABASE_RLS_JWT_KEY_ID` | **Server-only** | Secret (no `NEXT_PUBLIC_`) | Key ID (`kid`) matching the ES256 public key in Supabase |
+| `SUPABASE_SYNC_PRIVATE_CHANNEL` | **Server-only** (optional) | Plain (`true` or `false`, default `false`) | Set to `true` **only after** applying the optional `realtime.messages` RLS SQL policy below |
+| `ADMIN_GOOGLE_REFRESH_TOKEN` | **Server-only** (already set) | Secret | Keeps Admin Drive automatic fallback working |
+
+### Optional Manual Supabase SQL Setup (For Enforced Private Channels)
+We did **not** modify your Supabase project. Out of the box (`SUPABASE_SYNC_PRIVATE_CHANNEL` unset/`false`), channels work immediately with unguessable 128-bit session tokens (`bt-sync:<token>`) + host-side command validation + server revocation.
+
+If you want Supabase Realtime itself to enforce the ES256 JWT `bt_channel` claim at the WebSocket broker level (private channels), run this SQL once in **Supabase Dashboard → SQL Editor**, then set `SUPABASE_SYNC_PRIVATE_CHANNEL=true` in Vercel:
+
+```sql
+-- Enforce that a minted 4h JWT can only join/broadcast/presence on its own bt-sync:<token> channel
+create policy "bt_sync_channel_read"
+on "realtime"."messages"
+for select
+to authenticated
+using (
+  extension in ('broadcast', 'presence')
+  and realtime.topic() = (auth.jwt() ->> 'bt_channel')
+);
+
+create policy "bt_sync_channel_write"
+on "realtime"."messages"
+for insert
+to authenticated
+with check (
+  extension in ('broadcast', 'presence')
+  and realtime.topic() = (auth.jwt() ->> 'bt_channel')
+);
+```
+
+### How to Test Production Path on Your Phone (Mobile Data) via Vercel Preview
+1. Push `feature/device-sync-fixes` to GitHub (when you are ready) so Vercel creates a Preview deployment.
+2. Confirm the Vercel Preview environment has the 4 Supabase env vars above set.
+3. Open the Vercel Preview URL on your Mac in Safari, start a backtest (`MNQ + MES`), right-click the chart → **Show QR**.
+4. Turn **Wi-Fi OFF** on your phone (so it is strictly on **mobile data / 4G/5G**) and scan the QR code.
+5. Verify:
+   - Status pill shows **Connected** (with **no** `"Slow connection"` badge) and `data-sync-mode="supabase"`.
+   - Step forward/back and Play `1×` / `20×` update the phone chart smoothly (~80–200 ms).
+   - Host pan/zoom mirrors live on the phone; tapping **Free Pan** / **Re-sync View** works cleanly.
+   - Tapping **Disconnect** on desktop immediately disconnects the phone and blocks further commands.
+

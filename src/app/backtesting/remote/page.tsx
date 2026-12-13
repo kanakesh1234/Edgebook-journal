@@ -30,6 +30,7 @@ import {
   type BacktestSyncSnapshot,
   type RemoteConnectionState,
   type SyncRevokeReason,
+  type SyncTransportMode,
 } from "@/lib/backtesting/sync-transport";
 import {
   applySyncPayload,
@@ -126,6 +127,7 @@ function RemoteChartInner() {
   const token = searchParams.get("t") ?? "";
 
   const [conn, setConn] = useState<RemoteConnectionState>(token ? "connecting" : "ended");
+  const [syncMode, setSyncMode] = useState<SyncTransportMode>("sse");
   const [revokeReason, setRevokeReason] = useState<SyncRevokeReason | null>(token ? null : "not_found");
   const [snap, setSnap] = useState<BacktestSyncSnapshot | null>(null);
   const [lastLagMs, setLastLagMs] = useState<number | null>(null);
@@ -134,6 +136,8 @@ function RemoteChartInner() {
   const [viewMode, setViewMode] = useState<"sync" | "free">("sync");
   const [cmdNotice, setCmdNotice] = useState<string | null>(null);
   const [reconnectNonce, setReconnectNonce] = useState(0);
+  const syncModeRef = useRef<SyncTransportMode>("sse");
+  syncModeRef.current = syncMode;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -200,7 +204,7 @@ function RemoteChartInner() {
     void backtestSyncTransport.sendControl(
       token,
       { type: "request-resync", lastSeq: stateRef.current?.seq ?? 0 },
-      { clientId: clientIdRef.current || undefined },
+      { clientId: clientIdRef.current || undefined, mode: syncModeRef.current },
     );
   }, [token]);
 
@@ -276,21 +280,38 @@ function RemoteChartInner() {
         return;
       }
       setRevokeReason(null);
+      const resolvedMode: SyncTransportMode = res.mode ?? "sse";
+      syncModeRef.current = resolvedMode;
+      setSyncMode(resolvedMode);
       if (res.snapshot) {
         ingestSnapshot(res.snapshot);
         setConn("connected");
       }
+      const clientHandlers = {
+        onSnapshot: ingestSnapshot,
+        onRevoked: (reason: SyncRevokeReason) => {
+          setRevokeReason(reason);
+          setConn("ended");
+        },
+        onConnectionChange: (state: RemoteConnectionState) => setConn(state),
+        onFallbackMode: (nextMode: SyncTransportMode) => {
+          if (cancelled || syncModeRef.current === nextMode) return;
+          syncModeRef.current = nextMode;
+          setSyncMode(nextMode);
+          unsub?.();
+          unsub = backtestSyncTransport.subscribeClient(
+            token,
+            clientHandlers,
+            nextMode,
+            0,
+            clientId,
+          );
+        },
+      };
       unsub = backtestSyncTransport.subscribeClient(
         token,
-        {
-          onSnapshot: ingestSnapshot,
-          onRevoked: (reason) => {
-            setRevokeReason(reason);
-            setConn("ended");
-          },
-          onConnectionChange: (state) => setConn(state),
-        },
-        res.mode ?? "sse",
+        clientHandlers,
+        resolvedMode,
         res.rev ?? 0,
         clientId,
       );
@@ -833,7 +854,7 @@ function RemoteChartInner() {
   const send = (control: Parameters<typeof backtestSyncTransport.sendControl>[1]) => {
     if (!token || conn === "ended") return;
     void backtestSyncTransport
-      .sendControl(token, control, { clientId: clientIdRef.current || undefined })
+      .sendControl(token, control, { clientId: clientIdRef.current || undefined, mode: syncModeRef.current })
       .then((res) => {
         if (!res.ok && res.message) flashNotice(res.message);
       });
@@ -925,6 +946,8 @@ function RemoteChartInner() {
       {hasInitialSnap && (
         <div
           data-sync-status={conn}
+          data-sync-mode={syncMode}
+          data-slow-connection={syncMode === "poll" ? "true" : "false"}
           data-sync-lag-ms={lastLagMs ?? ""}
           data-sync-seq={snap.seq ?? ""}
           data-sync-kind={lastUpdateKind}
@@ -953,6 +976,14 @@ function RemoteChartInner() {
           >
             {statusLabel}
           </span>
+          {syncMode === "poll" && (
+            <span
+              data-testid="remote-slow-connection"
+              className="shrink-0 rounded-full border border-[#FF9F0A]/35 bg-[#FF9F0A]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#FFD60A] whitespace-nowrap"
+            >
+              Slow connection
+            </span>
+          )}
           {pairedSymbols.length > 1 && (
             <span className="hidden sm:inline text-[11px] opacity-55 whitespace-nowrap">
               {pairedSymbols.join(" + ")}

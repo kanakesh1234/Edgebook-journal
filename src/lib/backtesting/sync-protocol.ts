@@ -7,7 +7,16 @@
 import type { Timeframe, ChartType } from "./types";
 import type { CandleData } from "./data/types";
 
-export type SyncTransportMode = "sse" | "poll";
+export type SyncTransportMode = "sse" | "supabase" | "poll";
+
+export interface SupabaseChannelAuth {
+  url: string;
+  publishableKey: string;
+  channel: string;
+  jwt: string;
+  expiresAt: number;
+  privateChannel?: boolean;
+}
 
 export type RemoteConnectionState =
   | "connecting"

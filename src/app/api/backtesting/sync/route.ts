@@ -16,6 +16,7 @@ import {
   isValidSyncId,
   isValidSyncToken,
   pruneActivePeers,
+  type SupabaseChannelAuth,
   type SyncCommandEnvelope,
   type SyncTransportMode,
 } from "@/lib/backtesting/sync-protocol";
@@ -26,6 +27,10 @@ import {
   updateMetaJson,
   writeMetaJson,
 } from "@/lib/server/admin-drive";
+import {
+  isSupabaseSyncConfigured,
+  mintSupabaseSyncJwt,
+} from "@/lib/server/supabase-sync-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -61,27 +66,85 @@ interface PersistedSyncRecord {
 const g = globalThis as unknown as {
   __edgebookBacktestSync?: Map<string, SyncSessionRecord>;
   __edgebookBacktestSyncPollLimiter?: PerDeviceRateLimiter;
+  __edgebookBacktestSyncRevoked?: Map<string, number>;
 };
 const sessions = (g.__edgebookBacktestSync ??= new Map<string, SyncSessionRecord>());
 const pollRateLimiter = (g.__edgebookBacktestSyncPollLimiter ??= new PerDeviceRateLimiter(25, 5_000));
+const revokedTokens = (g.__edgebookBacktestSyncRevoked ??= new Map<string, number>());
 
 function metaFileName(token: string): string {
   return `bt-sync-${token}.json`;
 }
 
-/**
- * Use persistent Admin Drive storage on Vercel serverless deployments (where each
- * request can land on a different Lambda instance and in-memory Maps are not shared).
- * Local dev uses the zero-latency in-memory SSE map unless explicitly overridden.
- */
-function usePersistentStore(): boolean {
-  if (process.env.EDGEBOOK_SYNC_STORE === "memory") return false;
-  if (process.env.EDGEBOOK_SYNC_STORE === "drive") return isAdminDriveConfigured();
-  return Boolean(process.env.VERCEL) && isAdminDriveConfigured();
+function isTokenRevoked(token: string): boolean {
+  const ts = revokedTokens.get(token);
+  if (ts === undefined) return false;
+  if (Date.now() - ts > SYNC_SESSION_TTL_MS * 2) {
+    revokedTokens.delete(token);
+    return false;
+  }
+  return true;
 }
 
+function markTokenRevoked(token: string): void {
+  revokedTokens.set(token, Date.now());
+  if (revokedTokens.size > 1_000) {
+    const oldest = revokedTokens.keys().next().value;
+    if (oldest !== undefined) revokedTokens.delete(oldest);
+  }
+}
+
+/**
+ * Selects the active sync transport mode:
+ * - Explicit overrides via EDGEBOOK_SYNC_STORE: "memory" | "supabase" | "drive"
+ * - On Vercel: prefers "supabase" (Realtime Broadcast + Presence) when configured,
+ *   falling back automatically to "poll" (Admin Drive) when Supabase env vars are missing.
+ * - On localhost: defaults to zero-latency in-memory "sse" unless overridden.
+ */
 function activeMode(): SyncTransportMode {
-  return usePersistentStore() ? "poll" : "sse";
+  const override = (process.env.EDGEBOOK_SYNC_STORE ?? "").trim().toLowerCase();
+  if (override === "memory" || override === "sse") return "sse";
+  if (override === "drive" || override === "poll") {
+    return isAdminDriveConfigured() ? "poll" : "sse";
+  }
+  if (override === "supabase") {
+    if (isSupabaseSyncConfigured()) return "supabase";
+    return isAdminDriveConfigured() ? "poll" : "sse";
+  }
+  if (process.env.VERCEL) {
+    if (isSupabaseSyncConfigured()) return "supabase";
+    if (isAdminDriveConfigured()) return "poll";
+  }
+  return "sse";
+}
+
+function shouldPersistToDrive(mode: SyncTransportMode): boolean {
+  if (!isAdminDriveConfigured()) return false;
+  // Persist initial session metadata in Drive for both poll and supabase modes so
+  // cross-lambda hydration and mid-session supabase -> Drive fallback work seamlessly.
+  return mode === "poll" || mode === "supabase";
+}
+
+function tryMintChannelAuth(
+  token: string,
+  role: "host" | "client",
+  expiresAt: number,
+  clientId?: string,
+): SupabaseChannelAuth | null {
+  if (!isSupabaseSyncConfigured()) return null;
+  try {
+    const minted = mintSupabaseSyncJwt({ token, role, clientId, expiresAt });
+    return {
+      url: minted.url,
+      publishableKey: minted.publishableKey,
+      channel: minted.channel,
+      jwt: minted.jwt,
+      expiresAt: minted.expiresAt,
+      privateChannel: minted.privateChannel,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function countConnectedDevices(rec: SyncSessionRecord): number {
@@ -171,7 +234,7 @@ function resolvePhoneUrl(request: NextRequest, token: string): { lanIp: string |
 async function readPersistedSession(
   token: string,
 ): Promise<{ status: "ok"; rec: PersistedSyncRecord } | { status: "expired" | "not_found" }> {
-  if (!isValidSyncToken(token)) return { status: "not_found" };
+  if (!isValidSyncToken(token) || isTokenRevoked(token)) return { status: "not_found" };
   const rec = await readMetaJson<PersistedSyncRecord | null>(metaFileName(token), null);
   if (!rec) return { status: "not_found" };
   if (isSessionExpired(rec.expiresAt)) {
@@ -189,11 +252,107 @@ export async function GET(request: NextRequest) {
   const rawClientId = request.nextUrl.searchParams.get("clientId") ?? "";
   const clientId = isValidSyncId(rawClientId) ? rawClientId : "anon-client";
   const sinceRev = Number(request.nextUrl.searchParams.get("sinceRev") ?? "0") || 0;
-  const mode = activeMode();
+  const baseMode = activeMode();
+  const mode: SyncTransportMode = poll && baseMode === "supabase" ? "poll" : baseMode;
 
-  /* ---- Serverless persistent Drive mode (Vercel) ---- */
+  if (isTokenRevoked(token)) {
+    if (initOnly || poll) {
+      return NextResponse.json(
+        { status: "not_found", mode, rev: 0, snapshot: null },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(`event: revoked\ndata: ${JSON.stringify({ reason: "ended" })}\n\n`));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform" },
+    });
+  }
+
+  /* ---- Supabase Realtime init handshake (mints short-lived channel-scoped ES256 JWT) ---- */
+  if (mode === "supabase" && initOnly) {
+    pruneExpired();
+    const memRec = isValidSyncToken(token) ? sessions.get(token) : undefined;
+    if (memRec) {
+      if (isSessionExpired(memRec.expiresAt)) {
+        sessions.delete(token);
+        return NextResponse.json(
+          { status: "expired", mode, rev: 0, snapshot: null },
+          { status: 200, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+      const supabase = tryMintChannelAuth(token, "client", memRec.expiresAt, clientId);
+      const effectiveMode: SyncTransportMode = supabase ? "supabase" : "poll";
+      return NextResponse.json(
+        {
+          status: memRec.latestSnapshot ? "ok" : "pending",
+          mode: effectiveMode,
+          rev: memRec.rev,
+          expiresAt: memRec.expiresAt,
+          snapshot: memRec.latestSnapshot,
+          supabase,
+        },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    if (isAdminDriveConfigured()) {
+      const lookup = await readPersistedSession(token);
+      if (lookup.status !== "ok") {
+        return NextResponse.json(
+          { status: lookup.status, mode, rev: 0, snapshot: null },
+          { status: 200, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+      const rec = lookup.rec;
+      const supabase = tryMintChannelAuth(token, "client", rec.expiresAt, clientId);
+      const effectiveMode: SyncTransportMode = supabase ? "supabase" : "poll";
+      return NextResponse.json(
+        {
+          status: rec.latestSnapshot ? "ok" : "pending",
+          mode: effectiveMode,
+          rev: rec.rev,
+          expiresAt: rec.expiresAt,
+          snapshot: rec.latestSnapshot,
+          supabase,
+        },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    return NextResponse.json(
+      { status: "not_found", mode, rev: 0, snapshot: null },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  /* ---- Serverless persistent Drive mode (Vercel / automatic fallback) ---- */
   if (mode === "poll") {
     const now = Date.now();
+    // On localhost fallback (no Drive write yet), serve from memory if present
+    const memFallback = !process.env.VERCEL && isValidSyncToken(token) ? sessions.get(token) : undefined;
+    if (memFallback && !isAdminDriveConfigured()) {
+      if (isSessionExpired(memFallback.expiresAt, now)) {
+        sessions.delete(token);
+        return NextResponse.json({ status: "expired", mode, rev: 0, snapshot: null }, { status: 200 });
+      }
+      if (role === "host") {
+        return NextResponse.json({ status: "ok", mode, connected: false, count: 0, expiresAt: memFallback.expiresAt, controls: [] });
+      }
+      return NextResponse.json({
+        status: memFallback.rev > sinceRev ? "ok" : "unchanged",
+        mode,
+        rev: memFallback.rev,
+        expiresAt: memFallback.expiresAt,
+        snapshot: memFallback.rev > sinceRev ? memFallback.latestSnapshot : null,
+      });
+    }
 
     if (initOnly || (poll && role === "client")) {
       const lookup = await readPersistedSession(token);
@@ -206,7 +365,6 @@ export async function GET(request: NextRequest) {
       const rec = lookup.rec;
       const prevSeen = rec.peers?.[clientId] ?? 0;
 
-      // Record per-device presence when connecting or every 4s so multi-device count is accurate
       if (initOnly || now - prevSeen > SYNC_PEER_TOUCH_INTERVAL_MS) {
         await updateMetaJson<PersistedSyncRecord | null, void>(
           metaFileName(token),
@@ -279,7 +437,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Legacy SSE fallback if an older client opens EventSource against a poll-mode deployment
     const lookup = await readPersistedSession(token);
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
@@ -438,7 +595,9 @@ export async function POST(request: NextRequest) {
   }
 
   const action = String(body.action ?? "");
-  const mode = activeMode();
+  const forcePoll = body.forcePoll === true;
+  const baseMode = activeMode();
+  const mode: SyncTransportMode = forcePoll && baseMode === "supabase" ? "poll" : baseMode;
 
   if (action === "create") {
     const paneId = String(body.paneId ?? "pane-1");
@@ -447,7 +606,17 @@ export async function POST(request: NextRequest) {
     const now = Date.now();
     const expiresAt = now + SYNC_SESSION_TTL_MS;
 
-    if (mode === "poll") {
+    let supabase: SupabaseChannelAuth | null = null;
+    let effectiveMode: SyncTransportMode = mode;
+
+    if (mode === "supabase") {
+      supabase = tryMintChannelAuth(token, "host", expiresAt);
+      if (!supabase) {
+        effectiveMode = isAdminDriveConfigured() ? "poll" : "sse";
+      }
+    }
+
+    if (shouldPersistToDrive(effectiveMode)) {
       const persisted: PersistedSyncRecord = {
         token,
         paneId,
@@ -460,7 +629,9 @@ export async function POST(request: NextRequest) {
         pendingControls: [],
       };
       await writeMetaJson(metaFileName(token), persisted);
-    } else {
+    }
+
+    if (effectiveMode !== "poll") {
       pruneExpired();
       const rec: SyncSessionRecord = {
         token,
@@ -491,26 +662,47 @@ export async function POST(request: NextRequest) {
       lanUrl,
       qrSvg,
       expiresAt,
-      mode,
+      mode: effectiveMode,
+      supabase,
     });
   }
 
   const token = String(body.token ?? "");
-  if (!isValidSyncToken(token)) {
+  if (!isValidSyncToken(token) || isTokenRevoked(token)) {
     return NextResponse.json({ error: "session_not_found" }, { status: 404 });
   }
 
-  /* ---- Serverless persistent Drive mode (Vercel) ---- */
+  /* ---- Serverless persistent Drive mode (Vercel or fallback) ---- */
   if (mode === "poll") {
     if (action === "snapshot") {
       const snapshot = body.snapshot as BacktestSyncSnapshot | undefined;
       if (!snapshot) return NextResponse.json({ error: "missing_snapshot" }, { status: 400 });
 
+      const memSeed = sessions.get(token);
       const result = await updateMetaJson<
         PersistedSyncRecord | null,
         { status: "ok" | "not_found" | "expired"; peers: number; needFull: boolean }
       >(metaFileName(token), null, (cur) => {
-        if (!cur) return { result: { status: "not_found", peers: 0, needFull: false } };
+        if (!cur) {
+          if (!forcePoll && !memSeed) return { result: { status: "not_found", peers: 0, needFull: false } };
+          const now = Date.now();
+          const seededExpiresAt = memSeed?.expiresAt ?? snapshot.expiresAt ?? (now + SYNC_SESSION_TTL_MS);
+          if (isSessionExpired(seededExpiresAt, now)) {
+            return { result: { status: "expired", peers: 0, needFull: false } };
+          }
+          const seeded: PersistedSyncRecord = {
+            token,
+            paneId: memSeed?.paneId ?? snapshot.paneId ?? "pane-1",
+            createdAt: memSeed?.createdAt ?? now,
+            expiresAt: seededExpiresAt,
+            rev: 1,
+            latestSnapshot: snapshot,
+            peers: {},
+            recentCommandIds: [],
+            pendingControls: [],
+          };
+          return { next: seeded, result: { status: "ok", peers: 0, needFull: false } };
+        }
         if (isSessionExpired(cur.expiresAt)) return { result: { status: "expired", peers: 0, needFull: false } };
         const { activePeers, count } = pruneActivePeers(cur.peers ?? {}, Date.now(), SYNC_PEER_ALIVE_WINDOW_MS);
         const applied = applySyncPayload(cur.latestSnapshot, snapshot);
@@ -614,8 +806,6 @@ export async function POST(request: NextRequest) {
     }
     rec.rev += 1;
     rec.latestSnapshot = applied.state;
-    // Broadcast lightweight delta (or full) directly to live SSE clients while keeping
-    // rec.latestSnapshot materialized as a full snapshot for new/reconnecting peers.
     broadcastToClients(rec, "snapshot", snapshot);
     return NextResponse.json({ ok: true, peers: countConnectedDevices(rec), needFull: false });
   }
@@ -652,17 +842,16 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token") ?? "";
-  if (activeMode() === "poll") {
-    if (isValidSyncToken(token)) {
+  if (isValidSyncToken(token)) {
+    markTokenRevoked(token);
+    const rec = sessions.get(token);
+    if (rec) {
+      broadcastToClients(rec, "revoked", { reason: "ended" });
+      sessions.delete(token);
+    }
+    if (isAdminDriveConfigured()) {
       await deleteMetaFile(metaFileName(token)).catch(() => {});
     }
-    return NextResponse.json({ ok: true });
-  }
-
-  const rec = isValidSyncToken(token) ? sessions.get(token) : undefined;
-  if (rec) {
-    broadcastToClients(rec, "revoked", { reason: "ended" });
-    sessions.delete(token);
   }
   return NextResponse.json({ ok: true });
 }

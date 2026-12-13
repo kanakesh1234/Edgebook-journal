@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import {
   CommandDeduplicator,
   PerDeviceRateLimiter,
+  SYNC_SESSION_TTL_MS,
   applySyncPayload,
   buildIncrementalSyncPayload,
   clampCandlesToReplayTime,
@@ -14,13 +16,28 @@ import {
   isValidSyncToken,
   mapHostViewportToRemote,
   pruneActivePeers,
+  type SupabaseChannelAuth,
   type SyncPayloadBase,
+  type SyncTransportMode,
 } from "@/lib/backtesting/sync-protocol";
 import {
   getPaneVisibleRange,
   setPaneVisibleRange,
   subscribePaneVisibleRange,
+  type BacktestSyncSnapshot,
 } from "@/lib/backtesting/sync-transport";
+import {
+  SupabaseRealtimeAdapter,
+  SyncMessageBudget,
+  countRemotePeersFromPresence,
+  publishDebounceMsForMode,
+  type SupabaseClientFactory,
+} from "@/lib/backtesting/sync-supabase";
+import {
+  channelTopicForToken,
+  mintSupabaseSyncJwt,
+  verifySupabaseSyncJwt,
+} from "@/lib/server/supabase-sync-auth";
 import type { CandleData } from "@/lib/backtesting/data/types";
 
 function mkBar(time: number, close: number): CandleData {
@@ -361,4 +378,293 @@ test("M2: viewport sync notifies subscribers and maps host pan/zoom accurately t
 
   // Clean up test pane entry
   setPaneVisibleRange("pane-test-vp", null);
+});
+
+/* ---------------- M2.5: Supabase Realtime JWT scope, message budget, Presence, revocation & Drive fallback ---------------- */
+
+function createMockRealtimeBus() {
+  type Listener = { type: string; event: string; cb: (payload: { payload: unknown }) => void };
+  interface MockChannel {
+    topic: string;
+    presenceKey: string;
+    listeners: Listener[];
+    statusCb?: (status: string) => void;
+    closed: boolean;
+  }
+  const channels = new Set<MockChannel>();
+  const presenceByTopic = new Map<string, Map<string, Array<Record<string, unknown>>>>();
+  const wrapperMap = new WeakMap<object, MockChannel>();
+  let forceStatus: string | null = null;
+
+  const emitPresence = (topic: string, event: "sync" | "join" | "leave") => {
+    for (const ch of channels) {
+      if (ch.topic !== topic || ch.closed) continue;
+      for (const l of ch.listeners) {
+        if (l.type === "presence" && l.event === event) l.cb({ payload: {} });
+      }
+    }
+  };
+
+  const factory: SupabaseClientFactory = () =>
+    ({
+      realtime: { setAuth: async () => {} },
+      channel: (topic: string, opts?: { config?: { presence?: { key?: string } } }) => {
+        const ch: MockChannel = {
+          topic,
+          presenceKey: opts?.config?.presence?.key ?? "anon",
+          listeners: [],
+          closed: false,
+        };
+        channels.add(ch);
+        const wrapper = {
+          on: (type: string, filter: { event: string }, cb: (payload: { payload: unknown }) => void) => {
+            ch.listeners.push({ type, event: filter.event, cb });
+            return wrapper;
+          },
+          subscribe: (cb?: (status: string) => void) => {
+            ch.statusCb = cb;
+            queueMicrotask(() => {
+              if (!ch.closed) cb?.(forceStatus ?? "SUBSCRIBED");
+            });
+            return wrapper;
+          },
+          track: async (meta: Record<string, unknown>) => {
+            if (ch.closed) return "error";
+            let map = presenceByTopic.get(topic);
+            if (!map) {
+              map = new Map();
+              presenceByTopic.set(topic, map);
+            }
+            map.set(ch.presenceKey, [meta]);
+            emitPresence(topic, "join");
+            emitPresence(topic, "sync");
+            return "ok";
+          },
+          presenceState: () => {
+            const map = presenceByTopic.get(topic);
+            const out: Record<string, Array<Record<string, unknown>>> = {};
+            if (map) {
+              for (const [k, v] of map.entries()) out[k] = v;
+            }
+            return out;
+          },
+          send: async (msg: { type: string; event: string; payload: unknown }) => {
+            if (ch.closed) return "error";
+            for (const peer of channels) {
+              if (peer === ch || peer.topic !== topic || peer.closed) continue;
+              for (const l of peer.listeners) {
+                if (l.type === "broadcast" && l.event === msg.event) {
+                  l.cb({ payload: msg.payload });
+                }
+              }
+            }
+            return "ok";
+          },
+        };
+        wrapperMap.set(wrapper, ch);
+        return wrapper;
+      },
+      removeChannel: async (wrapper: object) => {
+        const ch = wrapperMap.get(wrapper);
+        if (ch) {
+          ch.closed = true;
+          channels.delete(ch);
+          const map = presenceByTopic.get(ch.topic);
+          if (map && map.delete(ch.presenceKey)) {
+            emitPresence(ch.topic, "leave");
+            emitPresence(ch.topic, "sync");
+          }
+        }
+        return "ok";
+      },
+    }) as unknown as ReturnType<SupabaseClientFactory>;
+
+  return {
+    factory,
+    setForceStatus: (s: string | null) => { forceStatus = s; },
+  };
+}
+
+test("M2.5: ES256 channel-scoped JWT minting enforces channel scope, tamper resistance, expiry, and 4h cap", () => {
+  const { privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const cfg = {
+    url: "https://example.supabase.co",
+    publishableKey: "sb_publishable_test_key",
+    privateKeyPem,
+    keyId: "11111111-2222-3333-4444-555555555555",
+    privateChannel: false,
+  };
+
+  const token = "tok_session_1234567890";
+  const now = 1_750_000_000_000;
+  const minted = mintSupabaseSyncJwt({
+    token,
+    role: "client",
+    clientId: "dev_phone1",
+    expiresAt: now + 24 * 60 * 60 * 1000,
+    now,
+    config: cfg,
+  });
+
+  assert.equal(minted.channel, channelTopicForToken(token));
+  assert.equal(minted.expiresAt, now + SYNC_SESSION_TTL_MS);
+
+  const ok = verifySupabaseSyncJwt({
+    jwt: minted.jwt,
+    expectedChannel: minted.channel,
+    privateKeyPem,
+    now: now + 60_000,
+  });
+  assert.equal(ok.valid, true);
+  if (ok.valid) {
+    assert.equal(ok.claims.bt_channel, "bt-sync:tok_session_1234567890");
+    assert.equal(ok.claims.bt_role, "client");
+  }
+
+  const wrongChannel = verifySupabaseSyncJwt({
+    jwt: minted.jwt,
+    expectedChannel: "bt-sync:other_session_999",
+    privateKeyPem,
+    now: now + 60_000,
+  });
+  assert.equal(wrongChannel.valid, false);
+  if (!wrongChannel.valid) assert.equal(wrongChannel.reason, "channel_scope_mismatch");
+
+  const parts = minted.jwt.split(".");
+  const tampered = `${parts[0]}.${parts[1].slice(0, -2)}AA.${parts[2]}`;
+  const badSig = verifySupabaseSyncJwt({
+    jwt: tampered,
+    expectedChannel: minted.channel,
+    privateKeyPem,
+    now: now + 60_000,
+  });
+  assert.equal(badSig.valid, false);
+
+  const expired = verifySupabaseSyncJwt({
+    jwt: minted.jwt,
+    expectedChannel: minted.channel,
+    privateKeyPem,
+    now: now + SYNC_SESSION_TTL_MS + 10_000,
+  });
+  assert.equal(expired.valid, false);
+  if (!expired.valid) assert.equal(expired.reason, "expired");
+});
+
+test("M2.5: SyncMessageBudget enforces per-second cap, session limit, and mode-aware debounce", () => {
+  assert.equal(publishDebounceMsForMode("sse", 1), 45);
+  assert.equal(publishDebounceMsForMode("supabase", 1), 95);
+  assert.equal(publishDebounceMsForMode("supabase", 20), 180);
+  assert.equal(publishDebounceMsForMode("poll", 1), 650);
+
+  const budget = new SyncMessageBudget(3, 5);
+  const t0 = 10_000;
+  assert.equal(budget.tryConsume(t0).status, "allow");
+  assert.equal(budget.tryConsume(t0 + 100).status, "allow");
+  assert.equal(budget.tryConsume(t0 + 200).status, "allow");
+  const deferred = budget.tryConsume(t0 + 300);
+  assert.equal(deferred.status, "defer");
+  assert.ok(deferred.retryAfterMs > 0);
+
+  assert.equal(budget.tryConsume(t0 + 1_100).status, "allow");
+  assert.equal(budget.tryConsume(t0 + 1_200).status, "allow");
+  assert.equal(budget.tryConsume(t0 + 1_300).status, "budget_exceeded");
+});
+
+test("M2.5: countRemotePeersFromPresence counts distinct remotes and excludes host", () => {
+  const count = countRemotePeersFromPresence({
+    host: [{ role: "host" }],
+    dev_phone1: [{ role: "client", clientId: "dev_phone1" }],
+    dev_ipad2: [{ role: "client", clientId: "dev_ipad2" }],
+  });
+  assert.equal(count, 2);
+});
+
+test("M2.5: SupabaseRealtimeAdapter handles Presence, snapshot delivery, dedupe, revocation, and Drive fallback", async () => {
+  const bus = createMockRealtimeBus();
+  const adapter = new SupabaseRealtimeAdapter(bus.factory);
+  const token = "tok_live_supabase_1234";
+  const auth: SupabaseChannelAuth = {
+    url: "https://example.supabase.co",
+    publishableKey: "sb_publishable_test",
+    channel: channelTopicForToken(token),
+    jwt: "mock.jwt.token",
+    expiresAt: Date.now() + 60_000,
+  };
+
+  const hostPeerCounts: number[] = [];
+  const hostControls: string[] = [];
+  const unsubHost = adapter.subscribeHost(token, auth, {
+    onControl: (env) => hostControls.push(env.commandId),
+    onPeerStatus: (_connected, count) => hostPeerCounts.push(count),
+  });
+
+  const c1Snaps: number[] = [];
+  const c1Revoked: string[] = [];
+  const unsubC1 = adapter.subscribeClient(
+    token,
+    auth,
+    {
+      onSnapshot: (s) => c1Snaps.push(s.seq ?? 0),
+      onRevoked: (r) => c1Revoked.push(r),
+      onConnectionChange: () => {},
+    },
+    "dev_phone1",
+  );
+
+  const c2Snaps: number[] = [];
+  const unsubC2 = adapter.subscribeClient(
+    token,
+    auth,
+    {
+      onSnapshot: (s) => c2Snaps.push(s.seq ?? 0),
+      onRevoked: () => {},
+      onConnectionChange: () => {},
+    },
+    "dev_tablet2",
+  );
+
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(hostPeerCounts.includes(2));
+
+  const fullSnap = { ...mkSnap({ seq: 1 }), paneId: "p1", playing: false, speed: 1, status: "paused", tickSize: 0.25, pointValue: 2, drawings: [], drawingsHidden: false, indicators: [], positions: [], trades: [], updatedAt: Date.now() } as BacktestSyncSnapshot;
+  const deltaSnap = { ...fullSnap, kind: "delta" as const, seq: 2, baseSeq: 1, candles: [], candleDelta: [mkBar(1_700_000_180, 21020)] };
+  assert.equal((await adapter.publishSnapshot(token, fullSnap)).ok, true);
+  assert.equal((await adapter.publishSnapshot(token, deltaSnap)).ok, true);
+  assert.deepEqual(c1Snaps, [1, 2]);
+  assert.deepEqual(c2Snaps, [1, 2]);
+
+  const firstCmd = await adapter.sendControl(token, { type: "step-fwd" }, "dev_phone1", "cmd_dup_test_01");
+  const secondCmd = await adapter.sendControl(token, { type: "step-fwd" }, "dev_phone1", "cmd_dup_test_01");
+  assert.equal(firstCmd.status, "accepted");
+  assert.equal(secondCmd.status, "duplicate");
+  assert.equal(hostControls.filter((id) => id === "cmd_dup_test_01").length, 1);
+
+  const badCmd = await adapter.sendControl(token, { type: "delete-journal" } as never, "dev_phone1", "cmd_bad_01");
+  assert.equal(badCmd.ok, false);
+  assert.equal(badCmd.status, "rejected");
+
+  await adapter.revokeHostChannel(token, "ended");
+  assert.deepEqual(c1Revoked, ["ended"]);
+  const afterRevoke = await adapter.sendControl(token, { type: "play" }, "dev_phone1", "cmd_after_rev_01");
+  assert.equal(afterRevoke.ok, false);
+  assert.equal(afterRevoke.status, "rejected");
+
+  unsubHost();
+  unsubC1();
+  unsubC2();
+
+  const fallbackBus = createMockRealtimeBus();
+  fallbackBus.setForceStatus("CHANNEL_ERROR");
+  const fallbackAdapter = new SupabaseRealtimeAdapter(fallbackBus.factory);
+  const fallbacks: Array<{ mode: SyncTransportMode; reason: string }> = [];
+  const unsubFallback = fallbackAdapter.subscribeHost("tok_fallback_test_123", auth, {
+    onControl: () => {},
+    onPeerStatus: () => {},
+    onFallbackMode: (mode, reason) => fallbacks.push({ mode, reason }),
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(fallbacks.length, 1);
+  assert.equal(fallbacks[0].mode, "poll");
+  unsubFallback();
 });

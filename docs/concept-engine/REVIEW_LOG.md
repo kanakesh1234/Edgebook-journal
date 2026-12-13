@@ -226,4 +226,25 @@
   - `npm run typecheck`: **PASS**
   - All 14 `tests/backtesting/*.test.ts` suites (including 13/13 in `tests/backtesting/device-sync.test.ts` covering monotonic `seq`, incremental delta vs full triggers, missed-`seq` resync, slow-mode multi-tick batching, strict remote no-lookahead, and rolling-cap viewport mapping): **PASS**
 
+## Milestone M2.5 — Supabase Realtime Cloud Relay, Automatic Drive Fallback & Security Audit
+- **Day / Session Tested**: `Tue Dec 1, 2026` (`MNQ + MES` dual-pane replay, `5m`, forced Supabase transport via `EDGEBOOK_SYNC_STORE=supabase`)
+- **Live Supabase Endpoint Discovery**:
+  - Probed the project configured in `.env.local` (`rmhqyaucloyvcoqddnqe.supabase.co`) via both `@supabase/supabase-js` and `nslookup ... 8.8.8.8`: it currently returns **`NXDOMAIN`** globally (project is paused or deleted on Supabase). We did **not** touch the user's Supabase project.
+  - Because the endpoint returned `CHANNEL_ERROR` (`transport failure`), Safari exercised the **live automatic fallback to Admin Drive (`mode: "poll"`) + `"Slow connection"` badge** end-to-end.
+- **2 Real Bugs Caught & Fixed in Safari Round 1**:
+  1. **Mid-session `supabase → poll` Drive fallback 404**: `shouldPersistToDrive()` in `route.ts` previously persisted the initial session JSON to Drive only when `process.env.VERCEL` was set, so forcing `EDGEBOOK_SYNC_STORE=supabase` locally caused fallback Drive polls to receive `not_found`. **Fix**: Persist initial Drive seed for both `poll` and `supabase` modes when Admin Drive is configured, and auto-seed on `forcePoll` fallback snapshots if the token is valid and unrevoked.
+  2. **QR Popover status truncation with `"Slow connection"` pill**: Placing `"Slow connection"` inline next to `"Disconnected"` + `"Expires 3h 59m"` in the `268px` popover truncated `"Disconnected"` to `"Disc..."`. **Fix**: Moved `"Slow connection · Drive fallback active"` to its own dedicated amber banner row below the Status & Expiry row in `qr-sync-popover.tsx`, and kept `hostStatus` as `"waiting"` during fallback transition.
+- **Round 2 Safari Verification (Clean)**:
+  - **Automatic Fallback & Visible `"Slow connection"`**: Both Host pill (`MNQ + MES · 5m · Connected [Slow connection]`) and Remote pill (`MNQ · 5m 27,477.75 Connected [Slow connection] MNQ + MES`) connected cleanly at the exact same replay moment (`Dec 1, 2026 11:53:00 UTC-5`, `27,477.75`), zero lookahead, zero flicker.
+  - **Remote Control Round-Trip**: Stepping forward from Remote advanced Host cleanly to `11:54:00 UTC-5` (`MNQ 27,504.00`, `MES 7,418.25`).
+  - **Host Revocation (`Disconnect`)**: Clicking `Disconnect` on Host immediately frosted Remote with `Session Disconnected — Session not found — scan a new QR on desktop`.
+- **Bundle & Secret Security Verification**:
+  - `grep` across `src/` confirmed `SUPABASE_RLS_JWT_PRIVATE_KEY` and `SUPABASE_RLS_JWT_KEY_ID` appear exclusively in `src/lib/server/supabase-sync-auth.ts`, imported only by `src/app/api/backtesting/sync/route.ts`.
+  - Production build (`BROWSERSLIST="defaults" npm run build`) succeeded and `grep` across `.next/static/` returned **`0 matches`** (`BUNDLE_AUDIT_CLEAN`).
+- **Automated Verification**:
+  - `npm run typecheck`: **PASS**
+  - All 14 `tests/backtesting/*.test.ts` suites (including 17/17 in `tests/backtesting/device-sync.test.ts` covering ES256 JWT scope/tamper/expiry/4h-cap, `SyncMessageBudget`, Presence peer counting, `SupabaseRealtimeAdapter` Broadcast/Presence/dedupe/allowlist/revocation/`CHANNEL_ERROR` → Drive fallback): **PASS**
+  - `storage.ts`, `drive.ts`, `store.ts`, `persistence.ts`: **0 lines changed**.
+
+
 

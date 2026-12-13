@@ -28,6 +28,7 @@ import { I } from "@/components/backtesting/tv-icons";
 import { QrSyncPopover, PhoneSyncPill } from "@/components/backtesting/qr-sync-popover";
 import { backtestSyncTransport, getPaneVisibleRange, subscribePaneVisibleRange, type BacktestSyncSnapshot, type HostConnectionState, type SyncTransportMode } from "@/lib/backtesting/sync-transport";
 import { CommandDeduplicator, buildIncrementalSyncPayload, clampCandlesToReplayTime, type PublishedSyncMeta } from "@/lib/backtesting/sync-protocol";
+import { publishDebounceMsForMode } from "@/lib/backtesting/sync-supabase";
 import { getChartAppearance, subscribeChartAppearance } from "@/lib/backtesting/appearance";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
@@ -296,7 +297,6 @@ function BacktestWorkspaceInner() {
     const token = qrSession.token;
     const paneId = qrSession.paneId;
     const mode = qrSession.mode;
-    const publishDelayMs = mode === "poll" ? 650 : 45;
     let autoHideTimer: ReturnType<typeof setTimeout> | null = null;
     let pubTimer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
@@ -315,7 +315,7 @@ function BacktestWorkspaceInner() {
           const fullSnap = buildSyncSnapshotForPane(paneId);
           if (!fullSnap) break;
           const { payload, meta } = buildIncrementalSyncPayload(lastPublishedMetaRef.current, fullSnap, forceFull);
-          const res = await backtestSyncTransport.publishSnapshot(token, payload);
+          const res = await backtestSyncTransport.publishSnapshot(token, payload, mode);
           if (stopped) break;
           if (res.ok && !res.needFull) {
             lastPublishedMetaRef.current = meta;
@@ -339,10 +339,11 @@ function BacktestWorkspaceInner() {
         return;
       }
       if (pubTimer) return;
+      const delayMs = publishDebounceMsForMode(mode, useBacktest.getState().speed);
       pubTimer = setTimeout(() => {
         pubTimer = null;
         void flushPublish();
-      }, publishDelayMs);
+      }, delayMs);
     };
     schedulePublishRef.current = schedulePublish;
 
@@ -393,6 +394,12 @@ function BacktestWorkspaceInner() {
           toast({ kind: "warn", text: "Device sync QR expired — regenerate to reconnect" });
           setQrSession((cur) => (cur && cur.token === token ? { ...cur, connected: false, peerCount: 0, hostStatus: "disconnected" } : cur));
         }
+      },
+      onFallbackMode: (nextMode) => {
+        if (nextMode === mode) return;
+        lastPublishedMetaRef.current = null;
+        toast({ kind: "warn", text: "Realtime relay unavailable — switched to slow connection" });
+        setQrSession((cur) => (cur && cur.token === token ? { ...cur, mode: nextMode, hostStatus: cur.connected ? "connected" : "waiting" } : cur));
       },
     }, mode);
 
@@ -825,6 +832,7 @@ function BacktestWorkspaceInner() {
               expiresAt={qrSession.expiresAt}
               hostStatus={qrSession.hostStatus}
               peerCount={qrSession.peerCount}
+              slowConnection={qrSession.mode === "poll"}
               regenerating={qrSession.regenerating}
               onClose={() => setQrSession((cur) => (cur ? { ...cur, popoverOpen: false } : null))}
               onRegenerate={() => startQrSession(qrSession.paneId, qrSession.x, qrSession.y, true)}
@@ -835,6 +843,7 @@ function BacktestWorkspaceInner() {
               title={syncTitle}
               hostStatus={qrSession.hostStatus}
               peerCount={qrSession.peerCount}
+              slowConnection={qrSession.mode === "poll"}
               onShowQr={() => setQrSession((cur) => (cur ? { ...cur, popoverOpen: true } : null))}
               onDisconnect={() => endQrSession()}
             />

@@ -16,6 +16,7 @@ import {
   type BacktestSyncControl,
   type HostConnectionState,
   type RemoteConnectionState,
+  type SupabaseChannelAuth,
   type SyncCommandEnvelope,
   type SyncPaneSummary,
   type SyncPayloadKind,
@@ -23,11 +24,13 @@ import {
   type SyncTransportMode,
   type SyncViewportRange,
 } from "./sync-protocol";
+import { SupabaseRealtimeAdapter } from "./sync-supabase";
 
 export type {
   BacktestSyncControl,
   HostConnectionState,
   RemoteConnectionState,
+  SupabaseChannelAuth,
   SyncCommandEnvelope,
   SyncPaneSummary,
   SyncPayloadKind,
@@ -75,6 +78,7 @@ export interface InitialSnapshotResult {
   mode?: SyncTransportMode;
   rev?: number;
   expiresAt?: number;
+  supabase?: SupabaseChannelAuth | null;
 }
 
 export interface PublishSnapshotResult {
@@ -218,6 +222,7 @@ export interface CreatedSyncSession {
   qrSvg: string;
   expiresAt: number;
   mode?: SyncTransportMode;
+  supabase?: SupabaseChannelAuth | null;
 }
 
 export interface HostSyncHandlers {
@@ -225,6 +230,7 @@ export interface HostSyncHandlers {
   onPeerStatus: (connected: boolean, count: number) => void;
   onHostConnectionChange?: (state: HostConnectionState) => void;
   onRevoked?: (reason: SyncRevokeReason) => void;
+  onFallbackMode?: (nextMode: SyncTransportMode, reason: string) => void;
 }
 
 export interface ClientSyncHandlers {
@@ -232,12 +238,13 @@ export interface ClientSyncHandlers {
   onRevoked: (reason: SyncRevokeReason) => void;
   onConnectionChange: (state: RemoteConnectionState) => void;
   onHeartbeat?: (ts: number, expiresAt?: number) => void;
+  onFallbackMode?: (nextMode: SyncTransportMode, reason: string) => void;
 }
 
 export interface BacktestSyncTransport {
   createSession(paneId: string, initialSnapshot?: BacktestSyncSnapshot | null): Promise<CreatedSyncSession>;
   fetchInitialSnapshot(token: string, clientId?: string): Promise<InitialSnapshotResult>;
-  publishSnapshot(token: string, snapshot: BacktestSyncSnapshot): Promise<PublishSnapshotResult>;
+  publishSnapshot(token: string, snapshot: BacktestSyncSnapshot, mode?: SyncTransportMode): Promise<PublishSnapshotResult>;
   subscribeHost(token: string, handlers: HostSyncHandlers, mode?: SyncTransportMode): () => void;
   subscribeClient(
     token: string,
@@ -249,7 +256,7 @@ export interface BacktestSyncTransport {
   sendControl(
     token: string,
     control: BacktestSyncControl,
-    opts?: { clientId?: string; commandId?: string },
+    opts?: { clientId?: string; commandId?: string; mode?: SyncTransportMode },
   ): Promise<SendControlResult>;
   revokeSession(token: string): Promise<void>;
 }
@@ -288,12 +295,16 @@ export class LanSseSyncTransport implements BacktestSyncTransport {
     }
   }
 
-  async publishSnapshot(token: string, snapshot: BacktestSyncSnapshot): Promise<PublishSnapshotResult> {
+  async publishSnapshot(
+    token: string,
+    snapshot: BacktestSyncSnapshot,
+    mode?: SyncTransportMode,
+  ): Promise<PublishSnapshotResult> {
     try {
       const res = await fetch("/api/backtesting/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "snapshot", token, snapshot }),
+        body: JSON.stringify({ action: "snapshot", token, snapshot, forcePoll: mode === "poll" }),
       });
       if (!res.ok) return { ok: false };
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; peers?: number; needFull?: boolean };
@@ -812,7 +823,7 @@ export class LanSseSyncTransport implements BacktestSyncTransport {
   async sendControl(
     token: string,
     control: BacktestSyncControl,
-    opts?: { clientId?: string; commandId?: string },
+    opts?: { clientId?: string; commandId?: string; mode?: SyncTransportMode },
   ): Promise<SendControlResult> {
     const clientId = opts?.clientId ?? getOrCreateSyncClientId();
     const commandId = opts?.commandId ?? createSyncCommandId();
@@ -827,6 +838,7 @@ export class LanSseSyncTransport implements BacktestSyncTransport {
           clientId,
           sentAt: Date.now(),
           control,
+          forcePoll: opts?.mode === "poll",
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -875,4 +887,111 @@ export class LanSseSyncTransport implements BacktestSyncTransport {
   }
 }
 
-export const backtestSyncTransport: BacktestSyncTransport = new LanSseSyncTransport();
+/**
+ * Hybrid transport router:
+ * - Local LAN (`mode: "sse"`): direct in-memory SSE via LanSseSyncTransport.
+ * - Cloud realtime (`mode: "supabase"`): Supabase Broadcast + Presence via SupabaseRealtimeAdapter,
+ *   with automatic graceful fallback to Drive `mode: "poll"` if unreachable or rate-limited.
+ * - Fallback (`mode: "poll"`): Admin Drive polling via LanSseSyncTransport.
+ */
+export class HybridSyncTransport implements BacktestSyncTransport {
+  private readonly lan: LanSseSyncTransport;
+  private readonly supabase: SupabaseRealtimeAdapter;
+  private readonly authByToken = new Map<string, SupabaseChannelAuth>();
+
+  constructor(lan?: LanSseSyncTransport, supabase?: SupabaseRealtimeAdapter) {
+    this.lan = lan ?? new LanSseSyncTransport();
+    this.supabase = supabase ?? new SupabaseRealtimeAdapter();
+  }
+
+  async createSession(
+    paneId: string,
+    initialSnapshot?: BacktestSyncSnapshot | null,
+  ): Promise<CreatedSyncSession> {
+    const created = await this.lan.createSession(paneId, initialSnapshot);
+    if (created.supabase) {
+      this.authByToken.set(created.token, created.supabase);
+    }
+    return created;
+  }
+
+  async fetchInitialSnapshot(token: string, clientId?: string): Promise<InitialSnapshotResult> {
+    const res = await this.lan.fetchInitialSnapshot(token, clientId);
+    if (res.supabase) {
+      this.authByToken.set(token, res.supabase);
+    }
+    return res;
+  }
+
+  async publishSnapshot(
+    token: string,
+    snapshot: BacktestSyncSnapshot,
+    mode?: SyncTransportMode,
+  ): Promise<PublishSnapshotResult> {
+    if (mode === "supabase" || (mode === undefined && this.supabase.hasActiveHostChannel(token))) {
+      const res = await this.supabase.publishSnapshot(token, snapshot);
+      if (res.ok) return res;
+      if (mode === "supabase" && this.authByToken.has(token)) {
+        return res;
+      }
+    }
+    return this.lan.publishSnapshot(token, snapshot, mode);
+  }
+
+  subscribeHost(
+    token: string,
+    handlers: HostSyncHandlers,
+    mode: SyncTransportMode = "sse",
+  ): () => void {
+    if (mode === "supabase") {
+      const auth = this.authByToken.get(token);
+      if (auth) {
+        return this.supabase.subscribeHost(token, auth, handlers);
+      }
+      handlers.onFallbackMode?.("poll", "missing_supabase_auth");
+      return this.lan.subscribeHost(token, handlers, "poll");
+    }
+    return this.lan.subscribeHost(token, handlers, mode);
+  }
+
+  subscribeClient(
+    token: string,
+    handlers: ClientSyncHandlers,
+    mode: SyncTransportMode = "sse",
+    initialRev = 0,
+    clientId = getOrCreateSyncClientId(),
+  ): () => void {
+    if (mode === "supabase") {
+      const auth = this.authByToken.get(token);
+      if (auth) {
+        return this.supabase.subscribeClient(token, auth, handlers, clientId);
+      }
+      handlers.onFallbackMode?.("poll", "missing_supabase_auth");
+      return this.lan.subscribeClient(token, handlers, "poll", initialRev, clientId);
+    }
+    return this.lan.subscribeClient(token, handlers, mode, initialRev, clientId);
+  }
+
+  async sendControl(
+    token: string,
+    control: BacktestSyncControl,
+    opts?: { clientId?: string; commandId?: string; mode?: SyncTransportMode },
+  ): Promise<SendControlResult> {
+    const clientId = opts?.clientId ?? getOrCreateSyncClientId();
+    const commandId = opts?.commandId ?? createSyncCommandId();
+    if (opts?.mode === "supabase" || (opts?.mode !== "poll" && this.supabase.hasActiveClientChannel(token))) {
+      return this.supabase.sendControl(token, control, clientId, commandId);
+    }
+    return this.lan.sendControl(token, control, { ...opts, clientId, commandId });
+  }
+
+  async revokeSession(token: string): Promise<void> {
+    this.authByToken.delete(token);
+    await Promise.allSettled([
+      this.supabase.revokeHostChannel(token, "ended"),
+      this.lan.revokeSession(token),
+    ]);
+  }
+}
+
+export const backtestSyncTransport: BacktestSyncTransport = new HybridSyncTransport();

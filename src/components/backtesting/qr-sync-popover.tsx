@@ -34,6 +34,7 @@ interface QrSyncPopoverProps {
   expiresAt: number;
   hostStatus: HostConnectionState;
   peerCount: number;
+  slowConnection?: boolean;
   regenerating?: boolean;
   onClose: () => void;
   onRegenerate: () => void;
@@ -50,6 +51,7 @@ export function QrSyncPopover({
   expiresAt,
   hostStatus,
   peerCount,
+  slowConnection = false,
   regenerating = false,
   onClose,
   onRegenerate,
@@ -126,6 +128,7 @@ export function QrSyncPopover({
           aria-label={`Device sync QR for ${title}`}
           data-host-sync-status={hostStatus}
           data-host-peer-count={peerCount}
+          data-slow-connection={slowConnection ? "true" : "false"}
           initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.9, y: -6 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: -4 }}
@@ -194,13 +197,21 @@ export function QrSyncPopover({
 
           {/* Status & Expiry row */}
           <div className="mt-3 flex items-center justify-between gap-2 text-[12px]">
-            <span className="font-medium" style={{ color: meta.color }}>
+            <span className="font-medium whitespace-nowrap" style={{ color: meta.color }}>
               {meta.label}
             </span>
-            <span className="tabular-nums text-white/55">
+            <span className="shrink-0 tabular-nums text-white/55">
               {isExpired ? "Expired" : `Expires ${countdown}`}
             </span>
           </div>
+          {slowConnection && (
+            <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-[#FF9F0A]/30 bg-[#FF9F0A]/12 px-2.5 py-1 text-[11px] text-[#FFD60A]">
+              <span data-testid="host-slow-connection" className="font-semibold">
+                Slow connection
+              </span>
+              <span className="text-[10px] text-[#FFD60A]/80">Drive fallback active</span>
+            </div>
+          )}
 
           {/* Action row: Regenerate QR, Copy link, Disconnect device */}
           <div className="mt-2.5 flex items-center justify-between gap-1.5">
@@ -254,6 +265,7 @@ interface PhoneSyncPillProps {
   title: string;
   hostStatus: HostConnectionState;
   peerCount: number;
+  slowConnection?: boolean;
   onShowQr: () => void;
   onDisconnect: () => void;
 }
@@ -263,6 +275,7 @@ export function PhoneSyncPill({
   title,
   hostStatus,
   peerCount,
+  slowConnection = false,
   onShowQr,
   onDisconnect,
 }: PhoneSyncPillProps) {
@@ -274,6 +287,7 @@ export function PhoneSyncPill({
         <motion.div
           data-host-sync-status={hostStatus}
           data-host-peer-count={peerCount}
+          data-slow-connection={slowConnection ? "true" : "false"}
           initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.94 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={reduced ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.94 }}
@@ -293,6 +307,14 @@ export function PhoneSyncPill({
             <span>{title}</span>
             <span className="text-white/50">·</span>
             <span style={{ color: meta.color }}>{meta.label}</span>
+            {slowConnection && (
+              <span
+                data-testid="host-slow-connection"
+                className="ml-0.5 rounded-full border border-[#FF9F0A]/35 bg-[#FF9F0A]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#FFD60A]"
+              >
+                Slow connection
+              </span>
+            )}
           </button>
           <button
             type="button"
