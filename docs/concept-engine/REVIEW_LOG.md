@@ -248,3 +248,24 @@
 
 
 
+
+---
+
+## M3: Concept Engine on the Remote — Safari LAN SSE Check Loop (2026-12-13)
+
+- **Branch / Transport**: `feature/device-sync-fixes` · LAN SSE (`http://192.168.29.206:3010/backtesting/remote?t=...`)
+- **Instruments / Session**: `MNQ + MES` (`Dec 1, 2026`, NY 9:30 Open + HTF SMT Conflict `1D bearish SMT overrides 15m bullish SMT`, Grade A Key-Level Bearish on MES)
+- **Measured M3 Payloads (660 1m bars, 60 ticks `09:25–10:25 ET`)**:
+  - **Normal density**: Initial snapshot **24.4 KB** (`42` concepts, `13` reactions + NY 9:30 checklist); true per-id/status delta avg **1.59 KB**, max **7.27 KB** (**94.4% smaller** than 28.5 KB full resend).
+  - **Full density**: Initial snapshot **36.4 KB** (`60` concepts, `25` reactions + NY 9:30 checklist); true per-id/status delta avg **1.29 KB**, max **7.01 KB** (**96.5% smaller** than 36.5 KB full resend).
+  - **Concepts OFF**: **0 B** concept payload (`conceptOverlay` and `conceptDelta` omitted on both full and delta snapshots).
+  - **LAN SSE Latency**: Control round-trip **13–26 ms** (`POST /api/backtesting/sync 200`), snapshot delivery **< 50 ms**.
+- **Defects Caught in Safari & Fixed**:
+  1. **Defect #1 (5m/HTF Concept Eviction by 1m Concepts)**: On `MNQ · 5m`, `buildConceptOverlayForSync` did not filter by `chartTimeframe` before slicing to `SYNC_MAX_CONCEPTS = 60`, so `1m` concepts (hidden by `ConceptOverlayPrimitive` on `5m`) consumed the 60-concept cap and evicted `5m` concepts (`5m SMT`, `5M SIBI`, `5M EQL`). **Fix**: Added `isConceptEligibleForChartTf` in `filterConceptsForDisplay` (`src/lib/backtesting/sync-concepts.ts`) and passed `chartTimeframe: tf` from `session/page.tsx`. Added regression test in `tests/backtesting/device-sync.test.ts`.
+  2. **Defect #2 (Prior-Day Anchor Eviction of Current-Session Concepts)**: `ALWAYS_KEEP_TYPES` bypassed `visibleWindow` pruning and had higher static `priority` than `5m SMT` / `5M SIBI` / `5M EQL`, so historical session/PDH/PDL anchors from earlier days still filled the 60-concept cap and hid live `5m SMT` and `5M SIBI` on Remote. **Fix**: Applied `visibleWindow` overlap filtering uniformly (active `endTime === null` levels still pass) and prioritized current-session (`last 18h`) + SMT concepts over older-day anchors before `.slice(0, SYNC_MAX_CONCEPTS)`. **Re-verified in Safari**: Remote `MNQ · 5m` now matches Host 1:1 (`09:30 Open`, `NY OR`, all `5m SMT` and `15m SMT` slope lines, `5M SIBI`, `15M MSS ↑`, `5M MSS ↑/↓`, `5M EQL`, and all 3 Reaction Notes).
+- **Interactions Verified in Safari (Side-by-Side Host + Remote)**:
+  - **NY 9:30 Checklist Drawer (`A` pill)**: Matched Host 1:1 (`Grade A Key-Level Bearish (MES)`, amber HTF SMT Conflict banner, Steps 1–6 statuses and reasons).
+  - **Click-to-Learn Bottom Sheet**: Tapped `5m SMT` on Remote chart → opened touch-friendly bottom sheet with drag handle, mentor definition, lecture citation (`Core Content Month 5 & Month 10 · Intermarket SMT Divergence`), observed reaction, and `Show me another example (8)`.
+  - **Local Density & Layers Override Sheet (`Layers` pill)**: Switched Remote to `Minimal` + `FVGs OFF` + `Reaction Notes OFF` → Remote updated immediately with `LOCAL` badge & `Match Host` button while Host stayed untouched on `Normal` density; `Match Host` restored full parity cleanly.
+  - **Practice Mode + `Reveal & Compare`**: Switching Host to Practice redacted concepts/checklist on Remote (`PRAC` badge + `Reveal & Compare` button); tapping `Reveal & Compare` on Remote revealed BOTH Remote and Host simultaneously.
+  - **20× Live Playback + Pause + Rewind**: Verified smooth live delta streaming and step-back resync across Host and Remote.

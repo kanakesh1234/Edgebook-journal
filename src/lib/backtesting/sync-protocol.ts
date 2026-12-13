@@ -6,8 +6,48 @@
 
 import type { Timeframe, ChartType } from "./types";
 import type { CandleData } from "./data/types";
+import type { DensityMode } from "@/lib/concept-engine/config";
+import type { TeachingMode } from "@/lib/concept-engine/ui-store";
+import type { ConceptCategory, ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
+import type { NyOpenChecklistState } from "@/lib/concept-engine/ny-open-checklist";
+import type { ClosedTradeReview, LiveTradeCoaching } from "@/lib/concept-engine/trade-coach";
 
 export type SyncTransportMode = "sse" | "supabase" | "poll";
+
+export interface SyncConceptOverlayPayload {
+  enabled: boolean;
+  mode: TeachingMode;
+  practiceRevealed: boolean;
+  density: DensityMode;
+  showReactionNotes: boolean;
+  categories?: Record<ConceptCategory, boolean>;
+  pairedSymbol: string | null;
+  concepts: ConceptObject[];
+  reactions: ReactionEvent[];
+  checklist: NyOpenChecklistState | null;
+  liveCoach: LiveTradeCoaching | null;
+  closedReview: ClosedTradeReview | null;
+  /** Compact fingerprint so unchanged overlays can be omitted on delta ticks. */
+  fingerprint?: string;
+}
+
+export interface SyncConceptOverlayDelta {
+  enabled: boolean;
+  mode?: TeachingMode;
+  practiceRevealed?: boolean;
+  density?: DensityMode;
+  showReactionNotes?: boolean;
+  categories?: Record<ConceptCategory, boolean>;
+  pairedSymbol?: string | null;
+  conceptsUpserted?: ConceptObject[];
+  conceptsRemovedIds?: string[];
+  reactionsUpserted?: ReactionEvent[];
+  reactionsRemovedIds?: string[];
+  checklist?: NyOpenChecklistState | null;
+  liveCoach?: LiveTradeCoaching | null;
+  closedReview?: ClosedTradeReview | null;
+  fingerprint?: string;
+}
 
 export interface SupabaseChannelAuth {
   url: string;
@@ -60,7 +100,8 @@ export type BacktestSyncControl =
   | { type: "step-fwd" }
   | { type: "step-back" }
   | { type: "set-speed"; speed: number }
-  | { type: "request-resync"; lastSeq?: number };
+  | { type: "request-resync"; lastSeq?: number }
+  | { type: "set-practice-reveal"; revealed: boolean };
 
 export interface SyncCommandEnvelope {
   commandId: string;
@@ -85,6 +126,8 @@ export const SYNC_PEER_ALIVE_WINDOW_MS = 15_000;
 export const SYNC_PEER_TOUCH_INTERVAL_MS = 4_000;
 export const SYNC_MAX_CANDLES = 450;
 export const SYNC_MAX_DELTA_CANDLES = 60;
+export const SYNC_MAX_CONCEPTS = 60;
+export const SYNC_MAX_REACTIONS = 30;
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{12,64}$/;
 const ID_RE = /^[A-Za-z0-9_-]{6,80}$/;
@@ -121,6 +164,8 @@ export function isAllowedBacktestControl(control: unknown): control is BacktestS
       return typeof c.speed === "number" && Number.isFinite(c.speed) && ALLOWED_SPEEDS.has(c.speed);
     case "request-resync":
       return c.lastSeq === undefined || (typeof c.lastSeq === "number" && Number.isFinite(c.lastSeq) && c.lastSeq >= 0);
+    case "set-practice-reveal":
+      return typeof c.revealed === "boolean";
     default:
       return false;
   }
@@ -310,6 +355,160 @@ export function mapHostViewportToRemote(
   return { from: Math.max(-5, tipIdx - 52), to: tipIdx + 8 };
 }
 
+/**
+ * Strict zero-lookahead & size-budget guard for M3 Concept Engine remote payloads.
+ * - Never leaks concepts with `confirmedAt > currentTime` or `startTime > currentTime`.
+ * - Never leaks reactions with `time > currentTime`.
+ * - Caps concepts/reactions to stay well below Supabase's 250 KB/msg Broadcast limit.
+ * - In Practice mode (before Reveal), strips overlays and checklist answers so nothing is spoiled.
+ */
+export function clampConceptOverlayToReplayTime(
+  overlay: SyncConceptOverlayPayload | null | undefined,
+  currentTime: number,
+  maxConcepts = SYNC_MAX_CONCEPTS,
+  maxReactions = SYNC_MAX_REACTIONS,
+): SyncConceptOverlayPayload | null {
+  if (!overlay || !overlay.enabled) return null;
+  const limit = Number.isFinite(currentTime) && currentTime > 0 ? currentTime : Infinity;
+  const hiddenForPractice = overlay.mode === "practice" && !overlay.practiceRevealed;
+
+  if (hiddenForPractice) {
+    return {
+      ...overlay,
+      concepts: [],
+      reactions: [],
+      checklist: null,
+      liveCoach: null,
+      closedReview: null,
+    };
+  }
+
+  const safeConcepts = (Array.isArray(overlay.concepts) ? overlay.concepts : [])
+    .filter((c) => {
+      if (!c || !Number.isFinite(c.startTime)) return false;
+      const confirmed = Number.isFinite(c.confirmedAt) ? c.confirmedAt : c.startTime;
+      return c.startTime <= limit && confirmed <= limit;
+    })
+    .slice(0, maxConcepts);
+
+  const visibleIds = new Set(safeConcepts.map((c) => c.id));
+  const safeReactions = (Array.isArray(overlay.reactions) ? overlay.reactions : [])
+    .filter((r) => r && Number.isFinite(r.time) && r.time <= limit && visibleIds.has(r.conceptId))
+    .slice(0, maxReactions);
+
+  return {
+    ...overlay,
+    concepts: safeConcepts,
+    reactions: safeReactions,
+  };
+}
+
+function conceptSig(c: ConceptObject): string {
+  return `${c.status}|${c.endTime ?? ""}|${c.high}|${c.low}|${c.midpoint ?? ""}|${c.label}|${c.reason}`;
+}
+
+function categoriesSig(cats: Record<ConceptCategory, boolean> | undefined): string {
+  if (!cats) return "";
+  return `${cats.liquidity ? 1 : 0}${cats.fvg ? 1 : 0}${cats.blocks ? 1 : 0}${cats.structure ? 1 : 0}${cats.smt ? 1 : 0}${cats.sessions ? 1 : 0}`;
+}
+
+export function computeConceptOverlayFingerprint(
+  overlay: SyncConceptOverlayPayload | null | undefined,
+): string {
+  if (!overlay || !overlay.enabled) return "off";
+  const cIds = overlay.concepts.map((c) => `${c.id}:${conceptSig(c)}`).join(",");
+  const rIds = overlay.reactions.map((r) => `${r.id}:${r.headline}`).join(",");
+  const chk = overlay.checklist
+    ? `${overlay.checklist.overallStatus}|${overlay.checklist.grade}|${overlay.checklist.headline}|${overlay.checklist.steps.map((s) => `${s.status}:${s.reason}`).join(";")}`
+    : "none";
+  const lc = overlay.liveCoach
+    ? `${overlay.liveCoach.positionId}:${overlay.liveCoach.liveR ?? ""}:${overlay.liveCoach.stopStatus}:${overlay.liveCoach.stopNote}:${overlay.liveCoach.partials.map((p) => (p.reached ? 1 : 0)).join("")}`
+    : "none";
+  const cr = overlay.closedReview
+    ? `${overlay.closedReview.tradeId}:${overlay.closedReview.planFollowed}:${overlay.closedReview.rrAchieved ?? ""}`
+    : "none";
+  return `${overlay.mode}|${overlay.practiceRevealed ? 1 : 0}|${overlay.density}|${overlay.showReactionNotes ? 1 : 0}|${categoriesSig(overlay.categories)}|${overlay.pairedSymbol ?? ""}|${cIds}|${rIds}|${chk}|${lc}|${cr}`;
+}
+
+/**
+ * Builds a minimal per-concept (by id + status/fields) delta between two active
+ * concept overlays so normal replay ticks average ~1.3–1.6 KB instead of 28–37 KB.
+ */
+export function buildConceptOverlayDelta(
+  prev: SyncConceptOverlayPayload,
+  next: SyncConceptOverlayPayload,
+): SyncConceptOverlayDelta {
+  const prevConcepts = new Map(prev.concepts.map((c) => [c.id, conceptSig(c)]));
+  const nextConcepts = new Map(next.concepts.map((c) => [c.id, conceptSig(c)]));
+  const conceptsUpserted = next.concepts.filter((c) => prevConcepts.get(c.id) !== nextConcepts.get(c.id));
+  const conceptsRemovedIds = prev.concepts.filter((c) => !nextConcepts.has(c.id)).map((c) => c.id);
+
+  const prevReactions = new Map(prev.reactions.map((r) => [r.id, r.headline]));
+  const nextReactions = new Map(next.reactions.map((r) => [r.id, r.headline]));
+  const reactionsUpserted = next.reactions.filter((r) => prevReactions.get(r.id) !== nextReactions.get(r.id));
+  const reactionsRemovedIds = prev.reactions.filter((r) => !nextReactions.has(r.id)).map((r) => r.id);
+
+  const delta: SyncConceptOverlayDelta = { enabled: true };
+  if (prev.mode !== next.mode) delta.mode = next.mode;
+  if (prev.practiceRevealed !== next.practiceRevealed) delta.practiceRevealed = next.practiceRevealed;
+  if (prev.density !== next.density) delta.density = next.density;
+  if (prev.showReactionNotes !== next.showReactionNotes) delta.showReactionNotes = next.showReactionNotes;
+  if (categoriesSig(prev.categories) !== categoriesSig(next.categories)) delta.categories = next.categories;
+  if (prev.pairedSymbol !== next.pairedSymbol) delta.pairedSymbol = next.pairedSymbol;
+  if (conceptsUpserted.length > 0) delta.conceptsUpserted = conceptsUpserted;
+  if (conceptsRemovedIds.length > 0) delta.conceptsRemovedIds = conceptsRemovedIds;
+  if (reactionsUpserted.length > 0) delta.reactionsUpserted = reactionsUpserted;
+  if (reactionsRemovedIds.length > 0) delta.reactionsRemovedIds = reactionsRemovedIds;
+  if (JSON.stringify(prev.checklist) !== JSON.stringify(next.checklist)) delta.checklist = next.checklist;
+  if (JSON.stringify(prev.liveCoach) !== JSON.stringify(next.liveCoach)) delta.liveCoach = next.liveCoach;
+  if (JSON.stringify(prev.closedReview) !== JSON.stringify(next.closedReview)) delta.closedReview = next.closedReview;
+  if (next.fingerprint) delta.fingerprint = next.fingerprint;
+  return delta;
+}
+
+export function applyConceptOverlayDelta(
+  base: SyncConceptOverlayPayload,
+  delta: SyncConceptOverlayDelta,
+  currentTime: number,
+): SyncConceptOverlayPayload | null {
+  if (!delta.enabled) return null;
+
+  const removedConceptSet = new Set(delta.conceptsRemovedIds ?? []);
+  const conceptMap = new Map<string, ConceptObject>();
+  for (const c of base.concepts) {
+    if (!removedConceptSet.has(c.id)) conceptMap.set(c.id, c);
+  }
+  for (const c of delta.conceptsUpserted ?? []) {
+    conceptMap.set(c.id, c);
+  }
+
+  const removedReactionSet = new Set(delta.reactionsRemovedIds ?? []);
+  const reactionMap = new Map<string, ReactionEvent>();
+  for (const r of base.reactions) {
+    if (!removedReactionSet.has(r.id)) reactionMap.set(r.id, r);
+  }
+  for (const r of delta.reactionsUpserted ?? []) {
+    reactionMap.set(r.id, r);
+  }
+
+  const merged: SyncConceptOverlayPayload = {
+    enabled: true,
+    mode: delta.mode ?? base.mode,
+    practiceRevealed: delta.practiceRevealed ?? base.practiceRevealed,
+    density: delta.density ?? base.density,
+    showReactionNotes: delta.showReactionNotes ?? base.showReactionNotes,
+    categories: delta.categories !== undefined ? delta.categories : base.categories,
+    pairedSymbol: delta.pairedSymbol !== undefined ? delta.pairedSymbol : base.pairedSymbol,
+    concepts: Array.from(conceptMap.values()),
+    reactions: Array.from(reactionMap.values()),
+    checklist: delta.checklist !== undefined ? delta.checklist : base.checklist,
+    liveCoach: delta.liveCoach !== undefined ? delta.liveCoach : base.liveCoach,
+    closedReview: delta.closedReview !== undefined ? delta.closedReview : base.closedReview,
+    fingerprint: delta.fingerprint ?? base.fingerprint,
+  };
+  return clampConceptOverlayToReplayTime(merged, currentTime);
+}
+
 export interface SyncPayloadBase {
   kind?: SyncPayloadKind;
   seq?: number;
@@ -322,6 +521,8 @@ export interface SyncPayloadBase {
   candles: CandleData[];
   candleDelta?: CandleData[];
   viewport?: SyncViewportRange | null;
+  conceptOverlay?: SyncConceptOverlayPayload | null;
+  conceptDelta?: SyncConceptOverlayDelta | null;
 }
 
 export interface PublishedSyncMeta {
@@ -332,13 +533,15 @@ export interface PublishedSyncMeta {
   currentTime: number;
   lastCandleTime: number;
   candleCount: number;
+  conceptFingerprint?: string;
+  lastConceptOverlay?: SyncConceptOverlayPayload | null;
 }
 
 /**
  * Builds either a lightweight `"delta"` payload (only changed/appended candles
- * since `prev.lastCandleTime`, naturally batching multiple ticks in slow mode)
- * or a `"full"` snapshot (on initial load, symbol/TF/chartType change, rewind,
- * big jump, or explicit resync).
+ * since `prev.lastCandleTime` plus per-concept id/status deltas) or a `"full"`
+ * snapshot (on initial load, symbol/TF/chartType change, rewind, jump, or resync).
+ * When Concepts are OFF, emits zero concept payload (`undefined`).
  */
 export function buildIncrementalSyncPayload<T extends SyncPayloadBase>(
   prev: PublishedSyncMeta | null,
@@ -352,6 +555,14 @@ export function buildIncrementalSyncPayload<T extends SyncPayloadBase>(
     nextFull.timeframe,
     maxCandles,
   );
+  const safeConceptOverlay = clampConceptOverlayToReplayTime(
+    nextFull.conceptOverlay,
+    nextFull.currentTime,
+  );
+  const conceptFingerprint = computeConceptOverlayFingerprint(safeConceptOverlay);
+  const stampedOverlay = safeConceptOverlay
+    ? { ...safeConceptOverlay, fingerprint: conceptFingerprint }
+    : null;
   const seq = nextFull.seq ?? (prev ? prev.seq + 1 : 1);
   const lastCandleTime = safeCandles.length > 0 ? safeCandles[safeCandles.length - 1].time : 0;
   const meta: PublishedSyncMeta = {
@@ -362,6 +573,8 @@ export function buildIncrementalSyncPayload<T extends SyncPayloadBase>(
     currentTime: nextFull.currentTime,
     lastCandleTime,
     candleCount: safeCandles.length,
+    conceptFingerprint,
+    lastConceptOverlay: stampedOverlay,
   };
 
   const canDelta =
@@ -386,6 +599,23 @@ export function buildIncrementalSyncPayload<T extends SyncPayloadBase>(
     delta.reverse();
 
     if (delta.length > 0 && delta.length <= SYNC_MAX_DELTA_CANDLES) {
+      const overlayUnchanged = prev.conceptFingerprint === conceptFingerprint;
+      let conceptOverlayOut: SyncConceptOverlayPayload | null | undefined = undefined;
+      let conceptDeltaOut: SyncConceptOverlayDelta | null | undefined = undefined;
+
+      if (!overlayUnchanged) {
+        if (!stampedOverlay) {
+          // Transitioning ON -> OFF: explicitly clear remote overlay once
+          conceptOverlayOut = null;
+        } else if (prev.lastConceptOverlay && prev.lastConceptOverlay.enabled) {
+          // True per-concept id/status delta
+          conceptDeltaOut = buildConceptOverlayDelta(prev.lastConceptOverlay, stampedOverlay);
+        } else {
+          // Transitioning OFF -> ON: send full concept snapshot once
+          conceptOverlayOut = stampedOverlay;
+        }
+      }
+
       const deltaPayload: T = {
         ...nextFull,
         kind: "delta",
@@ -394,11 +624,14 @@ export function buildIncrementalSyncPayload<T extends SyncPayloadBase>(
         maxCandles,
         candles: [],
         candleDelta: delta,
+        conceptOverlay: conceptOverlayOut,
+        conceptDelta: conceptDeltaOut,
       };
       return { payload: deltaPayload, meta };
     }
   }
 
+  // Full snapshot: omit conceptOverlay entirely when Concepts are OFF (zero payload)
   const fullPayload: T = {
     ...nextFull,
     kind: "full",
@@ -407,6 +640,8 @@ export function buildIncrementalSyncPayload<T extends SyncPayloadBase>(
     maxCandles,
     candles: safeCandles,
     candleDelta: undefined,
+    conceptOverlay: stampedOverlay ?? undefined,
+    conceptDelta: undefined,
   };
   return { payload: fullPayload, meta };
 }
@@ -454,11 +689,17 @@ export function applySyncPayload<T extends SyncPayloadBase>(
       incoming.timeframe,
       maxCandles,
     );
+    const safeOverlay = clampConceptOverlayToReplayTime(
+      incoming.conceptOverlay,
+      incoming.currentTime,
+    );
     const nextState: T = {
       ...incoming,
       kind: "full",
       candles: safeCandles,
       candleDelta: undefined,
+      conceptOverlay: safeOverlay,
+      conceptDelta: undefined,
     };
     return {
       status: "applied",
@@ -541,11 +782,36 @@ export function applySyncPayload<T extends SyncPayloadBase>(
   }
 
   const finalCandles = clampCandlesToReplayTime(merged, incoming.currentTime, incoming.timeframe, maxCandles);
+
+  let nextOverlay: SyncConceptOverlayPayload | null;
+  if (incoming.conceptDelta !== undefined) {
+    if (incoming.conceptDelta === null || !incoming.conceptDelta.enabled) {
+      nextOverlay = null;
+    } else if (!current.conceptOverlay || !current.conceptOverlay.enabled) {
+      return {
+        status: "needs_resync",
+        updateMode: "none",
+        state: current,
+        appliedCandles: [],
+        needsResync: true,
+        reason: "missing_concept_base",
+      };
+    } else {
+      nextOverlay = applyConceptOverlayDelta(current.conceptOverlay, incoming.conceptDelta, incoming.currentTime);
+    }
+  } else if (incoming.conceptOverlay !== undefined) {
+    nextOverlay = clampConceptOverlayToReplayTime(incoming.conceptOverlay, incoming.currentTime);
+  } else {
+    nextOverlay = clampConceptOverlayToReplayTime(current.conceptOverlay, incoming.currentTime);
+  }
+
   const nextState: T = {
     ...incoming,
     kind: "full",
     candles: finalCandles,
     candleDelta: undefined,
+    conceptOverlay: nextOverlay,
+    conceptDelta: undefined,
   };
 
   return {

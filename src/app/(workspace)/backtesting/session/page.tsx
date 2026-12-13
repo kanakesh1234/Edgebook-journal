@@ -28,6 +28,7 @@ import { I } from "@/components/backtesting/tv-icons";
 import { QrSyncPopover, PhoneSyncPill } from "@/components/backtesting/qr-sync-popover";
 import { backtestSyncTransport, getPaneVisibleRange, subscribePaneVisibleRange, type BacktestSyncSnapshot, type HostConnectionState, type SyncTransportMode } from "@/lib/backtesting/sync-transport";
 import { CommandDeduplicator, buildIncrementalSyncPayload, clampCandlesToReplayTime, type PublishedSyncMeta } from "@/lib/backtesting/sync-protocol";
+import { buildConceptOverlayForSync } from "@/lib/backtesting/sync-concepts";
 import { publishDebounceMsForMode } from "@/lib/backtesting/sync-supabase";
 import { getChartAppearance, subscribeChartAppearance } from "@/lib/backtesting/appearance";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
@@ -176,6 +177,26 @@ function BacktestWorkspaceInner() {
       indicators: useIndicators.getState().list,
       positions: st.openPositions.filter((p) => p.symbol === sym),
       trades: st.closedTrades.filter((t) => t.symbol === sym),
+      conceptOverlay: buildConceptOverlayForSync({
+        symbol: sym,
+        chartTimeframe: tf,
+        currentTime: st.currentTime,
+        allCandles: st.allCandles,
+        historyCandles: st.historyCandles,
+        hourlyHistoryCandles: st.hourlyHistoryCandles,
+        dailyHistoryCandles: st.dailyHistoryCandles,
+        availableSymbols: [
+          ...st.panes.map((p) => p.symbol).filter(Boolean),
+          ...st.instruments,
+        ],
+        openPositions: st.openPositions,
+        closedTrades: st.closedTrades,
+        ui: useConceptEngineUI.getState(),
+        visibleWindow:
+          trimmed.length > 0
+            ? { minTime: trimmed[0].time, maxTime: st.currentTime }
+            : null,
+      }),
       updatedAt: now,
     };
   };
@@ -368,6 +389,9 @@ function BacktestWorkspaceInner() {
           if (!st.playing) st.stepBack();
         } else if (ctrl.type === "set-speed") {
           st.setSpeed(ctrl.speed as Parameters<typeof st.setSpeed>[0]);
+        } else if (ctrl.type === "set-practice-reveal") {
+          useConceptEngineUI.getState().setPracticeRevealed(ctrl.revealed);
+          schedulePublish(true, false);
         } else if (ctrl.type === "request-resync") {
           schedulePublish(true, true);
         }
@@ -405,6 +429,7 @@ function BacktestWorkspaceInner() {
 
     const unsubStore = useBacktest.subscribe(() => schedulePublish(false, false));
     const unsubInd = useIndicators.subscribe(() => schedulePublish(false, false));
+    const unsubConceptUi = useConceptEngineUI.subscribe(() => schedulePublish(false, false));
     const unsubAppearance = subscribeChartAppearance(() => schedulePublish(false, false));
     const unsubViewport = subscribePaneVisibleRange(
       paneId,
@@ -420,6 +445,7 @@ function BacktestWorkspaceInner() {
       unsubHost();
       unsubStore();
       unsubInd();
+      unsubConceptUi();
       unsubAppearance();
       unsubViewport();
       window.removeEventListener("pagehide", onPageHide);

@@ -18,6 +18,8 @@ import {
   type RemoteConnectionState,
   type SupabaseChannelAuth,
   type SyncCommandEnvelope,
+  type SyncConceptOverlayDelta,
+  type SyncConceptOverlayPayload,
   type SyncPaneSummary,
   type SyncPayloadKind,
   type SyncRevokeReason,
@@ -32,6 +34,8 @@ export type {
   RemoteConnectionState,
   SupabaseChannelAuth,
   SyncCommandEnvelope,
+  SyncConceptOverlayDelta,
+  SyncConceptOverlayPayload,
   SyncPaneSummary,
   SyncPayloadKind,
   SyncRevokeReason,
@@ -69,6 +73,8 @@ export interface BacktestSyncSnapshot {
   indicators: IndicatorInst[];
   positions: SimPosition[];
   trades: SimTrade[];
+  conceptOverlay?: SyncConceptOverlayPayload | null;
+  conceptDelta?: SyncConceptOverlayDelta | null;
   updatedAt: number;
 }
 

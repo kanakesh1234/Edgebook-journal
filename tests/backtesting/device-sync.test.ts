@@ -1,13 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import {
   CommandDeduplicator,
   PerDeviceRateLimiter,
+  SYNC_MAX_CONCEPTS,
+  SYNC_MAX_REACTIONS,
   SYNC_SESSION_TTL_MS,
   applySyncPayload,
   buildIncrementalSyncPayload,
   clampCandlesToReplayTime,
+  clampConceptOverlayToReplayTime,
   computeReconnectDelayMs,
   formatExpiryCountdown,
   isAllowedBacktestControl,
@@ -17,9 +22,12 @@ import {
   mapHostViewportToRemote,
   pruneActivePeers,
   type SupabaseChannelAuth,
+  type SyncConceptOverlayPayload,
   type SyncPayloadBase,
   type SyncTransportMode,
 } from "@/lib/backtesting/sync-protocol";
+import { buildConceptOverlayForSync, filterConceptsForDisplay, type SyncConceptUiPrefs } from "@/lib/backtesting/sync-concepts";
+import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
 import {
   getPaneVisibleRange,
   setPaneVisibleRange,
@@ -34,10 +42,18 @@ import {
   type SupabaseClientFactory,
 } from "@/lib/backtesting/sync-supabase";
 import {
+  BT_SYNC_JWT_AUDIENCE,
+  BT_SYNC_JWT_USE,
   channelTopicForToken,
   mintSupabaseSyncJwt,
   verifySupabaseSyncJwt,
 } from "@/lib/server/supabase-sync-auth";
+import {
+  USER_RLS_JWT_AUDIENCE,
+  USER_RLS_JWT_USE,
+  mintEdgebookRlsJwt,
+  verifyEdgebookRlsJwt,
+} from "@/lib/supabase/rls-jwt";
 import type { CandleData } from "@/lib/backtesting/data/types";
 
 function mkBar(time: number, close: number): CandleData {
@@ -656,15 +672,570 @@ test("M2.5: SupabaseRealtimeAdapter handles Presence, snapshot delivery, dedupe,
 
   const fallbackBus = createMockRealtimeBus();
   fallbackBus.setForceStatus("CHANNEL_ERROR");
-  const fallbackAdapter = new SupabaseRealtimeAdapter(fallbackBus.factory);
+  const fallbackAdapter = new SupabaseRealtimeAdapter(fallbackBus.factory, { maxTransientRetries: 1, retryDelayMs: 5 });
   const fallbacks: Array<{ mode: SyncTransportMode; reason: string }> = [];
   const unsubFallback = fallbackAdapter.subscribeHost("tok_fallback_test_123", auth, {
     onControl: () => {},
     onPeerStatus: () => {},
     onFallbackMode: (mode, reason) => fallbacks.push({ mode, reason }),
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 40));
   assert.equal(fallbacks.length, 1);
   assert.equal(fallbacks[0].mode, "poll");
   unsubFallback();
+});
+
+test("Key Separation Audit: backtesting sync token has no sub, distinct aud/use, and is denied by every staged RLS policy", () => {
+  const { privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const now = 1_760_000_000_000;
+
+  const syncToken = mintSupabaseSyncJwt({
+    token: "tok_isolation_123456",
+    role: "client",
+    clientId: "dev_phone9",
+    expiresAt: now + 60 * 60 * 1000,
+    now,
+    config: {
+      url: "https://example.supabase.co",
+      publishableKey: "test-key",
+      privateKeyPem,
+      keyId: "11111111-2222-3333-4444-555555555555",
+      privateChannel: true,
+    },
+  });
+
+  const userRlsToken = mintEdgebookRlsJwt({
+    session: { email: "trader@example.com", sub: "google-sub-123" },
+    ttlSeconds: 900,
+    nowMs: now,
+    config: {
+      url: "https://example.supabase.co",
+      publishableKey: "test-key",
+      privateKeyPem,
+      keyId: "11111111-2222-3333-4444-555555555555",
+    },
+  });
+
+  const decodePayload = (jwt: string) =>
+    JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString("utf8")) as Record<string, unknown>;
+  const syncClaims = decodePayload(syncToken.jwt);
+  const userClaims = decodePayload(userRlsToken.jwt);
+
+  // 1. Distinct audiences, explicit token_use, and short TTL caps
+  assert.equal(syncClaims.aud, BT_SYNC_JWT_AUDIENCE);
+  assert.equal(syncClaims.token_use, BT_SYNC_JWT_USE);
+  assert.notEqual(syncClaims.aud, userClaims.aud);
+  assert.equal(userClaims.aud, USER_RLS_JWT_AUDIENCE);
+  assert.equal(userClaims.token_use, USER_RLS_JWT_USE);
+  assert.equal("sub" in syncClaims, false, "backtesting sync token must carry NO sub claim");
+  assert.equal("bt_channel" in userClaims, false, "user RLS token must carry NO bt_channel claim");
+  assert.equal("bt_token" in userClaims, false, "user RLS token must carry NO bt_token claim");
+
+  // 2. Bidirectional wrong-purpose rejection
+  const syncAsUser = verifyEdgebookRlsJwt({ jwt: syncToken.jwt, privateKeyPem, nowMs: now + 1_000 });
+  assert.equal(syncAsUser.valid, false);
+  if (!syncAsUser.valid) assert.equal(syncAsUser.reason, "wrong_token_purpose");
+
+  const userAsSync = verifySupabaseSyncJwt({
+    jwt: userRlsToken.jwt,
+    expectedChannel: syncToken.channel,
+    privateKeyPem,
+    now: now + 1_000,
+  });
+  assert.equal(userAsSync.valid, false);
+  if (!userAsSync.valid) assert.equal(userAsSync.reason, "wrong_token_purpose");
+
+  // 3. User RLS token cannot join any private backtesting channel (realtime.topic() = auth.jwt() ->> 'bt_channel')
+  assert.notEqual(userClaims.bt_channel, syncToken.channel);
+
+  // 4. Prove sync token is denied by EVERY RLS policy in the staged migration
+  const migrationPath = path.join(
+    process.cwd(),
+    "supabase",
+    "migrations",
+    "20261213000001_edgebook_core_schema.sql",
+  );
+  const sql = fs.readFileSync(migrationPath, "utf8");
+  const policyBlocks = [...sql.matchAll(/create\s+policy\s+"([^"]+)"\s+on\s+public\.([a-z0-9_]+)([\s\S]*?);/gi)];
+  assert.ok(policyBlocks.length >= 14, `expected at least 14 RLS policies, found ${policyBlocks.length}`);
+
+  // In Postgres, auth.uid() evaluates to NULL when JWT has no `sub`, so every `= auth.uid()` comparison is UNKNOWN/FALSE.
+  const authUid = typeof syncClaims.sub === "string" ? syncClaims.sub : null;
+  assert.equal(authUid, null);
+  for (const [, policyName, tableName, body] of policyBlocks) {
+    const gatesOnAuthUid = /auth\.uid\(\)/i.test(body);
+    assert.equal(
+      gatesOnAuthUid,
+      true,
+      `Policy ${policyName} on public.${tableName} must reference auth.uid() so a sub-less sync token is denied`,
+    );
+  }
+
+  // 5. Tamper & expiry rejection for user RLS token
+  const uParts = userRlsToken.jwt.split(".");
+  const uTampered = `${uParts[0]}.${uParts[1].slice(0, -2)}ZZ.${uParts[2]}`;
+  assert.equal(verifyEdgebookRlsJwt({ jwt: uTampered, privateKeyPem, nowMs: now + 1_000 }).valid, false);
+  const uExpired = verifyEdgebookRlsJwt({ jwt: userRlsToken.jwt, privateKeyPem, nowMs: now + 901_000 });
+  assert.equal(uExpired.valid, false);
+  if (!uExpired.valid) assert.equal(uExpired.reason, "expired");
+});
+
+/* ---------------- M3: Concept Engine, SMT, Reaction Notes, Checklist & Coach Remote Sync ---------------- */
+
+function mkConcept(id: string, startTime: number, confirmedAt = startTime): ConceptObject {
+  return {
+    id,
+    symbol: "MNQ",
+    type: "bisi",
+    category: "fvg",
+    timeframe: "1m",
+    direction: "bullish",
+    status: "active",
+    startTime,
+    endTime: null,
+    confirmedAt,
+    high: 21010,
+    low: 21000,
+    midpoint: 21005,
+    label: "1m BISI",
+    priority: 5,
+    reason: "Three-candle bullish imbalance leaving price untested.",
+    lectureRef: "ICT 2022 Mentorship",
+  };
+}
+
+function mkReaction(id: string, conceptId: string, time: number): ReactionEvent {
+  return {
+    id,
+    conceptId,
+    symbol: "MNQ",
+    time,
+    price: 21005,
+    kind: "ce_respect",
+    headline: "Respected BISI CE",
+    detail: "Price tapped CE and rejected cleanly.",
+    confluenceIds: [],
+  };
+}
+
+function mkDefaultUiPrefs(overrides: Partial<SyncConceptUiPrefs> = {}): SyncConceptUiPrefs {
+  return {
+    enabled: true,
+    mode: "learn",
+    practiceRevealed: false,
+    density: "normal",
+    showReactionNotes: true,
+    categories: {
+      liquidity: true,
+      fvg: true,
+      blocks: true,
+      structure: true,
+      smt: true,
+      sessions: true,
+    },
+    timeframes: {
+      "1m": true,
+      "5m": true,
+      "15m": true,
+      "1h": true,
+      "4h": true,
+      "1D": true,
+      "1W": true,
+    },
+    showSwept: false,
+    showUnqualifiedFpfvg: true,
+    ...overrides,
+  };
+}
+
+test("M3: clampConceptOverlayToReplayTime enforces strict zero-lookahead and Practice-mode redaction", () => {
+  const replayTime = 1_700_000_120;
+  const overlay: SyncConceptOverlayPayload = {
+    enabled: true,
+    mode: "learn",
+    practiceRevealed: false,
+    density: "normal",
+    showReactionNotes: true,
+    pairedSymbol: "MES",
+    concepts: [
+      mkConcept("c_past", 1_700_000_060, 1_700_000_120),
+      mkConcept("c_future_confirm", 1_700_000_060, 1_700_000_180), // future confirmedAt must be stripped
+      mkConcept("c_future_start", 1_700_000_180, 1_700_000_180),   // future startTime must be stripped
+    ],
+    reactions: [
+      mkReaction("r_past", "c_past", 1_700_000_120),
+      mkReaction("r_future", "c_past", 1_700_000_180),             // future reaction must be stripped
+      mkReaction("r_orphan", "c_future_start", 1_700_000_060),     // reaction referencing stripped concept must be stripped
+    ],
+    checklist: null,
+    liveCoach: null,
+    closedReview: null,
+  };
+
+  const clamped = clampConceptOverlayToReplayTime(overlay, replayTime);
+  assert.ok(clamped);
+  assert.deepEqual(clamped.concepts.map((c) => c.id), ["c_past"]);
+  assert.deepEqual(clamped.reactions.map((r) => r.id), ["r_past"]);
+
+  // Practice mode before Reveal redacts all concepts, reactions, checklist, and coach
+  const practiceHidden = clampConceptOverlayToReplayTime(
+    { ...overlay, mode: "practice", practiceRevealed: false },
+    replayTime,
+  );
+  assert.ok(practiceHidden);
+  assert.equal(practiceHidden.concepts.length, 0);
+  assert.equal(practiceHidden.reactions.length, 0);
+  assert.equal(practiceHidden.checklist, null);
+  assert.equal(practiceHidden.liveCoach, null);
+  assert.equal(practiceHidden.closedReview, null);
+
+  // Disabled overlay returns null
+  assert.equal(clampConceptOverlayToReplayTime({ ...overlay, enabled: false }, replayTime), null);
+});
+
+test("M3: unchanged concept overlay is omitted on delta ticks and carried forward on remote", () => {
+  const overlay: SyncConceptOverlayPayload = {
+    enabled: true,
+    mode: "learn",
+    practiceRevealed: false,
+    density: "normal",
+    showReactionNotes: true,
+    pairedSymbol: "MES",
+    concepts: [mkConcept("c1", 1_700_000_060, 1_700_000_120)],
+    reactions: [mkReaction("r1", "c1", 1_700_000_120)],
+    checklist: null,
+    liveCoach: null,
+    closedReview: null,
+  };
+
+  const full1 = mkSnap({ seq: 1, conceptOverlay: overlay });
+  const b1 = buildIncrementalSyncPayload(null, full1);
+  assert.equal(b1.payload.kind, "full");
+  assert.equal(b1.payload.conceptOverlay?.concepts.length, 1);
+
+  // Next bar with identical overlay -> delta omits conceptOverlay (undefined) to keep tick ~1 KB
+  const full2 = mkSnap({
+    seq: 2,
+    currentTime: 1_700_000_180,
+    candles: [...full1.candles, mkBar(1_700_000_180, 21015)],
+    conceptOverlay: overlay,
+  });
+  const b2 = buildIncrementalSyncPayload(b1.meta, full2);
+  assert.equal(b2.payload.kind, "delta");
+  assert.equal(b2.payload.conceptOverlay, undefined);
+
+  // Remote applies full then delta -> carries forward the existing overlay cleanly
+  const r1 = applySyncPayload(null, b1.payload);
+  const r2 = applySyncPayload(r1.state, b2.payload);
+  assert.equal(r2.status, "applied");
+  assert.equal(r2.state?.conceptOverlay?.concepts.length, 1);
+  assert.equal(r2.state?.conceptOverlay?.concepts[0].id, "c1");
+
+  // Turning Concepts OFF emits explicit null and clears remote overlay
+  const full3 = mkSnap({
+    seq: 3,
+    currentTime: 1_700_000_240,
+    candles: [...full2.candles, mkBar(1_700_000_240, 21020)],
+    conceptOverlay: null,
+  });
+  const b3 = buildIncrementalSyncPayload(b2.meta, full3);
+  assert.equal(b3.payload.conceptOverlay, null);
+  const r3 = applySyncPayload(r2.state, b3.payload);
+  assert.equal(r3.state?.conceptOverlay, null);
+});
+
+test("M3: buildConceptOverlayForSync enforces size budget (<65 KB), caps, and zero-overhead OFF path", () => {
+  // 600 realistic 1m MNQ + MES bars crossing NY 9:30 Open
+  const startTs = Math.floor(Date.parse("2026-12-01T08:00:00-05:00") / 1000);
+  const mnq: CandleData[] = [];
+  const mes: CandleData[] = [];
+  let pN = 21200;
+  let pE = 6050;
+  for (let i = 0; i < 600; i++) {
+    const t = startTs + i * 60;
+    const wave = Math.sin(i / 7) * 6 + Math.cos(i / 19) * 10;
+    const openN = pN;
+    const closeN = +(pN + wave * 0.35 + (i % 13 === 0 ? 12 : -1.5)).toFixed(2);
+    mnq.push({ time: t, open: openN, high: Math.max(openN, closeN) + 5, low: Math.min(openN, closeN) - 5, close: closeN, volume: 250 });
+    pN = closeN;
+
+    const openE = pE;
+    const closeE = +(pE + wave * 0.1 + (i % 17 === 0 ? -3 : 0.4)).toFixed(2);
+    mes.push({ time: t, open: openE, high: Math.max(openE, closeE) + 1.5, low: Math.min(openE, closeE) - 1.5, close: closeE, volume: 400 });
+    pE = closeE;
+  }
+  const replayTime = mnq[mnq.length - 1].time;
+
+  // Concepts OFF returns null immediately (zero overhead, v1 untouched)
+  const off = buildConceptOverlayForSync({
+    symbol: "MNQ",
+    currentTime: replayTime,
+    allCandles: { MNQ: mnq, MES: mes },
+    historyCandles: {},
+    hourlyHistoryCandles: {},
+    dailyHistoryCandles: {},
+    availableSymbols: ["MNQ", "MES"],
+    openPositions: [],
+    closedTrades: [],
+    ui: mkDefaultUiPrefs({ enabled: false }),
+  });
+  assert.equal(off, null);
+
+  // Concepts ON at full density stays capped and well below Supabase's 256 KB Broadcast cap
+  const on = buildConceptOverlayForSync({
+    symbol: "MNQ",
+    currentTime: replayTime,
+    allCandles: { MNQ: mnq, MES: mes },
+    historyCandles: {},
+    hourlyHistoryCandles: {},
+    dailyHistoryCandles: {},
+    availableSymbols: ["MNQ", "MES"],
+    openPositions: [],
+    closedTrades: [],
+    ui: mkDefaultUiPrefs({ enabled: true, density: "full" }),
+  });
+  assert.ok(on);
+  assert.equal(on.pairedSymbol, "MES");
+  assert.ok(on.concepts.length > 0 && on.concepts.length <= SYNC_MAX_CONCEPTS);
+  assert.ok(on.reactions.length <= SYNC_MAX_REACTIONS);
+  assert.ok(on.checklist !== null && on.checklist.steps.length === 6);
+  assert.ok(on.concepts.every((c) => c.startTime <= replayTime && (c.confirmedAt ?? c.startTime) <= replayTime));
+  assert.ok(on.reactions.every((r) => r.time <= replayTime));
+
+  const payloadBytes = Buffer.byteLength(JSON.stringify(on), "utf8");
+  assert.ok(payloadBytes < 65_000, `expected M3 overlay < 65 KB, got ${payloadBytes} B`);
+});
+
+test("M3: true per-id/status conceptDelta ordering, resync on gap, and zero-lookahead on remote", () => {
+  assert.equal(isAllowedBacktestControl({ type: "set-practice-reveal", revealed: true }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-practice-reveal", revealed: "yes" }), false);
+
+  const c1 = mkConcept("c1", 1_700_000_060, 1_700_000_120);
+  const c2 = mkConcept("c2", 1_700_000_060, 1_700_000_120);
+  const overlay1: SyncConceptOverlayPayload = {
+    enabled: true,
+    mode: "learn",
+    practiceRevealed: false,
+    density: "normal",
+    showReactionNotes: true,
+    pairedSymbol: "MES",
+    concepts: [c1, c2],
+    reactions: [mkReaction("r1", "c1", 1_700_000_120)],
+    checklist: null,
+    liveCoach: null,
+    closedReview: null,
+  };
+
+  const b1 = buildIncrementalSyncPayload(null, mkSnap({ seq: 1, conceptOverlay: overlay1 }));
+  assert.equal(b1.payload.kind, "full");
+  const r1 = applySyncPayload(null, b1.payload);
+  assert.equal(r1.status, "applied");
+
+  // Next tick: c1 changes status to "mitigated", c2 is removed, c3 is added
+  const c1Mitigated: ConceptObject = { ...c1, status: "mitigated", endTime: 1_700_000_180 };
+  const c3 = mkConcept("c3", 1_700_000_180, 1_700_000_180);
+  const overlay2: SyncConceptOverlayPayload = {
+    ...overlay1,
+    concepts: [c1Mitigated, c3],
+    reactions: [mkReaction("r1", "c1", 1_700_000_120), mkReaction("r2", "c3", 1_700_000_180)],
+  };
+  const b2 = buildIncrementalSyncPayload(
+    b1.meta,
+    mkSnap({
+      seq: 2,
+      currentTime: 1_700_000_180,
+      candles: [...mkSnap().candles, mkBar(1_700_000_180, 21015)],
+      conceptOverlay: overlay2,
+    }),
+  );
+  assert.equal(b2.payload.kind, "delta");
+  assert.equal(b2.payload.conceptOverlay, undefined);
+  assert.ok(b2.payload.conceptDelta);
+  assert.deepEqual(b2.payload.conceptDelta.conceptsUpserted?.map((c) => c.id), ["c1", "c3"]);
+  assert.deepEqual(b2.payload.conceptDelta.conceptsRemovedIds, ["c2"]);
+  assert.deepEqual(b2.payload.conceptDelta.reactionsUpserted?.map((r) => r.id), ["r2"]);
+
+  const r2 = applySyncPayload(r1.state, b2.payload);
+  assert.equal(r2.status, "applied");
+  assert.deepEqual(r2.state?.conceptOverlay?.concepts.map((c) => `${c.id}:${c.status}`), ["c1:mitigated", "c3:active"]);
+  assert.deepEqual(r2.state?.conceptOverlay?.reactions.map((r) => r.id), ["r1", "r2"]);
+
+  // Zero lookahead through conceptDelta: a future concept inside conceptsUpserted is stripped
+  const leakyDelta = mkSnap({
+    kind: "delta",
+    seq: 3,
+    baseSeq: 2,
+    currentTime: 1_700_000_180,
+    candles: [],
+    candleDelta: [mkBar(1_700_000_180, 21015)],
+    conceptOverlay: undefined,
+    conceptDelta: {
+      enabled: true,
+      conceptsUpserted: [mkConcept("c_future", 1_700_000_240, 1_700_000_240)],
+      reactionsUpserted: [mkReaction("r_future", "c_future", 1_700_000_240)],
+    },
+  });
+  const r3 = applySyncPayload(r2.state, leakyDelta);
+  assert.equal(r3.status, "applied");
+  assert.equal(r3.state?.conceptOverlay?.concepts.some((c) => c.id === "c_future"), false);
+  assert.equal(r3.state?.conceptOverlay?.reactions.some((r) => r.id === "r_future"), false);
+
+  // Missing seq gap triggers resync without corrupting remote concepts
+  const gap = applySyncPayload(
+    r3.state,
+    mkSnap({
+      kind: "delta",
+      seq: 7,
+      baseSeq: 6,
+      currentTime: 1_700_000_300,
+      candles: [],
+      candleDelta: [mkBar(1_700_000_300, 21030)],
+      conceptOverlay: undefined,
+      conceptDelta: { enabled: true, conceptsUpserted: [mkConcept("c_gap", 1_700_000_300, 1_700_000_300)] },
+    }),
+  );
+  assert.equal(gap.status, "needs_resync");
+  assert.equal(gap.state?.conceptOverlay?.concepts.some((c) => c.id === "c_gap"), false);
+});
+
+test("M3: Concepts OFF sends zero concept payload on both full and delta snapshots", () => {
+  const fullOff = mkSnap({ seq: 1, conceptOverlay: null });
+  const b1 = buildIncrementalSyncPayload(null, fullOff);
+  assert.equal(b1.payload.kind, "full");
+  assert.equal("conceptOverlay" in b1.payload && b1.payload.conceptOverlay !== undefined, false);
+  assert.equal(b1.payload.conceptDelta, undefined);
+  assert.equal(JSON.stringify(b1.payload).includes("conceptOverlay"), false);
+  assert.equal(JSON.stringify(b1.payload).includes("conceptDelta"), false);
+
+  const deltaOff = mkSnap({
+    seq: 2,
+    currentTime: 1_700_000_180,
+    candles: [...fullOff.candles, mkBar(1_700_000_180, 21015)],
+    conceptOverlay: null,
+  });
+  const b2 = buildIncrementalSyncPayload(b1.meta, deltaOff);
+  assert.equal(b2.payload.kind, "delta");
+  assert.equal(b2.payload.conceptOverlay, undefined);
+  assert.equal(b2.payload.conceptDelta, undefined);
+  assert.equal(JSON.stringify(b2.payload).includes("conceptOverlay"), false);
+});
+
+test("M3: host and remote have identical concept IDs and prices at the same replayTime, and local override stays local", () => {
+  const startTs = Math.floor(Date.parse("2026-12-01T08:00:00-05:00") / 1000);
+  const mnq: CandleData[] = [];
+  const mes: CandleData[] = [];
+  let pN = 21200;
+  let pE = 6050;
+  for (let i = 0; i < 180; i++) {
+    const t = startTs + i * 60;
+    const wave = Math.sin(i / 6) * 8 + Math.cos(i / 17) * 12;
+    const openN = pN;
+    const closeN = +(pN + wave * 0.4 + (i % 11 === 0 ? 14 : -1.5)).toFixed(2);
+    mnq.push({ time: t, open: openN, high: Math.max(openN, closeN) + 6, low: Math.min(openN, closeN) - 6, close: closeN, volume: 250 });
+    pN = closeN;
+    const openE = pE;
+    const closeE = +(pE + wave * 0.12 + (i % 13 === 0 ? -3 : 0.5)).toFixed(2);
+    mes.push({ time: t, open: openE, high: Math.max(openE, closeE) + 1.5, low: Math.min(openE, closeE) - 1.5, close: closeE, volume: 400 });
+    pE = closeE;
+  }
+
+  const hostUi = mkDefaultUiPrefs({ enabled: true, density: "full" });
+  let prevMeta: ReturnType<typeof buildIncrementalSyncPayload>["meta"] | null = null;
+  let remoteState: SyncPayloadBase | null = null;
+  let lastHostOverlay: SyncConceptOverlayPayload | null = null;
+
+  for (let step = 0; step < 5; step++) {
+    const barIdx = 140 + step;
+    const replayTime = mnq[barIdx].time;
+    const slicedMnq = mnq.slice(0, barIdx + 1);
+    const hostOverlay = buildConceptOverlayForSync({
+      symbol: "MNQ",
+      currentTime: replayTime,
+      allCandles: { MNQ: mnq, MES: mes },
+      historyCandles: {},
+      hourlyHistoryCandles: {},
+      dailyHistoryCandles: {},
+      availableSymbols: ["MNQ", "MES"],
+      openPositions: [],
+      closedTrades: [],
+      ui: hostUi,
+      visibleWindow: { minTime: slicedMnq[0].time, maxTime: replayTime },
+    });
+    assert.ok(hostOverlay);
+    lastHostOverlay = hostOverlay;
+
+    const built: ReturnType<typeof buildIncrementalSyncPayload> = buildIncrementalSyncPayload(
+      prevMeta,
+      mkSnap({
+        seq: step + 1,
+        currentTime: replayTime,
+        candles: slicedMnq,
+        conceptOverlay: hostOverlay,
+      }),
+    );
+    prevMeta = built.meta;
+    const applied: ReturnType<typeof applySyncPayload> = applySyncPayload(remoteState, built.payload);
+    assert.equal(applied.status, "applied");
+    remoteState = applied.state;
+  }
+
+  assert.ok(lastHostOverlay && remoteState?.conceptOverlay);
+  const hostSig = lastHostOverlay.concepts.map((c) => `${c.id}|${c.high}|${c.low}|${c.status}`);
+  const remoteSig = remoteState.conceptOverlay.concepts.map((c) => `${c.id}|${c.high}|${c.low}|${c.status}`);
+  assert.deepEqual(remoteSig, hostSig);
+
+  // Local Density & Layers override filters remote display without mutating host overlay or hostUi
+  const hostDensityBefore = hostUi.density;
+  const hostConceptCountBefore = lastHostOverlay.concepts.length;
+  const filteredMinimal = filterConceptsForDisplay(
+    remoteState.conceptOverlay.concepts,
+    remoteState.conceptOverlay.reactions,
+    {
+      density: "minimal",
+      categories: { liquidity: true, fvg: false, blocks: false, structure: false, smt: true, sessions: true },
+      showReactionNotes: false,
+    },
+  );
+  assert.equal(filteredMinimal.reactions.length, 0);
+  assert.equal(filteredMinimal.concepts.some((c) => c.category === "fvg" || c.category === "blocks"), false);
+  assert.equal(hostUi.density, hostDensityBefore);
+  assert.equal(lastHostOverlay.concepts.length, hostConceptCountBefore);
+});
+
+test("M3: chartTimeframe filtering runs before SYNC_MAX_CONCEPTS cap so 1m concepts never evict 5m concepts", () => {
+  const t0 = 1_700_000_000;
+  // Create 80 recent 1m concepts (more than SYNC_MAX_CONCEPTS = 60) plus 4 older 5m concepts
+  const concepts: ConceptObject[] = [];
+  for (let i = 0; i < 80; i++) {
+    concepts.push({
+      ...mkConcept(`c_1m_${i}`, t0 + 1000 + i * 60, t0 + 1000 + i * 60),
+      timeframe: "1m",
+      priority: 10,
+    });
+  }
+  const fiveMinIds = ["c_5m_smt", "c_5m_sibi", "c_5m_eql", "c_15m_smt"];
+  concepts.push(
+    { ...mkConcept("c_5m_smt", t0 + 300, t0 + 300), timeframe: "5m", category: "smt", type: "smt_divergence", priority: 6 },
+    { ...mkConcept("c_5m_sibi", t0 + 300, t0 + 300), timeframe: "5m", category: "fvg", type: "sibi", priority: 5 },
+    { ...mkConcept("c_5m_eql", t0 + 300, t0 + 300), timeframe: "5m", category: "liquidity", type: "eql", priority: 4 },
+    { ...mkConcept("c_15m_smt", t0 + 300, t0 + 300), timeframe: "15m", category: "smt", type: "smt_divergence", priority: 7 },
+  );
+
+  const filtered = filterConceptsForDisplay(concepts, [], {
+    density: "normal",
+    categories: mkDefaultUiPrefs().categories,
+    chartTimeframe: "5m",
+    currentTime: t0 + 10_000,
+  });
+
+  // Zero 1m concepts should leak into 5m chart display, and all four 5m/15m concepts must survive
+  assert.equal(filtered.concepts.some((c) => c.timeframe === "1m"), false);
+  for (const id of fiveMinIds) {
+    assert.equal(
+      filtered.concepts.some((c) => c.id === id),
+      true,
+      `expected ${id} to survive 5m chartTimeframe filtering without being evicted by 1m concepts`,
+    );
+  }
 });

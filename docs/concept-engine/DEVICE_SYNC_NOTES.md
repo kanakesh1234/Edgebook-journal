@@ -244,3 +244,22 @@ with check (
    - Host pan/zoom mirrors live on the phone; tapping **Free Pan** / **Re-sync View** works cleanly.
    - Tapping **Disconnect** on desktop immediately disconnects the phone and blocks further commands.
 
+
+---
+
+## M3: Concept Engine on the Remote — Payload Measurements & Architecture (2026-12-13)
+
+### Option (a) vs Option (b) Measurement (`MNQ + MES`, 660 1m bars, 60 ticks `09:25–10:25 ET`)
+
+| Density Mode | Initial Concept Snapshot | Full Resend / Changed Tick | True Per-ID/Status Delta (Implemented) | Delta Savings |
+| --- | --- | --- | --- | --- |
+| **Normal** | **24.4 KB** (`24,411 B`, 42 concepts, 13 reactions + checklist) | Avg **28.5 KB** / Max **30.3 KB** | Avg **1.59 KB** (`1,586 B`) / Max **7.27 KB** (`7,269 B`) | **-94.4%** |
+| **Full** | **36.4 KB** (`36,420 B`, 60 concepts, 25 reactions + checklist) | Avg **36.5 KB** / Max **37.4 KB** | Avg **1.29 KB** (`1,293 B`) / Max **7.01 KB** (`7,005 B`) | **-96.5%** |
+| **Concepts OFF** | **0 B** (`undefined`) | **0 B** (`undefined`) | **0 B** (`undefined`) | Identical v1 payload |
+
+**Decision**: **Option (a)** (host computes once via cached evaluators and streams visible-range, chart-TF-eligible concepts + true per-id/status `conceptDelta` updates). Delta ticks average ~1.3–1.6 KB (under 1% of Supabase's 256 KB Broadcast cap), avoiding duplicate mobile CPU evaluation and guaranteeing 1:1 concept ID/price/grade parity with the host.
+
+### Key M3 Components
+- **Protocol (`src/lib/backtesting/sync-protocol.ts`)**: `SyncConceptOverlayDelta`, `buildConceptOverlayDelta`, `applyConceptOverlayDelta`, `clampConceptOverlayToReplayTime` (strict zero-lookahead + Practice-mode redaction), allowlisted `set-practice-reveal` control, and zero concept payload when Concepts are OFF.
+- **Packaging & Shared Filter (`src/lib/backtesting/sync-concepts.ts`)**: `filterConceptsForDisplay` (chart-TF eligibility, visible-window overlap, density bucket caps) shared between host packaging and remote local overrides; recency + SMT prioritization before `SYNC_MAX_CONCEPTS = 60`.
+- **Remote UI (`src/app/backtesting/remote/page.tsx`, `concept-learn-popover.tsx`)**: Reuses `ConceptOverlayPrimitive` directly (no copy), adds touch-friendly Click-to-Learn bottom sheet (`presentation="sheet"`), compact NY 9:30 Checklist + Live/Closed Trade Coach drawer, Local Density & Layers Override Sheet (never mutates host), Practice Mode `Reveal & Compare` button, and single-instrument SMT hint.

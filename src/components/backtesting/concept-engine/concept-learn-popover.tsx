@@ -10,6 +10,8 @@ interface Props {
   pastExampleCount: number;
   onShowAnotherExample: () => void;
   onClose: () => void;
+  /** Desktop renders as a corner popover; phone remote renders as a touch-friendly bottom sheet. */
+  presentation?: "popover" | "sheet";
 }
 
 const etTimeFmt = new Intl.DateTimeFormat("en-US", {
@@ -31,6 +33,7 @@ export default function ConceptLearnPopover({
   pastExampleCount,
   onShowAnotherExample,
   onClose,
+  presentation = "popover",
 }: Props) {
   const lesson = getConceptLesson(concept);
 
@@ -52,14 +55,23 @@ export default function ConceptLearnPopover({
         ? { text: "Bearish", cls: "bg-rose-500/15 text-rose-400 border-rose-500/30" }
         : { text: "Neutral", cls: "bg-slate-500/15 text-slate-300 border-slate-500/30" };
 
+  const containerClass =
+    presentation === "sheet"
+      ? "w-full rounded-t-3xl rounded-b-2xl border border-white/15 bg-[#0f131c]/96 px-4 pb-4 pt-2.5 text-[#F8FAFC] shadow-[0_-12px_48px_rgba(0,0,0,0.68)] backdrop-blur-2xl"
+      : "absolute right-3 top-3 z-40 w-[min(320px,calc(100%-24px))] rounded-2xl border border-white/15 bg-[#0f131c]/94 p-3.5 text-[#F8FAFC] shadow-[0_18px_50px_rgba(0,0,0,0.55)] backdrop-blur-xl";
+
   return (
     <div
       role="dialog"
       aria-label={`Learn: ${lesson.title}`}
-      className="absolute right-3 top-3 z-40 w-[min(320px,calc(100%-24px))] rounded-2xl border border-white/15 bg-[#0f131c]/94 p-3.5 text-[#F8FAFC] shadow-[0_18px_50px_rgba(0,0,0,0.55)] backdrop-blur-xl"
+      data-testid="concept-learn-dialog"
+      className={containerClass}
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
     >
+      {presentation === "sheet" && (
+        <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-white/25" aria-hidden="true" />
+      )}
       {/* Header */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -82,7 +94,9 @@ export default function ConceptLearnPopover({
           type="button"
           onClick={onClose}
           aria-label="Close concept lesson"
-          className="rounded-lg p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+          className={`flex items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white ${
+            presentation === "sheet" ? "h-9 w-9" : "p-1"
+          }`}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M18 6 6 18" /><path d="m6 6 12 12" />

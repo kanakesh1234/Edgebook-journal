@@ -41,6 +41,13 @@ import { CATALOG, compute } from "@/lib/backtesting/indicators";
 import { candleIdxAtOrBefore } from "@/lib/backtesting/engine/candle-aggregator";
 import { DrawingsPrimitive } from "@/components/backtesting/drawings/primitive";
 import { Projector, timeframeSeconds } from "@/components/backtesting/drawings/projector";
+import { ConceptOverlayPrimitive } from "@/components/backtesting/concept-engine/overlay-primitive";
+import ConceptLearnPopover from "@/components/backtesting/concept-engine/concept-learn-popover";
+import { filterConceptsForDisplay } from "@/lib/backtesting/sync-concepts";
+import type { DensityMode } from "@/lib/concept-engine/config";
+import type { ConceptCategory } from "@/lib/concept-engine/types";
+import { countPastExamples, findAnotherExample } from "@/lib/concept-engine/mentor-knowledge";
+import type { ChecklistStepStatus } from "@/lib/concept-engine/ny-open-checklist";
 import {
   DEFAULT_APPEARANCE,
   candleColorsFor,
@@ -50,6 +57,33 @@ import type { ChartType } from "@/lib/backtesting/types";
 import type { CandleData } from "@/lib/backtesting/data/types";
 
 const SPEEDS: number[] = [1, 2, 5, 10, 20];
+const DENSITY_OPTIONS: { id: DensityMode; label: string }[] = [
+  { id: "minimal", label: "Minimal" },
+  { id: "normal", label: "Normal" },
+  { id: "full", label: "Full" },
+];
+const LAYER_TOGGLES: { id: ConceptCategory; label: string }[] = [
+  { id: "fvg", label: "FVGs" },
+  { id: "blocks", label: "Blocks / DSB" },
+  { id: "liquidity", label: "Liquidity" },
+  { id: "structure", label: "Structure" },
+  { id: "smt", label: "SMT" },
+  { id: "sessions", label: "Sessions" },
+];
+const DEFAULT_CATEGORIES: Record<ConceptCategory, boolean> = {
+  liquidity: true,
+  fvg: true,
+  blocks: true,
+  structure: true,
+  smt: true,
+  sessions: true,
+};
+
+interface LocalDisplayOverride {
+  density?: DensityMode;
+  categories?: Partial<Record<ConceptCategory, boolean>>;
+  showReactionNotes?: boolean;
+}
 const NY_TZ = "America/New_York";
 const nyFmt = (opts: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat("en-US", { timeZone: NY_TZ, hour12: false, ...opts });
@@ -107,6 +141,19 @@ interface MemoIndicatorEntry {
   lastTime: number;
 }
 
+function checklistStatusBadge(status: ChecklistStepStatus) {
+  switch (status) {
+    case "met":
+      return { label: "MET", cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" };
+    case "waiting":
+      return { label: "WAIT", cls: "bg-amber-500/15 text-amber-300 border-amber-500/30" };
+    case "failed":
+      return { label: "FAIL", cls: "bg-rose-500/15 text-rose-400 border-rose-500/30" };
+    default:
+      return { label: "SOON", cls: "bg-slate-500/15 text-slate-400 border-slate-500/25" };
+  }
+}
+
 function resolveViewport(s: BacktestSyncSnapshot): SyncViewportRange | null {
   if (s.viewport) return s.viewport;
   if (s.visibleRange && Number.isFinite(s.visibleRange.from) && Number.isFinite(s.visibleRange.to)) {
@@ -131,11 +178,18 @@ function RemoteChartInner() {
   const [revokeReason, setRevokeReason] = useState<SyncRevokeReason | null>(token ? null : "not_found");
   const [snap, setSnap] = useState<BacktestSyncSnapshot | null>(null);
   const [lastLagMs, setLastLagMs] = useState<number | null>(null);
+  const [lastPayloadBytes, setLastPayloadBytes] = useState<number>(0);
   const [lastUpdateKind, setLastUpdateKind] = useState<"full" | "delta">("full");
   const [resyncCount, setResyncCount] = useState(0);
   const [viewMode, setViewMode] = useState<"sync" | "free">("sync");
   const [cmdNotice, setCmdNotice] = useState<string | null>(null);
   const [reconnectNonce, setReconnectNonce] = useState(0);
+  const [selectedConceptId, setSelectedConceptId] = useState<string | null>(null);
+  const [seenExampleIds, setSeenExampleIds] = useState<string[]>([]);
+  const [checklistDrawerOpen, setChecklistDrawerOpen] = useState(false);
+  const [layersDrawerOpen, setLayersDrawerOpen] = useState(false);
+  const [localDisplayOverride, setLocalDisplayOverride] = useState<LocalDisplayOverride | null>(null);
+  const [dismissedReviewId, setDismissedReviewId] = useState<string | null>(null);
   const syncModeRef = useRef<SyncTransportMode>("sse");
   syncModeRef.current = syncMode;
 
@@ -144,6 +198,7 @@ function RemoteChartInner() {
   const seriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
   const seriesTypeRef = useRef<ChartType | null>(null);
   const primitiveRef = useRef<DrawingsPrimitive | null>(null);
+  const conceptPrimitiveRef = useRef<ConceptOverlayPrimitive | null>(null);
   const markersRef = useRef<{ setMarkers: (m: SeriesMarker<Time>[]) => void } | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const indicatorMapRef = useRef<Map<string, MemoIndicatorEntry>>(new Map());
@@ -256,6 +311,11 @@ function RemoteChartInner() {
         seq: result.state.seq ?? 0,
       };
       setLastUpdateKind(mode);
+      try {
+        setLastPayloadBytes(JSON.stringify(incoming).length);
+      } catch {
+        /* ignore */
+      }
       if (typeof incoming.sentAt === "number") {
         setLastLagMs(Math.max(0, Date.now() - incoming.sentAt));
       }
@@ -378,8 +438,9 @@ function RemoteChartInner() {
       handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: { time: true, price: true } },
     });
 
-    // Detect manual user pan/zoom gestures on the remote canvas and auto-switch to Free Pan
+    // Detect manual user pan/zoom gestures (auto Free Pan) and clean taps (Click-to-Learn)
     let dragging = false;
+    let moved = false;
     let startX = 0;
     let startY = 0;
     const enterFreePan = () => {
@@ -387,22 +448,40 @@ function RemoteChartInner() {
     };
     const onPointerDown = (e: PointerEvent) => {
       dragging = true;
+      moved = false;
       startX = e.clientX;
       startY = e.clientY;
     };
     const onPointerMove = (e: PointerEvent) => {
       if (!dragging) return;
       if (Math.hypot(e.clientX - startX, e.clientY - startY) > 6) {
+        moved = true;
         enterFreePan();
       }
     };
-    const onPointerEnd = () => { dragging = false; };
+    const onPointerUp = (e: PointerEvent) => {
+      const wasTap = dragging && !moved;
+      dragging = false;
+      if (!wasTap) return;
+      const rect = el.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      if (x < 0 || y < 0 || x > rect.width || y > rect.height) return;
+      const hit = conceptPrimitiveRef.current?.hitTestConcept(x, y) ?? null;
+      if (hit) {
+        setSelectedConceptId(hit.id);
+        setSeenExampleIds([hit.id]);
+        setChecklistDrawerOpen(false);
+        setLayersDrawerOpen(false);
+      }
+    };
+    const onPointerCancel = () => { dragging = false; };
     const onWheel = () => { enterFreePan(); };
 
     el.addEventListener("pointerdown", onPointerDown, { passive: true });
     el.addEventListener("pointermove", onPointerMove, { passive: true });
-    window.addEventListener("pointerup", onPointerEnd, { passive: true });
-    window.addEventListener("pointercancel", onPointerEnd, { passive: true });
+    window.addEventListener("pointerup", onPointerUp, { passive: true });
+    window.addEventListener("pointercancel", onPointerCancel, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
 
     chartRef.current = chart;
@@ -416,8 +495,8 @@ function RemoteChartInner() {
     return () => {
       el.removeEventListener("pointerdown", onPointerDown);
       el.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerEnd);
-      window.removeEventListener("pointercancel", onPointerEnd);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
       el.removeEventListener("wheel", onWheel);
       ro.disconnect();
       chart.remove();
@@ -425,6 +504,7 @@ function RemoteChartInner() {
       seriesRef.current = null;
       seriesTypeRef.current = null;
       primitiveRef.current = null;
+      conceptPrimitiveRef.current = null;
       markersRef.current = null;
       priceLinesRef.current = [];
       indicatorMapRef.current.clear();
@@ -559,9 +639,16 @@ function RemoteChartInner() {
       });
       series.attachPrimitive(primitive);
 
+      const conceptPrimitive = new ConceptOverlayPrimitive({
+        getProjector: () => proj,
+        isDark: () => darkBgRef.current,
+      });
+      series.attachPrimitive(conceptPrimitive);
+
       seriesRef.current = series;
       seriesTypeRef.current = snap.chartType;
       primitiveRef.current = primitive;
+      conceptPrimitiveRef.current = conceptPrimitive;
       markersRef.current = null;
       priceLinesRef.current = [];
       renderedMetaRef.current = null;
@@ -667,6 +754,36 @@ function RemoteChartInner() {
       hidden: Boolean(snap.drawingsHidden),
     });
     primitiveRef.current?.repaint();
+
+    // Update M3 Concept Engine + SMT + Reaction Notes overlay primitive (with optional local override)
+    const overlay = snap.conceptOverlay ?? null;
+    const overlayVisible = Boolean(
+      overlay && overlay.enabled && (overlay.mode === "learn" || overlay.practiceRevealed),
+    );
+    const activeDensity: DensityMode = localDisplayOverride?.density ?? overlay?.density ?? "normal";
+    const activeCategories: Record<ConceptCategory, boolean> = {
+      ...DEFAULT_CATEGORIES,
+      ...(overlay?.categories ?? {}),
+      ...(localDisplayOverride?.categories ?? {}),
+    };
+    const activeShowReactions = localDisplayOverride?.showReactionNotes ?? overlay?.showReactionNotes ?? true;
+    const filteredOverlay = overlayVisible && overlay
+      ? filterConceptsForDisplay(overlay.concepts, overlay.reactions, {
+          density: activeDensity,
+          categories: activeCategories,
+          showReactionNotes: activeShowReactions,
+        })
+      : { concepts: [], reactions: [] };
+    conceptPrimitiveRef.current?.set({
+      concepts: filteredOverlay.concepts,
+      reactions: filteredOverlay.reactions,
+      replayTime: snap.currentTime,
+      chartTimeframe: snap.timeframe,
+      enabled: overlayVisible,
+      density: activeDensity,
+      showReactionNotes: activeShowReactions,
+      selectedConceptId,
+    });
 
     // Memoized overlay indicators — update in place without per-tick removeSeries/addSeries teardown
     const visibleOverlays = (snap.indicators ?? []).filter((ind) => ind.visible && !CATALOG[ind.kind]?.pane);
@@ -843,7 +960,112 @@ function RemoteChartInner() {
     markers.sort((a, b) => (a.time as number) - (b.time as number));
     if (markersRef.current) markersRef.current.setMarkers(markers);
     else if (markers.length) markersRef.current = createSeriesMarkers(series, markers);
-  }, [snap, pal, cc, resolvedAppearance.gridVertical, resolvedAppearance.gridHorizontal]);
+  }, [snap, pal, cc, resolvedAppearance.gridVertical, resolvedAppearance.gridHorizontal, selectedConceptId, localDisplayOverride]);
+
+  const conceptOverlay = snap?.conceptOverlay ?? null;
+  const conceptEnabled = Boolean(conceptOverlay?.enabled);
+  const isPracticeMode = Boolean(conceptEnabled && conceptOverlay?.mode === "practice");
+  const hiddenForPractice = Boolean(isPracticeMode && !conceptOverlay?.practiceRevealed);
+  const conceptOverlayVisible = conceptEnabled && !hiddenForPractice;
+
+  const effectiveDensity: DensityMode = localDisplayOverride?.density ?? conceptOverlay?.density ?? "normal";
+  const effectiveCategories = useMemo<Record<ConceptCategory, boolean>>(
+    () => ({
+      ...DEFAULT_CATEGORIES,
+      ...(conceptOverlay?.categories ?? {}),
+      ...(localDisplayOverride?.categories ?? {}),
+    }),
+    [conceptOverlay?.categories, localDisplayOverride?.categories],
+  );
+  const effectiveShowReactions = localDisplayOverride?.showReactionNotes ?? conceptOverlay?.showReactionNotes ?? true;
+  const hasLocalOverride = Boolean(
+    localDisplayOverride &&
+      (localDisplayOverride.density !== undefined ||
+        localDisplayOverride.showReactionNotes !== undefined ||
+        (localDisplayOverride.categories && Object.keys(localDisplayOverride.categories).length > 0)),
+  );
+
+  const displayedOverlay = useMemo(() => {
+    if (!conceptOverlayVisible || !conceptOverlay) return { concepts: [], reactions: [] };
+    return filterConceptsForDisplay(conceptOverlay.concepts, conceptOverlay.reactions, {
+      density: effectiveDensity,
+      categories: effectiveCategories,
+      showReactionNotes: effectiveShowReactions,
+    });
+  }, [conceptOverlayVisible, conceptOverlay, effectiveDensity, effectiveCategories, effectiveShowReactions]);
+
+  const selectedConcept = useMemo(() => {
+    if (!conceptOverlayVisible || !selectedConceptId) return null;
+    return displayedOverlay.concepts.find((c) => c.id === selectedConceptId) ?? null;
+  }, [conceptOverlayVisible, selectedConceptId, displayedOverlay.concepts]);
+
+  const selectedConceptReactions = useMemo(() => {
+    if (!selectedConcept) return [];
+    return displayedOverlay.reactions.filter((r) => r.conceptId === selectedConcept.id);
+  }, [selectedConcept, displayedOverlay.reactions]);
+
+  const pastExampleCount = useMemo(() => {
+    if (!selectedConcept || !snap) return 0;
+    return countPastExamples(displayedOverlay.concepts, selectedConcept, snap.currentTime);
+  }, [selectedConcept, displayedOverlay.concepts, snap]);
+
+  const handleShowAnotherExample = useCallback(() => {
+    if (!selectedConcept || !snap) return;
+    const next = findAnotherExample(
+      displayedOverlay.concepts,
+      selectedConcept,
+      snap.currentTime,
+      new Set(seenExampleIds),
+    );
+    if (!next) return;
+    setSelectedConceptId(next.id);
+    setSeenExampleIds((prev) => (prev.includes(next.id) ? [next.id] : [...prev, next.id]));
+    const idx = candleIdxAtOrBefore(snap.candles, next.startTime);
+    if (idx >= 0 && chartRef.current) {
+      setViewMode("free");
+      chartRef.current.timeScale().setVisibleLogicalRange({ from: idx - 25, to: idx + 25 });
+    }
+  }, [selectedConcept, displayedOverlay.concepts, snap, seenExampleIds]);
+
+  const smtCount = useMemo(
+    () => displayedOverlay.concepts.filter((c) => c.type === "smt_divergence").length,
+    [displayedOverlay.concepts],
+  );
+
+  const showSingleInstrumentSmtHint = Boolean(
+    conceptOverlayVisible && effectiveCategories.smt && !conceptOverlay?.pairedSymbol,
+  );
+
+  const checklist = conceptOverlay?.checklist ?? null;
+  const liveCoach = conceptOverlay?.liveCoach ?? null;
+  const closedReview =
+    conceptOverlay?.closedReview && conceptOverlay.closedReview.tradeId !== dismissedReviewId
+      ? conceptOverlay.closedReview
+      : null;
+
+  const checklistPillText = hiddenForPractice
+    ? "PRAC"
+    : !checklist
+      ? "9:30"
+      : checklist.grade !== "NONE"
+        ? checklist.grade
+        : checklist.overallStatus === "no_valid_setup"
+          ? "NO"
+          : checklist.overallStatus === "settling"
+            ? "SET"
+            : checklist.overallStatus === "pre_open"
+              ? "PRE"
+              : "9:30";
+
+  const checklistPillTone = hiddenForPractice
+    ? "border-amber-400/35 bg-amber-500/15 text-amber-200"
+    : checklist?.grade === "A++"
+      ? "border-amber-400/45 bg-amber-400/20 text-amber-200"
+      : checklist?.grade === "A"
+        ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-300"
+        : checklist?.overallStatus === "no_valid_setup"
+          ? "border-rose-400/35 bg-rose-500/15 text-rose-300"
+          : "border-sky-400/30 bg-sky-500/15 text-sky-200";
 
   const lastCandle = snap?.candles.at(-1) ?? null;
   const lastPriceStr = useMemo(() => {
@@ -949,12 +1171,21 @@ function RemoteChartInner() {
           data-sync-mode={syncMode}
           data-slow-connection={syncMode === "poll" ? "true" : "false"}
           data-sync-lag-ms={lastLagMs ?? ""}
+          data-sync-payload-bytes={lastPayloadBytes}
           data-sync-seq={snap.seq ?? ""}
           data-sync-kind={lastUpdateKind}
           data-sync-view-mode={viewMode}
           data-sync-resync-count={resyncCount}
           data-sync-replay-time={snap.currentTime}
           data-sync-last-bar={lastCandle?.time ?? ""}
+          data-sync-concepts-enabled={conceptEnabled ? "true" : "false"}
+          data-sync-concept-count={displayedOverlay.concepts.length}
+          data-sync-smt-count={smtCount}
+          data-sync-reaction-count={displayedOverlay.reactions.length}
+          data-sync-grade={checklist?.grade ?? "NONE"}
+          data-sync-local-density={effectiveDensity}
+          data-sync-local-override={hasLocalOverride ? "true" : "false"}
+          data-sync-practice-hidden={hiddenForPractice ? "true" : "false"}
           className={`fixed left-3 z-20 flex max-w-[calc(100vw-138px)] items-center gap-1.5 rounded-full border px-2.5 py-1.5 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.28)] ${pillGlass}`}
           style={{ top: "calc(env(safe-area-inset-top) + 12px)" }}
         >
@@ -1034,6 +1265,351 @@ function RemoteChartInner() {
         </div>
       )}
 
+      {/* Single-instrument SMT hint (matches host behavior when no paired symbol is loaded) */}
+      {showSingleInstrumentSmtHint && conn !== "ended" && (
+        <div
+          data-testid="remote-smt-hint"
+          className={`fixed left-3 z-20 rounded-full border px-2.5 py-1 text-[10.5px] font-medium backdrop-blur-xl ${pillGlass}`}
+          style={{ top: "calc(env(safe-area-inset-top) + 48px)" }}
+        >
+          Load a second instrument to see SMT
+        </div>
+      )}
+
+      {/* Practice Mode floating Reveal & Compare / Hide Concepts pill */}
+      {isPracticeMode && conn !== "ended" && !selectedConcept && !checklistDrawerOpen && !layersDrawerOpen && (
+        <button
+          type="button"
+          onClick={() => send({ type: "set-practice-reveal", revealed: !conceptOverlay?.practiceRevealed })}
+          data-testid="remote-practice-reveal"
+          className={`fixed right-3 z-20 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.32)] transition active:scale-[0.95] ${
+            hiddenForPractice
+              ? "border-amber-400/50 bg-amber-500/25 text-amber-100"
+              : "border-emerald-400/45 bg-emerald-500/20 text-emerald-200"
+          }`}
+          style={{ top: "calc(env(safe-area-inset-top) + 48px)" }}
+        >
+          <span>{hiddenForPractice ? "Reveal & Compare" : "Hide Concepts"}</span>
+        </button>
+      )}
+
+      {/* Touch-friendly Click-to-Learn bottom sheet */}
+      {selectedConcept && conn !== "ended" && (
+        <div
+          className="pointer-events-none fixed inset-x-3 z-40"
+          style={{ bottom: "calc(env(safe-area-inset-bottom) + 74px)" }}
+        >
+          <div className="pointer-events-auto relative">
+            <ConceptLearnPopover
+              concept={selectedConcept}
+              reactions={selectedConceptReactions}
+              pastExampleCount={pastExampleCount}
+              onShowAnotherExample={handleShowAnotherExample}
+              onClose={() => setSelectedConceptId(null)}
+              presentation="sheet"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* M3 Local Density & Layers Override Sheet (strictly local to remote; never mutates host) */}
+      {conceptEnabled && layersDrawerOpen && conn !== "ended" && (
+        <section
+          aria-label="Local Concept Display Settings"
+          data-testid="remote-layers-drawer"
+          className="fixed inset-x-3 z-30 max-h-[54dvh] overflow-y-auto rounded-2xl border border-white/[0.13] bg-[#0d111a]/95 p-3.5 text-slate-100 shadow-[0_20px_56px_rgba(0,0,0,0.68)] backdrop-blur-2xl"
+          style={{ bottom: "calc(env(safe-area-inset-bottom) + 76px)" }}
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[12.5px] font-semibold tracking-tight text-white">Remote Display</span>
+                {hasLocalOverride && (
+                  <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200">
+                    LOCAL
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[10.5px] text-slate-400">
+                Local to this device — host chart stays unchanged.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {hasLocalOverride && (
+                <button
+                  type="button"
+                  onClick={() => setLocalDisplayOverride(null)}
+                  data-testid="remote-layers-reset"
+                  className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[10.5px] font-semibold text-slate-200 hover:bg-white/12"
+                >
+                  Match Host
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setLayersDrawerOpen(false)}
+                aria-label="Close Remote Display Settings"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[12px] text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Density</div>
+            <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+              {DENSITY_OPTIONS.map((opt) => {
+                const active = effectiveDensity === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`remote-density-${opt.id}`}
+                    onClick={() =>
+                      setLocalDisplayOverride((prev) => ({
+                        ...prev,
+                        density: opt.id,
+                      }))
+                    }
+                    className={`h-9 rounded-xl border text-[11.5px] font-semibold transition active:scale-[0.97] ${
+                      active
+                        ? "border-sky-400/55 bg-sky-500/20 text-sky-100"
+                        : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-3">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Layers</div>
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+              {LAYER_TOGGLES.map((layer) => {
+                const on = effectiveCategories[layer.id];
+                return (
+                  <button
+                    key={layer.id}
+                    type="button"
+                    data-testid={`remote-layer-${layer.id}`}
+                    aria-pressed={on}
+                    onClick={() =>
+                      setLocalDisplayOverride((prev) => ({
+                        ...prev,
+                        categories: {
+                          ...(prev?.categories ?? {}),
+                          [layer.id]: !on,
+                        },
+                      }))
+                    }
+                    className={`flex h-9 items-center justify-between rounded-xl border px-2.5 text-[11.5px] font-medium transition active:scale-[0.97] ${
+                      on
+                        ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-100"
+                        : "border-white/10 bg-white/[0.03] text-slate-400"
+                    }`}
+                  >
+                    <span>{layer.label}</span>
+                    <span className="text-[10px] font-semibold">{on ? "ON" : "OFF"}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-2.5">
+            <button
+              type="button"
+              data-testid="remote-layer-reactions"
+              aria-pressed={effectiveShowReactions}
+              onClick={() =>
+                setLocalDisplayOverride((prev) => ({
+                  ...prev,
+                  showReactionNotes: !effectiveShowReactions,
+                }))
+              }
+              className={`flex h-9 w-full items-center justify-between rounded-xl border px-3 text-[11.5px] font-medium transition active:scale-[0.97] ${
+                effectiveShowReactions
+                  ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-100"
+                  : "border-white/10 bg-white/[0.03] text-slate-400"
+              }`}
+            >
+              <span>Reaction Notes</span>
+              <span className="text-[10px] font-semibold">{effectiveShowReactions ? "ON" : "OFF"}</span>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* M3 Guided NY 9:30 Open Checklist + Trade Coach Drawer */}
+      {conceptEnabled && checklistDrawerOpen && conn !== "ended" && (
+        <section
+          aria-label="NY 9:30 Checklist and Trade Coach"
+          data-testid="remote-checklist-drawer"
+          className="fixed inset-x-3 z-30 max-h-[56dvh] overflow-y-auto rounded-2xl border border-white/[0.13] bg-[#0d111a]/95 p-3.5 text-slate-100 shadow-[0_20px_56px_rgba(0,0,0,0.68)] backdrop-blur-2xl"
+          style={{ bottom: "calc(env(safe-area-inset-bottom) + 76px)" }}
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[12.5px] font-semibold tracking-tight text-white">
+                  NY 9:30 Checklist
+                </span>
+                <span className={`rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide ${checklistPillTone}`}>
+                  {hiddenForPractice
+                    ? "PRACTICE"
+                    : checklist?.grade !== "NONE" && checklist
+                      ? checklist.grade
+                      : checklist?.overallStatus === "no_valid_setup"
+                        ? "NO SETUP"
+                        : checklist?.overallStatus === "settling"
+                          ? "SETTLE"
+                          : checklist?.overallStatus === "pre_open"
+                            ? "PRE-OPEN"
+                            : "SCAN"}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-[10.5px] text-slate-400">
+                {snap?.symbol}
+                {conceptOverlay?.pairedSymbol ? ` ↔ ${conceptOverlay.pairedSymbol}` : " · Single instrument"}
+                {conceptOverlay?.density ? ` · ${conceptOverlay.density}` : ""}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setChecklistDrawerOpen(false)}
+              aria-label="Close NY 9:30 Checklist"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[12px] text-slate-400 hover:bg-white/10 hover:text-white"
+            >
+              ✕
+            </button>
+          </div>
+
+          {hiddenForPractice ? (
+            <div className="mt-2.5 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-[11.5px] leading-snug text-amber-200">
+              <p>Practice Mode active — read the chart first, then reveal to compare against the teaching layer.</p>
+              <button
+                type="button"
+                onClick={() => send({ type: "set-practice-reveal", revealed: true })}
+                data-testid="remote-drawer-reveal"
+                className="mt-2.5 flex h-9 w-full items-center justify-center rounded-xl border border-amber-400/50 bg-amber-400/20 text-[12px] font-semibold text-amber-100 transition active:scale-[0.98]"
+              >
+                Reveal &amp; Compare
+              </button>
+            </div>
+          ) : checklist ? (
+            <>
+              <div className="mt-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                <div className="text-[11.5px] font-semibold text-white">{checklist.headline}</div>
+                {checklist.noSetupReason && (
+                  <p className="mt-1 text-[10.5px] leading-snug text-rose-300/90">
+                    {checklist.noSetupReason}
+                  </p>
+                )}
+                {checklist.htfConflictSummary && (
+                  <div className="mt-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[10px] leading-snug text-amber-200">
+                    <b>HTF SMT Conflict:</b> {checklist.htfConflictSummary}
+                  </div>
+                )}
+              </div>
+
+              {liveCoach && (
+                <div className="mt-2.5 rounded-xl border border-sky-400/30 bg-sky-500/10 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-sky-200">
+                      Live Coach · {liveCoach.symbol} {liveCoach.side.toUpperCase()}
+                    </span>
+                    {liveCoach.liveR !== null && (
+                      <span
+                        className={`font-mono text-[10.5px] font-semibold ${
+                          liveCoach.liveR >= 0 ? "text-emerald-300" : "text-rose-300"
+                        }`}
+                      >
+                        {liveCoach.liveR >= 0 ? "+" : ""}
+                        {liveCoach.liveR.toFixed(2)}R
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[10.5px] text-slate-200">{liveCoach.stopNote}</p>
+                  <div className="mt-1.5 flex flex-wrap gap-2 font-mono text-[10px] text-slate-300">
+                    <span>SL: {liveCoach.actualStop !== null ? liveCoach.actualStop.toFixed(2) : "None"}</span>
+                    {liveCoach.plannedRR !== null && <span>Plan R:R: {liveCoach.plannedRR.toFixed(1)}R</span>}
+                  </div>
+                  {liveCoach.partials.length > 0 && (
+                    <div className="mt-1.5 space-y-0.5 border-t border-white/10 pt-1.5 text-[10px]">
+                      {liveCoach.partials.map((p) => (
+                        <div key={p.conceptId} className="flex items-center justify-between text-slate-200">
+                          <span className={p.reached ? "text-emerald-300 line-through" : ""}>
+                            {p.reached ? "✓ " : "○ "}
+                            {p.label}
+                          </span>
+                          <span className="font-mono text-slate-300">
+                            {p.price.toFixed(2)} ({p.rr.toFixed(1)}R)
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {closedReview && (
+                <div className="mt-2.5 rounded-xl border border-violet-400/30 bg-violet-500/10 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-violet-200">
+                      Trade Review · {closedReview.planFollowed}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDismissedReviewId(closedReview.tradeId)}
+                      className="text-[10px] text-slate-400 hover:text-white"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[10.5px] font-medium text-white">{closedReview.summary}</p>
+                  <ul className="mt-1.5 space-y-0.5 text-[10px] text-slate-300">
+                    <li>· <b>Entry:</b> {closedReview.entryVerdict}</li>
+                    <li>· <b>Stop:</b> {closedReview.stopVerdict}</li>
+                    <li>· <b>Partials:</b> {closedReview.partialsVerdict}</li>
+                    {closedReview.rrAchieved !== null && (
+                      <li>
+                        · <b>R:R:</b> {closedReview.rrAchieved >= 0 ? "+" : ""}
+                        {closedReview.rrAchieved.toFixed(2)}R
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              )}
+
+              <ol className="mt-2.5 space-y-1.5">
+                {checklist.steps.map((st) => {
+                  const badge = checklistStatusBadge(st.status);
+                  return (
+                    <li
+                      key={st.number}
+                      className="rounded-xl border border-white/8 bg-white/[0.025] px-2.5 py-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-200">
+                          {st.number}. {st.title}
+                        </span>
+                        <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[10.5px] leading-snug text-slate-300">{st.reason}</p>
+                    </li>
+                  );
+                })}
+              </ol>
+            </>
+          ) : null}
+        </section>
+      )}
+
       {/* Bottom floating Liquid Glass replay dock */}
       {conn !== "ended" && snap && (
         <div
@@ -1098,6 +1674,56 @@ function RemoteChartInner() {
           >
             {snap.speed}×
           </button>
+
+          {conceptEnabled && (
+            <>
+              <div className="mx-0.5 h-5 w-px bg-white/[0.10]" />
+              <button
+                type="button"
+                onClick={() => {
+                  setChecklistDrawerOpen((o) => !o);
+                  setLayersDrawerOpen(false);
+                  setSelectedConceptId(null);
+                }}
+                aria-expanded={checklistDrawerOpen}
+                aria-label="Toggle NY 9:30 Checklist and Trade Coach"
+                data-testid="remote-checklist-toggle"
+                className={`relative flex h-11 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-semibold tracking-wide transition active:scale-[0.94] ${
+                  checklistDrawerOpen
+                    ? "border-amber-400/55 bg-amber-400/25 text-amber-200"
+                    : checklistPillTone
+                }`}
+              >
+                <span>{checklistPillText}</span>
+                {(liveCoach || closedReview) && (
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                      liveCoach ? "bg-sky-400" : "bg-violet-400"
+                    }`}
+                  />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLayersDrawerOpen((o) => !o);
+                  setChecklistDrawerOpen(false);
+                  setSelectedConceptId(null);
+                }}
+                aria-expanded={layersDrawerOpen}
+                aria-label="Toggle local concept density and layers"
+                data-testid="remote-layers-toggle"
+                className={`relative flex h-11 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold transition active:scale-[0.94] ${
+                  layersDrawerOpen || hasLocalOverride
+                    ? "border-sky-400/55 bg-sky-500/20 text-sky-100"
+                    : "border-white/[0.12] bg-white/[0.04] text-white/85"
+                }`}
+              >
+                <span>Layers</span>
+                {hasLocalOverride && <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0" />}
+              </button>
+            </>
+          )}
         </div>
       )}
 
