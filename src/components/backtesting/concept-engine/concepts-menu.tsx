@@ -24,6 +24,7 @@ const CATEGORIES: Array<{ id: ConceptCategory; label: string; hint: string; colo
   { id: "fvg", label: "FVG", hint: "BISI/SIBI, IFVG, FPFVG, VI, Voids", color: "#a78bfa" },
   { id: "blocks", label: "Blocks", hint: "OB + MT, Breaker, Mitigation, Suspension", color: "#f59e0b" },
   { id: "structure", label: "Structure", hint: "MSS, ITH/ITL", color: "#34d399" },
+  { id: "smt", label: "SMT", hint: "1m, 5m, 15m, 1H, 4H SMT Divergence", color: "#22d3ee" },
   { id: "sessions", label: "Time", hint: "09:30 Open, Settle, NY OR, AM/Lunch/PM", color: "#94a3b8" },
 ];
 

@@ -4,7 +4,8 @@ import { create } from "zustand";
 import type { CleanViewMode, ConceptProfileId, DensityMode } from "./config";
 import type { ConceptCategory, ConceptTimeframe } from "./types";
 
-const STORAGE_KEY = "edgebook:concept-engine:ui:v2";
+const STORAGE_KEY = "edgebook:concept-engine:ui:v3";
+const LEGACY_STORAGE_KEY_V2 = "edgebook:concept-engine:ui:v2";
 
 export type TeachingMode = "learn" | "practice";
 
@@ -52,7 +53,7 @@ const DEFAULT_CATEGORIES: Record<ConceptCategory, boolean> = {
   fvg: true,
   blocks: true,
   structure: true,
-  smt: true,
+  smt: false,
   sessions: true,
 };
 
@@ -86,8 +87,29 @@ function loadInitial(): Partial<ConceptUiState> {
   if (typeof window === "undefined") return {};
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
+        profile: isProfile(parsed.profile) ? parsed.profile : "my_setup",
+        cleanMode: isCleanMode(parsed.cleanMode) ? parsed.cleanMode : "clean",
+        mode: isMode(parsed.mode) ? parsed.mode : "learn",
+        density: isDensity(parsed.density) ? parsed.density : "normal",
+        showReactionNotes:
+          typeof parsed.showReactionNotes === "boolean" ? parsed.showReactionNotes : true,
+        checklistOpen:
+          typeof parsed.checklistOpen === "boolean" ? parsed.checklistOpen : true,
+        categories: { ...DEFAULT_CATEGORIES, ...(parsed.categories ?? {}) },
+        timeframes: { ...DEFAULT_TIMEFRAMES, ...(parsed.timeframes ?? {}) },
+        showSwept: typeof parsed.showSwept === "boolean" ? parsed.showSwept : false,
+        showUnqualifiedFpfvg:
+          typeof parsed.showUnqualifiedFpfvg === "boolean" ? parsed.showUnqualifiedFpfvg : true,
+      };
+    }
+
+    const legacyRaw = window.localStorage.getItem(LEGACY_STORAGE_KEY_V2);
+    if (!legacyRaw) return {};
+    const parsed = JSON.parse(legacyRaw);
     return {
       enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
       profile: isProfile(parsed.profile) ? parsed.profile : "my_setup",
@@ -98,7 +120,8 @@ function loadInitial(): Partial<ConceptUiState> {
         typeof parsed.showReactionNotes === "boolean" ? parsed.showReactionNotes : true,
       checklistOpen:
         typeof parsed.checklistOpen === "boolean" ? parsed.checklistOpen : true,
-      categories: { ...DEFAULT_CATEGORIES, ...(parsed.categories ?? {}) },
+      // Default SMT to off when migrating from v2
+      categories: { ...DEFAULT_CATEGORIES, ...(parsed.categories ?? {}), smt: false },
       timeframes: { ...DEFAULT_TIMEFRAMES, ...(parsed.timeframes ?? {}) },
       showSwept: typeof parsed.showSwept === "boolean" ? parsed.showSwept : false,
       showUnqualifiedFpfvg:
