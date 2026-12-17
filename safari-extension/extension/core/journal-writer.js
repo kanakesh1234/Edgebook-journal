@@ -1,7 +1,8 @@
 /* EdgeBook Silent Trade Capture — Journal Writer, Reconciliation & Resilient Auto-Sync.
  * Maps a completed trade + psychology analysis into an EdgeBook JournalEntry,
- * writes instantly to chrome.storage.local, cross-checks against Broker Balance History,
- * supports user edits (notes/emotion/star) + Undo delete, and retries Drive sync with backoff.
+ * writes instantly to chrome.storage.local (write-ahead backup), cross-checks against
+ * Broker Balance History, supports user edits (notes/emotion/star) + Undo delete,
+ * and persists live to the user's Google Drive journal with silent token refresh & retry.
  */
 (function (root, factory) {
   const Reconciler =
@@ -19,10 +20,16 @@
   const STORAGE_KEY_TRADES = "eb_journal_trades_v1";
   const STORAGE_KEY_SYNC_QUEUE = "eb_sync_queue_v1";
   const STORAGE_KEY_AUTH_TOKEN = "eb_auth_token_v1";
+  const STORAGE_KEY_AUTH_USER = "eb_auth_user_v1";
+  const STORAGE_KEY_AUTH_SYNCED_AT = "eb_auth_synced_at_v1";
+  const STORAGE_KEY_AUTH_EXPIRED = "eb_auth_expired_v1";
   const STORAGE_KEY_SYNC_ORIGIN = "eb_sync_origin_v1";
+  const STORAGE_KEY_LAST_SYNC_AT = "eb_last_drive_sync_at_v1";
+  const STORAGE_KEY_LAST_SYNC_ERROR = "eb_last_drive_sync_error_v1";
   const STORAGE_KEY_BALANCE_ROWS = "eb_balance_rows_v1";
   const EDGEBOOK_ORIGIN = "https://edgebook-journal.vercel.app";
   const MAX_BALANCE_ROWS = 300;
+  const ALLOWED_ORIGIN_RE = /^https:\/\/edgebook-journal\.vercel\.app$|^http:\/\/localhost:\d+$/;
 
   function mapOutcome(netPnl) {
     if (netPnl > 0.01) return "win";
@@ -75,6 +82,7 @@
       rMultiple: res.rMultiple != null ? res.rMultiple : undefined,
       fees: res.fees != null ? res.fees : 0,
       exitReason: exitReasonLower,
+      reviewStatus: "not_reviewed",
       brokerTradeId: entryId,
       brokerSource: trade.platform === "vest" ? "vest" : "tradingview",
       images: [],
@@ -182,11 +190,14 @@
     const storage = deps.storage;
     const fetchFn = deps.fetch || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
     const proxyFetchFn = typeof deps.proxyFetch === "function" ? deps.proxyFetch : null;
+    const refreshTokenFn = typeof deps.refreshToken === "function" ? deps.refreshToken : null;
+    const onSyncedFn = typeof deps.onSynced === "function" ? deps.onSynced : null;
     const logger = deps.logger || { log: function () {} };
     const origin = deps.origin || EDGEBOOK_ORIGIN;
 
     let backoffAttempt = 0;
     let nextRetryAtMs = 0;
+    let syncInFlight = null;
 
     async function loadTrades() {
       const res = await storage.get([STORAGE_KEY_TRADES]);
@@ -201,6 +212,28 @@
     async function loadBalanceRows() {
       const res = await storage.get([STORAGE_KEY_BALANCE_ROWS]);
       return Array.isArray(res && res[STORAGE_KEY_BALANCE_ROWS]) ? res[STORAGE_KEY_BALANCE_ROWS] : [];
+    }
+
+    async function getSyncMeta() {
+      const res = await storage.get([
+        STORAGE_KEY_AUTH_TOKEN,
+        STORAGE_KEY_AUTH_USER,
+        STORAGE_KEY_AUTH_SYNCED_AT,
+        STORAGE_KEY_AUTH_EXPIRED,
+        STORAGE_KEY_SYNC_ORIGIN,
+        STORAGE_KEY_LAST_SYNC_AT,
+        STORAGE_KEY_LAST_SYNC_ERROR,
+      ]);
+      const storedOrigin = res && typeof res[STORAGE_KEY_SYNC_ORIGIN] === "string" ? res[STORAGE_KEY_SYNC_ORIGIN] : "";
+      return {
+        hasAuthToken: Boolean(res && res[STORAGE_KEY_AUTH_TOKEN]),
+        authUser: (res && res[STORAGE_KEY_AUTH_USER]) || null,
+        authSyncedAt: (res && res[STORAGE_KEY_AUTH_SYNCED_AT]) || null,
+        authExpired: Boolean(res && res[STORAGE_KEY_AUTH_EXPIRED]),
+        syncOrigin: ALLOWED_ORIGIN_RE.test(storedOrigin) ? storedOrigin : origin,
+        lastSyncAt: (res && res[STORAGE_KEY_LAST_SYNC_AT]) || null,
+        lastSyncError: (res && res[STORAGE_KEY_LAST_SYNC_ERROR]) || null,
+      };
     }
 
     let writeChain = Promise.resolve();
@@ -273,6 +306,7 @@
         const trades = await loadTrades();
         const queue = await loadQueue();
         let reconciledCount = 0;
+        let autoCorrectedAny = false;
 
         const nextTrades = trades.map((t) => {
           if (!t) return t;
@@ -281,6 +315,7 @@
             reconciledCount += 1;
             if (res.autoCorrected && !queue.includes(t.id)) {
               queue.push(t.id);
+              autoCorrectedAny = true;
             }
             return res.entry;
           }
@@ -292,6 +327,10 @@
           [STORAGE_KEY_TRADES]: nextTrades,
           [STORAGE_KEY_SYNC_QUEUE]: queue,
         });
+
+        if (autoCorrectedAny) {
+          syncPending().catch(() => {});
+        }
 
         return { reconciledCount, addedRows };
       });
@@ -320,6 +359,7 @@
           [STORAGE_KEY_TRADES]: trades,
           [STORAGE_KEY_SYNC_QUEUE]: queue,
         });
+        syncPending().catch(() => {});
         return next;
       });
       writeChain = task.catch(() => {});
@@ -334,114 +374,202 @@
           trades.unshift(entry);
           trades.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         }
-        await storage.set({ [STORAGE_KEY_TRADES]: trades });
+        const queue = await loadQueue();
+        if (!queue.includes(entry.id)) queue.push(entry.id);
+        await storage.set({
+          [STORAGE_KEY_TRADES]: trades,
+          [STORAGE_KEY_SYNC_QUEUE]: queue,
+        });
+        syncPending().catch(() => {});
         return true;
       });
       writeChain = task.catch(() => {});
       return task;
     }
 
-    async function syncPending(opts) {
-      const respectBackoff = Boolean(opts && opts.respectBackoff) && !(opts && opts.force);
-      if (!fetchFn) return { synced: 0, pending: (await loadQueue()).length, skipped: "no-fetch" };
-      const queue = await loadQueue();
-      if (queue.length === 0) {
-        backoffAttempt = 0;
-        nextRetryAtMs = 0;
-        return { synced: 0, pending: 0 };
+    async function performDrivePush(activeOrigin, token, pendingEntries) {
+      const getResp = await fetchFn(`${activeOrigin}/api/drive/data`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+      });
+      if (getResp.status === 401) {
+        return { unauthorized: true, status: 401 };
       }
-
-      if (respectBackoff && nextRetryAtMs > Date.now()) {
-        return { synced: 0, pending: queue.length, skipped: "backoff", nextRetryAtMs };
+      let data = null;
+      if (getResp.status === 404) {
+        data = { payload: null };
+      } else if (!getResp.ok) {
+        throw new Error(`GET /api/drive/data failed (${getResp.status})`);
+      } else {
+        data = await getResp.json();
       }
+      const payload = (data && data.payload) || { entries: [], settings: {}, version: 2 };
+      const remoteEntries = Array.isArray(payload.entries) ? payload.entries.slice() : [];
 
-      const authRes = await storage.get([STORAGE_KEY_AUTH_TOKEN, STORAGE_KEY_SYNC_ORIGIN]);
-      const token = authRes && authRes[STORAGE_KEY_AUTH_TOKEN];
-      if (!token) {
-        return { synced: 0, pending: queue.length, skipped: "no-auth-token" };
-      }
-      const storedOrigin = authRes && typeof authRes[STORAGE_KEY_SYNC_ORIGIN] === "string" ? authRes[STORAGE_KEY_SYNC_ORIGIN] : "";
-      const activeOrigin = /^https:\/\/edgebook-journal\.vercel\.app$|^http:\/\/localhost:\d+$/.test(storedOrigin)
-        ? storedOrigin
-        : origin;
-
-      const trades = await loadTrades();
-      const pendingEntries = trades.filter((t) => t && queue.includes(t.id));
-      if (pendingEntries.length === 0) {
-        await storage.set({ [STORAGE_KEY_SYNC_QUEUE]: [] });
-        return { synced: 0, pending: 0 };
-      }
-
-      try {
-        const getResp = await fetchFn(`${activeOrigin}/api/drive/data`, {
-          method: "GET",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/json",
-          },
-        });
-        let data = null;
-        if (getResp.status === 404) {
-          data = { payload: null };
-        } else if (!getResp.ok) {
-          throw new Error(`GET /api/drive/data failed (${getResp.status})`);
-        } else {
-          data = await getResp.json();
-        }
-        const payload = (data && data.payload) || { entries: [], settings: {}, version: 3 };
-        const remoteEntries = Array.isArray(payload.entries) ? payload.entries.slice() : [];
-
-        for (const entry of pendingEntries) {
-          const cleanEntry = Object.assign({}, entry, { syncStatus: "synced" });
-          const existingIdx = remoteEntries.findIndex((e) => e && e.id === cleanEntry.id);
-          if (existingIdx >= 0) remoteEntries[existingIdx] = cleanEntry;
-          else remoteEntries.unshift(cleanEntry);
-        }
-
-        const nextPayload = Object.assign({}, payload, {
-          entries: remoteEntries,
-          version: Math.max(Number(payload.version) || 1, 3),
-          updatedAt: new Date().toISOString(),
-        });
-
-        const putInit = {
-          method: "PUT",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-            Accept: "application/json",
-          },
-          body: JSON.stringify(nextPayload),
-        };
-        let putResp = await fetchFn(`${activeOrigin}/api/drive/data`, putInit);
-        if (putResp.status === 403 && proxyFetchFn) {
-          const proxied = await proxyFetchFn("/api/drive/data", putInit);
-          if (proxied && proxied.status) putResp = proxied;
-        }
-        if (!putResp.ok) {
-          throw new Error(`PUT /api/drive/data failed (${putResp.status})`);
-        }
-
-        const syncedSet = new Set(pendingEntries.map((e) => e.id));
-        const updatedTrades = trades.map((t) =>
-          t && syncedSet.has(t.id) ? Object.assign({}, t, { syncStatus: "synced" }) : t
+      for (const entry of pendingEntries) {
+        const cleanEntry = Object.assign({}, entry, { syncStatus: "synced" });
+        const existingIdx = remoteEntries.findIndex(
+          (e) =>
+            e &&
+            (e.id === cleanEntry.id ||
+              (cleanEntry.brokerTradeId && e.brokerTradeId && e.brokerTradeId === cleanEntry.brokerTradeId))
         );
-        const remainingQueue = queue.filter((id) => !syncedSet.has(id));
+        if (existingIdx >= 0) remoteEntries[existingIdx] = cleanEntry;
+        else remoteEntries.unshift(cleanEntry);
+      }
 
-        await storage.set({
-          [STORAGE_KEY_TRADES]: updatedTrades,
-          [STORAGE_KEY_SYNC_QUEUE]: remainingQueue,
-        });
+      const nextPayload = Object.assign({}, payload, {
+        entries: remoteEntries,
+        version: Math.max(Number(payload.version) || 2, 2),
+        updatedAt: new Date().toISOString(),
+      });
 
-        backoffAttempt = 0;
-        nextRetryAtMs = 0;
-        logger.log("info", "journal-writer", `Synced ${syncedSet.size} trade(s) to EdgeBook Google Drive journal`);
-        return { synced: syncedSet.size, pending: remainingQueue.length };
-      } catch (err) {
-        backoffAttempt = Math.min(backoffAttempt + 1, 6);
-        const delayMs = Math.min(15_000 * Math.pow(2, backoffAttempt - 1), 300_000);
-        nextRetryAtMs = Date.now() + delayMs;
-        throw err;
+      const putInit = {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(nextPayload),
+      };
+      let putResp = await fetchFn(`${activeOrigin}/api/drive/data`, putInit);
+      if (putResp.status === 403 && proxyFetchFn) {
+        const proxied = await proxyFetchFn("/api/drive/data", putInit);
+        if (proxied && proxied.status) putResp = proxied;
+      }
+      if (putResp.status === 401) {
+        return { unauthorized: true, status: 401 };
+      }
+      if (!putResp.ok) {
+        throw new Error(`PUT /api/drive/data failed (${putResp.status})`);
+      }
+      return { unauthorized: false, ok: true };
+    }
+
+    async function syncPending(opts) {
+      if (syncInFlight) return syncInFlight;
+      const run = (async () => {
+        const respectBackoff = Boolean(opts && opts.respectBackoff) && !(opts && opts.force);
+        if (!fetchFn) return { synced: 0, pending: (await loadQueue()).length, skipped: "no-fetch" };
+        const queue = await loadQueue();
+        if (queue.length === 0) {
+          backoffAttempt = 0;
+          nextRetryAtMs = 0;
+          return { synced: 0, pending: 0 };
+        }
+
+        if (respectBackoff && nextRetryAtMs > Date.now()) {
+          return { synced: 0, pending: queue.length, skipped: "backoff", nextRetryAtMs };
+        }
+
+        const authRes = await storage.get([STORAGE_KEY_AUTH_TOKEN, STORAGE_KEY_SYNC_ORIGIN]);
+        let token = authRes && authRes[STORAGE_KEY_AUTH_TOKEN];
+        let storedOrigin = authRes && typeof authRes[STORAGE_KEY_SYNC_ORIGIN] === "string" ? authRes[STORAGE_KEY_SYNC_ORIGIN] : "";
+        let activeOrigin = ALLOWED_ORIGIN_RE.test(storedOrigin) ? storedOrigin : origin;
+
+        // If no stored token yet, try silent first-party session cookie refresh before giving up
+        if (!token && refreshTokenFn) {
+          try {
+            const refreshed = await refreshTokenFn(activeOrigin);
+            if (refreshed && refreshed.token) {
+              token = refreshed.token;
+              if (refreshed.origin && ALLOWED_ORIGIN_RE.test(refreshed.origin)) {
+                activeOrigin = refreshed.origin;
+              }
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+
+        if (!token) {
+          return { synced: 0, pending: queue.length, skipped: "no-auth-token" };
+        }
+
+        const trades = await loadTrades();
+        const pendingEntries = trades.filter((t) => t && queue.includes(t.id));
+        if (pendingEntries.length === 0) {
+          await storage.set({ [STORAGE_KEY_SYNC_QUEUE]: [] });
+          return { synced: 0, pending: 0 };
+        }
+
+        try {
+          let pushRes = await performDrivePush(activeOrigin, token, pendingEntries);
+
+          // Automatic 401 recovery: refresh sealed session token silently and retry once
+          if (pushRes && pushRes.unauthorized && refreshTokenFn) {
+            const refreshed = await refreshTokenFn(activeOrigin).catch(() => null);
+            if (refreshed && refreshed.token) {
+              token = refreshed.token;
+              if (refreshed.origin && ALLOWED_ORIGIN_RE.test(refreshed.origin)) {
+                activeOrigin = refreshed.origin;
+              }
+              pushRes = await performDrivePush(activeOrigin, token, pendingEntries);
+            }
+          }
+
+          if (pushRes && pushRes.unauthorized) {
+            await storage.set({
+              [STORAGE_KEY_AUTH_EXPIRED]: true,
+              [STORAGE_KEY_LAST_SYNC_ERROR]: "session_expired",
+            });
+            throw new Error("Drive session expired (401) — sign in once to reconnect");
+          }
+
+          const syncedSet = new Set(pendingEntries.map((e) => e.id));
+          const updatedTrades = trades.map((t) =>
+            t && syncedSet.has(t.id) ? Object.assign({}, t, { syncStatus: "synced" }) : t
+          );
+          const remainingQueue = queue.filter((id) => !syncedSet.has(id));
+          const syncedAt = Date.now();
+
+          await storage.set({
+            [STORAGE_KEY_TRADES]: updatedTrades,
+            [STORAGE_KEY_SYNC_QUEUE]: remainingQueue,
+            [STORAGE_KEY_LAST_SYNC_AT]: syncedAt,
+            [STORAGE_KEY_LAST_SYNC_ERROR]: null,
+            [STORAGE_KEY_AUTH_EXPIRED]: false,
+          });
+
+          backoffAttempt = 0;
+          nextRetryAtMs = 0;
+          const result = {
+            synced: syncedSet.size,
+            syncedIds: Array.from(syncedSet),
+            pending: remainingQueue.length,
+            origin: activeOrigin,
+            syncedAt,
+          };
+          logger.log("info", "journal-writer", `Synced ${syncedSet.size} trade(s) to EdgeBook Google Drive journal`);
+          if (onSyncedFn) {
+            try {
+              onSyncedFn(result);
+            } catch {
+              /* ignore */
+            }
+          }
+          return result;
+        } catch (err) {
+          backoffAttempt = Math.min(backoffAttempt + 1, 6);
+          const delayMs = Math.min(15_000 * Math.pow(2, backoffAttempt - 1), 300_000);
+          nextRetryAtMs = Date.now() + delayMs;
+          await storage
+            .set({
+              [STORAGE_KEY_LAST_SYNC_ERROR]: String(err && err.message ? err.message : err),
+            })
+            .catch(() => {});
+          throw err;
+        }
+      })();
+      syncInFlight = run;
+      try {
+        return await run;
+      } finally {
+        syncInFlight = null;
       }
     }
 
@@ -458,6 +586,7 @@
       loadTrades,
       loadQueue,
       loadBalanceRows,
+      getSyncMeta,
       getBackoffState,
     };
   }
@@ -466,7 +595,12 @@
     STORAGE_KEY_TRADES,
     STORAGE_KEY_SYNC_QUEUE,
     STORAGE_KEY_AUTH_TOKEN,
+    STORAGE_KEY_AUTH_USER,
+    STORAGE_KEY_AUTH_SYNCED_AT,
+    STORAGE_KEY_AUTH_EXPIRED,
     STORAGE_KEY_SYNC_ORIGIN,
+    STORAGE_KEY_LAST_SYNC_AT,
+    STORAGE_KEY_LAST_SYNC_ERROR,
     STORAGE_KEY_BALANCE_ROWS,
     EDGEBOOK_ORIGIN,
     toJournalEntry,

@@ -322,6 +322,123 @@ async function computeConnectionDoctor() {
   });
 }
 
+const ALLOWED_EDGEBOOK_ORIGIN_RE = /^https:\/\/edgebook-journal\.vercel\.app$|^http:\/\/localhost:\d+$/;
+const EDGEBOOK_TAB_URL_RE = /^https:\/\/edgebook-journal\.vercel\.app\/|^http:\/\/localhost:\d+\//;
+
+async function resolveActiveEdgeBookOrigin(preferredOrigin) {
+  if (typeof preferredOrigin === "string" && ALLOWED_EDGEBOOK_ORIGIN_RE.test(preferredOrigin)) {
+    return preferredOrigin;
+  }
+  const stored = await storageLocal.get([JournalWriter.STORAGE_KEY_SYNC_ORIGIN]);
+  const savedOrigin = stored && typeof stored[JournalWriter.STORAGE_KEY_SYNC_ORIGIN] === "string" ? stored[JournalWriter.STORAGE_KEY_SYNC_ORIGIN] : "";
+  if (ALLOWED_EDGEBOOK_ORIGIN_RE.test(savedOrigin)) return savedOrigin;
+  const tabs = await safeQueryTabs({});
+  const ebTab = tabs.find((t) => t && typeof t.url === "string" && EDGEBOOK_TAB_URL_RE.test(t.url));
+  if (ebTab) {
+    try {
+      const u = new URL(ebTab.url);
+      if (ALLOWED_EDGEBOOK_ORIGIN_RE.test(u.origin)) return u.origin;
+    } catch {
+      /* ignore */
+    }
+  }
+  return JournalWriter.EDGEBOOK_ORIGIN;
+}
+
+async function refreshAuthTokenSilently(preferredOrigin) {
+  const primary = await resolveActiveEdgeBookOrigin(preferredOrigin);
+  const candidates = primary === JournalWriter.EDGEBOOK_ORIGIN
+    ? [primary]
+    : [primary, JournalWriter.EDGEBOOK_ORIGIN];
+
+  for (const originCandidate of candidates) {
+    try {
+      const resp = await fetch(`${originCandidate}/api/embed/session`, {
+        method: "GET",
+        credentials: "include",
+        headers: { Accept: "application/json" },
+      });
+      if (!resp.ok) continue;
+      const data = await resp.json().catch(() => null);
+      if (data && typeof data.token === "string" && data.token.length > 10) {
+        const patch = {
+          [JournalWriter.STORAGE_KEY_AUTH_TOKEN]: data.token,
+          [JournalWriter.STORAGE_KEY_SYNC_ORIGIN]: originCandidate,
+          [JournalWriter.STORAGE_KEY_AUTH_SYNCED_AT]: Date.now(),
+          [JournalWriter.STORAGE_KEY_AUTH_EXPIRED]: false,
+          [JournalWriter.STORAGE_KEY_LAST_SYNC_ERROR]: null,
+        };
+        if (data.user && typeof data.user === "object") {
+          patch[JournalWriter.STORAGE_KEY_AUTH_USER] = {
+            name: data.user.name || "",
+            email: data.user.email || "",
+          };
+        }
+        await storageLocal.set(patch);
+        DebugLog.log("info", "auth", "Silently refreshed EdgeBook Drive session token", { origin: originCandidate });
+        return { token: data.token, origin: originCandidate, user: patch[JournalWriter.STORAGE_KEY_AUTH_USER] || null };
+      }
+    } catch {
+      /* ignore network/offline errors */
+    }
+  }
+  return null;
+}
+
+async function notifyEdgeBookTabsDriveSynced(info) {
+  const tabs = await safeQueryTabs({});
+  const ebTabs = tabs.filter((t) => t && t.id != null && typeof t.url === "string" && EDGEBOOK_TAB_URL_RE.test(t.url));
+  for (const tab of ebTabs) {
+    try {
+      api.tabs.sendMessage(
+        tab.id,
+        {
+          type: "EB_DRIVE_SYNCED",
+          syncedCount: (info && info.synced) || 0,
+          syncedIds: (info && info.syncedIds) || [],
+          tsMs: (info && info.syncedAt) || Date.now(),
+        },
+        () => {
+          void readLastError();
+        }
+      );
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+async function openOrFocusEdgeBookUrl(targetUrl, origin) {
+  const tabs = await safeQueryTabs({});
+  const matching = tabs.find((t) => t && t.id != null && typeof t.url === "string" && (origin ? t.url.startsWith(origin) : EDGEBOOK_TAB_URL_RE.test(t.url)));
+  if (matching) {
+    const updateProps = { active: true };
+    if (matching.url !== targetUrl) updateProps.url = targetUrl;
+    await safeUpdateTab(matching.id, updateProps);
+    if (matching.windowId != null) {
+      await safeUpdateWindow(matching.windowId, { focused: true });
+    }
+    return matching;
+  }
+  return safeCreateTab({ url: targetUrl });
+}
+
+async function startEdgeBookLogin() {
+  await ensureInitialized();
+  const origin = await resolveActiveEdgeBookOrigin();
+  const refreshed = await refreshAuthTokenSilently(origin);
+  if (refreshed && refreshed.token) {
+    await writer.syncPending({ force: true }).catch(() => null);
+    await broadcastFullState();
+    const journalUrl = `${refreshed.origin}/journal`;
+    await openOrFocusEdgeBookUrl(journalUrl, refreshed.origin);
+    return { ok: true, alreadySignedIn: true, url: journalUrl, user: refreshed.user || null };
+  }
+  const loginUrl = `${origin}/login?next=%2Fjournal`;
+  await openOrFocusEdgeBookUrl(loginUrl, origin);
+  return { ok: true, alreadySignedIn: false, url: loginUrl };
+}
+
 async function persistUiSnapshot(state) {
   const compact = {
     ok: true,
@@ -329,6 +446,11 @@ async function persistUiSnapshot(state) {
     trades: Array.isArray(state.trades) ? state.trades.slice(0, 25) : [],
     pendingSyncCount: state.pendingSyncCount || 0,
     hasAuthToken: Boolean(state.hasAuthToken),
+    authUser: state.authUser || null,
+    authExpired: Boolean(state.authExpired),
+    lastSyncAt: state.lastSyncAt || null,
+    lastSyncError: state.lastSyncError || null,
+    syncOrigin: state.syncOrigin || JournalWriter.EDGEBOOK_ORIGIN,
     connectionDoctor: state.connectionDoctor || null,
     updatedAt: Date.now(),
   };
@@ -341,10 +463,10 @@ async function persistUiSnapshot(state) {
 
 async function buildDashboardState() {
   await ensureInitialized();
-  const [trades, queue, authRes, connectionDoctor] = await Promise.all([
+  const [trades, queue, syncMeta, connectionDoctor] = await Promise.all([
     writer.loadTrades(),
     writer.loadQueue(),
-    storageLocal.get([JournalWriter.STORAGE_KEY_AUTH_TOKEN]),
+    writer.getSyncMeta(),
     computeConnectionDoctor(),
   ]);
   const eventTrace = DebugLog.getEventTrace(200);
@@ -354,7 +476,12 @@ async function buildDashboardState() {
     trades,
     openTrades: builder.getOpenTrades(),
     pendingSyncCount: queue.length,
-    hasAuthToken: Boolean(authRes && authRes[JournalWriter.STORAGE_KEY_AUTH_TOKEN]),
+    hasAuthToken: Boolean(syncMeta && syncMeta.hasAuthToken),
+    authUser: (syncMeta && syncMeta.authUser) || null,
+    authExpired: Boolean(syncMeta && syncMeta.authExpired),
+    lastSyncAt: (syncMeta && syncMeta.lastSyncAt) || null,
+    lastSyncError: (syncMeta && syncMeta.lastSyncError) || null,
+    syncOrigin: (syncMeta && syncMeta.syncOrigin) || JournalWriter.EDGEBOOK_ORIGIN,
     debugEnabled: DebugLog.isEnabled(),
     debugEntries: DebugLog.getEntries(),
     eventTraceCount: eventTrace.length,
@@ -464,12 +591,33 @@ function ensureInitialized() {
       logger: DebugLog,
       origin: JournalWriter.EDGEBOOK_ORIGIN,
       proxyFetch: proxyDriveFetch,
+      refreshToken: refreshAuthTokenSilently,
+      onSynced: (info) => {
+        notifyEdgeBookTabsDriveSynced(info).catch(() => {});
+      },
     });
     updateActionBadge();
     DebugLog.log("info", "background", "EdgeBook Silent Trade Capture initialized", {
       restoredOpenTrades: builder.getOpenTrades().length,
       trackedTabsCount: Object.keys(trackedTabs).length,
     });
+    // Silently pick up or refresh an existing 30-day EdgeBook session cookie & flush any queued trades
+    writer.getSyncMeta().then(async (meta) => {
+      const tokenAgeMs = meta && meta.authSyncedAt ? Date.now() - meta.authSyncedAt : Infinity;
+      if (!meta || !meta.hasAuthToken || meta.authExpired || tokenAgeMs > 12 * 60 * 60 * 1000) {
+        const refreshed = await refreshAuthTokenSilently();
+        if (refreshed && refreshed.token) {
+          await writer.syncPending({ force: true }).catch(() => null);
+          broadcastFullState().catch(() => {});
+        }
+      } else {
+        const queue = await writer.loadQueue();
+        if (queue.length > 0) {
+          await writer.syncPending({ respectBackoff: true }).catch(() => null);
+          broadcastFullState().catch(() => {});
+        }
+      }
+    }).catch(() => {});
   })();
   return readyPromise;
 }
@@ -790,12 +938,17 @@ if (api.runtime && api.runtime.onConnect) {
   });
 }
 
-// Periodic retry alarm for Drive sync queue (respects exponential backoff inside writer.syncPending)
+// Periodic retry alarm for Drive sync queue & silent session refresh (respects exponential backoff)
 if (api.alarms) {
   api.alarms.create(SYNC_ALARM_NAME, { periodInMinutes: 1 });
   api.alarms.onAlarm.addListener(async (alarm) => {
     if (alarm && alarm.name === SYNC_ALARM_NAME) {
       await ensureInitialized();
+      const meta = await writer.getSyncMeta().catch(() => null);
+      const tokenAgeMs = meta && meta.authSyncedAt ? Date.now() - meta.authSyncedAt : Infinity;
+      if (!meta || !meta.hasAuthToken || meta.authExpired || tokenAgeMs > 12 * 60 * 60 * 1000) {
+        await refreshAuthTokenSilently().catch(() => null);
+      }
       writer
         .syncPending({ respectBackoff: true })
         .then((res) => {
@@ -912,13 +1065,39 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === "EB_START_LOGIN") {
+    startEdgeBookLogin()
+      .then((res) => safeReply(sendResponse, res))
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_OPEN_WEB_JOURNAL") {
+    resolveActiveEdgeBookOrigin()
+      .then((origin) => openOrFocusEdgeBookUrl(`${origin}/journal`, origin))
+      .then((tab) => safeReply(sendResponse, { ok: Boolean(tab), tabId: tab ? tab.id : null }))
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
   if (msg.type === "EB_SET_AUTH_TOKEN") {
     ensureInitialized()
       .then(async () => {
         if (typeof msg.token === "string" && msg.token.length > 10) {
-          const patch = { [JournalWriter.STORAGE_KEY_AUTH_TOKEN]: msg.token };
-          if (typeof msg.origin === "string" && /^https:\/\/edgebook-journal\.vercel\.app$|^http:\/\/localhost:\d+$/.test(msg.origin)) {
+          const patch = {
+            [JournalWriter.STORAGE_KEY_AUTH_TOKEN]: msg.token,
+            [JournalWriter.STORAGE_KEY_AUTH_SYNCED_AT]: Date.now(),
+            [JournalWriter.STORAGE_KEY_AUTH_EXPIRED]: false,
+            [JournalWriter.STORAGE_KEY_LAST_SYNC_ERROR]: null,
+          };
+          if (typeof msg.origin === "string" && ALLOWED_EDGEBOOK_ORIGIN_RE.test(msg.origin)) {
             patch[JournalWriter.STORAGE_KEY_SYNC_ORIGIN] = msg.origin;
+          }
+          if (msg.user && typeof msg.user === "object") {
+            patch[JournalWriter.STORAGE_KEY_AUTH_USER] = {
+              name: msg.user.name || "",
+              email: msg.user.email || "",
+            };
           }
           await storageLocal.set(patch);
           DebugLog.log("info", "auth", "Updated EdgeBook Drive sync token", { origin: patch[JournalWriter.STORAGE_KEY_SYNC_ORIGIN] || JournalWriter.EDGEBOOK_ORIGIN });

@@ -150,6 +150,58 @@
     return tone;
   }
 
+  function renderDriveSync(state) {
+    const dot = document.getElementById("driveDot");
+    const headline = document.getElementById("driveHeadline");
+    const pill = document.getElementById("drivePill");
+    const detail = document.getElementById("driveDetail");
+    const btn = document.getElementById("driveActionBtn");
+    if (!dot || !headline || !pill || !detail || !btn) return;
+
+    const hasAuth = Boolean(state && state.hasAuthToken) && !(state && state.authExpired);
+    const pending = Number((state && state.pendingSyncCount) || 0);
+    const userEmail = state && state.authUser && state.authUser.email ? state.authUser.email : "";
+
+    if (!hasAuth) {
+      dot.className = "doctor-dot amber";
+      headline.textContent = state && state.authExpired ? "Drive session expired" : "Connect Google Drive";
+      pill.className = "pill amber";
+      pill.textContent = "Sign In";
+      detail.textContent = pending > 0
+        ? `${pending} trade${pending === 1 ? "" : "s"} backed up locally. Sign in once to sync live to your Drive & Journal.`
+        : "Sign in once to back up every trade live to your Drive and reflect it in EdgeBook Journal.";
+      btn.textContent = "Sign in & Open Journal";
+      btn.className = "btn-subtle primary";
+      btn.dataset.mode = "login";
+      return;
+    }
+
+    if (pending > 0) {
+      dot.className = "doctor-dot amber";
+      headline.textContent = "Syncing to Google Drive…";
+      pill.className = "pill amber";
+      pill.textContent = `${pending} Queued`;
+      detail.textContent = userEmail
+        ? `Signed in as ${userEmail}. Backing up queued trade${pending === 1 ? "" : "s"} to your Drive.`
+        : `Backing up ${pending} queued trade${pending === 1 ? "" : "s"} to your Google Drive.`;
+      btn.textContent = "Sync Now";
+      btn.className = "btn-subtle";
+      btn.dataset.mode = "sync";
+      return;
+    }
+
+    dot.className = "doctor-dot green";
+    headline.textContent = "Google Drive Connected";
+    pill.className = "pill green";
+    pill.textContent = "Live Sync";
+    detail.textContent = userEmail
+      ? `Signed in as ${userEmail}. Every trade backs up live to your Drive & EdgeBook Journal.`
+      : "Every closed trade backs up live to your Google Drive & EdgeBook Journal.";
+    btn.textContent = "Open Web Journal";
+    btn.className = "btn-subtle";
+    btn.dataset.mode = "journal";
+  }
+
   function render(state) {
     if (state && typeof state === "object") {
       lastState = Object.assign({}, lastState, state);
@@ -161,6 +213,7 @@
     const content = document.getElementById("content");
 
     const doctorTone = renderDoctor(lastState.connectionDoctor);
+    renderDriveSync(lastState);
 
     if (openTrades.length > 0) {
       dot.className = "live-dot green";
@@ -236,6 +289,32 @@
       window.close();
     }
   });
+
+  const driveActionBtn = document.getElementById("driveActionBtn");
+  if (driveActionBtn) {
+    driveActionBtn.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const mode = btn.dataset.mode || "login";
+      if (mode === "sync") {
+        btn.disabled = true;
+        btn.textContent = "Syncing…";
+        await sendMessageWithRetry({ type: "EB_SYNC_NOW" });
+        const fresh = await sendMessageWithRetry({ type: "EB_GET_DASHBOARD_STATE" });
+        if (fresh && fresh.ok) render(fresh);
+        btn.disabled = false;
+        return;
+      }
+      if (mode === "journal") {
+        await sendMessageWithRetry({ type: "EB_OPEN_WEB_JOURNAL" });
+        if (!window.__EB_POPUP_SIM__) window.close();
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Opening EdgeBook…";
+      await sendMessageWithRetry({ type: "EB_START_LOGIN" });
+      if (!window.__EB_POPUP_SIM__) window.close();
+    });
+  }
 
   document.getElementById("doctorActionBtn").addEventListener("click", async (e) => {
     const btn = e.currentTarget;

@@ -257,6 +257,14 @@ body {
   background: var(--eb-profit);
 }
 
+.sync-chip.needs-auth .sync-dot {
+  background: var(--eb-warn);
+}
+
+.sync-chip.syncing .sync-dot {
+  background: var(--eb-gold);
+}
+
 .icon-btn {
   width: 32px;
   height: 32px;

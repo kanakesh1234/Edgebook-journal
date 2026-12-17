@@ -267,21 +267,43 @@
       }
     }
 
-    // Calm Sync Chip: "Local Only" when not connected to Drive, "Synced" when synced
+    // Calm Sync Chip + One-Login Drive Banner
     const syncChip = $("syncBadge");
     const syncText = $("syncChipText");
+    const driveBanner = $("driveConnectBanner");
+    const driveBannerText = $("driveConnectText");
+    const driveConnected = Boolean(appState.hasAuthToken) && !Boolean(appState.authExpired);
+    const pendingCount = Number(appState.pendingSyncCount || 0);
+    const userEmail = appState.authUser && appState.authUser.email ? appState.authUser.email : "";
+
     if (syncChip && syncText) {
-      if (appState.hasAuthToken) {
-        if ((appState.pendingSyncCount || 0) === 0) {
-          syncText.textContent = "Synced";
+      syncChip.classList.remove("synced", "needs-auth", "syncing");
+      if (driveConnected) {
+        if (pendingCount === 0) {
+          syncText.textContent = "Drive Synced";
           syncChip.classList.add("synced");
+          syncChip.title = userEmail
+            ? `Synced to Google Drive (${userEmail}) — click to open EdgeBook Journal`
+            : "Synced to Google Drive — click to open EdgeBook Journal";
         } else {
-          syncText.textContent = "Syncing…";
-          syncChip.classList.remove("synced");
+          syncText.textContent = `Syncing ${pendingCount}…`;
+          syncChip.classList.add("syncing");
+          syncChip.title = `${pendingCount} trade(s) queued — click to sync to Google Drive now`;
         }
       } else {
-        syncText.textContent = "Local Only";
-        syncChip.classList.remove("synced");
+        syncText.textContent = appState.authExpired ? "Reconnect Drive" : "Sign in to Drive";
+        syncChip.classList.add("needs-auth");
+        syncChip.title = "Sign in once to persist every trade live to Google Drive & EdgeBook Journal";
+      }
+    }
+    if (driveBanner) {
+      driveBanner.classList.toggle("hidden", driveConnected);
+      if (!driveConnected && driveBannerText) {
+        driveBannerText.textContent = appState.authExpired
+          ? "Your EdgeBook Drive session expired. Sign in once to resume live Google Drive sync."
+          : pendingCount > 0
+            ? `${pendingCount} trade${pendingCount === 1 ? "" : "s"} saved safely on this device. Sign in once to back them up live to Google Drive and see them in EdgeBook Journal.`
+            : "Sign in once to back up every trade live to your Google Drive and reflect it in EdgeBook Journal.";
       }
     }
 
@@ -1373,7 +1395,17 @@
       const cur = document.documentElement.getAttribute("data-theme");
       applyTheme(cur === "dark" ? "light" : "dark");
     });
-    $("syncBadge")?.addEventListener("click", () => sendMsg({ type: "EB_SYNC_NOW" }));
+    $("syncBadge")?.addEventListener("click", () => {
+      const connected = Boolean(appState.hasAuthToken) && !Boolean(appState.authExpired);
+      if (!connected) {
+        sendMsg({ type: "EB_START_LOGIN" });
+      } else if ((appState.pendingSyncCount || 0) > 0) {
+        sendMsg({ type: "EB_SYNC_NOW" });
+      } else {
+        sendMsg({ type: "EB_OPEN_WEB_JOURNAL" });
+      }
+    });
+    $("dashSignInDriveBtn")?.addEventListener("click", () => sendMsg({ type: "EB_START_LOGIN" }));
     $("cmdKBtn")?.addEventListener("click", openPalette);
     $("paletteBackdrop")?.addEventListener("click", closePalette);
     $("paletteInput")?.addEventListener("input", (e) => renderPaletteItems(e.target.value));
