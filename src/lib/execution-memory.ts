@@ -196,6 +196,10 @@ export interface TradeExecutionMemory {
   initialRiskPoints: number | null;
   initialRiskMoney: number | null;
   plannedRR: number | null;
+  grossPnl: number | null;
+  fees: number | null;
+  netPnl: number;
+  rMultiple: number | null;
 
   slMoves: NormalizedSlMove[];
   tpMoves: NormalizedTpMove[];
@@ -498,6 +502,7 @@ export function extractExecutionMemory(entry: JournalEntry): TradeExecutionMemor
   }
 
   // 3. Partials
+  const initialRiskMoneyVal = exec?.riskPlan?.initialRiskMoney ?? null;
   const partials: NormalizedPartial[] = [];
   if (exec && Array.isArray(exec.partials) && exec.partials.length > 0) {
     let prevTs: number | null = null;
@@ -506,15 +511,25 @@ export function extractExecutionMemory(entry: JournalEntry): TradeExecutionMemor
       const timeGapSincePrevMs = tsMs != null && prevTs != null ? Math.max(0, tsMs - prevTs) : null;
       if (tsMs != null) prevTs = tsMs;
       const cls = p.classification ?? (p.plannedLevel || p.atKeyLevel ? "PLANNED" : "NEUTRAL");
+      const pts = typeof p.points === "number" ? p.points : avgEntry != null ? round4((p.price - avgEntry) * sign) : null;
+      const pnlVal = typeof p.pnl === "number" ? p.pnl : null;
+      const computedR =
+        p.rAtTime != null
+          ? p.rAtTime
+          : pts != null && initialRiskPoints != null && initialRiskPoints > 0
+            ? round2(pts / initialRiskPoints)
+            : pnlVal != null && initialRiskMoneyVal != null && initialRiskMoneyVal > 0
+              ? round2(pnlVal / initialRiskMoneyVal)
+              : null;
       partials.push({
         partialNumber: p.partialNumber ?? i + 1,
         label: p.label ?? `Partial ${p.partialNumber ?? i + 1}`,
         price: p.price,
         qty: p.qty,
-        pnl: typeof p.pnl === "number" ? p.pnl : null,
+        pnl: pnlVal,
         fees: typeof p.fees === "number" ? p.fees : 0,
-        points: typeof p.points === "number" ? p.points : null,
-        rAtTime: p.rAtTime ?? null,
+        points: pts,
+        rAtTime: computedR,
         pctOfPositionClosed: p.pctOfPositionClosed ?? null,
         tsMs,
         nyTime: formatNyTimeWithSec(tsMs),
@@ -565,17 +580,26 @@ export function extractExecutionMemory(entry: JournalEntry): TradeExecutionMemor
   const scaleIns: NormalizedScaleIn[] = [];
   if (exec && Array.isArray(exec.scaleIns) && exec.scaleIns.length > 0) {
     let prevTs: number | null = null;
+    let runningQty = exec.entries?.[0]?.qty ?? (totalQty != null ? Math.max(1, totalQty - exec.scaleIns.reduce((sum, x) => sum + x.qty, 0)) : 1);
+    let runningAvg = exec.initialEntryPrice ?? avgEntry ?? null;
     exec.scaleIns.forEach((s, i) => {
       const tsMs = typeof s.tsMs === "number" ? s.tsMs : null;
       const timeGapSincePrevMs = tsMs != null && prevTs != null ? Math.max(0, tsMs - prevTs) : null;
       if (tsMs != null) prevTs = tsMs;
+      let computedAvg: number | null = typeof s.avgEntryAfter === "number" ? s.avgEntryAfter : null;
+      if (computedAvg == null && runningAvg != null && runningQty > 0) {
+        const nextQty = runningQty + s.qty;
+        computedAvg = round2((runningAvg * runningQty + s.price * s.qty) / nextQty);
+      }
+      runningQty += s.qty;
+      if (computedAvg != null) runningAvg = computedAvg;
       const cls = s.classification ?? (s.inProfitAtAdd ? "CONVICTION" : "AVERAGING_RISK");
       scaleIns.push({
         scaleInNumber: s.scaleInNumber ?? i + 1,
         label: `Add ${s.scaleInNumber ?? i + 1}`,
         price: s.price,
         qty: s.qty,
-        avgEntryAfter: typeof s.avgEntryAfter === "number" ? s.avgEntryAfter : null,
+        avgEntryAfter: computedAvg,
         marketPrice: s.marketPrice ?? null,
         unrealizedPointsAtAdd: typeof s.unrealizedPointsAtAdd === "number" ? s.unrealizedPointsAtAdd : null,
         rAtTime: s.rAtTime ?? null,
@@ -824,6 +848,10 @@ export function extractExecutionMemory(entry: JournalEntry): TradeExecutionMemor
     initialRiskPoints,
     initialRiskMoney: exec?.riskPlan?.initialRiskMoney ?? null,
     plannedRR: exec?.riskPlan?.plannedRR ?? null,
+    grossPnl: typeof exec?.result?.grossPnl === "number" ? exec.result.grossPnl : null,
+    fees: typeof exec?.result?.fees === "number" ? exec.result.fees : typeof entry.fees === "number" ? entry.fees : null,
+    netPnl: typeof exec?.result?.netPnl === "number" ? exec.result.netPnl : entry.pnl,
+    rMultiple: exec?.result?.rMultiple ?? entry.rMultiple ?? entry.rr ?? null,
 
     slMoves,
     tpMoves,
