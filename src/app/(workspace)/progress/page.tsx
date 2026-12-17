@@ -33,6 +33,7 @@ import { PropStatsView } from "@/components/progress/prop-stats-view";
 import { StrategiesView } from "@/components/progress/strategies-view";
 import { WhatIfView } from "@/components/progress/what-if-view";
 import { MarketContextView } from "@/components/progress/market-context-view";
+import { ExecutionMemoryView } from "@/components/progress/execution-memory-view";
 import {
   DEFAULT_ANALYTICS_FILTER,
   isAnalyticsFiltered,
@@ -45,6 +46,7 @@ const MIN_TRADES_THRESHOLD = 10;
 
 const TABS: { id: ProgressTabId; label: string }[] = [
   { id: "overview", label: "Overview" },
+  { id: "execution", label: "Execution" },
   { id: "context", label: "Context" },
   { id: "behaviour", label: "Behaviour" },
   { id: "what-if", label: "What if" },
@@ -276,8 +278,8 @@ export default function ProgressPage() {
         </div>
       )}
 
-      {/* Clean Empty State when < 10 real trades and not previewing (except Prop and Context tabs which use real plans & challenges) */}
-      {isLowData && !previewSample && tab !== "prop" && tab !== "context" ? (
+      {/* Clean Empty State when < 10 real trades and not previewing (except Prop, Context, and Execution tabs which use real plans, challenges & captured trades) */}
+      {isLowData && !previewSample && tab !== "prop" && tab !== "context" && tab !== "execution" ? (
         <section className="panel mx-auto max-w-xl px-6 py-14 text-center sm:px-12">
           <div className="relative mx-auto grid w-fit place-items-center">
             <Ring value={scopedEntries.length / MIN_TRADES_THRESHOLD} size={112} stroke={9} />
@@ -615,6 +617,13 @@ export default function ProgressPage() {
                       </section>
                     )}
                   </>
+                )}
+
+                {tab === "execution" && (
+                  <ExecutionMemoryView
+                    entries={filteredEntries}
+                    currency={settings.currency}
+                  />
                 )}
 
                 {tab === "context" && (

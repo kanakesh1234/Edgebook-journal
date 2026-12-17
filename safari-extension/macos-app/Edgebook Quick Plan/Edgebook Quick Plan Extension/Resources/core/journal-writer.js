@@ -85,6 +85,64 @@
       ? timing.timeInTradeMs
       : null;
 
+    // Populate website-native MFE/MAE, stopAdjustments, and partialExits alongside v3 execution memory
+    const nativeStopAdjustments = [];
+    if (rp.initialSl != null) {
+      nativeStopAdjustments.push({
+        id: `${entryId}_sl_0`,
+        kind: "sl",
+        label: "SL 0",
+        fromPrice: null,
+        toPrice: rp.initialSl,
+        move: "initial",
+        at: trade.entryTimeMs || nowMs,
+        source: "tradingview",
+      });
+    }
+    (trade.slModifications || []).forEach((m, idx) => {
+      const toPx = m.toPrice !== undefined ? m.toPrice : m.newPrice;
+      if (toPx == null) return;
+      nativeStopAdjustments.push({
+        id: `${entryId}_sl_${idx + 1}`,
+        kind: "sl",
+        label: `SL ${idx + 1}`,
+        fromPrice: m.fromPrice !== undefined ? m.fromPrice : m.oldPrice ?? null,
+        toPrice: toPx,
+        move: m.widened
+          ? "widen"
+          : m.positionBand === "AT_BREAK_EVEN" || m.positionRelativeToEntry === "breakeven"
+            ? "breakeven"
+            : m.trailed
+              ? "trail"
+              : "tighten",
+        at: m.commitTime || m.tsMs || nowMs,
+        source: "tradingview",
+      });
+    });
+    (trade.tpModifications || []).forEach((m, idx) => {
+      const toPx = m.toPrice !== undefined ? m.toPrice : m.newPrice;
+      if (toPx == null) return;
+      nativeStopAdjustments.push({
+        id: `${entryId}_tp_${idx + 1}`,
+        kind: "tp",
+        label: `TP ${idx + 1}`,
+        fromPrice: m.fromPrice !== undefined ? m.fromPrice : m.oldPrice ?? null,
+        toPrice: toPx,
+        at: m.commitTime || m.tsMs || nowMs,
+        source: "tradingview",
+      });
+    });
+
+    const nativePartialExits = (trade.partials || []).map((p, idx) => ({
+      id: `${entryId}_partial_${idx + 1}`,
+      symbol: trade.symbol || "",
+      price: p.price,
+      qty: p.qty,
+      pnl: typeof p.pnl === "number" ? p.pnl : null,
+      at: p.tsMs || nowMs,
+      kind: p.classification || null,
+    }));
+
     return {
       // Standard EdgeBook JournalEntry fields (compatible with src/lib/types.ts)
       id: entryId,
@@ -103,6 +161,22 @@
       stopLoss: rp.finalSl != null ? rp.finalSl : rp.initialSl != null ? rp.initialSl : null,
       initialStopLoss: rp.initialSl != null ? rp.initialSl : null,
       takeProfit: rp.finalTp != null ? rp.finalTp : rp.initialTp != null ? rp.initialTp : null,
+      ...(nativeStopAdjustments.length > 0 ? { stopAdjustments: nativeStopAdjustments } : {}),
+      ...(nativePartialExits.length > 0 ? { partialExits: nativePartialExits } : {}),
+      ...(res.mfe && typeof res.mfe.money === "number"
+        ? {
+            maxProfit: res.mfe.money,
+            maxProfitPrice: res.mfe.price ?? null,
+            maxProfitAt: res.mfe.tsMs ?? null,
+          }
+        : {}),
+      ...(res.mae && typeof res.mae.money === "number"
+        ? {
+            maxLoss: res.mae.money,
+            maxLossPrice: res.mae.price ?? null,
+            maxLossAt: res.mae.tsMs ?? null,
+          }
+        : {}),
       quantity: trade.totalQuantity,
       size: trade.totalQuantity,
       pnl: netPnl,

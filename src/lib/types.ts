@@ -254,21 +254,35 @@ export interface JournalEntry {
     rawSymbol: string;
     pointValue: number;
     capturedAutomatically: boolean;
+    timezone?: string;
     entryTimeMs: number;
     entryTimeUtc: string;
     entryTimeLocal: string;
+    entryTimeNy?: string;
     exitTimeMs: number;
     exitTimeUtc: string;
     exitTimeLocal: string;
+    exitTimeNy?: string;
   };
   /** Full reconstructed execution telemetry (entries, scale-ins, partials, SL/TP moves, timing, MFE/MAE). */
   execution?: {
-    entries: Array<{ price: number; qty: number; tsMs: number; tsUtc: string; tsLocal: string; isInitial: boolean }>;
+    orderIds?: string[];
+    entries: Array<{ price: number; qty: number; tsMs: number; tsUtc: string; tsLocal: string; isInitial: boolean; orderId?: string | null }>;
     initialEntryPrice: number;
     averageEntry: number;
     totalQuantity: number;
     finalExitPrice: number;
     exitReason: "SL" | "TP" | "MANUAL";
+    exitContext?: {
+      atKeyLevel?: boolean;
+      liquiditySweep?: boolean;
+      plannedLevel?: boolean;
+      plannedDurationMs?: number | null;
+      msSinceMae?: number | null;
+      maeTimeMs?: number | null;
+      mfeTimeMs?: number | null;
+      timeFromMfeToExitMs?: number | null;
+    } | null;
     riskPlan: {
       initialSl: number | null;
       initialTp: number | null;
@@ -280,26 +294,57 @@ export interface JournalEntry {
     };
     slModifications: Array<{
       oldPrice: number | null;
-      newPrice: number;
+      newPrice: number | null;
+      fromPrice?: number | null;
+      toPrice?: number | null;
+      commitTime?: number;
+      cancelled?: boolean;
       tsMs: number;
       tsUtc: string;
       tsLocal: string;
+      dragStartTime?: number;
+      dragDuration?: number;
+      rawStepCount?: number;
+      orderId?: string | null;
       marketPrice: number | null;
       trailed: boolean;
       widened: boolean;
-      positionRelativeToEntry: "risk_reduced" | "breakeven" | "profit_locked" | "widened";
+      positionRelativeToEntry: "risk_reduced" | "breakeven" | "profit_locked" | "widened" | "cancelled";
+      positionBand?: "BEYOND_ENTRY" | "AT_BREAK_EVEN" | "IN_PROFIT" | "CANCELLED";
+      lockedPoints?: number;
+      lockedR?: number;
+      lockedDollars?: number;
+      distancePoints?: number;
+      distanceSignedPoints?: number;
+      distanceDollars?: number;
+      distanceR?: number | null;
+      rProgressAtMove?: number | null;
+      hasTpAtMove?: boolean;
       progressTowardTpPct: number | null;
       timeSinceEntryMs: number;
+      timeGapSincePrevMs?: number | null;
     }>;
     tpModifications: Array<{
       oldPrice: number | null;
-      newPrice: number;
+      newPrice: number | null;
+      fromPrice?: number | null;
+      toPrice?: number | null;
+      commitTime?: number;
+      cancelled?: boolean;
       tsMs: number;
       tsUtc: string;
       tsLocal: string;
+      dragStartTime?: number;
+      dragDuration?: number;
+      rawStepCount?: number;
+      orderId?: string | null;
+      distancePoints?: number;
       timeSinceEntryMs: number;
+      timeGapSincePrevMs?: number | null;
     }>;
     partials: Array<{
+      partialNumber?: number;
+      label?: string;
       price: number;
       level: number;
       qty: number;
@@ -308,17 +353,31 @@ export interface JournalEntry {
       tsLocal: string;
       points: number;
       pnl: number;
+      lockedPnl?: number;
+      rAtTime?: number | null;
+      pctOfPositionClosed?: number;
       fees: number;
       atKeyLevel: boolean;
       liquiditySweep: boolean;
       plannedLevel: boolean;
       progressTowardTpPct: number | null;
       timeSinceEntryMs: number;
+      classification?: "PLANNED" | "FEAR" | "NEUTRAL";
+      classificationLabel?: string;
+      classificationEvidence?: string;
+      runnerComparison?: {
+        runnerExitPrice: number;
+        runnerDiffPoints: number;
+        runnerDiffDollars: number;
+        runnerDiffR: number | null;
+        summary: string;
+      };
     }>;
     partialsPnlTotal: number;
     remainderQuantity: number;
     remainderPnl: number;
     scaleIns: Array<{
+      scaleInNumber?: number;
       price: number;
       qty: number;
       tsMs: number;
@@ -327,7 +386,10 @@ export interface JournalEntry {
       avgEntryAfter: number;
       marketPrice: number | null;
       unrealizedPointsAtAdd: number;
+      rAtTime?: number | null;
       inProfitAtAdd: boolean;
+      classification?: "CONVICTION" | "AVERAGING_RISK";
+      classificationLabel?: string;
       slAtOrBeyondBeAtAdd: boolean;
       timeSinceEntryMs: number;
     }>;
@@ -338,14 +400,19 @@ export interface JournalEntry {
       timeToFirstSlMoveMs: number | null;
       timeToFirstPartialMs: number | null;
       timeBetweenActionsMs: number[];
+      timeInProfitMs?: number;
+      timeInDrawdownMs?: number;
+      timeAtFlatMs?: number;
+      timeFromMfeToExitMs?: number | null;
+      msSinceMae?: number | null;
     };
     result: {
       grossPnl: number;
       fees: number;
       netPnl: number;
       rMultiple: number | null;
-      mfe: { points: number; money: number; price: number };
-      mae: { points: number; money: number; price: number };
+      mfe: { points: number; money: number; price: number; tsMs?: number | null };
+      mae: { points: number; money: number; price: number; tsMs?: number | null };
       plannedVsActualExit: {
         plannedTp: number | null;
         plannedSl: number | null;
@@ -358,17 +425,30 @@ export interface JournalEntry {
         capturedPlannedMovePct: number | null;
       } | null;
     };
+    pricePath?: Array<{ t: number; p: number }>;
+    events?: Array<Record<string, unknown>>;
   };
   /** Rule-based psychology engine output generated silently on trade close. */
   psychology?: {
     verdict: string;
     disciplineScore: number;
+    tooShort?: boolean;
+    factualItems?: Array<{ label: string; detail: string; tone?: string }>;
     factors: Array<{ label: string; delta: number; detail: string }>;
     tags: string[];
     reasons: string[];
+    evidence?: string[];
     primaryReason: string;
     chokedTrade: boolean;
     narrative: string;
+  };
+  /** Broker balance-history reconciliation metadata. */
+  reconciliation?: {
+    status: string;
+    autoCorrected: boolean;
+    checkedAt: string;
+    deltas: Record<string, number> | null;
+    matchedRows: Array<Record<string, unknown>>;
   };
   /** Extension-side sync indicator. */
   syncStatus?: "pending" | "synced";

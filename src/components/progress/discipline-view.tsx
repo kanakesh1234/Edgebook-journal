@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import type { CurrencyCode, JournalEntry } from "@/lib/types";
 import { computeDisciplineStats, sortEntriesChronologically, type StatUnit } from "@/lib/stats";
+import { extractExecutionMemory } from "@/lib/execution-memory";
 import { formatMoney, formatSignedMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { EquityCurve, type CurvePoint } from "@/components/charts/equity-curve";
@@ -153,6 +154,16 @@ export function DisciplineView({
       if (exec?.movedStop) add("Moved stop", "Mistake");
       if (exec?.chased) add("Chased entry", "Mistake");
       if (exec?.exitedEarly) add("Exited early", "Mistake");
+
+      // Link auto-captured execution memory signals into Discipline psychology breakdown
+      const mem = extractExecutionMemory(e);
+      if (mem.hasMemory) {
+        if (mem.slStats.widenedCount > 0) add("Widened stop", "Mistake");
+        else if (mem.slStats.count > 0) add("Moved stop", "Mistake");
+        if (mem.partialStats.fearCount > 0) add("Fear partial", "Mistake");
+        if (mem.scaleInStats.averagingRiskCount > 0) add("Averaging risk", "Mistake");
+        if (mem.psychology.chokedTrade) add("Choked trade", "Mistake");
+      }
 
       const fu = e.review?.followUp;
       if (fu?.tags?.length) {

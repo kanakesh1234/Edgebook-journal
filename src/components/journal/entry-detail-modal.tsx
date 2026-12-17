@@ -34,10 +34,12 @@ import { useForexFactoryNews } from "./use-forexfactory-news";
 import { findNearbyMajorNews } from "@/lib/minato/forexfactory";
 import { TradeCommentsPanel, type TradeCommentItem } from "@/components/friends/trade-comments";
 import { formatNy12h } from "./ny-time-picker";
+import { extractExecutionMemory } from "@/lib/execution-memory";
+import { ExecutionMemoryDetailPage, ExecutionMemorySummaryCard } from "./execution-memory-panel";
 import { cn } from "@/lib/utils";
 
 const tone = (n: number) => (n > 0 ? "text-profit" : n < 0 ? "text-loss" : "text-muted");
-type Page = "main" | "review" | "plan" | "rules" | "limit" | "news" | "lessons" | "notes";
+type Page = "main" | "execution" | "review" | "plan" | "rules" | "limit" | "news" | "lessons" | "notes";
 type Replay = ReturnType<typeof useReplayTrade>;
 
 /**
@@ -688,6 +690,7 @@ function LinkedLessons({ entry, canEdit, onPick, onPeek }: { entry: JournalEntry
 const PLAN_WORD = { followed: "Followed", partly: "Partly", departed: "Left plan", unknown: "On record" } as const;
 const PLAN_TONE = { followed: "good", partly: "warn", departed: "bad", unknown: "plain" } as const;
 const TITLES: Record<Exclude<Page, "main">, string> = {
+  execution: "Execution memory",
   review: "Review",
   plan: "Plan",
   rules: "Rules",
@@ -737,6 +740,7 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
       .catch(() => {});
     return () => { cancelled = true; };
   }, [ownerHandle, entry.id]);
+  const execMemory = useMemo(() => extractExecutionMemory(entry), [entry]);
   const risk = useMemo(() => dayRisk(entry.date, allEntries, plans, dayLimits), [entry.date, allEntries, plans, dayLimits]);
   const planReview = useMemo(() => reviewPlanForEntry(entry, plans, allEntries, dayLimits), [entry, plans, allEntries, dayLimits]);
   const ff = useForexFactoryNews(entry.date, Boolean(entry.date));
@@ -795,8 +799,28 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
         : "No major news";
   const newsSummaryTone: Tone = nearbyNews ? "bad" : ff.hasMajorNews ? "warn" : "plain";
 
+  const execRowSummary = useMemo(() => {
+    if (!execMemory.hasMemory) return undefined;
+    const bits: string[] = [];
+    if (execMemory.slStats.count > 0) bits.push(`${execMemory.slStats.count} SL`);
+    if (execMemory.tpStats.count > 0) bits.push(`${execMemory.tpStats.count} TP`);
+    if (execMemory.partialStats.count > 0) bits.push(`${execMemory.partialStats.count} partial${execMemory.partialStats.count === 1 ? "" : "s"}`);
+    if (execMemory.scaleInStats.count > 0) bits.push(`${execMemory.scaleInStats.count} add${execMemory.scaleInStats.count === 1 ? "" : "s"}`);
+    if (bits.length === 0 && execMemory.psychology.disciplineScore != null) {
+      bits.push(`${execMemory.psychology.disciplineScore}/100`);
+    }
+    return bits.length > 0 ? bits.join(" · ") : "Captured";
+  }, [execMemory]);
+  const execRowTone: Tone =
+    execMemory.slStats.widenedCount > 0 || execMemory.partialStats.fearCount > 0 || execMemory.scaleInStats.averagingRiskCount > 0
+      ? "bad"
+      : execMemory.psychology.disciplineScore != null && execMemory.psychology.disciplineScore >= 75
+        ? "good"
+        : "plain";
+
   // A page that does not exist for this trade (stepping to another trade) falls back to the main screen.
   const available: Record<Exclude<Page, "main">, boolean> = {
+    execution: execMemory.hasMemory,
     review: hasReview,
     plan: !!planReview,
     rules: !!ruleScore && rules.length > 0,
@@ -853,7 +877,15 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                   </section>
                 )}
 
-                {entry.stopAdjustments && entry.stopAdjustments.length > 0 && (
+                {execMemory.hasMemory && (
+                  <ExecutionMemorySummaryCard
+                    memory={execMemory}
+                    currency={currency}
+                    onOpenDetail={() => onPage("execution")}
+                  />
+                )}
+
+                {!execMemory.hasMemory && entry.stopAdjustments && entry.stopAdjustments.length > 0 && (
                   <div className="mb-6">
                     <StopTrailSummary
                       adjustments={entry.stopAdjustments}
@@ -863,7 +895,7 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                   </div>
                 )}
 
-                {(entry.maxProfit != null || (entry.maxLoss != null && entry.maxLoss > 0) || entry.exitReason) && (
+                {!execMemory.hasMemory && (entry.maxProfit != null || (entry.maxLoss != null && entry.maxLoss > 0) || entry.exitReason) && (
                   <div className="mb-6">
                     <PeakProfitSummary entry={entry} />
                   </div>
@@ -872,6 +904,7 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                 <TradeTimeline entry={entry} canEdit={canEdit} />
 
                 <nav aria-label="Details" className="divide-y divide-ink/[0.07] border-y border-ink/[0.07]">
+                  {execMemory.hasMemory && <NavRow label="Execution memory" value={execRowSummary} tone={execRowTone} onClick={() => onPage("execution")} />}
                   {hasReview && <NavRow label="Review" value={verdict ?? undefined} tone={verdict ? (goodProcess ? "good" : "bad") : "plain"} onClick={() => onPage("review")} />}
                   {planReview && <NavRow label="Plan" value={PLAN_WORD[planReview.verdict]} tone={PLAN_TONE[planReview.verdict]} onClick={() => onPage("plan")} />}
                   {available.rules && ruleScore && <NavRow label="Rules" value={`${ruleScore.confirmed} of ${ruleScore.required}`} tone={ruleScore.confirmed === ruleScore.required ? "good" : "plain"} onClick={() => onPage("rules")} />}
@@ -926,6 +959,8 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
               </header>
 
               <div className={cn("flex-1 space-y-5 px-9 pb-10 pt-5", scroll && "lg:min-h-0 lg:overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgb(128_128_128/0.3)_transparent]")}>
+                {cur === "execution" && <ExecutionMemoryDetailPage memory={execMemory} currency={currency} />}
+
                 {cur === "review" && (
                   <>
                     {edited && <p className="-mt-2 text-[13px] text-muted">Reviewed {edited}</p>}
