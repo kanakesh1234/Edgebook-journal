@@ -175,8 +175,83 @@
     return null;
   }
 
+  const NY_TIMEZONE = "America/New_York";
+
+  function getNyParts(d) {
+    const pad2 = (n) => String(n).padStart(2, "0");
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: NY_TIMEZONE,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+        timeZoneName: "short",
+      }).formatToParts(d);
+      const get = (t) => parts.find((p) => p.type === t)?.value || "";
+      const y = get("year");
+      const mo = get("month").padStart(2, "0");
+      const da = get("day").padStart(2, "0");
+      let hh = get("hour").padStart(2, "0");
+      if (hh === "24") hh = "00";
+      const mm = get("minute").padStart(2, "0");
+      const ss = get("second").padStart(2, "0");
+      const tzName = get("timeZoneName") || "ET";
+      // Compute exact NY offset in minutes (EST = -300, EDT = -240)
+      const asUtcMs = Date.UTC(Number(y), Number(mo) - 1, Number(da), Number(hh), Number(mm), Number(ss));
+      const utcSecMs = Math.floor(d.getTime() / 1000) * 1000;
+      const offsetMin = Math.round((asUtcMs - utcSecMs) / 60000);
+      return { y, mo, da, hh, mm, ss, tzName, offsetMin };
+    } catch {
+      return {
+        y: String(d.getUTCFullYear()),
+        mo: pad2(d.getUTCMonth() + 1),
+        da: pad2(d.getUTCDate()),
+        hh: pad2(d.getUTCHours()),
+        mm: pad2(d.getUTCMinutes()),
+        ss: pad2(d.getUTCSeconds()),
+        tzName: "UTC",
+        offsetMin: 0,
+      };
+    }
+  }
+
+  function formatNyTime(epochMs, withMs) {
+    if (typeof epochMs !== "number" || !Number.isFinite(epochMs)) return "—";
+    const d = new Date(epochMs);
+    const p = getNyParts(d);
+    const msStr = withMs ? `.${String(d.getMilliseconds()).padStart(3, "0")}` : "";
+    return `${p.hh}:${p.mm}:${p.ss}${msStr} ET`;
+  }
+
+  function formatNyDate(epochMs) {
+    if (typeof epochMs !== "number" || !Number.isFinite(epochMs)) return "";
+    const p = getNyParts(new Date(epochMs));
+    return `${p.y}-${p.mo}-${p.da}`;
+  }
+
+  function formatNyDateTime(epochMs) {
+    if (typeof epochMs !== "number" || !Number.isFinite(epochMs)) return "—";
+    const d = new Date(epochMs);
+    const monDay = d.toLocaleDateString("en-US", {
+      timeZone: NY_TIMEZONE,
+      month: "short",
+      day: "numeric",
+    });
+    return `${monDay} · ${formatNyTime(epochMs, false)}`;
+  }
+
+  function getNyHourMinute(epochMs) {
+    const p = getNyParts(new Date(typeof epochMs === "number" && Number.isFinite(epochMs) ? epochMs : Date.now()));
+    return { hour: Number(p.hh) || 0, minute: Number(p.mm) || 0 };
+  }
+
   /**
-   * Build millisecond timestamps in both UTC and local time (plus NY date/time for EdgeBook journal).
+   * Build millisecond timestamps standardized to New York time (America/New_York) plus UTC.
+   * tsLocal is always recorded in New York time (EST/EDT) so trade logs never drift to IST/browser TZ.
    */
   function makeTimestamps(epochMs) {
     const ms =
@@ -188,54 +263,28 @@
     const d = new Date(ms);
     const pad2 = (n) => String(n).padStart(2, "0");
     const pad3 = (n) => String(n).padStart(3, "0");
-    const tzMin = -d.getTimezoneOffset();
-    const tzSign = tzMin >= 0 ? "+" : "-";
-    const tzAbs = Math.abs(tzMin);
+    const ny = getNyParts(d);
+    const tzSign = ny.offsetMin >= 0 ? "+" : "-";
+    const tzAbs = Math.abs(ny.offsetMin);
     const tzStr = `${tzSign}${pad2(Math.floor(tzAbs / 60))}:${pad2(tzAbs % 60)}`;
-    const localIso =
-      `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` +
-      `T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${pad3(d.getMilliseconds())}${tzStr}`;
-
-    let nyDate = d.toISOString().slice(0, 10);
-    let nyTime = `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
-    let nyTimeSec = `${nyTime}:${pad2(d.getUTCSeconds())}`;
-    try {
-      const dateParts = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "America/New_York",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).formatToParts(d);
-      const y = dateParts.find((p) => p.type === "year")?.value;
-      const m = dateParts.find((p) => p.type === "month")?.value;
-      const day = dateParts.find((p) => p.type === "day")?.value;
-      if (y && m && day) nyDate = `${y}-${m}-${day}`;
-
-      const timeParts = new Intl.DateTimeFormat("en-US", {
-        timeZone: "America/New_York",
-        hour12: false,
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      }).formatToParts(d);
-      let hh = timeParts.find((p) => p.type === "hour")?.value || "00";
-      if (hh === "24") hh = "00";
-      const mm = timeParts.find((p) => p.type === "minute")?.value || "00";
-      const ss = timeParts.find((p) => p.type === "second")?.value || "00";
-      nyTime = `${hh.padStart(2, "0")}:${mm.padStart(2, "0")}`;
-      nyTimeSec = `${nyTime}:${ss.padStart(2, "0")}`;
-    } catch {
-      /* fallback to UTC */
-    }
+    const nyDate = `${ny.y}-${ny.mo}-${ny.da}`;
+    const nyTime = `${ny.hh}:${ny.mm}`;
+    const nyTimeSec = `${ny.hh}:${ny.mm}:${ny.ss}`;
+    const nyTimeMs = `${nyTimeSec}.${pad3(d.getMilliseconds())}`;
+    const nyIso = `${nyDate}T${nyTimeMs}${tzStr}`;
 
     return {
       tsMs: ms,
       tsUtc: d.toISOString(),
-      tsLocal: localIso,
-      tzOffsetMin: tzMin,
+      tsLocal: nyIso,
+      tzOffsetMin: ny.offsetMin,
+      timezone: NY_TIMEZONE,
       nyDate,
       nyTime,
       nyTimeSec,
+      nyTimeMs,
+      nyIso,
+      nyTz: ny.tzName,
     };
   }
 
@@ -353,7 +402,12 @@
     tickSizeForSymbol,
     normalizeSide,
     normalizeExitReason,
+    NY_TIMEZONE,
     makeTimestamps,
+    formatNyTime,
+    formatNyDate,
+    formatNyDateTime,
+    getNyHourMinute,
     createEvent,
   };
 });

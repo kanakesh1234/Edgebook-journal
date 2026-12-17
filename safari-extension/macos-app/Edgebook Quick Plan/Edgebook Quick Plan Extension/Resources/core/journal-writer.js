@@ -9,12 +9,16 @@
     typeof module === "object" && module.exports
       ? require("./reconciler.js")
       : root.EdgeBookReconciler;
-  const api = factory(Reconciler);
+  const EventModel =
+    typeof module === "object" && module.exports
+      ? require("./event-model.js")
+      : root.EdgeBookEventModel;
+  const api = factory(Reconciler, EventModel);
   if (typeof module === "object" && module.exports) {
     module.exports = api;
   }
   root.EdgeBookJournalWriter = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function (Reconciler) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Reconciler, EventModel) {
   "use strict";
 
   const STORAGE_KEY_TRADES = "eb_journal_trades_v1";
@@ -45,6 +49,18 @@
    * Convert a completed TradeBuilder record + PsychologyEngine output into
    * an EdgeBook JournalEntry (v3 schema, backward-compatible with v1/v2).
    */
+  function fmtHoldDuration(ms) {
+    if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null;
+    const totalSec = Math.round(ms / 1000);
+    if (totalSec < 60) return `${totalSec}s`;
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    if (m < 60) return s > 0 ? `${m}m ${s}s` : `${m}m`;
+    const h = Math.floor(m / 60);
+    const rm = m % 60;
+    return rm > 0 ? `${h}h ${rm}m` : `${h}h`;
+  }
+
   function toJournalEntry(trade, psychology) {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -53,11 +69,21 @@
     const timing = trade.timing || {};
     const psy = psychology || {};
 
+    const entryTs = EventModel && typeof EventModel.makeTimestamps === "function"
+      ? EventModel.makeTimestamps(trade.entryTimeMs || nowMs)
+      : null;
+    const exitTs = EventModel && typeof EventModel.makeTimestamps === "function"
+      ? EventModel.makeTimestamps(trade.exitTimeMs || nowMs)
+      : null;
+
     const entryId = trade.id || `eb_${trade.platform || "auto"}_${nowMs}`;
     const netPnl = typeof res.netPnl === "number" ? res.netPnl : 0;
     const outcome = mapOutcome(netPnl);
     const exitReasonLower =
       trade.exitReason === "TP" ? "tp" : trade.exitReason === "SL" ? "sl" : "manual";
+    const holdMs = typeof timing.timeInTradeMs === "number" && Number.isFinite(timing.timeInTradeMs)
+      ? timing.timeInTradeMs
+      : null;
 
     return {
       // Standard EdgeBook JournalEntry fields (compatible with src/lib/types.ts)
@@ -65,9 +91,11 @@
       schemaVersion: 3,
       createdAt: trade.exitTimeMs || nowMs,
       updatedAt: nowMs,
-      date: trade.entryNyDate || (trade.entryTimeUtc ? trade.entryTimeUtc.slice(0, 10) : nowIso.slice(0, 10)),
-      entryTime: trade.entryNyTime || "",
-      exitTime: trade.exitNyTime || "",
+      date: (entryTs && entryTs.nyDate) || trade.entryNyDate || (trade.entryTimeUtc ? trade.entryTimeUtc.slice(0, 10) : nowIso.slice(0, 10)),
+      entryTime: (entryTs && entryTs.nyTime) || trade.entryNyTime || "",
+      exitTime: (exitTs && exitTs.nyTime) || trade.exitNyTime || "",
+      holdDuration: holdMs != null ? fmtHoldDuration(holdMs) : null,
+      holdMinutes: holdMs != null ? Math.round((holdMs / 60000) * 100) / 100 : null,
       instrument: trade.symbol || "",
       direction: mapDirection(trade.side),
       entryPrice: trade.averageEntry,
@@ -96,18 +124,21 @@
       ruleBroken: Array.isArray(psy.tags) && psy.tags.includes("BROKEN_RULE"),
       addedToPosition: Boolean(trade.addedToPosition),
 
-      // Extended silent-capture schema (v3)
+      // Extended silent-capture schema (v3) — standardized to America/New_York
       captureSource: {
         platform: trade.platform || "unknown",
         rawSymbol: trade.rawSymbol || trade.symbol || "",
         pointValue: trade.pointValue || 1,
         capturedAutomatically: true,
+        timezone: "America/New_York",
         entryTimeMs: trade.entryTimeMs,
         entryTimeUtc: trade.entryTimeUtc,
-        entryTimeLocal: trade.entryTimeLocal,
+        entryTimeLocal: (entryTs && entryTs.nyIso) || trade.entryTimeLocal,
+        entryTimeNy: (entryTs && entryTs.nyTimeSec) || trade.entryNyTime || "",
         exitTimeMs: trade.exitTimeMs,
         exitTimeUtc: trade.exitTimeUtc,
-        exitTimeLocal: trade.exitTimeLocal,
+        exitTimeLocal: (exitTs && exitTs.nyIso) || trade.exitTimeLocal,
+        exitTimeNy: (exitTs && exitTs.nyTimeSec) || trade.exitNyTime || "",
       },
       execution: {
         orderIds: Array.isArray(trade.orderIds) ? trade.orderIds.slice() : [],
@@ -387,14 +418,30 @@
       return task;
     }
 
+    function resolveActiveChallengeId(settings) {
+      if (!settings || typeof settings !== "object") return null;
+      const primaryId = typeof settings.primaryChallengeId === "string" && settings.primaryChallengeId.trim()
+        ? settings.primaryChallengeId.trim()
+        : null;
+      if (!primaryId) return null;
+      const challenges = Array.isArray(settings.challenges) ? settings.challenges : [];
+      if (challenges.length === 0) return primaryId;
+      return challenges.some((c) => c && c.id === primaryId) ? primaryId : null;
+    }
+
     async function performDrivePush(activeOrigin, token, pendingEntries) {
-      const getResp = await fetchFn(`${activeOrigin}/api/drive/data`, {
+      const getInit = {
         method: "GET",
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: "application/json",
         },
-      });
+      };
+      let getResp = await fetchFn(`${activeOrigin}/api/drive/data`, getInit);
+      if (getResp.status === 403 && proxyFetchFn) {
+        const proxiedGet = await proxyFetchFn("/api/drive/data", getInit);
+        if (proxiedGet && proxiedGet.status) getResp = proxiedGet;
+      }
       if (getResp.status === 401) {
         return { unauthorized: true, status: 401 };
       }
@@ -407,18 +454,67 @@
         data = await getResp.json();
       }
       const payload = (data && data.payload) || { entries: [], settings: {}, version: 2 };
+      const activeChallengeId = resolveActiveChallengeId(payload.settings);
       const remoteEntries = Array.isArray(payload.entries) ? payload.entries.slice() : [];
 
+      // Backfill previously auto-captured trades saved without challengeId or NY timezone normalization
+      let backfilledCount = 0;
+      for (let i = 0; i < remoteEntries.length; i++) {
+        const e = remoteEntries[i];
+        if (!e || !e.captureSource || !e.captureSource.capturedAutomatically) continue;
+        const patch = {};
+        if (activeChallengeId && !e.challengeId) {
+          patch.challengeId = activeChallengeId;
+        }
+        if (e.captureSource.timezone !== "America/New_York" && EventModel && typeof EventModel.makeTimestamps === "function") {
+          const entryMs = Number(e.captureSource.entryTimeMs);
+          const exitMs = Number(e.captureSource.exitTimeMs);
+          const nextCs = Object.assign({}, e.captureSource, { timezone: "America/New_York" });
+          if (Number.isFinite(entryMs)) {
+            const eTs = EventModel.makeTimestamps(entryMs);
+            patch.date = eTs.nyDate;
+            patch.entryTime = eTs.nyTime;
+            nextCs.entryTimeLocal = eTs.nyIso;
+            nextCs.entryTimeNy = eTs.nyTimeSec;
+          }
+          if (Number.isFinite(exitMs)) {
+            const xTs = EventModel.makeTimestamps(exitMs);
+            patch.exitTime = xTs.nyTime;
+            nextCs.exitTimeLocal = xTs.nyIso;
+            nextCs.exitTimeNy = xTs.nyTimeSec;
+          }
+          patch.captureSource = nextCs;
+        }
+        if (Object.keys(patch).length > 0) {
+          patch.updatedAt = Date.now();
+          remoteEntries[i] = Object.assign({}, e, patch);
+          backfilledCount += 1;
+        }
+      }
+
       for (const entry of pendingEntries) {
-        const cleanEntry = Object.assign({}, entry, { syncStatus: "synced" });
+        const cleanEntry = Object.assign({}, entry, {
+          syncStatus: "synced",
+          ...(activeChallengeId && !entry.challengeId ? { challengeId: activeChallengeId } : {}),
+        });
         const existingIdx = remoteEntries.findIndex(
           (e) =>
             e &&
             (e.id === cleanEntry.id ||
               (cleanEntry.brokerTradeId && e.brokerTradeId && e.brokerTradeId === cleanEntry.brokerTradeId))
         );
-        if (existingIdx >= 0) remoteEntries[existingIdx] = cleanEntry;
-        else remoteEntries.unshift(cleanEntry);
+        if (existingIdx >= 0) {
+          const prev = remoteEntries[existingIdx];
+          remoteEntries[existingIdx] = Object.assign({}, cleanEntry, {
+            challengeId: (prev && prev.challengeId) || cleanEntry.challengeId,
+          });
+        } else {
+          remoteEntries.unshift(cleanEntry);
+        }
+      }
+
+      if (pendingEntries.length === 0 && backfilledCount === 0) {
+        return { unauthorized: false, ok: true, assignedChallengeId: activeChallengeId, noop: true };
       }
 
       const nextPayload = Object.assign({}, payload, {
@@ -447,16 +543,21 @@
       if (!putResp.ok) {
         throw new Error(`PUT /api/drive/data failed (${putResp.status})`);
       }
-      return { unauthorized: false, ok: true };
+      return { unauthorized: false, ok: true, assignedChallengeId: activeChallengeId, backfilledCount };
     }
 
     async function syncPending(opts) {
       if (syncInFlight) return syncInFlight;
       const run = (async () => {
-        const respectBackoff = Boolean(opts && opts.respectBackoff) && !(opts && opts.force);
+        const force = Boolean(opts && opts.force);
+        const respectBackoff = Boolean(opts && opts.respectBackoff) && !force;
         if (!fetchFn) return { synced: 0, pending: (await loadQueue()).length, skipped: "no-fetch" };
         const queue = await loadQueue();
-        if (queue.length === 0) {
+        const trades = await loadTrades();
+        const needsRepairLocal = (t) =>
+          Boolean(t && (!t.challengeId || (t.captureSource && t.captureSource.timezone !== "America/New_York")));
+        const hasRepairableLocalTrades = force && trades.some(needsRepairLocal);
+        if (queue.length === 0 && !hasRepairableLocalTrades) {
           backoffAttempt = 0;
           nextRetryAtMs = 0;
           return { synced: 0, pending: 0 };
@@ -490,8 +591,32 @@
           return { synced: 0, pending: queue.length, skipped: "no-auth-token" };
         }
 
-        const trades = await loadTrades();
-        const pendingEntries = trades.filter((t) => t && queue.includes(t.id));
+        const pendingEntries = (queue.length > 0
+          ? trades.filter((t) => t && queue.includes(t.id))
+          : trades.filter(needsRepairLocal)
+        ).map((t) => {
+          if (t && t.captureSource && t.captureSource.timezone !== "America/New_York" && EventModel && typeof EventModel.makeTimestamps === "function") {
+            const entryMs = Number(t.captureSource.entryTimeMs);
+            const exitMs = Number(t.captureSource.exitTimeMs);
+            const nextCs = Object.assign({}, t.captureSource, { timezone: "America/New_York" });
+            const patch = { captureSource: nextCs };
+            if (Number.isFinite(entryMs)) {
+              const eTs = EventModel.makeTimestamps(entryMs);
+              patch.date = eTs.nyDate;
+              patch.entryTime = eTs.nyTime;
+              nextCs.entryTimeLocal = eTs.nyIso;
+              nextCs.entryTimeNy = eTs.nyTimeSec;
+            }
+            if (Number.isFinite(exitMs)) {
+              const xTs = EventModel.makeTimestamps(exitMs);
+              patch.exitTime = xTs.nyTime;
+              nextCs.exitTimeLocal = xTs.nyIso;
+              nextCs.exitTimeNy = xTs.nyTimeSec;
+            }
+            return Object.assign({}, t, patch);
+          }
+          return t;
+        });
         if (pendingEntries.length === 0) {
           await storage.set({ [STORAGE_KEY_SYNC_QUEUE]: [] });
           return { synced: 0, pending: 0 };
@@ -520,10 +645,17 @@
             throw new Error("Drive session expired (401) — sign in once to reconnect");
           }
 
+          const assignedChallengeId = pushRes && pushRes.assignedChallengeId ? pushRes.assignedChallengeId : null;
           const syncedSet = new Set(pendingEntries.map((e) => e.id));
-          const updatedTrades = trades.map((t) =>
-            t && syncedSet.has(t.id) ? Object.assign({}, t, { syncStatus: "synced" }) : t
-          );
+          const syncedById = new Map(pendingEntries.map((e) => [e.id, e]));
+          const updatedTrades = trades.map((t) => {
+            if (!t) return t;
+            const base = syncedById.get(t.id) || t;
+            const patch = {};
+            if (syncedSet.has(t.id)) patch.syncStatus = "synced";
+            if (assignedChallengeId && !base.challengeId) patch.challengeId = assignedChallengeId;
+            return Object.keys(patch).length > 0 ? Object.assign({}, base, patch) : base;
+          });
           const remainingQueue = queue.filter((id) => !syncedSet.has(id));
           const syncedAt = Date.now();
 
@@ -540,6 +672,8 @@
           const result = {
             synced: syncedSet.size,
             syncedIds: Array.from(syncedSet),
+            assignedChallengeId,
+            backfilledCount: (pushRes && pushRes.backfilledCount) || 0,
             pending: remainingQueue.length,
             origin: activeOrigin,
             syncedAt,

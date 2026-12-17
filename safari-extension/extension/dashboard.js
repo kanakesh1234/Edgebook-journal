@@ -87,23 +87,59 @@
     return `${h}h ${remM}m`;
   }
 
+  const NY_TIMEZONE = "America/New_York";
+  const nyPartsFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: NY_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const nyShortDateFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: NY_TIMEZONE,
+    month: "short",
+    day: "numeric",
+  });
+
+  function getNyParts(tsMs) {
+    const d = new Date(tsMs);
+    const parts = {};
+    for (const p of nyPartsFmt.formatToParts(d)) {
+      if (p.type !== "literal") parts[p.type] = p.value;
+    }
+    const hh = parts.hour === "24" ? "00" : String(parts.hour || "00").padStart(2, "0");
+    return {
+      year: parts.year || String(d.getUTCFullYear()),
+      month: String(parts.month || "01").padStart(2, "0"),
+      day: String(parts.day || "01").padStart(2, "0"),
+      hour: hh,
+      minute: String(parts.minute || "00").padStart(2, "0"),
+      second: String(parts.second || "00").padStart(2, "0"),
+      ms: String(d.getMilliseconds()).padStart(3, "0"),
+    };
+  }
+
+  function nyDateKey(tsMs) {
+    if (typeof tsMs !== "number" || !Number.isFinite(tsMs)) return "";
+    const p = getNyParts(tsMs);
+    return `${p.year}-${p.month}-${p.day}`;
+  }
+
   function fmtTimeSec(tsMs, withMs) {
     if (typeof tsMs !== "number" || !Number.isFinite(tsMs)) return "—";
-    const d = new Date(tsMs);
-    const hh = String(d.getHours()).padStart(2, "0");
-    const mm = String(d.getMinutes()).padStart(2, "0");
-    const ss = String(d.getSeconds()).padStart(2, "0");
+    const p = getNyParts(tsMs);
     if (withMs) {
-      const ms = String(d.getMilliseconds()).padStart(3, "0");
-      return `${hh}:${mm}:${ss}.${ms}`;
+      return `${p.hour}:${p.minute}:${p.second}.${p.ms} NY`;
     }
-    return `${hh}:${mm}:${ss}`;
+    return `${p.hour}:${p.minute}:${p.second} NY`;
   }
 
   function fmtDateTime(tsMs) {
     if (typeof tsMs !== "number" || !Number.isFinite(tsMs)) return "—";
-    const d = new Date(tsMs);
-    return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${fmtTimeSec(tsMs, false)}`;
+    return `${nyShortDateFmt.format(new Date(tsMs))} · ${fmtTimeSec(tsMs, false)}`;
   }
 
   function humanBand(band) {
@@ -550,9 +586,9 @@
       if (filters.symbol !== "all" && t.instrument !== filters.symbol) return false;
       if (filters.tag !== "all" && !(Array.isArray(t.tags) && t.tags.includes(filters.tag))) return false;
       if (filters.date !== "all") {
-        const ts = t.createdAt || (t.captureSource && t.captureSource.exitTimeMs) || 0;
+        const ts = (t.captureSource && t.captureSource.entryTimeMs) || t.createdAt || (t.captureSource && t.captureSource.exitTimeMs) || 0;
         const dayMs = 86400000;
-        if (filters.date === "today" && now - ts > dayMs) return false;
+        if (filters.date === "today" && (t.date || nyDateKey(ts)) !== nyDateKey(now)) return false;
         if (filters.date === "7d" && now - ts > 7 * dayMs) return false;
         if (filters.date === "30d" && now - ts > 30 * dayMs) return false;
       }
@@ -855,7 +891,7 @@
       <div>
         <h3 class="section-heading">Timing</h3>
         <div class="inset-group">
-          <div class="inset-row"><span class="row-label">Entry / Exit</span><span class="row-value num" title="${fmtTimeSec(trade.captureSource && trade.captureSource.entryTimeMs, true)} → ${fmtTimeSec(trade.captureSource && trade.captureSource.exitTimeMs, true)}">${fmtTimeSec(trade.captureSource && trade.captureSource.entryTimeMs, false)} → ${fmtTimeSec(trade.captureSource && trade.captureSource.exitTimeMs, false)}</span></div>
+          <div class="inset-row"><span class="row-label">Entry / Exit (NY)</span><span class="row-value num" title="${fmtTimeSec(trade.captureSource && trade.captureSource.entryTimeMs, true)} → ${fmtTimeSec(trade.captureSource && trade.captureSource.exitTimeMs, true)}">${fmtTimeSec(trade.captureSource && trade.captureSource.entryTimeMs, false)} → ${fmtTimeSec(trade.captureSource && trade.captureSource.exitTimeMs, false)}</span></div>
           <div class="inset-row"><span class="row-label">Total Hold Time</span><span class="row-value num">${fmtDuration(timing.timeInTradeMs)}</span></div>
           <div class="inset-row"><span class="row-label">Time in Profit / Drawdown</span><span class="row-value num">${fmtDuration(timing.timeInProfitMs)} / ${fmtDuration(timing.timeInDrawdownMs)}</span></div>
           <div class="inset-row"><span class="row-label">Time to 1st SL Move / 1st Partial</span><span class="row-value num">${fmtDuration(timing.timeToFirstSlMoveMs)} / ${fmtDuration(timing.timeToFirstPartialMs)}</span></div>
@@ -1097,7 +1133,8 @@
     // Daily P&L Bars
     const byDay = new Map();
     trades.forEach((t) => {
-      const key = t.date || new Date(t.createdAt || Date.now()).toISOString().slice(0, 10);
+      const ts = (t.captureSource && t.captureSource.entryTimeMs) || t.createdAt || Date.now();
+      const key = t.date || nyDateKey(ts);
       byDay.set(key, (byDay.get(key) || 0) + (t.pnl || 0));
     });
     const days = Array.from(byDay.entries()).sort((a, b) => a[0].localeCompare(b[0])).slice(-14);
@@ -1143,17 +1180,18 @@
         .join("");
     }
 
-    // 35-day Calendar Heatmap
+    // 35-day Calendar Heatmap (New York dates)
     const heat = $("calendarHeatmap");
     if (heat) {
       const cells = [];
-      const today = new Date();
+      const nowMs = Date.now();
       for (let i = 34; i >= 0; i--) {
-        const d = new Date(today.getTime() - i * 86400000);
-        const key = d.toISOString().slice(0, 10);
+        const ts = nowMs - i * 86400000;
+        const p = getNyParts(ts);
+        const key = `${p.year}-${p.month}-${p.day}`;
         const val = byDay.get(key) || 0;
         const cls = val > 50 ? "pos-2" : val > 0.01 ? "pos-1" : val < -50 ? "neg-2" : val < -0.01 ? "neg-1" : "";
-        cells.push(`<div class="heat-cell ${cls}" title="${key}: ${fmtMoney(val, true)}">${d.getDate()}</div>`);
+        cells.push(`<div class="heat-cell ${cls}" title="${key} (NY): ${fmtMoney(val, true)}">${Number(p.day)}</div>`);
       }
       heat.innerHTML = cells.join("");
     }
@@ -1175,13 +1213,14 @@
           .join("")
       : `<p class="body-sm muted">No tags recorded yet.</p>`;
 
-    // Time of Day
+    // Time of Day (New York session buckets)
     const buckets = { "Pre-Market": 0, "NY Open (9:30–11:30)": 0, "Midday": 0, "PM / Close": 0 };
     trades.forEach((t) => {
-      const hr = new Date((t.captureSource && t.captureSource.entryTimeMs) || t.createdAt || Date.now()).getHours();
-      if (hr < 9) buckets["Pre-Market"] += t.pnl || 0;
-      else if (hr < 12) buckets["NY Open (9:30–11:30)"] += t.pnl || 0;
-      else if (hr < 14) buckets["Midday"] += t.pnl || 0;
+      const p = getNyParts((t.captureSource && t.captureSource.entryTimeMs) || t.createdAt || Date.now());
+      const mins = Number(p.hour) * 60 + Number(p.minute);
+      if (mins < 9 * 60 + 30) buckets["Pre-Market"] += t.pnl || 0;
+      else if (mins < 11 * 60 + 30) buckets["NY Open (9:30–11:30)"] += t.pnl || 0;
+      else if (mins < 14 * 60) buckets["Midday"] += t.pnl || 0;
       else buckets["PM / Close"] += t.pnl || 0;
     });
     const maxTod = Math.max(10, ...Object.values(buckets).map((v) => Math.abs(v)));
@@ -1258,11 +1297,17 @@
 
   function exportCsv() {
     const rows = getFilteredTrades();
-    const header = ["Date", "Symbol", "Direction", "Qty", "Entry", "Exit", "Net P&L", "Fees", "R", "Discipline", "Verdict"];
+    const header = ["Date (NY)", "Entry Time (NY)", "Exit Time (NY)", "Symbol", "Direction", "Qty", "Entry", "Exit", "Net P&L", "Fees", "R", "Discipline", "Verdict"];
     const lines = [header.join(",")].concat(
-      rows.map((t) =>
-        [
-          t.date || "",
+      rows.map((t) => {
+        const entryMs = (t.captureSource && t.captureSource.entryTimeMs) || t.createdAt;
+        const exitMs = (t.captureSource && t.captureSource.exitTimeMs) || t.createdAt;
+        const entryNy = t.entryTime || (Number.isFinite(entryMs) ? fmtTimeSec(entryMs, false).replace(/ NY$/, "") : "");
+        const exitNy = t.exitTime || (Number.isFinite(exitMs) ? fmtTimeSec(exitMs, false).replace(/ NY$/, "") : "");
+        return [
+          t.date || (Number.isFinite(entryMs) ? nyDateKey(entryMs) : ""),
+          entryNy,
+          exitNy,
           t.instrument || "",
           t.direction || "",
           t.quantity || "",
@@ -1273,15 +1318,15 @@
           t.rr ?? "",
           (t.psychology && t.psychology.disciplineScore) ?? "",
           `"${String((t.psychology && t.psychology.verdict) || "").replace(/"/g, '""')}"`,
-        ].join(",")
-      )
+        ].join(",");
+      })
     );
-    downloadFile(`edgebook-trades-${new Date().toISOString().slice(0, 10)}.csv`, lines.join("\n"), "text/csv");
+    downloadFile(`edgebook-trades-${nyDateKey(Date.now())}.csv`, lines.join("\n"), "text/csv");
   }
 
   function exportJson() {
     downloadFile(
-      `edgebook-trades-${new Date().toISOString().slice(0, 10)}.json`,
+      `edgebook-trades-${nyDateKey(Date.now())}.json`,
       JSON.stringify(getFilteredTrades(), null, 2),
       "application/json"
     );

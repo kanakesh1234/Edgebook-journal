@@ -329,11 +329,10 @@ async function resolveActiveEdgeBookOrigin(preferredOrigin) {
   if (typeof preferredOrigin === "string" && ALLOWED_EDGEBOOK_ORIGIN_RE.test(preferredOrigin)) {
     return preferredOrigin;
   }
-  const stored = await storageLocal.get([JournalWriter.STORAGE_KEY_SYNC_ORIGIN]);
-  const savedOrigin = stored && typeof stored[JournalWriter.STORAGE_KEY_SYNC_ORIGIN] === "string" ? stored[JournalWriter.STORAGE_KEY_SYNC_ORIGIN] : "";
-  if (ALLOWED_EDGEBOOK_ORIGIN_RE.test(savedOrigin)) return savedOrigin;
   const tabs = await safeQueryTabs({});
-  const ebTab = tabs.find((t) => t && typeof t.url === "string" && EDGEBOOK_TAB_URL_RE.test(t.url));
+  const ebTab =
+    tabs.find((t) => t && t.active && typeof t.url === "string" && EDGEBOOK_TAB_URL_RE.test(t.url)) ||
+    tabs.find((t) => t && typeof t.url === "string" && EDGEBOOK_TAB_URL_RE.test(t.url));
   if (ebTab) {
     try {
       const u = new URL(ebTab.url);
@@ -342,6 +341,9 @@ async function resolveActiveEdgeBookOrigin(preferredOrigin) {
       /* ignore */
     }
   }
+  const stored = await storageLocal.get([JournalWriter.STORAGE_KEY_SYNC_ORIGIN]);
+  const savedOrigin = stored && typeof stored[JournalWriter.STORAGE_KEY_SYNC_ORIGIN] === "string" ? stored[JournalWriter.STORAGE_KEY_SYNC_ORIGIN] : "";
+  if (ALLOWED_EDGEBOOK_ORIGIN_RE.test(savedOrigin)) return savedOrigin;
   return JournalWriter.EDGEBOOK_ORIGIN;
 }
 
@@ -611,9 +613,12 @@ function ensureInitialized() {
           broadcastFullState().catch(() => {});
         }
       } else {
-        const queue = await writer.loadQueue();
-        if (queue.length > 0) {
-          await writer.syncPending({ respectBackoff: true }).catch(() => null);
+        const [queue, trades] = await Promise.all([writer.loadQueue(), writer.loadTrades()]);
+        const needsRepair = trades.some(
+          (t) => t && (!t.challengeId || (t.captureSource && t.captureSource.timezone !== "America/New_York"))
+        );
+        if (queue.length > 0 || needsRepair) {
+          await writer.syncPending({ force: needsRepair, respectBackoff: !needsRepair }).catch(() => null);
           broadcastFullState().catch(() => {});
         }
       }
@@ -1073,9 +1078,14 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === "EB_OPEN_WEB_JOURNAL") {
-    resolveActiveEdgeBookOrigin()
-      .then((origin) => openOrFocusEdgeBookUrl(`${origin}/journal`, origin))
-      .then((tab) => safeReply(sendResponse, { ok: Boolean(tab), tabId: tab ? tab.id : null }))
+    ensureInitialized()
+      .then(async () => {
+        await writer.syncPending({ force: true }).catch(() => null);
+        broadcastFullState().catch(() => {});
+        const origin = await resolveActiveEdgeBookOrigin();
+        const tab = await openOrFocusEdgeBookUrl(`${origin}/journal`, origin);
+        safeReply(sendResponse, { ok: Boolean(tab), tabId: tab ? tab.id : null });
+      })
       .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
     return true;
   }
