@@ -163,9 +163,8 @@ assert.equal(withHistory.stopHistory[0]!.price, 27180);
 assert.equal(withHistory.pnl, 26);
 assert.equal(profitLeftReasonOption("trailed-tight")?.label, "Trailed SL too tight");
 
-// 8. Regression checks on TradingView extension reader: valid selectors & strict PnL column matching (never Take profit)
-const overlaySrc = fs.readFileSync(path.resolve("safari-extension/extension/tradingview-overlay.js"), "utf8");
-assert.ok(!overlaySrc.includes(", > div"), "overlay querySelectorAll must never use invalid ', > div' selector");
+// 8. Regression checks on TradingView adapter & event model: NY timezone & strict PnL column matching
+const eventModelSrc = fs.readFileSync(path.resolve("safari-extension/extension/core/event-model.js"), "utf8");
 const cols = [
   "symbol",
   "side",
@@ -188,7 +187,7 @@ const sampleUtc = Date.UTC(2026, 11, 1, 14, 30, 45); // 14:30:45 UTC = 09:30:45 
 assert.equal(nyHhmm(sampleUtc), "09:30");
 assert.equal(nyHhmmss(sampleUtc), "09:30:45");
 assert.deepEqual(formatNyParts(sampleUtc), { hh: "09", mm: "30", ss: "45" });
-assert.ok(overlaySrc.includes('timeZone: "America/New_York"'), "overlay must format recording/entry/exit times in New York time");
+assert.ok(eventModelSrc.includes('timeZone: "America/New_York"'), "event-model must format entry/exit times in New York time");
 
 // 10. Repeated TV snapshots with 2+ stopHistory items + intermediate scalar drag values must NEVER duplicate SL steps (SL16..SL22 regression)
 let tvTrail = mergeTvStopHistory([], {
@@ -236,10 +235,9 @@ assert.equal(tvTrail.length, 3);
 assert.equal(tvTrail[2]!.label, "SL3");
 assert.equal(tvTrail[2]!.toPrice, 27175.0);
 
-// 11. Overlay popup drag & settle guards regression checks
-assert.ok(overlaySrc.includes("snap: false"), "floating popup drag snap must default to false");
-assert.ok(overlaySrc.includes("effectiveSl"), "overlay must track buyStop/sellStop as protective SL");
-assert.ok(overlaySrc.includes("SL_SETTLE_MS"), "overlay must wait for stop drag to settle before recording SL step");
+// 11. Silent adapter regression check (no overlay injected)
+const tvAdapterSrc = fs.readFileSync(path.resolve("safari-extension/extension/adapters/tradingview-adapter.js"), "utf8");
+assert.ok(tvAdapterSrc.includes("MutationObserver"), "TradingView adapter must passively observe DOM changes");
 
 // 12. Buy/Sell Stop & Limit price-relative classification + ambiguous order protection
 const longMisplacedSellStop = resolveSnapshotLevels({
@@ -291,14 +289,10 @@ assert.deepEqual(
   ["sl:SL1:27200", "tp:TP1:27300", "sl:SL2:27225", "tp:TP2:27320"],
 );
 
-// 14. Exit price persistence & no market-price fabrication invariants
-const bridgeSrc = fs.readFileSync(path.resolve("safari-extension/extension/tv-page-bridge.js"), "utf8");
-assert.ok(bridgeSrc.includes("partialExits"), "tv-page-bridge must track partial exits");
-assert.ok(bridgeSrc.includes("posSeenByChart"), "tv-page-bridge must clear isOpen when chart position closes");
-assert.ok(bridgeSrc.includes("canMatchRecentClose"), "tv-page-bridge must capture late closing executions after position disappears");
-assert.ok(!overlaySrc.includes("if (snap.exitPrice === null && peakTracker.exitPrice !== null)"), "overlay must not resurrect closed-trade exitPrice across post-close ticks");
-assert.ok(!overlaySrc.includes("if (snap.exitPrice === null && peakTracker.lastLivePrice !== null)"), "overlay must not substitute livePrice for execution exitPrice");
-assert.ok(overlaySrc.includes("MutationObserver"), "overlay must immediately capture execution toasts via MutationObserver");
+// 14. Silent trade builder & adapter invariants
+const builderSrc = fs.readFileSync(path.resolve("safari-extension/extension/core/trade-builder.js"), "utf8");
+assert.ok(builderSrc.includes("partialsPnlTotal"), "trade-builder must compute partial P&L separately");
+assert.ok(builderSrc.includes("applyScaleIn"), "trade-builder must merge scale-ins into the same trade");
 
 // 15. Screenshot regression fixture: MNQZ2026 SHORT @ 27199.75 closed by Stop Loss Buy 1 @ 27264.00
 const mnqShortSl = resolveSnapshotLevels({

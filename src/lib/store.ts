@@ -40,6 +40,7 @@ import {
   computeTradeGapAndIndex,
   hydrateDailyPlansMap,
 } from "./trade-timing";
+import { migrateJournalEntries } from "./journal-migration";
 import { toast } from "@/components/ui/toast";
 
 export interface EntryDraft {
@@ -488,7 +489,7 @@ export const useApp = create<AppState>((set, get) => ({
     _deletedSetupIds = pruneTombstones(payload?.deletedSetupIds);
     _deletedChallengeIds = pruneTombstones(payload?.deletedChallengeIds);
 
-    const loadedEntries = payload?.entries ?? [];
+    const loadedEntries = migrateJournalEntries(payload?.entries);
     const loadedPlans = payload?.plans ?? [];
     const loadedDailyPlans = hydrateDailyPlansMap(loadedPlans, payload?.dailyPlans);
     const baseSettings = { ...defaultSettings(), ...(payload?.settings ?? {}) };
@@ -547,7 +548,7 @@ export const useApp = create<AppState>((set, get) => ({
     _persistFailedAt = 0;
     clearRetrySchedule();
     const payload = (await dataStore.loadJournal(user.id)) ?? { entries: [], settings: defaultSettings() };
-    const loadedEntries = payload.entries ?? [];
+    const loadedEntries = migrateJournalEntries(payload.entries);
     const loadedPlans = payload.plans ?? [];
     const loadedDailyPlans = hydrateDailyPlansMap(loadedPlans, payload.dailyPlans);
     const baseSettings = { ...defaultSettings(), ...(payload.settings ?? {}) };

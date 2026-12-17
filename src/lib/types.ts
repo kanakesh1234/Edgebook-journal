@@ -234,6 +234,144 @@ export interface JournalEntry {
   postExitWindowMinutes?: number;
   /** Derived lifecycle & left-on-the-table metrics ready for Analytics. */
   lifecycleMetrics?: import("./trade-lifecycle").TradeLifecycleMetrics;
+  /** Schema version (3 = silent-capture extension fields supported). */
+  schemaVersion?: number;
+  /** Legacy/extension alias for quantity. */
+  size?: number | null;
+  /** Extension alias for realized R multiple. */
+  rMultiple?: number | null;
+  /** Extension outcome label. */
+  outcome?: "win" | "loss" | "breakeven";
+  /** Psychology/execution tags emitted by the silent capture engine. */
+  tags?: string[];
+  /** True when a hard rule (e.g. widening SL) was broken. */
+  ruleBroken?: boolean;
+  /** True when quantity was added in the same direction (scale-in). */
+  addedToPosition?: boolean;
+  /** Origin metadata from the silent capture extension. */
+  captureSource?: {
+    platform: string;
+    rawSymbol: string;
+    pointValue: number;
+    capturedAutomatically: boolean;
+    entryTimeMs: number;
+    entryTimeUtc: string;
+    entryTimeLocal: string;
+    exitTimeMs: number;
+    exitTimeUtc: string;
+    exitTimeLocal: string;
+  };
+  /** Full reconstructed execution telemetry (entries, scale-ins, partials, SL/TP moves, timing, MFE/MAE). */
+  execution?: {
+    entries: Array<{ price: number; qty: number; tsMs: number; tsUtc: string; tsLocal: string; isInitial: boolean }>;
+    initialEntryPrice: number;
+    averageEntry: number;
+    totalQuantity: number;
+    finalExitPrice: number;
+    exitReason: "SL" | "TP" | "MANUAL";
+    riskPlan: {
+      initialSl: number | null;
+      initialTp: number | null;
+      finalSl: number | null;
+      finalTp: number | null;
+      initialRiskPoints: number | null;
+      initialRiskMoney: number | null;
+      plannedRR: number | null;
+    };
+    slModifications: Array<{
+      oldPrice: number | null;
+      newPrice: number;
+      tsMs: number;
+      tsUtc: string;
+      tsLocal: string;
+      marketPrice: number | null;
+      trailed: boolean;
+      widened: boolean;
+      positionRelativeToEntry: "risk_reduced" | "breakeven" | "profit_locked" | "widened";
+      progressTowardTpPct: number | null;
+      timeSinceEntryMs: number;
+    }>;
+    tpModifications: Array<{
+      oldPrice: number | null;
+      newPrice: number;
+      tsMs: number;
+      tsUtc: string;
+      tsLocal: string;
+      timeSinceEntryMs: number;
+    }>;
+    partials: Array<{
+      price: number;
+      level: number;
+      qty: number;
+      tsMs: number;
+      tsUtc: string;
+      tsLocal: string;
+      points: number;
+      pnl: number;
+      fees: number;
+      atKeyLevel: boolean;
+      liquiditySweep: boolean;
+      plannedLevel: boolean;
+      progressTowardTpPct: number | null;
+      timeSinceEntryMs: number;
+    }>;
+    partialsPnlTotal: number;
+    remainderQuantity: number;
+    remainderPnl: number;
+    scaleIns: Array<{
+      price: number;
+      qty: number;
+      tsMs: number;
+      tsUtc: string;
+      tsLocal: string;
+      avgEntryAfter: number;
+      marketPrice: number | null;
+      unrealizedPointsAtAdd: number;
+      inProfitAtAdd: boolean;
+      slAtOrBeyondBeAtAdd: boolean;
+      timeSinceEntryMs: number;
+    }>;
+    addedToPosition: boolean;
+    addedToPositionLabel: string | null;
+    timing: {
+      timeInTradeMs: number;
+      timeToFirstSlMoveMs: number | null;
+      timeToFirstPartialMs: number | null;
+      timeBetweenActionsMs: number[];
+    };
+    result: {
+      grossPnl: number;
+      fees: number;
+      netPnl: number;
+      rMultiple: number | null;
+      mfe: { points: number; money: number; price: number };
+      mae: { points: number; money: number; price: number };
+      plannedVsActualExit: {
+        plannedTp: number | null;
+        plannedSl: number | null;
+        actualExit: number;
+        exitReason: "SL" | "TP" | "MANUAL";
+        hitPlannedTp: boolean;
+        hitPlannedSl: boolean;
+        diffFromPlannedTpPoints: number | null;
+        diffFromPlannedSlPoints: number | null;
+        capturedPlannedMovePct: number | null;
+      } | null;
+    };
+  };
+  /** Rule-based psychology engine output generated silently on trade close. */
+  psychology?: {
+    verdict: string;
+    disciplineScore: number;
+    factors: Array<{ label: string; delta: number; detail: string }>;
+    tags: string[];
+    reasons: string[];
+    primaryReason: string;
+    chokedTrade: boolean;
+    narrative: string;
+  };
+  /** Extension-side sync indicator. */
+  syncStatus?: "pending" | "synced";
   createdAt: number;
   updatedAt: number;
 }

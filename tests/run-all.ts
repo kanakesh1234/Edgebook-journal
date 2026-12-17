@@ -52,3 +52,4 @@ import "./journal/balance-privacy.test.ts";
 import "./journal/firm-logos.test.ts";
 import "./journal/trade-lifecycle.test.ts";
 import "./journal/live-plan-sync.test.ts";
+import "./journal/silent-trade-capture.test.ts";

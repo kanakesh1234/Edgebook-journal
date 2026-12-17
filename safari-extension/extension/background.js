@@ -1,451 +1,1066 @@
-/* Edgebook Quick Plan — background service worker (MV3).
- * Runs on Safari (macOS) and Chromium browsers (Brave, Chrome, Edge).
- *
- * Design rules that keep it fast and reliable:
- *  - The hot path (toggle, theme, settings, session) never waits on the network.
- *    Everything is read from storage.local; the session is revalidated in the background.
- *  - Content scripts read/write storage.local directly and react to storage.onChanged,
- *    so syncing keeps working even while this service worker is asleep.
- *  - All listeners are registered synchronously at top level (required for MV3 wake-ups).
- *  - onMessage uses sendResponse + `return true`, which works in Safari AND Chromium
- *    (returning a Promise only works in Safari/Firefox).
+/* EdgeBook Silent Trade Capture — MV3 Background Service Worker (Phase 2.1).
+ * Coordinates normalized event bus, persistent TradeBuilder state machine,
+ * Broker Balance History reconciler, pure PsychologyEngine, instant JournalWriter + Drive auto-sync,
+ * Connection Doctor (SW-tracked tab heartbeats + site-access detection + on-install/startup/on-demand
+ * programmatic injection), long-lived ports (<500ms live tick streaming), chrome.storage.session + local
+ * snapshot persistence, green-dot toolbar badge, and dev-only sanitized frame recorder.
  */
 "use strict";
 
-const EDGEBOOK_ORIGIN = "https://edgebook-journal.vercel.app";
-const api = globalThis.browser ?? globalThis.chrome;
+importScripts(
+  "core/event-model.js",
+  "core/debug-log.js",
+  "core/reconciler.js",
+  "core/trade-builder.js",
+  "core/psychology-engine.js",
+  "core/journal-writer.js",
+  "core/connection-doctor.js"
+);
 
-const K = {
-  token: "eb_session_token",
-  user: "eb_session_user",
-  theme: "eb_theme",
-  windowState: "eb_window_state",
-  settings: "eb_settings",
-  syncedAt: "eb_synced_at",
-  ping: "eb_ping",
-  liveDraft: "eb_live_plan_draft_v1",
-};
+const api = typeof browser !== "undefined" ? browser : chrome;
+const EventModel = globalThis.EdgeBookEventModel;
+const DebugLog = globalThis.EdgeBookDebugLog;
+const Reconciler = globalThis.EdgeBookReconciler;
+const TradeBuilder = globalThis.EdgeBookTradeBuilder;
+const PsychologyEngine = globalThis.EdgeBookPsychologyEngine;
+const JournalWriter = globalThis.EdgeBookJournalWriter;
+const ConnectionDoctor = globalThis.EdgeBookConnectionDoctor;
 
-const REFRESH_ALARM = "eb-session-refresh";
-const SESSION_MIN_GAP_MS = 15_000;
-const SEND_TIMEOUT_MS = 1500;
-const DEDUP_MS = 350;
-const SYNC_WHITELIST = new Set([K.theme, K.token, K.user, K.syncedAt, K.liveDraft]);
+const STORAGE_KEY_BUILDER_STATE = "eb_builder_state_v1";
+const STORAGE_KEY_TRACKED_TABS = "eb_tracked_tabs_v1";
+const STORAGE_KEY_UI_SNAPSHOT = "eb_ui_snapshot_v1";
+const SYNC_ALARM_NAME = "eb_drive_sync_retry";
 
-/* ---------- small utilities ---------- */
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const withTimeout = (p, ms) =>
-  Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
-
-const storageGet = async (keys) => {
-  try { return (await api.storage.local.get(keys)) || {}; } catch { return {}; }
-};
-const storageSet = async (patch) => {
-  try { await api.storage.local.set(patch); return true; } catch { return false; }
-};
-
-function hostOf(url) {
-  try { return new URL(url); } catch { return null; }
-}
-function isTradingViewUrl(url) {
-  const u = hostOf(url);
-  return Boolean(u && u.protocol === "https:" && (u.hostname === "tradingview.com" || u.hostname.endsWith(".tradingview.com")));
-}
-function isVestMarketsUrl(url) {
-  const u = hostOf(url);
-  return Boolean(u && u.protocol === "https:" && (u.hostname === "vestmarkets.com" || u.hostname.endsWith(".vestmarkets.com")));
-}
-function isSupportedBrokerUrl(url) {
-  return isTradingViewUrl(url) || isVestMarketsUrl(url);
-}
-function bridgeFileForUrl(url) {
-  return isVestMarketsUrl(url) ? "vest-page-bridge.js" : "tv-page-bridge.js";
-}
-function isEdgebookUrl(url) {
-  const u = hostOf(url);
-  return Boolean(u && u.origin === EDGEBOOK_ORIGIN);
-}
-
-const lastCommandAt = new Map();
-function shouldSkipDuplicate(tabId, name) {
-  const key = `${tabId}:${name}`;
-  const now = Date.now();
-  if (now - (lastCommandAt.get(key) ?? 0) < DEDUP_MS) return true;
-  lastCommandAt.set(key, now);
-  return false;
-}
-
-async function getActiveTab() {
-  const tabs = await api.tabs.query({ active: true, currentWindow: true });
-  return tabs[0] ?? null;
-}
-
-function sendToTab(tabId, message) {
-  return withTimeout(Promise.resolve(api.tabs.sendMessage(tabId, message)), SEND_TIMEOUT_MS);
-}
-
-/* ---------- session (stale-while-revalidate) ---------- */
-
-let sessionInflight = null;
-let lastSessionAttempt = 0;
-
-function refreshSession({ force = false } = {}) {
-  if (sessionInflight) return sessionInflight;
-  if (!force && Date.now() - lastSessionAttempt < SESSION_MIN_GAP_MS) {
-    return Promise.resolve({ ok: true, skipped: true });
-  }
-  lastSessionAttempt = Date.now();
-  sessionInflight = (async () => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 7000);
-    try {
-      const res = await fetch(`${EDGEBOOK_ORIGIN}/api/embed/session`, {
-        method: "GET",
-        credentials: "include",
-        cache: "no-store",
-        signal: ctrl.signal,
-      });
-      if (!res.ok) return { ok: false, status: res.status };
-      const data = await res.json();
-      if (data && data.loggedIn && data.token) {
-        const cur = await storageGet([K.token]);
-        const patch = { [K.syncedAt]: Date.now() };
-        const changed = cur[K.token] !== data.token;
-        if (changed) {
-          patch[K.token] = data.token;
-          patch[K.user] = data.user ?? null;
-        }
-        await storageSet(patch);
-        return { ok: true, loggedIn: true, changed };
-      }
-      // A background fetch can lack cookies (ITP / Brave Shields), so a "logged out"
-      // answer here is NOT proof of logout. Only the first-party site script may clear it.
-      return { ok: true, loggedIn: false };
-    } catch (err) {
-      return { ok: false, error: String(err?.message || err) };
-    } finally {
-      clearTimeout(timer);
-      sessionInflight = null;
-    }
-  })();
-  return sessionInflight;
-}
-
-async function getCommandDiagnostics() {
+function readLastError() {
   try {
-    const list = await api.commands.getAll();
-    const byName = {};
-    for (const c of list || []) {
-      byName[c.name] = {
-        shortcut: c.shortcut || "",
-        description: c.description || "",
-        accepted: Boolean(c.shortcut && c.shortcut.trim()),
-      };
-    }
-    return byName;
+    return api.runtime && api.runtime.lastError ? api.runtime.lastError.message || String(api.runtime.lastError) : null;
   } catch {
-    return {};
+    return null;
   }
 }
 
-/** Instant: storage only. Kicks off a background revalidation. */
-async function getBootstrap() {
-  const [stored, commands] = await Promise.all([
-    storageGet([K.token, K.theme, K.windowState, K.settings, K.syncedAt, K.liveDraft]),
-    getCommandDiagnostics(),
-  ]);
-  void refreshSession();
+function wrapStorageArea(area) {
+  if (!area) return null;
   return {
-    token: stored[K.token] ?? null,
-    theme: stored[K.theme] || "system",
-    windowState: stored[K.windowState] || null,
-    settings: stored[K.settings] || null,
-    syncedAt: stored[K.syncedAt] || 0,
-    liveDraft: stored[K.liveDraft] || null,
-    commands,
+    get(keys) {
+      return new Promise((resolve) => {
+        try {
+          area.get(keys, (res) => {
+            void readLastError();
+            resolve(res || {});
+          });
+        } catch {
+          resolve({});
+        }
+      });
+    },
+    set(items) {
+      return new Promise((resolve) => {
+        try {
+          area.set(items, () => {
+            void readLastError();
+            resolve();
+          });
+        } catch {
+          resolve();
+        }
+      });
+    },
   };
 }
 
-/* ---------- content-script injection (Chromium doesn't inject into already-open tabs) ---------- */
+const storageLocal = wrapStorageArea(api.storage && api.storage.local);
+const storageSession = wrapStorageArea(api.storage && api.storage.session);
 
-async function isOverlayAlive(tabId) {
-  try {
-    const r = await sendToTab(tabId, { type: "EDGEBOOK_PING" });
-    return Boolean(r?.ok);
-  } catch {
-    return false;
-  }
-}
+let builder = null;
+let writer = null;
+let readyPromise = null;
 
-async function ensureOverlay(tab) {
-  if (!tab?.id) return false;
-  if (await isOverlayAlive(tab.id)) return true;
-  if (!api.scripting) return false;
-  try {
-    try {
-      await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: [bridgeFileForUrl(tab.url)] });
-    } catch { /* fallback handled by content script */ }
-    await api.scripting.insertCSS({ target: { tabId: tab.id }, files: ["tradingview-overlay.css"] });
-    await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["tradingview-overlay.js"] });
-    await sleep(40);
-    return await isOverlayAlive(tab.id);
-  } catch {
-    return false;
-  }
-}
+/** @type {Record<string, { url: string, platform: string, injectedAt: number, lastHeartbeatAt: number, mainWorldConfirmed: boolean, brokerEventCount: number, lastBrokerEventAt: number | null }>} */
+let trackedTabs = {};
 
-async function injectIntoExistingTabs() {
-  if (!api.scripting || !api.tabs?.query) return;
-  try {
-    const tabs = await api.tabs.query({
-      url: ["https://*.tradingview.com/*", "https://*.vestmarkets.com/*", "https://vestmarkets.com/*", `${EDGEBOOK_ORIGIN}/*`],
-    });
-    for (const tab of tabs) {
-      if (!tab.id) continue;
-      try {
-        if (isSupportedBrokerUrl(tab.url)) {
-          if (await isOverlayAlive(tab.id)) continue;
-          try {
-            await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: [bridgeFileForUrl(tab.url)] });
-          } catch { /* ignore */ }
-          await api.scripting.insertCSS({ target: { tabId: tab.id }, files: ["tradingview-overlay.css"] });
-          await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["tradingview-overlay.js"] });
-        } else if (isEdgebookUrl(tab.url)) {
-          await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["edgebook-sync.js"] });
-        }
-      } catch { /* tab not scriptable */ }
-    }
-  } catch { /* ignore */ }
-}
+/** @type {Set<chrome.runtime.Port>} */
+const uiPorts = new Set();
+/** @type {Map<string, number>} */
+const lastUiTickBroadcastAt = new Map();
+const UI_TICK_THROTTLE_MS = 250; // 4/sec to UI
 
-/* ---------- actions ---------- */
-
-async function openEdgebook(path = "/dashboard") {
-  try {
-    const tabs = await api.tabs.query({ url: [`${EDGEBOOK_ORIGIN}/*`] });
-    if (tabs[0]?.id) {
-      await api.tabs.update(tabs[0].id, { active: true });
-      if (tabs[0].windowId != null) await api.windows?.update(tabs[0].windowId, { focused: true });
+function safeQueryTabs(queryInfo) {
+  return new Promise((resolve) => {
+    if (!api.tabs || typeof api.tabs.query !== "function") {
+      resolve([]);
       return;
     }
-  } catch { /* fall through */ }
-  await api.tabs.create({ url: `${EDGEBOOK_ORIGIN}${path}` });
-}
-
-async function toggleOnTab(tab) {
-  if (!tab?.id || !isSupportedBrokerUrl(tab.url)) {
-    await openEdgebook("/dashboard");
-    return;
-  }
-  if (!(await ensureOverlay(tab))) return;
-  try {
-    await sendToTab(tab.id, { type: "EDGEBOOK_TOGGLE" });
-  } catch { /* tab navigating */ }
-}
-
-const capturing = new Set();
-
-function friendlyCaptureError(err) {
-  const m = String(err?.message || err || "");
-  if (/MAX_CAPTURE|quota/i.test(m)) return "Capturing too fast — try again in a second";
-  if (/permission|activeTab|cannot access/i.test(m)) return "Allow Quick Plan on TradingView or Vest Markets in your browser";
-  return "Couldn’t capture the chart";
-}
-
-async function runCleanCaptureOnTab(tab) {
-  if (!tab?.id || !isSupportedBrokerUrl(tab.url)) return { ok: false, error: "not_supported_broker" };
-  if (capturing.has(tab.id)) return { ok: true, busy: true };
-  capturing.add(tab.id);
-  let wasVisible = false;
-  try {
-    if (!(await ensureOverlay(tab))) return { ok: false, error: "overlay_unavailable" };
-    const ack = await sendToTab(tab.id, { type: "EDGEBOOK_HIDE_FOR_CAPTURE" });
-    wasVisible = Boolean(ack?.wasVisible);
-    await sleep(50); // let the compositor commit the hidden frame
-    const dataUrl = await api.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-    await withTimeout(Promise.resolve(api.tabs.sendMessage(tab.id, { type: "EDGEBOOK_RESTORE_WITH_CAPTURE", dataUrl })), 8000);
-    return { ok: true };
-  } catch (err) {
     try {
-      await sendToTab(tab.id, { type: "EDGEBOOK_RESTORE_AFTER_ERROR", wasVisible, message: friendlyCaptureError(err) });
-    } catch { /* ignore */ }
-    return { ok: false, error: String(err?.message || err) };
-  } finally {
-    capturing.delete(tab.id);
-  }
-}
-
-/* ---------- broadcasts (fallback path; content scripts also listen to storage.onChanged) ---------- */
-
-async function broadcast(urlPatterns, message, excludeTabId = null) {
-  try {
-    const tabs = await api.tabs.query({ url: urlPatterns });
-    await Promise.allSettled(
-      tabs
-        .filter((t) => t.id && (excludeTabId == null || t.id !== excludeTabId))
-        .map((t) => api.tabs.sendMessage(t.id, message)),
-    );
-  } catch { /* ignore */ }
-}
-const toTradingView = (m, excludeTabId = null) =>
-  broadcast(["https://*.tradingview.com/*", "https://*.vestmarkets.com/*", "https://vestmarkets.com/*"], m, excludeTabId);
-const toEdgebook = (m, excludeTabId = null) => broadcast([`${EDGEBOOK_ORIGIN}/*`], m, excludeTabId);
-
-api.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local") return;
-  if (changes[K.theme]) void toTradingView({ type: "EDGEBOOK_THEME_UPDATE", theme: changes[K.theme].newValue || "system" });
-  if (changes[K.token]) void toTradingView({ type: "EDGEBOOK_SESSION_UPDATE", token: changes[K.token].newValue ?? null });
-  if (changes[K.settings]) void toTradingView({ type: "EDGEBOOK_SETTINGS_UPDATE", settings: changes[K.settings].newValue ?? null });
-  if (changes[K.liveDraft]) {
-    const env = changes[K.liveDraft].newValue;
-    if (env && typeof env === "object") {
-      if (env.origin !== "quick-plan") void toTradingView({ type: "EDGEBOOK_LIVE_DRAFT_UPDATE", envelope: env });
-      if (env.origin !== "site") void toEdgebook({ type: "EDGEBOOK_LIVE_DRAFT_UPDATE", envelope: env });
+      api.tabs.query(queryInfo || {}, (tabs) => {
+        void readLastError();
+        resolve(Array.isArray(tabs) ? tabs : []);
+      });
+    } catch {
+      resolve([]);
     }
-  }
-});
-
-/* ---------- alarms: keep the session warm without any open tab doing work ---------- */
-
-async function ensureAlarm() {
-  try {
-    if (!api.alarms) return;
-    const existing = await api.alarms.get(REFRESH_ALARM);
-    if (!existing) api.alarms.create(REFRESH_ALARM, { periodInMinutes: 15 });
-  } catch { /* ignore */ }
-}
-api.alarms?.onAlarm.addListener((alarm) => {
-  if (alarm.name === REFRESH_ALARM) void refreshSession({ force: true });
-});
-void ensureAlarm();
-
-api.runtime.onInstalled.addListener(() => {
-  void ensureAlarm();
-  void injectIntoExistingTabs();
-  void refreshSession({ force: true });
-});
-api.runtime.onStartup?.addListener(() => {
-  void ensureAlarm();
-  void refreshSession({ force: true });
-});
-
-api.tabs?.onUpdated?.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status !== "loading" && changeInfo.status !== "complete") return;
-  if (!isSupportedBrokerUrl(tab?.url) || !api.scripting) return;
-  api.scripting.executeScript({ target: { tabId }, world: "MAIN", files: [bridgeFileForUrl(tab?.url)] }).catch(() => {});
-});
-
-/* ---------- toolbar + keyboard commands ---------- */
-
-api.action.onClicked.addListener((tab) => {
-  void toggleOnTab(tab);
-});
-
-if (api.commands?.onCommand) {
-  api.commands.onCommand.addListener(async (command, tab) => {
-    const target = tab?.id ? tab : await getActiveTab();
-    if (!target?.id) return;
-    if (shouldSkipDuplicate(target.id, command)) return;
-    if (command === "toggle-quick-plan") await toggleOnTab(target);
-    else if (command === "capture-clean-chart") await runCleanCaptureOnTab(target);
   });
 }
 
-/* ---------- messages ---------- */
-
-async function handle(msg, sender) {
-  switch (msg.type) {
-    case "EDGEBOOK_GET_BOOTSTRAP":
-      return getBootstrap();
-
-    case "EDGEBOOK_SYNC_NOW": {
-      try {
-        const sites = await api.tabs.query({ url: [`${EDGEBOOK_ORIGIN}/*`] });
-        await Promise.allSettled(sites.filter((t) => t.id).map((t) => sendToTab(t.id, { type: "EDGEBOOK_SYNC_REQUEST" })));
-      } catch { /* ignore */ }
-      const r = await refreshSession({ force: true });
-      const stored = await storageGet([K.token]);
-      return { ok: true, loggedIn: Boolean(stored[K.token]), result: r };
+function safeCreateTab(createProperties) {
+  return new Promise((resolve) => {
+    if (!api.tabs || typeof api.tabs.create !== "function") {
+      resolve(null);
+      return;
     }
-
-    case "EDGEBOOK_SYNC_FROM_SITE": {
-      // Fallback path for contexts where the content script can't write storage itself.
-      const senderUrl = sender?.url || sender?.tab?.url;
-      if (!isEdgebookUrl(senderUrl)) return { ok: false, error: "forbidden" };
-      const patch = {};
-      for (const [k, v] of Object.entries(msg.patch || {})) if (SYNC_WHITELIST.has(k)) patch[k] = v;
-      await storageSet(patch);
-      return { ok: true };
+    try {
+      api.tabs.create(createProperties, (tab) => {
+        void readLastError();
+        resolve(tab || null);
+      });
+    } catch {
+      resolve(null);
     }
+  });
+}
 
-    case "EDGEBOOK_LIVE_DRAFT_UPDATE": {
-      const env = msg.envelope;
-      if (!env || typeof env !== "object") return { ok: false, error: "invalid_envelope" };
-      await storageSet({ [K.liveDraft]: env });
-      const excludeTabId = sender?.tab?.id ?? null;
-      const out = { type: "EDGEBOOK_LIVE_DRAFT_UPDATE", envelope: env };
-      await Promise.allSettled([toTradingView(out, excludeTabId), toEdgebook(out, excludeTabId)]);
-      return { ok: true };
+function safeUpdateTab(tabId, updateProperties) {
+  return new Promise((resolve) => {
+    if (!api.tabs || typeof api.tabs.update !== "function") {
+      resolve(null);
+      return;
     }
-
-    case "EDGEBOOK_CAPTURE_REQUEST": {
-      const tab = sender?.tab;
-      if (tab?.id && shouldSkipDuplicate(tab.id, "capture-clean-chart")) return { ok: true, deduped: true };
-      return runCleanCaptureOnTab(tab?.id ? tab : await getActiveTab());
+    try {
+      api.tabs.update(tabId, updateProperties, (tab) => {
+        void readLastError();
+        resolve(tab || null);
+      });
+    } catch {
+      resolve(null);
     }
+  });
+}
 
-    case "EDGEBOOK_ENSURE_PAGE_BRIDGE": {
-      const tab = sender?.tab;
-      if (!tab?.id || !isSupportedBrokerUrl(tab.url) || !api.scripting) return { ok: false };
-      try {
-        await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: [bridgeFileForUrl(tab.url)] });
-        return { ok: true };
-      } catch {
-        return { ok: false };
+function safeUpdateWindow(windowId, updateInfo) {
+  return new Promise((resolve) => {
+    if (!api.windows || typeof api.windows.update !== "function") {
+      resolve(null);
+      return;
+    }
+    try {
+      api.windows.update(windowId, updateInfo, (win) => {
+        void readLastError();
+        resolve(win || null);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function checkSiteAccessLimited() {
+  return new Promise((resolve) => {
+    if (!api.permissions || typeof api.permissions.contains !== "function") {
+      resolve(false);
+      return;
+    }
+    try {
+      api.permissions.contains(
+        { origins: ConnectionDoctor.REQUIRED_HOST_ORIGINS },
+        (granted) => {
+          const err = readLastError();
+          if (err) {
+            resolve(false);
+            return;
+          }
+          resolve(!granted);
+        }
+      );
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function persistTrackedTabs() {
+  const payload = { [STORAGE_KEY_TRACKED_TABS]: trackedTabs };
+  const writes = [];
+  if (storageSession) writes.push(storageSession.set(payload));
+  if (storageLocal) writes.push(storageLocal.set(payload));
+  await Promise.all(writes);
+}
+
+function recordTabHeartbeat(tabId, pageUrl, mainWorldConfirmed, isBrokerEvent) {
+  if (tabId == null) return;
+  const key = String(tabId);
+  const now = Date.now();
+  const prev = trackedTabs[key] || {
+    url: pageUrl || "",
+    platform: ConnectionDoctor.platformForUrl(pageUrl || "") || "tradingview",
+    injectedAt: now,
+    lastHeartbeatAt: now,
+    mainWorldConfirmed: false,
+    brokerEventCount: 0,
+    lastBrokerEventAt: null,
+  };
+  const nextUrl = pageUrl || prev.url;
+  const nextPlatform = ConnectionDoctor.platformForUrl(nextUrl) || prev.platform;
+  trackedTabs[key] = {
+    url: nextUrl,
+    platform: nextPlatform,
+    injectedAt: prev.injectedAt || now,
+    lastHeartbeatAt: now,
+    mainWorldConfirmed: Boolean(prev.mainWorldConfirmed || mainWorldConfirmed || isBrokerEvent),
+    brokerEventCount: isBrokerEvent ? (prev.brokerEventCount || 0) + 1 : prev.brokerEventCount || 0,
+    lastBrokerEventAt: isBrokerEvent ? now : prev.lastBrokerEventAt || null,
+  };
+  persistTrackedTabs().catch(() => {});
+}
+
+async function injectIntoTab(tabId, pageUrl) {
+  if (tabId == null || !api.scripting || typeof api.scripting.executeScript !== "function") {
+    return { ok: false, reason: "scripting_unavailable" };
+  }
+  const platform = ConnectionDoctor.platformForUrl(pageUrl || "");
+  const isVest = platform === "vest" || /vestmarkets\.com/i.test(String(pageUrl || ""));
+  const mainFiles = isVest
+    ? ["core/event-model.js", "adapters/config-vestmarkets.js", "adapters/vestmarkets-adapter.js"]
+    : ["core/event-model.js", "adapters/config-tradingview.js", "adapters/tradingview-adapter.js"];
+
+  try {
+    await api.scripting.executeScript({
+      target: { tabId },
+      world: "MAIN",
+      injectImmediately: true,
+      files: mainFiles,
+    });
+  } catch (err) {
+    DebugLog.log("warn", "background", "MAIN-world injection failed", { tabId, error: String(err) });
+    return { ok: false, error: String(err) };
+  }
+
+  try {
+    await api.scripting.executeScript({
+      target: { tabId },
+      world: "ISOLATED",
+      injectImmediately: true,
+      files: ["content-relay.js"],
+    });
+  } catch (err) {
+    DebugLog.log("warn", "background", "ISOLATED relay injection failed", { tabId, error: String(err) });
+    return { ok: false, error: String(err) };
+  }
+
+  recordTabHeartbeat(tabId, pageUrl, true, false);
+  DebugLog.log("info", "background", "Programmatic tab injection succeeded", { tabId, mainFiles });
+  return { ok: true, injected: true, tabId };
+}
+
+async function injectAllOpenTradingTabs() {
+  await ensureInitialized();
+  const allTabs = await safeQueryTabs({});
+  const matching = allTabs.filter((t) => t && t.id != null && ConnectionDoctor.isTradingUrl(t.url || ""));
+  const results = [];
+  for (const tab of matching) {
+    const res = await injectIntoTab(tab.id, tab.url);
+    results.push({ tabId: tab.id, url: tab.url, ok: Boolean(res && res.ok) });
+  }
+  return results;
+}
+
+function updateActionBadge() {
+  if (!api.action || !builder) return;
+  const openCount = builder.getOpenTrades().length;
+  try {
+    if (openCount > 0) {
+      api.action.setBadgeText({ text: "●" });
+      if (typeof api.action.setBadgeBackgroundColor === "function") {
+        api.action.setBadgeBackgroundColor({ color: "#30D158" });
       }
-    }
-
-    case "EDGEBOOK_PAGE_HOTKEY": {
-      const tab = sender?.tab;
-      if (!tab?.id) return { ok: false };
-      if (shouldSkipDuplicate(tab.id, msg.action)) return { ok: true, deduped: true };
-      if (msg.action === "toggle-quick-plan") { await toggleOnTab(tab); return { ok: true }; }
-      if (msg.action === "capture-clean-chart") return runCleanCaptureOnTab(tab);
-      return { ok: false };
-    }
-
-    case "EDGEBOOK_JOURNAL_CHANGED": {
-      const out = { type: "EDGEBOOK_REFRESH_JOURNAL", source: msg.origin, id: msg.id };
-      if (msg.origin === "quick-plan") await toEdgebook(out);
-      else if (msg.origin === "site") await toTradingView(out);
-      return { ok: true };
-    }
-
-    case "EDGEBOOK_OPEN_EDGEBOOK":
-      await openEdgebook(typeof msg.path === "string" && msg.path.startsWith("/") ? msg.path : "/dashboard");
-      return { ok: true };
-
-    case "EDGEBOOK_OPEN_SHORTCUTS":
-      try {
-        await api.tabs.create({ url: "chrome://extensions/shortcuts" });
-        return { ok: true };
-      } catch {
-        return { ok: false };
+      if (typeof api.action.setBadgeTextColor === "function") {
+        api.action.setBadgeTextColor({ color: "#FFFFFF" });
       }
-
-    default:
-      return undefined;
+    } else {
+      api.action.setBadgeText({ text: "" });
+    }
+  } catch {
+    /* ignore */
   }
 }
 
+function broadcastToUi(msg) {
+  if (uiPorts.size === 0) return;
+  for (const p of Array.from(uiPorts)) {
+    try {
+      p.postMessage(msg);
+    } catch {
+      uiPorts.delete(p);
+    }
+  }
+}
+
+async function computeConnectionDoctor() {
+  const [tabs, siteAccessLimited] = await Promise.all([
+    safeQueryTabs({}),
+    checkSiteAccessLimited(),
+  ]);
+
+  // Prune trackedTabs entries for tabs that no longer exist
+  const liveIds = new Set(tabs.map((t) => String(t.id)));
+  let pruned = false;
+  for (const key of Object.keys(trackedTabs)) {
+    if (!liveIds.has(key)) {
+      delete trackedTabs[key];
+      pruned = true;
+    }
+  }
+  if (pruned) {
+    persistTrackedTabs().catch(() => {});
+  }
+
+  return ConnectionDoctor.deriveConnectionDoctorState({
+    tabs,
+    trackedTabs,
+    siteAccessLimited,
+    extensionId: (api.runtime && api.runtime.id) || "",
+    nowMs: Date.now(),
+  });
+}
+
+async function persistUiSnapshot(state) {
+  const compact = {
+    ok: true,
+    openTrades: state.openTrades || [],
+    trades: Array.isArray(state.trades) ? state.trades.slice(0, 25) : [],
+    pendingSyncCount: state.pendingSyncCount || 0,
+    hasAuthToken: Boolean(state.hasAuthToken),
+    connectionDoctor: state.connectionDoctor || null,
+    updatedAt: Date.now(),
+  };
+  const payload = { [STORAGE_KEY_UI_SNAPSHOT]: compact };
+  const writes = [];
+  if (storageSession) writes.push(storageSession.set(payload));
+  if (storageLocal) writes.push(storageLocal.set(payload));
+  await Promise.all(writes);
+}
+
+async function buildDashboardState() {
+  await ensureInitialized();
+  const [trades, queue, authRes, connectionDoctor] = await Promise.all([
+    writer.loadTrades(),
+    writer.loadQueue(),
+    storageLocal.get([JournalWriter.STORAGE_KEY_AUTH_TOKEN]),
+    computeConnectionDoctor(),
+  ]);
+  const eventTrace = DebugLog.getEventTrace(200);
+  const rawFrames = DebugLog.getSanitizedFrames(200);
+  const state = {
+    ok: true,
+    trades,
+    openTrades: builder.getOpenTrades(),
+    pendingSyncCount: queue.length,
+    hasAuthToken: Boolean(authRes && authRes[JournalWriter.STORAGE_KEY_AUTH_TOKEN]),
+    debugEnabled: DebugLog.isEnabled(),
+    debugEntries: DebugLog.getEntries(),
+    eventTraceCount: eventTrace.length,
+    eventTrace,
+    rawFramesCount: rawFrames.length,
+    backoff: writer.getBackoffState(),
+    connectionDoctor,
+  };
+  persistUiSnapshot(state).catch(() => {});
+  return state;
+}
+
+async function broadcastFullState() {
+  const state = await buildDashboardState();
+  if (uiPorts.size > 0) {
+    broadcastToUi({ type: "STATE_UPDATE", state });
+  }
+}
+
+function ensureInitialized() {
+  if (readyPromise) return readyPromise;
+  readyPromise = (async () => {
+    await DebugLog.init(storageLocal);
+    let savedState = null;
+    function mergeTrackedTabMaps(savedMap, currentMap) {
+      const merged = Object.assign({}, savedMap || {});
+      for (const [k, cur] of Object.entries(currentMap || {})) {
+        const prev = merged[k];
+        if (!prev) {
+          merged[k] = cur;
+        } else {
+          merged[k] = {
+            url: cur.url || prev.url,
+            platform: cur.platform || prev.platform,
+            injectedAt: prev.injectedAt || cur.injectedAt,
+            lastHeartbeatAt: Math.max(prev.lastHeartbeatAt || 0, cur.lastHeartbeatAt || 0),
+            mainWorldConfirmed: Boolean(prev.mainWorldConfirmed || cur.mainWorldConfirmed),
+            brokerEventCount: Math.max(prev.brokerEventCount || 0, cur.brokerEventCount || 0),
+            lastBrokerEventAt: Math.max(prev.lastBrokerEventAt || 0, cur.lastBrokerEventAt || 0) || null,
+          };
+        }
+      }
+      return merged;
+    }
+    if (storageSession) {
+      const sess = await storageSession.get([STORAGE_KEY_BUILDER_STATE, STORAGE_KEY_TRACKED_TABS]);
+      if (sess && sess[STORAGE_KEY_BUILDER_STATE]) {
+        savedState = sess[STORAGE_KEY_BUILDER_STATE];
+      }
+      if (sess && sess[STORAGE_KEY_TRACKED_TABS] && typeof sess[STORAGE_KEY_TRACKED_TABS] === "object") {
+        trackedTabs = mergeTrackedTabMaps(sess[STORAGE_KEY_TRACKED_TABS], trackedTabs);
+      }
+    }
+    if (!savedState) {
+      const loc = await storageLocal.get([STORAGE_KEY_BUILDER_STATE, STORAGE_KEY_TRACKED_TABS]);
+      if (loc && loc[STORAGE_KEY_BUILDER_STATE]) {
+        savedState = loc[STORAGE_KEY_BUILDER_STATE];
+      }
+      if (loc && loc[STORAGE_KEY_TRACKED_TABS] && typeof loc[STORAGE_KEY_TRACKED_TABS] === "object") {
+        trackedTabs = mergeTrackedTabMaps(loc[STORAGE_KEY_TRACKED_TABS], trackedTabs);
+      }
+    }
+    async function proxyDriveFetch(path, init) {
+      const tabs = await safeQueryTabs({});
+      const ebTab = tabs.find(
+        (t) =>
+          t &&
+          t.id != null &&
+          typeof t.url === "string" &&
+          /^https:\/\/edgebook-journal\.vercel\.app\/|^http:\/\/localhost:\d+\//.test(t.url)
+      );
+      if (!ebTab) return null;
+      return new Promise((resolve) => {
+        try {
+          api.tabs.sendMessage(
+            ebTab.id,
+            {
+              type: "EB_PROXY_DRIVE_FETCH",
+              path,
+              method: (init && init.method) || "GET",
+              headers: (init && init.headers) || {},
+              body: init && init.body,
+            },
+            (resp) => {
+              const err = readLastError();
+              if (err || !resp) {
+                resolve(null);
+                return;
+              }
+              resolve({
+                ok: Boolean(resp.ok),
+                status: Number(resp.status) || 0,
+                json: async () => JSON.parse(resp.text || "{}"),
+                text: async () => resp.text || "",
+              });
+            }
+          );
+        } catch {
+          resolve(null);
+        }
+      });
+    }
+
+    builder = TradeBuilder.createTradeBuilder(savedState || null);
+    writer = JournalWriter.createJournalWriter({
+      storage: storageLocal,
+      logger: DebugLog,
+      origin: JournalWriter.EDGEBOOK_ORIGIN,
+      proxyFetch: proxyDriveFetch,
+    });
+    updateActionBadge();
+    DebugLog.log("info", "background", "EdgeBook Silent Trade Capture initialized", {
+      restoredOpenTrades: builder.getOpenTrades().length,
+      trackedTabsCount: Object.keys(trackedTabs).length,
+    });
+  })();
+  return readyPromise;
+}
+
+async function persistBuilderState() {
+  if (!builder) return;
+  const snap = builder.exportState();
+  const writes = [storageLocal.set({ [STORAGE_KEY_BUILDER_STATE]: snap })];
+  if (storageSession) {
+    writes.push(storageSession.set({ [STORAGE_KEY_BUILDER_STATE]: snap }));
+  }
+  await Promise.all(writes);
+}
+
+async function openDashboardTab() {
+  const url = api.runtime.getURL("dashboard.html");
+  const existing = await safeQueryTabs({ url });
+  if (existing && existing.length > 0 && existing[0].id != null) {
+    await safeUpdateTab(existing[0].id, { active: true });
+    if (existing[0].windowId != null) {
+      await safeUpdateWindow(existing[0].windowId, { focused: true });
+    }
+    return;
+  }
+  await safeCreateTab({ url });
+}
+
+const BROKER_ACTIVITY_TYPES = new Set([
+  "BROKER_NET_SEEN",
+  EventModel.EVENT_TYPES.POSITION_OPENED,
+  EventModel.EVENT_TYPES.POSITION_CLOSED,
+  EventModel.EVENT_TYPES.PARTIAL_CLOSE,
+  EventModel.EVENT_TYPES.SCALE_IN,
+  EventModel.EVENT_TYPES.SL_SET,
+  EventModel.EVENT_TYPES.SL_MODIFIED,
+  EventModel.EVENT_TYPES.SL_CANCELLED,
+  EventModel.EVENT_TYPES.TP_SET,
+  EventModel.EVENT_TYPES.TP_MODIFIED,
+  EventModel.EVENT_TYPES.TP_CANCELLED,
+  EventModel.EVENT_TYPES.ENTRY_MODIFIED,
+  EventModel.EVENT_TYPES.COMMISSION,
+  EventModel.EVENT_TYPES.BALANCE_HISTORY_ROW,
+  EventModel.EVENT_TYPES.PRICE_TICK,
+]);
+
+let dragFlushTimer = null;
+
+function scheduleDragFlush() {
+  if (dragFlushTimer) clearTimeout(dragFlushTimer);
+  if (!builder || typeof builder.hasPendingDrags !== "function" || !builder.hasPendingDrags()) {
+    dragFlushTimer = null;
+    return;
+  }
+  const waitMs = (TradeBuilder.DEFAULT_DRAG_DEBOUNCE_MS || 700) + 60;
+  dragFlushTimer = setTimeout(async () => {
+    dragFlushTimer = null;
+    if (!builder || typeof builder.flushPendingDrags !== "function") return;
+    const committed = builder.flushPendingDrags(Date.now(), false);
+    if (committed && committed.length > 0) {
+      for (const c of committed) {
+        DebugLog.log("info", "drag-coalescer", `Committed ${c.kind} drag (${c.fromPrice} -> ${c.toPrice}, ${c.rawStepCount} steps, ${c.dragDurationMs}ms)`, c);
+      }
+      await persistBuilderState();
+      broadcastFullState().catch(() => {});
+    } else if (builder.hasPendingDrags()) {
+      scheduleDragFlush();
+    } else {
+      broadcastToUi({
+        type: "LIVE_TICK",
+        openTrades: builder.getOpenTrades(),
+        tsMs: Date.now(),
+      });
+    }
+  }, waitMs);
+}
+
+async function handleTradeEvent(rawEvent, senderTab) {
+  await ensureInitialized();
+
+  const rawTrace = rawEvent && rawEvent.meta && rawEvent.meta._rawTrace ? rawEvent.meta._rawTrace : null;
+  const traceSource = (rawTrace && rawTrace.source) || "adapter";
+  const traceRaw = rawTrace && rawTrace.raw !== undefined ? rawTrace.raw : rawEvent;
+
+  let cleanEvent = rawEvent;
+  if (rawEvent && rawEvent.meta && rawEvent.meta._rawTrace) {
+    const cleanMeta = Object.assign({}, rawEvent.meta);
+    delete cleanMeta._rawTrace;
+    cleanEvent = Object.assign({}, rawEvent, { meta: cleanMeta });
+  }
+
+  // Record tab heartbeat + broker-data receipt for Connection Doctor
+  if (senderTab && senderTab.id != null) {
+    const isBrokerActivity = Boolean(cleanEvent && BROKER_ACTIVITY_TYPES.has(cleanEvent.type));
+    const prevRec = trackedTabs[String(senderTab.id)];
+    const hadBrokerBefore = Boolean(prevRec && prevRec.brokerEventCount > 0);
+    recordTabHeartbeat(senderTab.id, senderTab.url || "", true, isBrokerActivity);
+    if (isBrokerActivity && !hadBrokerBefore) {
+      broadcastFullState().catch(() => {});
+    }
+  }
+
+  const DIAGNOSTIC_TYPES = new Set([
+    EventModel.EVENT_TYPES.SELECTOR_MISS,
+    "ADAPTER_BOOT",
+    "TOAST_CONTAINER_ATTACHED",
+    "BROKER_NET_SEEN",
+    "UNMATCHED_TOAST",
+  ]);
+
+  if (cleanEvent && DIAGNOSTIC_TYPES.has(cleanEvent.type)) {
+    DebugLog.recordEventMapping({
+      platform: cleanEvent.platform || "adapter",
+      source: traceSource,
+      raw: traceRaw,
+      normalized: cleanEvent,
+      outcome: cleanEvent.type === EventModel.EVENT_TYPES.SELECTOR_MISS ? "selector_miss" : "diagnostic",
+    });
+    return { ok: true, diagnostic: true };
+  }
+
+  // Balance History rows -> parse & reconcile saved trades immediately
+  if (cleanEvent && cleanEvent.type === EventModel.EVENT_TYPES.BALANCE_HISTORY_ROW) {
+    const rowPayload = (cleanEvent.meta && cleanEvent.meta.balanceRow) || traceRaw;
+    const parsed = Reconciler.parseBalanceHistoryRow(rowPayload);
+    DebugLog.recordEventMapping({
+      platform: cleanEvent.platform || "tradingview",
+      source: traceSource,
+      raw: traceRaw,
+      normalized: cleanEvent,
+      outcome: parsed ? "balance_reconcile" : "balance_unparsed",
+    });
+    if (parsed) {
+      const recRes = await writer.recordBalanceRowsAndReconcile([parsed]);
+      if (recRes && (recRes.reconciledCount > 0 || recRes.addedRows > 0)) {
+        broadcastFullState().catch(() => {});
+      }
+      return { ok: true, reconciled: recRes };
+    }
+    return { ok: true };
+  }
+
+  const outcome = builder.processEvent(cleanEvent);
+  if (outcome.deduped) {
+    DebugLog.recordEventMapping({
+      platform: cleanEvent && cleanEvent.platform,
+      source: traceSource,
+      raw: traceRaw,
+      normalized: cleanEvent,
+      outcome: "deduped",
+    });
+    return { ok: true, deduped: true };
+  }
+
+  // Intermediate SL/TP/Entry drag step -> debug log only, broadcast live "Adjusting..." state, schedule debounce commit
+  if (outcome.dragPending || outcome.intermediateDragStep) {
+    DebugLog.recordEventMapping({
+      platform: cleanEvent && cleanEvent.platform,
+      source: traceSource,
+      raw: traceRaw,
+      normalized: cleanEvent,
+      outcome: "drag_intermediate",
+    });
+    broadcastToUi({
+      type: "LIVE_TICK",
+      openTrades: builder.getOpenTrades(),
+      tsMs: Date.now(),
+    });
+    scheduleDragFlush();
+    return { ok: true, dragPending: true, openCount: builder.getOpenTrades().length };
+  }
+
+  // Fast path for PRICE_TICK: throttle UI broadcast at 4/sec, light session mirror
+  if (outcome.isTick) {
+    const symKey = cleanEvent ? `${cleanEvent.platform}:${cleanEvent.symbol}` : "tick";
+    const now = Date.now();
+    const lastSent = lastUiTickBroadcastAt.get(symKey) || 0;
+    if (outcome.activeTrade && now - lastSent >= UI_TICK_THROTTLE_MS) {
+      lastUiTickBroadcastAt.set(symKey, now);
+      broadcastToUi({
+        type: "LIVE_TICK",
+        openTrades: builder.getOpenTrades(),
+        tsMs: now,
+      });
+      if (storageSession) {
+        storageSession.set({ [STORAGE_KEY_BUILDER_STATE]: builder.exportState() }).catch(() => {});
+      }
+    }
+    if (outcome.committedDrags && outcome.committedDrags.length > 0) {
+      await persistBuilderState();
+      broadcastFullState().catch(() => {});
+    }
+    return { ok: true, tick: true, openCount: builder.getOpenTrades().length };
+  }
+
+  DebugLog.recordEventMapping({
+    platform: cleanEvent && cleanEvent.platform,
+    source: traceSource,
+    raw: traceRaw,
+    normalized: cleanEvent,
+    outcome: outcome.closedTrades && outcome.closedTrades.length > 0 ? "closed_and_saved" : "accepted",
+  });
+
+  await persistBuilderState();
+  updateActionBadge();
+
+  const savedEntries = [];
+  for (const closedTrade of outcome.closedTrades) {
+    const psychology = PsychologyEngine.analyzeTrade(closedTrade);
+    const entry = await writer.saveEntry(closedTrade, psychology);
+    savedEntries.push(entry);
+  }
+
+  broadcastFullState().catch(() => {});
+
+  return {
+    ok: true,
+    openCount: builder.getOpenTrades().length,
+    closedCount: savedEntries.length,
+    savedIds: savedEntries.map((e) => e.id),
+  };
+}
+
+// Always-on programmatic injection on install & browser startup
+if (api.runtime && api.runtime.onInstalled) {
+  api.runtime.onInstalled.addListener(() => {
+    injectAllOpenTradingTabs()
+      .then(() => broadcastFullState())
+      .catch(() => {});
+  });
+}
+
+if (api.runtime && api.runtime.onStartup) {
+  api.runtime.onStartup.addListener(() => {
+    injectAllOpenTradingTabs()
+      .then(() => broadcastFullState())
+      .catch(() => {});
+  });
+}
+
+// Keep Connection Doctor accurate when trading tabs close or navigate
+if (api.tabs && api.tabs.onRemoved) {
+  api.tabs.onRemoved.addListener((tabId) => {
+    const key = String(tabId);
+    if (trackedTabs[key]) {
+      delete trackedTabs[key];
+      persistTrackedTabs().catch(() => {});
+      broadcastFullState().catch(() => {});
+    }
+  });
+}
+
+if (api.tabs && api.tabs.onUpdated) {
+  api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo && changeInfo.status === "complete" && tab && ConnectionDoctor.isTradingUrl(tab.url || "")) {
+      broadcastFullState().catch(() => {});
+    }
+  });
+}
+
+// Long-lived ports for content scripts (SW keep-alive + low latency) & UI (dashboard/popup)
+if (api.runtime && api.runtime.onConnect) {
+  api.runtime.onConnect.addListener((port) => {
+    if (!port) return;
+
+    if (port.name === "eb-dashboard-port" || port.name === "eb-popup-port") {
+      uiPorts.add(port);
+      buildDashboardState()
+        .then((state) => {
+          try {
+            port.postMessage({ type: "STATE_UPDATE", state });
+          } catch {
+            uiPorts.delete(port);
+          }
+        })
+        .catch(() => {});
+      port.onDisconnect.addListener(() => {
+        void readLastError();
+        uiPorts.delete(port);
+      });
+      return;
+    }
+
+    if (port.name === "eb-content-port") {
+      const senderTab = port.sender && port.sender.tab ? port.sender.tab : null;
+      port.onDisconnect.addListener(() => {
+        void readLastError();
+      });
+      port.onMessage.addListener((msg) => {
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "EB_TAB_HELLO" || msg.type === "EB_TAB_HEARTBEAT") {
+          const tabId = senderTab && senderTab.id != null ? senderTab.id : null;
+          if (tabId != null) {
+            ensureInitialized()
+              .then(() => {
+                const hadRec = Boolean(trackedTabs[String(tabId)] && trackedTabs[String(tabId)].mainWorldConfirmed);
+                recordTabHeartbeat(tabId, msg.pageUrl || (senderTab && senderTab.url) || "", Boolean(msg.mainWorldConfirmed), false);
+                if (!hadRec || msg.type === "EB_TAB_HELLO") {
+                  broadcastFullState().catch(() => {});
+                }
+              })
+              .catch(() => {});
+          }
+          return;
+        }
+        if (msg.type === "EB_TRADE_EVENT" && msg.event) {
+          handleTradeEvent(msg.event, senderTab).catch((err) => {
+            DebugLog.log("error", "background", "Port event error", { error: String(err) });
+          });
+        } else if (msg.type === "EB_RAW_FRAME" && msg.frame) {
+          ensureInitialized()
+            .then(() => {
+              DebugLog.recordSanitizedFrame(msg.frame);
+            })
+            .catch(() => {});
+        }
+      });
+    }
+  });
+}
+
+// Periodic retry alarm for Drive sync queue (respects exponential backoff inside writer.syncPending)
+if (api.alarms) {
+  api.alarms.create(SYNC_ALARM_NAME, { periodInMinutes: 1 });
+  api.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm && alarm.name === SYNC_ALARM_NAME) {
+      await ensureInitialized();
+      writer
+        .syncPending({ respectBackoff: true })
+        .then((res) => {
+          if (res && res.synced > 0) broadcastFullState().catch(() => {});
+        })
+        .catch(() => {});
+    }
+  });
+}
+
+function safeReply(sendResponse, payload) {
+  try {
+    sendResponse(payload);
+  } catch {
+    /* channel already closed */
+  }
+}
+
+// Message bus (adapters, edgebook-sync, dashboard, popup)
+// HARD RULE: Every path MUST call sendResponse (even errors and unknown types) so Chrome never
+// logs "The message port closed before a response was received."
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg || typeof msg !== "object" || typeof msg.type !== "string" || !msg.type.startsWith("EDGEBOOK_")) return false;
-  Promise.resolve()
-    .then(() => handle(msg, sender))
-    .then(
-      (out) => sendResponse(out === undefined ? { ok: true } : out),
-      (err) => sendResponse({ ok: false, error: String(err?.message || err) }),
-    );
-  return true; // keep the channel open for the async response (Safari + Chromium)
+  if (!msg || typeof msg !== "object") {
+    safeReply(sendResponse, { ok: false, error: "invalid_message" });
+    return false;
+  }
+
+  if (msg.type === "EB_PING") {
+    safeReply(sendResponse, { ok: true, tsMs: Date.now() });
+    return false;
+  }
+
+  if (msg.type === "EB_TAB_HELLO" || msg.type === "EB_TAB_HEARTBEAT") {
+    const tabId = sender && sender.tab && sender.tab.id != null ? sender.tab.id : null;
+    const pageUrl = String(msg.pageUrl || (sender && sender.tab && sender.tab.url) || "");
+    ensureInitialized()
+      .then(() => {
+        if (tabId != null) {
+          recordTabHeartbeat(tabId, pageUrl, Boolean(msg.mainWorldConfirmed), false);
+          if (msg.type === "EB_TAB_HELLO") {
+            broadcastFullState().catch(() => {});
+          }
+        }
+        safeReply(sendResponse, { ok: true, tabId });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_OPEN_DASHBOARD") {
+    openDashboardTab()
+      .then(() => safeReply(sendResponse, { ok: true }))
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_OPEN_URL") {
+    const targetUrl = typeof msg.url === "string" ? msg.url : "";
+    if (!targetUrl) {
+      safeReply(sendResponse, { ok: false, error: "missing_url" });
+      return false;
+    }
+    safeCreateTab({ url: targetUrl })
+      .then((tab) => safeReply(sendResponse, { ok: Boolean(tab), tabId: tab ? tab.id : null }))
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_REINJECT_TRADING_TABS") {
+    injectAllOpenTradingTabs()
+      .then(async (results) => {
+        const state = await buildDashboardState();
+        broadcastToUi({ type: "STATE_UPDATE", state });
+        safeReply(sendResponse, { ok: true, results, state });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_ENSURE_MAIN_WORLD") {
+    const tabId = sender && sender.tab && sender.tab.id != null ? sender.tab.id : null;
+    const pageUrl = String(msg.pageUrl || (sender && sender.tab && sender.tab.url) || "");
+    if (tabId == null || !api.scripting || typeof api.scripting.executeScript !== "function") {
+      safeReply(sendResponse, { ok: false, reason: "scripting_unavailable" });
+      return false;
+    }
+    injectIntoTab(tabId, pageUrl)
+      .then((res) => {
+        broadcastFullState().catch(() => {});
+        safeReply(sendResponse, res);
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_TRADE_EVENT") {
+    const senderTab = sender && sender.tab ? sender.tab : null;
+    handleTradeEvent(msg.event, senderTab)
+      .then((res) => safeReply(sendResponse, res))
+      .catch((err) => {
+        DebugLog.log("error", "background", "Error processing trade event", { error: String(err) });
+        safeReply(sendResponse, { ok: false, error: String(err) });
+      });
+    return true;
+  }
+
+  if (msg.type === "EB_RAW_FRAME" && msg.frame) {
+    ensureInitialized()
+      .then(() => {
+        DebugLog.recordSanitizedFrame(msg.frame);
+        safeReply(sendResponse, { ok: true });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_SET_AUTH_TOKEN") {
+    ensureInitialized()
+      .then(async () => {
+        if (typeof msg.token === "string" && msg.token.length > 10) {
+          const patch = { [JournalWriter.STORAGE_KEY_AUTH_TOKEN]: msg.token };
+          if (typeof msg.origin === "string" && /^https:\/\/edgebook-journal\.vercel\.app$|^http:\/\/localhost:\d+$/.test(msg.origin)) {
+            patch[JournalWriter.STORAGE_KEY_SYNC_ORIGIN] = msg.origin;
+          }
+          await storageLocal.set(patch);
+          DebugLog.log("info", "auth", "Updated EdgeBook Drive sync token", { origin: patch[JournalWriter.STORAGE_KEY_SYNC_ORIGIN] || JournalWriter.EDGEBOOK_ORIGIN });
+          const syncRes = await writer.syncPending({ force: true }).catch(() => null);
+          broadcastFullState().catch(() => {});
+          safeReply(sendResponse, { ok: true, syncRes });
+        } else {
+          safeReply(sendResponse, { ok: false, error: "invalid_token" });
+        }
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_GET_DASHBOARD_STATE") {
+    buildDashboardState()
+      .then((state) => safeReply(sendResponse, state))
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_DUMP_EVENT_TRACE") {
+    ensureInitialized()
+      .then(() => {
+        const events = DebugLog.getEventTrace(200);
+        safeReply(sendResponse, {
+          ok: true,
+          exportedAt: new Date().toISOString(),
+          count: events.length,
+          events,
+        });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_DUMP_SANITIZED_FRAMES") {
+    ensureInitialized()
+      .then(() => {
+        const frames = DebugLog.getSanitizedFrames(200);
+        safeReply(sendResponse, {
+          ok: true,
+          exportedAt: new Date().toISOString(),
+          count: frames.length,
+          sanitized: true,
+          frames,
+        });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_CLEAR_EVENT_TRACE") {
+    ensureInitialized()
+      .then(() => {
+        DebugLog.clearEventTrace();
+        DebugLog.clearSanitizedFrames();
+        safeReply(sendResponse, { ok: true });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_SYNC_NOW") {
+    ensureInitialized()
+      .then(() => writer.syncPending({ force: true }))
+      .then((res) => {
+        broadcastFullState().catch(() => {});
+        safeReply(sendResponse, { ok: true, result: res });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err && err.message ? err.message : err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_TOGGLE_DEBUG") {
+    ensureInitialized()
+      .then(() => {
+        const next = DebugLog.setEnabled(Boolean(msg.enabled));
+        safeReply(sendResponse, { ok: true, debugEnabled: next });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_CLEAR_DEBUG") {
+    ensureInitialized()
+      .then(() => {
+        DebugLog.clear();
+        DebugLog.clearEventTrace();
+        DebugLog.clearSanitizedFrames();
+        safeReply(sendResponse, { ok: true });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_UPDATE_TRADE_META") {
+    ensureInitialized()
+      .then(async () => {
+        const updated = await writer.updateTradeMeta(msg.id, msg.patch || {});
+        broadcastFullState().catch(() => {});
+        safeReply(sendResponse, { ok: Boolean(updated), trade: updated });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_DELETE_TRADE") {
+    ensureInitialized()
+      .then(async () => {
+        const trades = await writer.loadTrades();
+        const deleted = trades.find((t) => t && t.id === msg.id) || null;
+        const nextTrades = trades.filter((t) => t && t.id !== msg.id);
+        const queue = await writer.loadQueue();
+        const nextQueue = queue.filter((id) => id !== msg.id);
+        await storageLocal.set({
+          [JournalWriter.STORAGE_KEY_TRADES]: nextTrades,
+          [JournalWriter.STORAGE_KEY_SYNC_QUEUE]: nextQueue,
+        });
+        broadcastFullState().catch(() => {});
+        safeReply(sendResponse, { ok: true, deleted });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_RESTORE_TRADE") {
+    ensureInitialized()
+      .then(async () => {
+        const ok = await writer.restoreTrade(msg.entry);
+        broadcastFullState().catch(() => {});
+        safeReply(sendResponse, { ok });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  // Always respond to unknown message types so the channel never closes without a response.
+  safeReply(sendResponse, { ok: false, error: "unknown_message_type", type: String(msg.type || "") });
+  return false;
 });
+
+ensureInitialized()
+  .then(() => buildDashboardState())
+  .catch(() => {});

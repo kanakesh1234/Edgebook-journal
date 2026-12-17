@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EdgeBook — Silent Journal</title>
+  <link rel="stylesheet" href="design-tokens.css" />
+  <link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+  <!-- Sticky Translucent Navigation Bar -->
+  <header class="nav-bar" id="navBar" role="banner">
+    <div class="nav-inner">
+      <div class="nav-left">
+        <svg class="nav-brand-svg" viewBox="0 0 32 32" fill="none" width="26" height="26" aria-hidden="true">
+          <defs>
+            <linearGradient id="eb-lg-tile" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+              <stop style="stop-color: var(--eb-raised)" />
+              <stop offset="1" style="stop-color: var(--eb-canvas)" />
+            </linearGradient>
+            <linearGradient id="eb-lg-candle" x1="20" y1="9" x2="24" y2="19" gradientUnits="userSpaceOnUse">
+              <stop style="stop-color: var(--eb-gold-strong-hover)" />
+              <stop offset="1" style="stop-color: var(--eb-gold-strong)" />
+            </linearGradient>
+          </defs>
+          <rect x="1" y="1" width="30" height="30" rx="9" fill="url(#eb-lg-tile)" style="stroke: var(--eb-line-strong)" />
+          <path d="M10.5 7v18" stroke-width="1.6" stroke-linecap="round" opacity="0.85" style="stroke: var(--eb-loss)" />
+          <rect x="7.75" y="14.5" width="5.5" height="7" rx="1.4" opacity="0.8" style="fill: var(--eb-loss)" />
+          <path d="M21.5 5v22" stroke="url(#eb-lg-candle)" stroke-width="1.6" stroke-linecap="round" />
+          <rect x="18.75" y="9" width="5.5" height="10" rx="1.4" fill="url(#eb-lg-candle)" />
+        </svg>
+        <span class="nav-compact-title" id="navCompactTitle">edge<span class="gold">book</span></span>
+      </div>
+
+      <!-- Segmented Control: Live | Journal | Insights -->
+      <nav class="segmented" role="tablist" aria-label="Dashboard sections" id="segmentedNav">
+        <div class="segmented-thumb" id="segmentedThumb" aria-hidden="true"></div>
+        <button class="seg-btn active" role="tab" aria-selected="true" aria-controls="panel-live" id="tab-live" data-tab="live" type="button">
+          <span class="seg-live-dot hidden" id="segLiveDot" aria-hidden="true"></span>
+          <span>Live</span>
+        </button>
+        <button class="seg-btn" role="tab" aria-selected="false" aria-controls="panel-journal" id="tab-journal" data-tab="journal" type="button">
+          <span>Journal</span>
+        </button>
+        <button class="seg-btn" role="tab" aria-selected="false" aria-controls="panel-insights" id="tab-insights" data-tab="insights" type="button">
+          <span>Insights</span>
+        </button>
+      </nav>
+
+      <div class="nav-right">
+        <!-- Dynamic Live Pill (appears when scrolled away or on another tab with open trade) -->
+        <button class="island-pill hidden" id="islandPill" type="button" aria-label="Jump to live position">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span class="island-sym" id="islandSym">MNQ</span>
+          <span class="island-pnl num" id="islandPnl">+$0.00</span>
+        </button>
+
+        <!-- Calm Sync Status Chip -->
+        <button class="sync-chip" id="syncBadge" type="button" title="Storage &amp; sync status">
+          <span class="sync-dot" aria-hidden="true"></span>
+          <span id="syncChipText">Local Only</span>
+        </button>
+
+        <!-- Theme Toggle -->
+        <button class="icon-btn" id="themeToggleBtn" type="button" aria-label="Toggle light or dark theme" title="Toggle theme">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+          </svg>
+        </button>
+
+        <!-- Command Palette trigger -->
+        <button class="icon-btn" id="cmdKBtn" type="button" aria-label="Open command palette (Cmd+K)" title="Search &amp; Commands (⌘K)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="M20 20l-3.5-3.5"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell" id="mainShell">
+    <div id="titleSentinel" class="title-sentinel" aria-hidden="true"></div>
+
+    <!-- Clean Editorial Header -->
+    <section class="hero-header" id="heroHeader">
+      <div class="hero-title-row">
+        <div>
+          <h1 class="large-title" id="pageLargeTitle">Live</h1>
+          <p class="hero-caption" id="heroCaption">Silent capture &middot; Zero trading-page UI</p>
+        </div>
+        <div class="hero-quick-stats" aria-label="Summary counters">
+          <div class="quick-stat">
+            <span class="label-xs">Trades</span>
+            <strong class="num" id="kpiCount">0</strong>
+          </div>
+          <div class="quick-stat">
+            <span class="label-xs">Net P&amp;L</span>
+            <strong class="num" id="kpiPnl">$0.00</strong>
+          </div>
+          <div class="quick-stat">
+            <span class="label-xs">Discipline</span>
+            <strong class="num" id="kpiScore">&mdash;</strong>
+          </div>
+          <div class="quick-stat">
+            <span class="label-xs">Open</span>
+            <strong class="num" id="kpiOpen">0</strong>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Calm Site Access Banner -->
+    <section id="siteAccessBanner" class="site-access-banner hidden" role="status" aria-live="polite">
+      <div class="site-access-copy">
+        <span class="doctor-dot amber" aria-hidden="true"></span>
+        <p id="siteAccessText" class="body-sm">Site access is limited. Open extension details and set it to On all sites.</p>
+      </div>
+      <button id="dashOpenExtSettingsBtn" class="pill-btn primary" type="button">Extension Details</button>
+    </section>
+
+    <!-- Connection Doctor (Compact Inset Row) -->
+    <section id="connectionSection" class="connection-bar" aria-label="Connection Doctor">
+      <div class="connection-left">
+        <span id="dashDoctorDot" class="doctor-dot red" aria-hidden="true"></span>
+        <div class="connection-copy">
+          <div class="connection-title-row">
+            <strong id="dashDoctorHeadline" class="connection-headline">Checking connection…</strong>
+            <span id="dashDoctorBadge" class="status-pill muted">Checking</span>
+          </div>
+          <p id="dashDoctorFix" class="connection-fix">Reading connection state from EdgeBook background service.</p>
+        </div>
+      </div>
+      <div id="dashDoctorActions" class="connection-actions hidden">
+        <button id="dashDoctorActionBtn" class="pill-btn" type="button"></button>
+      </div>
+    </section>
+
+    <!-- Loading Skeleton -->
+    <section id="loadingSkeleton" class="skeleton-wrap" aria-hidden="true">
+      <div class="skeleton-card shimmer"></div>
+      <div class="skeleton-card shimmer" style="height: 120px;"></div>
+    </section>
+
+    <!-- ═══════════════════════════ TAB 1: LIVE ═══════════════════════════ -->
+    <section id="panel-live" class="tab-panel" role="tabpanel" aria-labelledby="tab-live">
+      <div id="liveClosedMorph" class="morph-banner hidden" role="status" aria-live="polite"></div>
+      <div id="openPositionsList" class="live-stack"></div>
+      <div id="liveEmptyState" class="empty-surface hidden">
+        <div class="empty-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12h4l3-7 4 14 3-7h4"></path>
+          </svg>
+        </div>
+        <h2 class="heading-md">Standing By</h2>
+        <p class="body-sm muted">Trade normally on TradingView or Vest Markets &mdash; even with panels closed. Live P&amp;L, R progress, and every management move appear here silently.</p>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════ TAB 2: JOURNAL ═══════════════════════════ -->
+    <section id="panel-journal" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-journal">
+      <div class="journal-controls">
+        <div class="search-field-wrap">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="M20 20l-3.5-3.5"></path>
+          </svg>
+          <input type="search" id="journalSearch" class="search-input" placeholder="Search symbol, tag, notes…" aria-label="Search trades" />
+        </div>
+
+        <div class="control-right">
+          <select id="sortSelect" class="pill-select" aria-label="Sort trades">
+            <option value="newest">Newest</option>
+            <option value="oldest">Oldest</option>
+            <option value="pnl_desc">Highest P&amp;L</option>
+            <option value="pnl_asc">Lowest P&amp;L</option>
+            <option value="score_desc">Highest Discipline</option>
+          </select>
+          <button id="exportCsvBtn" class="pill-btn" type="button">CSV</button>
+          <button id="exportJsonBtn" class="pill-btn" type="button">JSON</button>
+        </div>
+      </div>
+
+      <!-- Filter Chips Row -->
+      <div class="chip-bar" id="filterChips" role="group" aria-label="Filter trades">
+        <button class="chip active" data-filter-type="platform" data-value="all" type="button">All</button>
+        <button class="chip" data-filter-type="platform" data-value="tradingview" type="button">TradingView</button>
+        <button class="chip" data-filter-type="platform" data-value="vest" type="button">Vest</button>
+        <span class="chip-divider" aria-hidden="true"></span>
+        <button class="chip" data-filter-type="outcome" data-value="win" type="button">Wins</button>
+        <button class="chip" data-filter-type="outcome" data-value="loss" type="button">Losses</button>
+        <button class="chip" data-filter-type="starred" data-value="true" type="button">Starred</button>
+        <span class="chip-divider" aria-hidden="true"></span>
+        <select id="symbolFilter" class="chip-select" aria-label="Filter by symbol">
+          <option value="all">All Symbols</option>
+        </select>
+        <select id="dateFilter" class="chip-select" aria-label="Filter by date range">
+          <option value="all">All Dates</option>
+          <option value="today">Today</option>
+          <option value="7d">7 Days</option>
+          <option value="30d">30 Days</option>
+        </select>
+        <select id="tagFilter" class="chip-select" aria-label="Filter by psychology tag">
+          <option value="all">All Tags</option>
+        </select>
+      </div>
+
+      <div id="tradesList" class="inset-group trades-group"></div>
+      <div id="emptyState" class="empty-surface hidden">
+        <h2 class="heading-md">No Matching Trades</h2>
+        <p class="body-sm muted">Captured trades appear here automatically the moment a position closes.</p>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════ TAB 3: INSIGHTS ═══════════════════════════ -->
+    <section id="panel-insights" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-insights">
+      <div class="insights-top-grid">
+        <!-- Discipline Activity Ring -->
+        <article class="surface-card ring-card">
+          <div class="card-head">
+            <h2 class="heading-md">Discipline</h2>
+            <span class="label-xs muted" id="ringSubtitle">0 trades</span>
+          </div>
+          <div class="ring-layout">
+            <div class="ring-wrap" id="disciplineRingWrap" aria-label="Average discipline score ring">
+              <svg class="activity-ring" viewBox="0 0 120 120" width="116" height="116">
+                <circle class="ring-track" cx="60" cy="60" r="48"></circle>
+                <circle class="ring-fill" id="disciplineRingCircle" cx="60" cy="60" r="48"></circle>
+              </svg>
+              <div class="ring-center">
+                <strong class="ring-value num" id="ringScoreVal">&mdash;</strong>
+                <span class="label-xs muted">/ 100</span>
+              </div>
+            </div>
+            <div class="inset-group compact ring-metrics">
+              <div class="inset-row">
+                <span class="row-label">Win Rate</span>
+                <strong class="row-value num" id="insWinRate">&mdash;</strong>
+              </div>
+              <div class="inset-row">
+                <span class="row-label">Average R</span>
+                <strong class="row-value num" id="insAvgR">&mdash;</strong>
+              </div>
+              <div class="inset-row">
+                <span class="row-label">Expectancy</span>
+                <strong class="row-value num" id="insExpectancy">&mdash;</strong>
+              </div>
+              <div class="inset-row">
+                <span class="row-label">Total Fees</span>
+                <strong class="row-value num" id="insTotalFees">$0.00</strong>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Equity Curve -->
+        <article class="surface-card chart-card">
+          <div class="card-head">
+            <h2 class="heading-md">Equity Curve</h2>
+            <span class="label-sm num" id="equityTotalLabel">$0.00</span>
+          </div>
+          <div id="equityChartContainer" class="svg-chart-wrap"></div>
+        </article>
+      </div>
+
+      <!-- Daily P&L Bars -->
+      <article class="surface-card" style="margin-top: 16px;">
+        <div class="card-head">
+          <h2 class="heading-md">Daily Net P&amp;L</h2>
+          <span class="label-xs muted">By session day</span>
+        </div>
+        <div id="dailyBarsContainer" class="svg-chart-wrap daily-bars-wrap"></div>
+      </article>
+
+      <!-- Behavioral Insights -->
+      <section class="insights-section">
+        <h2 class="section-heading">Behavioral Patterns</h2>
+        <div id="insightCardsGrid" class="inset-group"></div>
+      </section>
+
+      <div class="insights-bottom-grid">
+        <!-- Calendar Heatmap -->
+        <article class="surface-card">
+          <div class="card-head">
+            <h2 class="heading-md">Daily Activity</h2>
+            <span class="label-xs muted">Last 35 Days</span>
+          </div>
+          <div id="calendarHeatmap" class="heatmap-grid" role="grid" aria-label="Daily P&amp;L heatmap"></div>
+        </article>
+
+        <!-- Top Psychology Tags & Time of Day -->
+        <article class="surface-card">
+          <div class="card-head">
+            <h2 class="heading-md">Top Tags</h2>
+            <span class="label-xs muted">Frequency</span>
+          </div>
+          <div id="topTagsList" class="bar-list"></div>
+
+          <div class="card-head" style="margin-top: 24px;">
+            <h2 class="heading-md">By Time of Day</h2>
+            <span class="label-xs muted">NY Session</span>
+          </div>
+          <div id="todList" class="bar-list"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Quiet Developer Diagnostics Footer -->
+    <footer class="dev-footer">
+      <div class="dev-footer-row">
+        <label class="toggle-pill">
+          <input type="checkbox" id="debugToggle" />
+          <span>Diagnostics</span>
+        </label>
+        <div class="dev-footer-actions">
+          <button id="dumpEventsBtn" class="pill-btn subtle" type="button">Events (200)</button>
+          <button id="dumpFramesBtn" class="pill-btn subtle" type="button">Sanitized Frames (<span id="framesCount">0</span>)</button>
+          <a class="pill-btn subtle" href="https://edgebook-journal.vercel.app" target="_blank" rel="noopener">EdgeBook Web</a>
+        </div>
+      </div>
+
+      <section id="debugSection" class="surface-card debug-section hidden">
+        <div class="card-head">
+          <h2 class="heading-md">Event Trace (<span id="traceCount">0</span>/200)</h2>
+          <div class="dev-footer-actions">
+            <button id="clearDebugBtn" class="pill-btn subtle" type="button">Clear</button>
+          </div>
+        </div>
+        <pre id="debugOutput" class="debug-output"></pre>
+      </section>
+    </footer>
+  </main>
+
+  <!-- ═══════════════════ APPLE-STYLE BOTTOM SHEET (TRADE DETAIL & REPLAY) ═══════════════════ -->
+  <div id="sheetBackdrop" class="sheet-backdrop hidden" aria-hidden="true"></div>
+  <aside id="tradeSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-handle-bar" id="sheetDragHandle" aria-label="Drag down to dismiss">
+      <div class="sheet-grabber"></div>
+    </div>
+    <div class="sheet-scroll" id="sheetContent"></div>
+  </aside>
+
+  <!-- ═══════════════════ CMD+K COMMAND PALETTE ═══════════════════ -->
+  <div id="paletteBackdrop" class="palette-backdrop hidden" aria-hidden="true"></div>
+  <div id="commandPalette" class="command-palette hidden" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="palette-input-row">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="M20 20l-3.5-3.5"></path>
+      </svg>
+      <input type="text" id="paletteInput" class="palette-input" placeholder="Search trades, jump to tab, export…" autocomplete="off" />
+      <kbd class="kbd">ESC</kbd>
+    </div>
+    <div id="paletteList" class="palette-list" role="listbox"></div>
+  </div>
+
+  <!-- ═══════════════════ UNDO DELETE TOAST ═══════════════════ -->
+  <div id="undoToast" class="undo-toast hidden" role="status" aria-live="polite">
+    <span id="undoToastText">Trade deleted</span>
+    <button id="undoDeleteBtn" class="undo-btn" type="button">Undo</button>
+  </div>
+
+  <script src="dashboard.js"></script>
+</body>
+</html>

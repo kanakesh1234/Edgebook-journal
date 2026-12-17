@@ -364,14 +364,31 @@ function readMinifiedExtensionFiles(browser: ExtensionBrowser): ZipFile[] {
 
   out.push({ path: "manifest.json", data: Buffer.from(JSON.stringify(manifest), "utf8") });
 
-  const scripts = ["background.js", "edgebook-sync.js", "tradingview-overlay.js", "tv-page-bridge.js"];
+  const scripts = [
+    "background.js",
+    "content-relay.js",
+    "edgebook-sync.js",
+    "dashboard.js",
+    "core/event-model.js",
+    "core/debug-log.js",
+    "core/trade-builder.js",
+    "core/psychology-engine.js",
+    "core/journal-writer.js",
+    "adapters/config-tradingview.js",
+    "adapters/config-vestmarkets.js",
+    "adapters/tradingview-adapter.js",
+    "adapters/vestmarkets-adapter.js",
+  ];
   for (const name of scripts) {
     const raw = fs.readFileSync(path.join(extDir, name), "utf8");
     out.push({ path: name, data: Buffer.from(minifyJs(raw), "utf8") });
   }
 
-  const rawCss = fs.readFileSync(path.join(extDir, "tradingview-overlay.css"), "utf8");
-  out.push({ path: "tradingview-overlay.css", data: Buffer.from(minifyCss(rawCss), "utf8") });
+  const rawHtml = fs.readFileSync(path.join(extDir, "dashboard.html"), "utf8");
+  out.push({ path: "dashboard.html", data: Buffer.from(rawHtml, "utf8") });
+
+  const rawCss = fs.readFileSync(path.join(extDir, "dashboard.css"), "utf8");
+  out.push({ path: "dashboard.css", data: Buffer.from(minifyCss(rawCss), "utf8") });
 
   const iconFiles = browser === "safari"
     ? ["icon-48.png", "icon-96.png", "icon-128.png", "icon-256.png", "icon-512.png"]

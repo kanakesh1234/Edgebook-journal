@@ -62,17 +62,22 @@ export async function middleware(request: NextRequest) {
     const refererHeader = request.headers.get("referer");
     const sourceHost = extractHost(originHeader) || extractHost(refererHeader);
     const hasBearer = /^Bearer\s+\S+/i.test(request.headers.get("authorization") ?? "");
+    const isExtensionOrigin =
+      Boolean(originHeader) &&
+      /^(chrome-extension|safari-web-extension|moz-extension):\/\/[a-z0-9-]+$/i.test(originHeader!);
 
     // 1. Modern Fetch Metadata defense: block cross-site mutations immediately, except verified
-    // same-origin iframe fetches carrying our cryptographic Bearer session token.
+    // same-origin iframe or browser-extension fetches carrying our cryptographic Bearer session token.
     const fetchSite = request.headers.get("sec-fetch-site");
-    if (fetchSite === "cross-site" && !(hasBearer && sourceHost && allowedHosts.includes(sourceHost))) {
+    const isTrustedBearerCaller =
+      hasBearer && (isExtensionOrigin || (Boolean(sourceHost) && allowedHosts.includes(sourceHost)));
+    if (fetchSite === "cross-site" && !isTrustedBearerCaller) {
       return NextResponse.json({ error: "cross_site_request_blocked" }, { status: 403 });
     }
 
     // 2. Origin / Referer host verification against active host headers
     if (originHeader || refererHeader) {
-      if (!sourceHost || !allowedHosts.includes(sourceHost)) {
+      if (!isTrustedBearerCaller && (!sourceHost || !allowedHosts.includes(sourceHost))) {
         return NextResponse.json({ error: "cross_site_request_blocked" }, { status: 403 });
       }
     } else if (!isDev) {
