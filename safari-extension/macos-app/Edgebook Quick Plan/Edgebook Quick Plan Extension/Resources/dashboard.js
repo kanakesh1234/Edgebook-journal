@@ -632,11 +632,30 @@
 
   function renderReplaySvg(trade, scrubIndex) {
     const exec = trade.execution || {};
-    const path = Array.isArray(exec.pricePath) && exec.pricePath.length >= 2
+    const fallbackEntryPrice = Number.isFinite(Number(trade.entryPrice)) ? Number(trade.entryPrice) : 0;
+    const fallbackExitPrice = Number.isFinite(Number(trade.exitPrice)) ? Number(trade.exitPrice) : fallbackEntryPrice;
+    const fallbackT0 = Number.isFinite(Number(trade.captureSource && trade.captureSource.entryTimeMs))
+      ? Number(trade.captureSource.entryTimeMs)
+      : Number.isFinite(Number(trade.createdAt))
+        ? Number(trade.createdAt) - 1000
+        : Date.now() - 1000;
+    const fallbackT1 = Number.isFinite(Number(trade.captureSource && trade.captureSource.exitTimeMs))
+      ? Number(trade.captureSource.exitTimeMs)
+      : Math.max(fallbackT0 + 1000, Number.isFinite(Number(trade.createdAt)) ? Number(trade.createdAt) : fallbackT0 + 1000);
+
+    const rawPath = Array.isArray(exec.pricePath)
       ? exec.pricePath
+          .map((p) => ({
+            tsMs: Number(p && (p.tsMs ?? p.ts ?? p.t)),
+            price: Number(p && (p.price ?? p.p)),
+          }))
+          .filter((p) => Number.isFinite(p.tsMs) && Number.isFinite(p.price))
+      : [];
+    const path = rawPath.length >= 2
+      ? rawPath
       : [
-          { tsMs: (trade.captureSource && trade.captureSource.entryTimeMs) || trade.createdAt - 1000, price: trade.entryPrice },
-          { tsMs: (trade.captureSource && trade.captureSource.exitTimeMs) || trade.createdAt, price: trade.exitPrice },
+          { tsMs: fallbackT0, price: fallbackEntryPrice },
+          { tsMs: Math.max(fallbackT1, fallbackT0 + 1), price: fallbackExitPrice },
         ];
 
     const idx = Math.max(0, Math.min(path.length - 1, scrubIndex != null ? scrubIndex : path.length - 1));
@@ -651,17 +670,29 @@
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
-    const prices = path.map((p) => p.price).concat([trade.entryPrice, trade.exitPrice]).filter((v) => typeof v === "number" && Number.isFinite(v));
-    let minP = Math.min(...prices);
-    let maxP = Math.max(...prices);
-    const span = Math.max(maxP - minP, Math.abs(trade.entryPrice || 1) * 0.0005, 1);
+    const prices = path.map((p) => p.price).concat([fallbackEntryPrice, fallbackExitPrice]).filter((v) => typeof v === "number" && Number.isFinite(v));
+    let minP = prices.length ? Math.min(...prices) : 0;
+    let maxP = prices.length ? Math.max(...prices) : 1;
+    const span = Math.max(maxP - minP, Math.abs(fallbackEntryPrice || 1) * 0.0005, 1);
     minP -= span * 0.18;
     maxP += span * 0.18;
 
     const t0 = path[0].tsMs;
     const t1 = Math.max(path[path.length - 1].tsMs, t0 + 1);
-    const xOf = (ts) => padL + ((ts - t0) / (t1 - t0)) * plotW;
-    const yOf = (px) => padT + (1 - (px - minP) / (maxP - minP)) * plotH;
+    const safeDenomT = Math.max(1, t1 - t0);
+    const safeDenomP = Math.max(1e-6, maxP - minP);
+    const xOf = (ts) => {
+      const n = Number(ts);
+      if (!Number.isFinite(n)) return padL;
+      const ratio = Math.max(0, Math.min(1, (n - t0) / safeDenomT));
+      return padL + ratio * plotW;
+    };
+    const yOf = (px) => {
+      const n = Number(px);
+      if (!Number.isFinite(n)) return padT + plotH / 2;
+      const ratio = Math.max(0, Math.min(1, (n - minP) / safeDenomP));
+      return padT + (1 - ratio) * plotH;
+    };
 
     const rp = exec.riskPlan || {};
     const sl = rp.finalSl ?? rp.initialSl ?? trade.stopLoss;
@@ -675,8 +706,8 @@
       else if (sl > maxP) edgeBadges.push(`<span class="status-pill red">↑ SL ${fmtPrice(sl)}</span>`);
       else {
         const ySl = yOf(sl);
-        lines.push(`<line x1="${padL}" y1="${ySl}" x2="${W - padR}" y2="${ySl}" stroke="var(--eb-loss)" stroke-dasharray="4 4" stroke-opacity="0.7" />`);
-        lines.push(`<text x="${W - padR + 6}" y="${ySl + 4}" fill="var(--eb-loss)" font-size="11" font-weight="600">SL ${fmtPrice(sl)}</text>`);
+        lines.push(`<line x1="${padL}" y1="${ySl.toFixed(1)}" x2="${W - padR}" y2="${ySl.toFixed(1)}" stroke="var(--eb-loss)" stroke-dasharray="4 4" stroke-opacity="0.7" />`);
+        lines.push(`<text x="${W - padR + 6}" y="${(ySl + 4).toFixed(1)}" fill="var(--eb-loss)" font-size="11" font-weight="600">SL ${fmtPrice(sl)}</text>`);
       }
     }
     if (typeof tp === "number" && Number.isFinite(tp)) {
@@ -684,16 +715,16 @@
       else if (tp > maxP) edgeBadges.push(`<span class="status-pill green">↑ TP ${fmtPrice(tp)}</span>`);
       else {
         const yTp = yOf(tp);
-        lines.push(`<line x1="${padL}" y1="${yTp}" x2="${W - padR}" y2="${yTp}" stroke="var(--eb-profit)" stroke-dasharray="4 4" stroke-opacity="0.7" />`);
-        lines.push(`<text x="${W - padR + 6}" y="${yTp + 4}" fill="var(--eb-profit)" font-size="11" font-weight="600">TP ${fmtPrice(tp)}</text>`);
+        lines.push(`<line x1="${padL}" y1="${yTp.toFixed(1)}" x2="${W - padR}" y2="${yTp.toFixed(1)}" stroke="var(--eb-profit)" stroke-dasharray="4 4" stroke-opacity="0.7" />`);
+        lines.push(`<text x="${W - padR + 6}" y="${(yTp + 4).toFixed(1)}" fill="var(--eb-profit)" font-size="11" font-weight="600">TP ${fmtPrice(tp)}</text>`);
       }
     }
 
     // Entry reference line + collision-free Entry pill on right gutter (never overlapped by price line!)
-    const yEntry = yOf(trade.entryPrice);
-    lines.push(`<line x1="${padL}" y1="${yEntry}" x2="${W - padR}" y2="${yEntry}" stroke="var(--eb-muted)" stroke-dasharray="2 3" stroke-opacity="0.55" />`);
-    lines.push(`<rect x="${W - padR + 4}" y="${yEntry - 9}" width="78" height="18" rx="9" fill="var(--eb-raised)" stroke="var(--eb-line-strong)" />`);
-    lines.push(`<text x="${W - padR + 43}" y="${yEntry + 4}" text-anchor="middle" fill="var(--eb-ink)" font-size="10.5" font-weight="600">Entry</text>`);
+    const yEntry = yOf(fallbackEntryPrice);
+    lines.push(`<line x1="${padL}" y1="${yEntry.toFixed(1)}" x2="${W - padR}" y2="${yEntry.toFixed(1)}" stroke="var(--eb-muted)" stroke-dasharray="2 3" stroke-opacity="0.55" />`);
+    lines.push(`<rect x="${W - padR + 4}" y="${(yEntry - 9).toFixed(1)}" width="78" height="18" rx="9" fill="var(--eb-raised)" stroke="var(--eb-line-strong)" />`);
+    lines.push(`<text x="${W - padR + 43}" y="${(yEntry + 4).toFixed(1)}" text-anchor="middle" fill="var(--eb-ink)" font-size="10.5" font-weight="600">Entry</text>`);
 
     const ptsStr = visiblePath.map((p) => `${xOf(p.tsMs).toFixed(1)},${yOf(p.price).toFixed(1)}`).join(" ");
     const firstX = xOf(visiblePath[0].tsMs).toFixed(1);
@@ -707,17 +738,17 @@
     const markers = [];
     (exec.slModifications || []).forEach((m) => {
       const mx = xOf(m.commitTime || m.tsMs || t0);
-      const my = yOf(m.marketPrice || trade.entryPrice);
+      const my = yOf(Number.isFinite(Number(m.marketPrice)) ? Number(m.marketPrice) : fallbackEntryPrice);
       markers.push(`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4" fill="var(--eb-gold)" stroke="var(--eb-surface)" stroke-width="1.5"><title>SL → ${fmtPrice(m.toPrice ?? m.newPrice)}</title></circle>`);
     });
     (exec.partials || []).forEach((p) => {
       const mx = xOf(p.tsMs || t0);
-      const my = yOf(p.price || trade.entryPrice);
+      const my = yOf(Number.isFinite(Number(p.price)) ? Number(p.price) : fallbackEntryPrice);
       markers.push(`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4.5" fill="var(--eb-accent)" stroke="var(--eb-surface)" stroke-width="1.5"><title>Partial ${p.partialNumber || ""} @ ${fmtPrice(p.price)}</title></circle>`);
     });
 
     const svg = `
-      <svg viewBox="0 0 ${W} ${H}" width="100%" height="auto" role="img" aria-label="Trade price path replay">
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;" role="img" aria-label="Trade price path replay">
         <defs>
           <linearGradient id="ebReplayGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="${strokeCol}" stop-opacity="0.22" />
@@ -1026,7 +1057,7 @@
         const area = `${sx(0).toFixed(1)},${zeroY.toFixed(1)} ${poly} ${sx(pts.length - 1).toFixed(1)},${zeroY.toFixed(1)}`;
         const col = totalPnl >= 0 ? "var(--eb-profit)" : "var(--eb-loss)";
         eqHost.innerHTML = `
-          <svg viewBox="0 0 ${W} ${H}" width="100%" height="auto">
+          <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
             <defs>
               <linearGradient id="ebEqGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stop-color="${col}" stop-opacity="0.28" />
@@ -1066,7 +1097,7 @@
           return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="6" fill="${fill}"><title>${day}: ${fmtMoney(val, true)}</title></rect>`;
         }).join("");
         barsHost.innerHTML = `
-          <svg viewBox="0 0 ${W} ${H}" width="100%" height="auto">
+          <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
             <line x1="${pad}" y1="${midY}" x2="${W - pad}" y2="${midY}" stroke="var(--eb-line-strong)" />
             ${rects}
           </svg>

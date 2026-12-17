@@ -353,6 +353,25 @@ function readMinifiedExtensionFiles(browser: ExtensionBrowser): ZipFile[] {
   const rawManifest = JSON.parse(fs.readFileSync(path.join(extDir, "manifest.json"), "utf8")) as Record<string, unknown>;
   const manifest: Record<string, unknown> = { ...rawManifest };
 
+  // Strip local-dev localhost entries from downloadable production ZIPs
+  if (Array.isArray(manifest.host_permissions)) {
+    manifest.host_permissions = manifest.host_permissions.filter(
+      (p) => typeof p === "string" && !/^http:\/\/localhost:\d+/i.test(p),
+    );
+  }
+  if (Array.isArray(manifest.content_scripts)) {
+    manifest.content_scripts = manifest.content_scripts.map((cs) => {
+      if (!cs || typeof cs !== "object") return cs;
+      const entry = { ...(cs as Record<string, unknown>) };
+      if (Array.isArray(entry.matches)) {
+        entry.matches = entry.matches.filter(
+          (m) => typeof m === "string" && !/^http:\/\/localhost:\d+/i.test(m),
+        );
+      }
+      return entry;
+    });
+  }
+
   if (browser !== "safari") {
     // Keep crisp toolbar & extension-manager icons; omit oversized 256/512 PNGs to minimize ZIP size.
     manifest.icons = {
@@ -369,11 +388,14 @@ function readMinifiedExtensionFiles(browser: ExtensionBrowser): ZipFile[] {
     "content-relay.js",
     "edgebook-sync.js",
     "dashboard.js",
+    "popup.js",
     "core/event-model.js",
     "core/debug-log.js",
+    "core/reconciler.js",
     "core/trade-builder.js",
     "core/psychology-engine.js",
     "core/journal-writer.js",
+    "core/connection-doctor.js",
     "adapters/config-tradingview.js",
     "adapters/config-vestmarkets.js",
     "adapters/tradingview-adapter.js",
@@ -384,11 +406,17 @@ function readMinifiedExtensionFiles(browser: ExtensionBrowser): ZipFile[] {
     out.push({ path: name, data: Buffer.from(minifyJs(raw), "utf8") });
   }
 
-  const rawHtml = fs.readFileSync(path.join(extDir, "dashboard.html"), "utf8");
-  out.push({ path: "dashboard.html", data: Buffer.from(rawHtml, "utf8") });
+  const htmlFiles = ["dashboard.html", "popup.html"];
+  for (const name of htmlFiles) {
+    const rawHtml = fs.readFileSync(path.join(extDir, name), "utf8");
+    out.push({ path: name, data: Buffer.from(rawHtml, "utf8") });
+  }
 
-  const rawCss = fs.readFileSync(path.join(extDir, "dashboard.css"), "utf8");
-  out.push({ path: "dashboard.css", data: Buffer.from(minifyCss(rawCss), "utf8") });
+  const cssFiles = ["design-tokens.css", "dashboard.css"];
+  for (const name of cssFiles) {
+    const rawCss = fs.readFileSync(path.join(extDir, name), "utf8");
+    out.push({ path: name, data: Buffer.from(minifyCss(rawCss), "utf8") });
+  }
 
   const iconFiles = browser === "safari"
     ? ["icon-48.png", "icon-96.png", "icon-128.png", "icon-256.png", "icon-512.png"]
