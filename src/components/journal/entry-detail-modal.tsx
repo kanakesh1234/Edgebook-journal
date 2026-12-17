@@ -757,12 +757,36 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
   const editedAt = entry.review?.reviewedAt ?? entry.reflection?.updatedAt;
   const edited = editedAt ? new Date(editedAt).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : null;
 
+  const rawInitialStop = execMemory.initialSl ?? entry.initialStopLoss ?? entry.stopLoss ?? null;
+  const stopIsLegacyTrailed =
+    rawInitialStop != null &&
+    entry.entryPrice != null &&
+    entry.direction != null &&
+    execMemory.slStats.count > 0 &&
+    (entry.direction === "long" ? rawInitialStop >= entry.entryPrice : rawInitialStop <= entry.entryPrice);
+  const initialStop = stopIsLegacyTrailed ? null : rawInitialStop;
+  const initialTarget = execMemory.initialTp ?? entry.takeProfit ?? null;
+  const trailedSl = execMemory.slStats.count > 0 ? (execMemory.finalSl ?? (stopIsLegacyTrailed ? rawInitialStop : null)) : null;
+  const trailedTp = execMemory.tpStats.count > 0 ? execMemory.finalTp : null;
+
   const prices = (
     [
       entry.entryPrice != null ? ["Entry", String(entry.entryPrice)] : null,
       entry.exitPrice != null ? ["Exit", String(entry.exitPrice)] : null,
-      entry.stopLoss != null ? ["Stop", String(entry.stopLoss)] : null,
-      entry.takeProfit != null ? ["Target", String(entry.takeProfit)] : null,
+      initialStop != null ? ["Stop", String(initialStop)] : null,
+      initialTarget != null ? ["Target", String(initialTarget)] : null,
+      trailedSl != null
+        ? [
+            execMemory.slStats.trailedCount > 0 ? "Trailed SL" : "Moved SL",
+            `${trailedSl}${execMemory.slStats.count > 1 ? ` ×${execMemory.slStats.count}` : ""}`,
+          ]
+        : null,
+      trailedTp != null
+        ? [
+            "Trailed TP",
+            `${trailedTp}${execMemory.tpStats.count > 1 ? ` ×${execMemory.tpStats.count}` : ""}`,
+          ]
+        : null,
     ] as ([string, string] | null)[]
   ).filter((x): x is [string, string] => !!x);
   const facts = [
@@ -873,6 +897,26 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
                         </div>
                       ))}
                     </dl>
+                    {execMemory.partials.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {execMemory.partials.map((p) => (
+                          <span
+                            key={p.partialNumber}
+                            className="num inline-flex items-center gap-1.5 rounded-full bg-ink/[0.05] px-2.5 py-0.5 text-[12px] text-ink"
+                          >
+                            <span className="text-faint">
+                              {execMemory.partials.length > 1 ? `P${p.partialNumber}` : "Partial"}
+                            </span>
+                            <span className="font-medium">{p.qty} qty</span>
+                            {p.rAtTime != null && (
+                              <span className={cn("font-semibold", p.rAtTime >= 0 ? "text-profit" : "text-loss")}>
+                                {p.rAtTime >= 0 ? `+${p.rAtTime}` : p.rAtTime}R
+                              </span>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {facts.length > 0 && <p className="num mt-3 text-[13px] text-muted">{facts.join("  ·  ")}</p>}
                   </section>
                 )}

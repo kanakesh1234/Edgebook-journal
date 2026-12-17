@@ -22,12 +22,12 @@ function bandBadge(band: string, widened: boolean, lockedR: number): { label: st
   if (widened) return { label: "Widened", cls: "bg-loss/15 text-loss" };
   if (band === "IN_PROFIT") {
     return {
-      label: lockedR > 0 ? `In profit · +${lockedR}R` : "In profit",
+      label: lockedR > 0 ? `+${lockedR}R` : "Trailed",
       cls: "bg-profit/15 text-profit",
     };
   }
-  if (band === "AT_BREAK_EVEN") return { label: "Break-even", cls: "bg-gold/15 text-gold" };
-  return { label: "Tightened", cls: "bg-ink/[0.08] text-muted" };
+  if (band === "AT_BREAK_EVEN") return { label: "BE", cls: "bg-gold/15 text-gold" };
+  return { label: "Tight", cls: "bg-ink/[0.08] text-muted" };
 }
 
 function scoreTone(score: number | null): string {
@@ -52,7 +52,7 @@ function Card({ children, className }: { children: React.ReactNode; className?: 
 
 /**
  * Compact summary card shown on the main view of EntryDetailModal.
- * Surfaces SL moves + time gaps, TP moves, partials, scale-ins, MFE/MAE, and discipline score at a glance.
+ * Minimal text: Trailed/Moved SL, Trailed TP, Partials (qty + R), Scale-ins, MFE/MAE.
  */
 export function ExecutionMemorySummaryCard({
   memory,
@@ -72,7 +72,7 @@ export function ExecutionMemorySummaryCard({
     <div className="mb-5">
       <div className="mb-1.5 flex items-center justify-between px-1">
         <p className="text-[12px] font-medium text-muted">
-          Execution memory{memory.platform ? ` · ${memory.platform === "vest" ? "Vest" : memory.platform === "tradingview" ? "TradingView" : memory.platform}` : ""}
+          Execution{memory.platform ? ` · ${memory.platform === "vest" ? "Vest" : memory.platform === "tradingview" ? "TV" : memory.platform}` : ""}
         </p>
         {psychology.disciplineScore != null ? (
           <span className={cn("num text-[12px] font-semibold", scoreTone(psychology.disciplineScore))}>
@@ -81,76 +81,77 @@ export function ExecutionMemorySummaryCard({
         ) : null}
       </div>
 
-      <Card className="p-3.5">
-        {/* 4-cell compact metric grid */}
-        <div className="grid grid-cols-4 gap-2 text-center">
-          <div className="rounded-xl bg-ink/[0.035] px-2 py-2">
-            <p className={cn("num text-[16px] font-semibold", slStats.widenedCount > 0 ? "text-loss" : "text-ink")}>
+      <Card className="p-3">
+        <div className="grid grid-cols-4 gap-1.5 text-center">
+          <div className="rounded-xl bg-ink/[0.035] px-1.5 py-1.5">
+            <p className={cn("num text-[15px] font-semibold", slStats.widenedCount > 0 ? "text-loss" : "text-ink")}>
               {slStats.count}
             </p>
-            <p className="mt-0.5 text-[10px] text-muted">SL moves</p>
+            <p className="text-[10px] text-muted">{slStats.trailedCount > 0 ? "Trailed SL" : "Moved SL"}</p>
           </div>
-          <div className="rounded-xl bg-ink/[0.035] px-2 py-2">
-            <p className="num text-[16px] font-semibold text-ink">{tpStats.count}</p>
-            <p className="mt-0.5 text-[10px] text-muted">TP moves</p>
+          <div className="rounded-xl bg-ink/[0.035] px-1.5 py-1.5">
+            <p className="num text-[15px] font-semibold text-ink">{tpStats.count}</p>
+            <p className="text-[10px] text-muted">Trailed TP</p>
           </div>
-          <div className="rounded-xl bg-ink/[0.035] px-2 py-2">
-            <p className={cn("num text-[16px] font-semibold", partialStats.fearCount > 0 ? "text-loss" : "text-ink")}>
+          <div className="rounded-xl bg-ink/[0.035] px-1.5 py-1.5">
+            <p className={cn("num text-[15px] font-semibold", partialStats.fearCount > 0 ? "text-loss" : "text-ink")}>
               {partialStats.count}
             </p>
-            <p className="mt-0.5 text-[10px] text-muted">Partials</p>
+            <p className="text-[10px] text-muted">Partials</p>
           </div>
-          <div className="rounded-xl bg-ink/[0.035] px-2 py-2">
-            <p className={cn("num text-[16px] font-semibold", scaleInStats.averagingRiskCount > 0 ? "text-loss" : "text-ink")}>
+          <div className="rounded-xl bg-ink/[0.035] px-1.5 py-1.5">
+            <p className={cn("num text-[15px] font-semibold", scaleInStats.averagingRiskCount > 0 ? "text-loss" : "text-ink")}>
               {scaleInStats.count}
             </p>
-            <p className="mt-0.5 text-[10px] text-muted">Scale-ins</p>
+            <p className="text-[10px] text-muted">Scale-ins</p>
           </div>
         </div>
 
-        {/* SL timing / gap highlight */}
-        {slStats.count > 0 ? (
-          <div className="mt-3 space-y-1.5 border-t border-hair pt-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
-              <span>
-                1st SL move: <span className="num text-ink">{formatDurationMs(slStats.firstMoveAfterMs)}</span>
-              </span>
-              {slStats.avgGapMs != null ? (
-                <span>
-                  Avg SL gap: <span className="num text-ink">{formatDurationMs(slStats.avgGapMs)}</span>
+        {/* Compact SL / TP / Partial highlights */}
+        {(slStats.count > 0 || tpStats.count > 0 || partialStats.count > 0) ? (
+          <div className="mt-2.5 space-y-1 border-t border-hair pt-2 text-[12px]">
+            {slStats.count > 0 ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted">
+                  {slStats.trailedCount > 0 ? "Trailed SL" : "Moved SL"}{" "}
+                  <span className="num font-medium text-ink">{fmtPrice(memory.finalSl)}</span>
                 </span>
-              ) : null}
-              {slStats.widenedCount > 0 ? (
-                <span className="rounded-full bg-loss/15 px-2 py-0.5 text-[10px] font-medium text-loss">
-                  {slStats.widenedCount} widened
+                <span className="num text-[11px] text-faint">
+                  {slStats.firstMoveAfterMs != null ? `+${formatDurationMs(slStats.firstMoveAfterMs)}` : ""}
+                  {slStats.avgGapMs != null ? ` · Δ ${formatDurationMs(slStats.avgGapMs)}` : ""}
                 </span>
-              ) : slStats.trailedCount > 0 ? (
-                <span className="rounded-full bg-profit/15 px-2 py-0.5 text-[10px] font-medium text-profit">
-                  {slStats.trailedCount} trailed
+              </div>
+            ) : null}
+            {tpStats.count > 0 ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted">
+                  Trailed TP <span className="num font-medium text-ink">{fmtPrice(memory.finalTp)}</span>
                 </span>
-              ) : null}
-            </div>
-            {memory.slMoves.slice(0, 2).map((m) => (
-              <div key={m.index} className="flex items-center justify-between gap-2 text-[12px]">
-                <span className="truncate text-muted">
-                  <span className="font-medium text-ink">{m.label}</span>{" "}
-                  <span className="num">{m.cancelled ? "Cancelled" : `${fmtPrice(m.fromPrice)} → ${fmtPrice(m.toPrice)}`}</span>
+                <span className="num text-[11px] text-faint">
+                  ×{tpStats.count}
+                  {tpStats.avgGapMs != null ? ` · Δ ${formatDurationMs(tpStats.avgGapMs)}` : ""}
                 </span>
-                <span className="num shrink-0 text-[11px] text-faint">
-                  {m.nyTime ? m.nyTime.replace(" NY", "") : ""}
-                  {m.timeGapSincePrevMs != null ? ` · +${formatDurationMs(m.timeGapSincePrevMs)}` : m.timeSinceEntryMs != null ? ` · +${formatDurationMs(m.timeSinceEntryMs)}` : ""}
+              </div>
+            ) : null}
+            {memory.partials.slice(0, 2).map((p) => (
+              <div key={p.partialNumber} className="flex items-center justify-between gap-2">
+                <span className="text-muted">
+                  {memory.partials.length > 1 ? `Partial ${p.partialNumber}` : "Partial"}{" "}
+                  <span className="num font-medium text-ink">{p.qty} qty</span>
+                </span>
+                <span className={cn("num text-[11.5px] font-medium", (p.rAtTime ?? p.pnl ?? 0) >= 0 ? "text-profit" : "text-loss")}>
+                  {p.rAtTime != null ? `${p.rAtTime >= 0 ? "+" : ""}${p.rAtTime}R` : p.pnl != null ? formatSignedMoney(p.pnl, currency) : `@ ${fmtPrice(p.price)}`}
                 </span>
               </div>
             ))}
-            {memory.slMoves.length > 2 ? (
-              <p className="text-[11px] text-faint">+{memory.slMoves.length - 2} more SL moves in full timeline</p>
+            {memory.partials.length > 2 ? (
+              <p className="text-[11px] text-faint">+{memory.partials.length - 2} more</p>
             ) : null}
           </div>
         ) : null}
 
-        {/* MFE / MAE & Time in Profit */}
         {(excursion.mfeMoney != null || excursion.maeMoney != null) ? (
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-hair pt-2.5 text-[11px]">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-hair pt-2 text-[11px]">
             {excursion.mfeMoney != null ? (
               <span className="text-muted">
                 MFE <span className="num font-medium text-profit">+{formatMoney(Math.abs(excursion.mfeMoney), currency)}</span>
@@ -163,23 +164,22 @@ export function ExecutionMemorySummaryCard({
             ) : null}
             {timing.timeInProfitPct != null ? (
               <span className="text-muted">
-                In profit <span className="num font-medium text-ink">{Math.round(timing.timeInProfitPct)}%</span>
+                Profit <span className="num font-medium text-ink">{Math.round(timing.timeInProfitPct)}%</span>
               </span>
             ) : null}
           </div>
         ) : null}
 
-        {/* Verdict + open detail button */}
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-hair pt-2.5">
-          <span className="truncate text-[12px] text-muted">
-            {psychology.verdict ? psychology.verdict : totalActions > 0 ? `${totalActions} tracked execution events` : "Auto-captured execution"}
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-hair pt-2">
+          <span className="truncate text-[11.5px] text-muted">
+            {psychology.verdict ? psychology.verdict : totalActions > 0 ? `${totalActions} events` : "Captured"}
           </span>
           <button
             type="button"
             onClick={onOpenDetail}
             className="inline-flex shrink-0 items-center gap-0.5 text-[12px] font-medium text-gold transition hover:opacity-80"
           >
-            Full log
+            Log
             <Sym name="chevronRight" className="h-3.5 w-3.5" strokeWidth={2.2} />
           </button>
         </div>
@@ -190,9 +190,7 @@ export function ExecutionMemorySummaryCard({
 
 /**
  * Full push-in sub-page inside EntryDetailModal (page === "execution").
- * Shows every SL move (with NY time, +elapsed, +gap between moves, distance, band),
- * TP moves, Partials (with classification & runner comparison), Scale-ins,
- * Timing/MFE/MAE, Psychology verdict, and direct link to Analytics → Execution.
+ * Minimal text: Moved/Trailed SL, Trailed TP, Partials (qty + R), Scale-ins, Timing, Timeline.
  */
 export function ExecutionMemoryDetailPage({
   memory,
@@ -205,17 +203,16 @@ export function ExecutionMemoryDetailPage({
 
   return (
     <div className="space-y-4 pb-2">
-      {/* Header strip + Analytics link */}
       <Card className="p-3.5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[13px] font-semibold text-ink">
-              {psychology.verdict || "Execution Memory"}
+              {psychology.verdict || "Execution"}
             </p>
             <p className="num mt-0.5 text-[11px] text-muted">
               {memory.entryTimeNy && memory.exitTimeNy
                 ? `${memory.entryTimeNy.replace(" NY", "")} – ${memory.exitTimeNy}`
-                : memory.entryTimeNy ?? "America/New_York"}
+                : memory.entryTimeNy ?? "NY"}
               {timing.timeInTradeMs != null ? ` · ${formatDurationMs(timing.timeInTradeMs)}` : ""}
             </p>
           </div>
@@ -224,16 +221,16 @@ export function ExecutionMemoryDetailPage({
               <p className={cn("num text-[20px] font-semibold leading-none", scoreTone(psychology.disciplineScore))}>
                 {psychology.disciplineScore}
               </p>
-              <p className="mt-0.5 text-[10px] text-faint">Discipline</p>
+              <p className="mt-0.5 text-[10px] text-faint">Score</p>
             </div>
           ) : null}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hair pt-2.5">
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-hair pt-2">
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             {memory.platform ? (
               <span className="rounded-full bg-ink/[0.06] px-2 py-0.5 text-muted">
-                {memory.platform === "vest" ? "Vest Markets" : memory.platform === "tradingview" ? "TradingView" : memory.platform}
+                {memory.platform === "vest" ? "Vest" : memory.platform === "tradingview" ? "TradingView" : memory.platform}
               </span>
             ) : null}
             {memory.reconciliation.status ? (
@@ -245,7 +242,7 @@ export function ExecutionMemoryDetailPage({
                     : "bg-ink/[0.06] text-muted",
                 )}
               >
-                {memory.reconciliation.status === "verified" ? "Broker verified" : memory.reconciliation.status}
+                {memory.reconciliation.status === "verified" ? "Verified" : memory.reconciliation.status}
               </span>
             ) : null}
             {memory.initialQty != null && memory.totalQty != null && memory.totalQty !== memory.initialQty ? (
@@ -259,44 +256,39 @@ export function ExecutionMemoryDetailPage({
             href="/progress?tab=execution"
             className="inline-flex items-center gap-1 text-[12px] font-medium text-gold transition hover:opacity-80"
           >
-            Analyze in Stats
-            <span aria-hidden className="text-[13px] leading-none">↗</span>
+            Stats ↗
           </Link>
         </div>
       </Card>
 
-      {/* Stop Loss Movements */}
+      {/* Moved / Trailed SL */}
       <div>
         <SectionLabel
           right={
             slStats.count > 0
-              ? `${slStats.count} move${slStats.count === 1 ? "" : "s"}${slStats.avgGapMs != null ? ` · avg gap ${formatDurationMs(slStats.avgGapMs)}` : ""}`
+              ? `×${slStats.count}${slStats.avgGapMs != null ? ` · Δ ${formatDurationMs(slStats.avgGapMs)}` : ""}`
               : "Untouched"
           }
         >
-          Stop loss movements
+          {slStats.trailedCount > 0 ? "Trailed SL" : "Moved SL"}
         </SectionLabel>
         {slMoves.length === 0 ? (
-          <Card className="px-3.5 py-3 text-[12px] text-muted">
-            Stop loss was never moved during this trade.
-            {memory.initialSl != null ? (
-              <span className="num ml-1 text-ink">Initial SL {fmtPrice(memory.initialSl)}</span>
-            ) : null}
+          <Card className="px-3.5 py-2.5 text-[12px] text-muted">
+            Untouched{memory.initialSl != null ? <span className="num ml-1.5 text-ink">{fmtPrice(memory.initialSl)}</span> : null}
           </Card>
         ) : (
           <Card className="divide-y divide-hair">
-            {/* SL timing summary bar */}
-            <div className="grid grid-cols-3 gap-2 bg-ink/[0.02] px-3.5 py-2.5 text-[11px]">
+            <div className="grid grid-cols-3 gap-2 bg-ink/[0.02] px-3.5 py-2 text-[11px]">
               <div>
-                <p className="text-faint">1st SL move</p>
+                <p className="text-faint">1st</p>
                 <p className="num mt-0.5 font-medium text-ink">{formatDurationMs(slStats.firstMoveAfterMs)}</p>
               </div>
               <div>
-                <p className="text-faint">Avg time gap</p>
+                <p className="text-faint">Avg Δ</p>
                 <p className="num mt-0.5 font-medium text-ink">{formatDurationMs(slStats.avgGapMs)}</p>
               </div>
               <div>
-                <p className="text-faint">Min / Max gap</p>
+                <p className="text-faint">Min / Max Δ</p>
                 <p className="num mt-0.5 font-medium text-ink">
                   {slStats.minGapMs != null && slStats.maxGapMs != null
                     ? `${formatDurationMs(slStats.minGapMs)} / ${formatDurationMs(slStats.maxGapMs)}`
@@ -319,32 +311,20 @@ export function ExecutionMemoryDetailPage({
                     <span className="num text-[11px] text-muted">{m.nyTime ?? "—"}</span>
                   </div>
 
-                  <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="mt-1 flex flex-wrap items-baseline justify-between gap-2">
                     <span className="num text-[13px] font-medium text-ink">
-                      {m.cancelled ? `Cancelled (was ${fmtPrice(m.fromPrice)})` : `${fmtPrice(m.fromPrice)} → ${fmtPrice(m.toPrice)}`}
+                      {m.cancelled ? `Cancelled (${fmtPrice(m.fromPrice)})` : `${fmtPrice(m.fromPrice)} → ${fmtPrice(m.toPrice)}`}
                     </span>
                     <span className="num text-[11px] text-muted">
                       {m.distancePoints != null && !m.cancelled ? `${m.distancePoints} pts` : ""}
-                      {m.distanceDollars != null && !m.cancelled ? ` · ${formatMoney(m.distanceDollars, currency)}` : ""}
                       {m.distanceR != null && !m.cancelled ? ` · ${m.distanceR}R` : ""}
                     </span>
                   </div>
 
-                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-faint">
-                    {m.timeSinceEntryMs != null ? (
-                      <span className="num">+{formatDurationMs(m.timeSinceEntryMs)} after entry</span>
-                    ) : null}
-                    {m.timeGapSincePrevMs != null ? (
-                      <span className="num text-gold">+{formatDurationMs(m.timeGapSincePrevMs)} since prev SL</span>
-                    ) : null}
-                    {m.marketPrice != null ? (
-                      <span className="num">Price @ {fmtPrice(m.marketPrice)}</span>
-                    ) : null}
-                    {m.rawStepCount > 1 ? (
-                      <span className="num">
-                        {m.rawStepCount} drags ({formatDurationMs(m.dragDurationMs)})
-                      </span>
-                    ) : null}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 text-[11px] text-faint">
+                    {m.timeSinceEntryMs != null ? <span className="num">+{formatDurationMs(m.timeSinceEntryMs)}</span> : null}
+                    {m.timeGapSincePrevMs != null ? <span className="num text-gold">Δ {formatDurationMs(m.timeGapSincePrevMs)}</span> : null}
+                    {m.marketPrice != null ? <span className="num">@ {fmtPrice(m.marketPrice)}</span> : null}
                   </div>
                 </div>
               );
@@ -353,23 +333,20 @@ export function ExecutionMemoryDetailPage({
         )}
       </div>
 
-      {/* Take Profit Movements */}
+      {/* Trailed TP */}
       <div>
         <SectionLabel
           right={
             tpStats.count > 0
-              ? `${tpStats.count} move${tpStats.count === 1 ? "" : "s"}${tpStats.avgGapMs != null ? ` · avg gap ${formatDurationMs(tpStats.avgGapMs)}` : ""}`
+              ? `×${tpStats.count}${tpStats.avgGapMs != null ? ` · Δ ${formatDurationMs(tpStats.avgGapMs)}` : ""}`
               : "Untouched"
           }
         >
-          Take profit movements
+          Trailed TP
         </SectionLabel>
         {tpMoves.length === 0 ? (
-          <Card className="px-3.5 py-3 text-[12px] text-muted">
-            Take profit was not modified.
-            {memory.initialTp != null ? (
-              <span className="num ml-1 text-ink">TP {fmtPrice(memory.initialTp)}</span>
-            ) : null}
+          <Card className="px-3.5 py-2.5 text-[12px] text-muted">
+            Untouched{memory.initialTp != null ? <span className="num ml-1.5 text-ink">{fmtPrice(memory.initialTp)}</span> : null}
           </Card>
         ) : (
           <Card className="divide-y divide-hair">
@@ -381,19 +358,15 @@ export function ExecutionMemoryDetailPage({
                 </div>
                 <div className="mt-1 flex items-baseline justify-between gap-2">
                   <span className="num text-[13px] font-medium text-ink">
-                    {m.cancelled ? `Cancelled (was ${fmtPrice(m.fromPrice)})` : `${fmtPrice(m.fromPrice)} → ${fmtPrice(m.toPrice)}`}
+                    {m.cancelled ? `Cancelled (${fmtPrice(m.fromPrice)})` : `${fmtPrice(m.fromPrice)} → ${fmtPrice(m.toPrice)}`}
                   </span>
                   {m.distancePoints != null && !m.cancelled ? (
                     <span className="num text-[11px] text-muted">{m.distancePoints} pts</span>
                   ) : null}
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 text-[11px] text-faint">
-                  {m.timeSinceEntryMs != null ? (
-                    <span className="num">+{formatDurationMs(m.timeSinceEntryMs)} after entry</span>
-                  ) : null}
-                  {m.timeGapSincePrevMs != null ? (
-                    <span className="num text-gold">+{formatDurationMs(m.timeGapSincePrevMs)} since prev TP</span>
-                  ) : null}
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 text-[11px] text-faint">
+                  {m.timeSinceEntryMs != null ? <span className="num">+{formatDurationMs(m.timeSinceEntryMs)}</span> : null}
+                  {m.timeGapSincePrevMs != null ? <span className="num text-gold">Δ {formatDurationMs(m.timeGapSincePrevMs)}</span> : null}
                 </div>
               </div>
             ))}
@@ -401,19 +374,19 @@ export function ExecutionMemoryDetailPage({
         )}
       </div>
 
-      {/* Partial Exits */}
+      {/* Partials */}
       <div>
         <SectionLabel
           right={
             partialStats.count > 0
-              ? `${partialStats.count} partial${partialStats.count === 1 ? "" : "s"} · ${formatSignedMoney(partialStats.totalPnl, currency)}`
+              ? `${partialStats.totalQty} qty · ${formatSignedMoney(partialStats.totalPnl, currency)}`
               : "None"
           }
         >
-          Partial exits
+          Partials
         </SectionLabel>
         {partials.length === 0 ? (
-          <Card className="px-3.5 py-3 text-[12px] text-muted">No partial exits taken on this trade.</Card>
+          <Card className="px-3.5 py-2.5 text-[12px] text-muted">None</Card>
         ) : (
           <Card className="divide-y divide-hair">
             {partials.map((p) => {
@@ -435,36 +408,26 @@ export function ExecutionMemoryDetailPage({
                     <span className="num text-[11px] text-muted">{p.nyTime ?? "—"}</span>
                   </div>
 
-                  <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                  <div className="mt-1 flex items-baseline justify-between gap-2">
                     <span className="num text-[13px] font-medium text-ink">
-                      Closed {p.qty}
-                      {p.pctOfPositionClosed != null ? ` (${Math.round(p.pctOfPositionClosed)}%)` : ""} @ {fmtPrice(p.price)}
+                      {p.qty} qty @ {fmtPrice(p.price)}
                     </span>
                     <span
                       className={cn(
                         "num text-[13px] font-semibold",
-                        (p.pnl ?? 0) >= 0 ? "text-profit" : "text-loss",
+                        (p.rAtTime ?? p.pnl ?? 0) >= 0 ? "text-profit" : "text-loss",
                       )}
                     >
-                      {p.pnl != null ? formatSignedMoney(p.pnl, currency) : "—"}
-                      {p.rAtTime != null ? ` · ${p.rAtTime >= 0 ? "+" : ""}${p.rAtTime}R` : ""}
+                      {p.rAtTime != null ? `${p.rAtTime >= 0 ? "+" : ""}${p.rAtTime}R` : ""}
+                      {p.pnl != null ? `${p.rAtTime != null ? " · " : ""}${formatSignedMoney(p.pnl, currency)}` : ""}
                     </span>
                   </div>
 
-                  <div className="mt-1 flex flex-wrap items-center gap-x-3 text-[11px] text-faint">
-                    {p.timeSinceEntryMs != null ? (
-                      <span className="num">+{formatDurationMs(p.timeSinceEntryMs)} after entry</span>
-                    ) : null}
-                    {p.timeGapSincePrevMs != null ? (
-                      <span className="num text-gold">+{formatDurationMs(p.timeGapSincePrevMs)} since prev partial</span>
-                    ) : null}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 text-[11px] text-faint">
+                    {p.pctOfPositionClosed != null ? <span className="num">{Math.round(p.pctOfPositionClosed)}%</span> : null}
+                    {p.timeSinceEntryMs != null ? <span className="num">+{formatDurationMs(p.timeSinceEntryMs)}</span> : null}
+                    {p.timeGapSincePrevMs != null ? <span className="num text-gold">Δ {formatDurationMs(p.timeGapSincePrevMs)}</span> : null}
                   </div>
-                  {p.classificationEvidence ? (
-                    <p className="mt-1 text-[11px] text-muted">{p.classificationEvidence}</p>
-                  ) : null}
-                  {p.runnerComparison?.summary ? (
-                    <p className="mt-0.5 text-[11px] text-faint">{p.runnerComparison.summary}</p>
-                  ) : null}
                 </div>
               );
             })}
@@ -472,19 +435,19 @@ export function ExecutionMemoryDetailPage({
         )}
       </div>
 
-      {/* Quantity Adding / Scale-Ins */}
+      {/* Scale-ins */}
       <div>
         <SectionLabel
           right={
             scaleInStats.count > 0
-              ? `+${scaleInStats.totalAddedQty} qty across ${scaleInStats.count} add${scaleInStats.count === 1 ? "" : "s"}`
+              ? `+${scaleInStats.totalAddedQty} qty · ×${scaleInStats.count}`
               : "None"
           }
         >
-          Quantity adding & scaling
+          Scale-ins
         </SectionLabel>
         {scaleIns.length === 0 ? (
-          <Card className="px-3.5 py-3 text-[12px] text-muted">No quantity added after initial entry.</Card>
+          <Card className="px-3.5 py-2.5 text-[12px] text-muted">None</Card>
         ) : (
           <Card className="divide-y divide-hair">
             {scaleIns.map((s) => (
@@ -504,24 +467,20 @@ export function ExecutionMemoryDetailPage({
                   <span className="num text-[11px] text-muted">{s.nyTime ?? "—"}</span>
                 </div>
 
-                <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                <div className="mt-1 flex items-baseline justify-between gap-2">
                   <span className="num text-[13px] font-medium text-ink">
-                    +{s.qty} @ {fmtPrice(s.price)}
+                    +{s.qty} qty @ {fmtPrice(s.price)}
                   </span>
                   {s.avgEntryAfter != null ? (
-                    <span className="num text-[11px] text-muted">New avg {fmtPrice(s.avgEntryAfter)}</span>
+                    <span className="num text-[11px] text-muted">Avg {fmtPrice(s.avgEntryAfter)}</span>
                   ) : null}
                 </div>
 
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 text-[11px] text-faint">
-                  {s.timeSinceEntryMs != null ? (
-                    <span className="num">+{formatDurationMs(s.timeSinceEntryMs)} after entry</span>
-                  ) : null}
-                  {s.timeGapSincePrevMs != null ? (
-                    <span className="num text-gold">+{formatDurationMs(s.timeGapSincePrevMs)} since prev add</span>
-                  ) : null}
-                  <span>{s.inProfitAtAdd ? "Added in profit" : "Added in drawdown"}</span>
-                  {s.slAtOrBeyondBeAtAdd ? <span className="text-profit">SL at/beyond BE</span> : null}
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 text-[11px] text-faint">
+                  {s.timeSinceEntryMs != null ? <span className="num">+{formatDurationMs(s.timeSinceEntryMs)}</span> : null}
+                  {s.timeGapSincePrevMs != null ? <span className="num text-gold">Δ {formatDurationMs(s.timeGapSincePrevMs)}</span> : null}
+                  <span>{s.inProfitAtAdd ? "In profit" : "In DD"}</span>
+                  {s.slAtOrBeyondBeAtAdd ? <span className="text-profit">SL ≥ BE</span> : null}
                 </div>
               </div>
             ))}
@@ -531,43 +490,41 @@ export function ExecutionMemoryDetailPage({
 
       {/* Timing & Excursion */}
       <div>
-        <SectionLabel>Timing & excursion</SectionLabel>
+        <SectionLabel>Excursion</SectionLabel>
         <Card className="p-3.5">
           <div className="grid grid-cols-2 gap-3 text-[12px]">
             <div>
-              <p className="text-[11px] text-faint">MFE (Peak profit)</p>
+              <p className="text-[11px] text-faint">MFE</p>
               <p className="num mt-0.5 font-semibold text-profit">
                 {excursion.mfeMoney != null ? `+${formatMoney(Math.abs(excursion.mfeMoney), currency)}` : "—"}
                 {excursion.mfePoints != null ? ` (${excursion.mfePoints} pts)` : ""}
               </p>
             </div>
             <div>
-              <p className="text-[11px] text-faint">MAE (Max drawdown)</p>
+              <p className="text-[11px] text-faint">MAE</p>
               <p className="num mt-0.5 font-semibold text-loss">
                 {excursion.maeMoney != null ? `-${formatMoney(Math.abs(excursion.maeMoney), currency)}` : "—"}
                 {excursion.maePoints != null ? ` (${excursion.maePoints} pts)` : ""}
               </p>
             </div>
             <div>
-              <p className="text-[11px] text-faint">Capture efficiency</p>
+              <p className="text-[11px] text-faint">Capture</p>
               <p className="num mt-0.5 font-medium text-ink">
                 {excursion.captureEfficiencyPct != null ? `${Math.round(excursion.captureEfficiencyPct)}%` : "—"}
-                {excursion.givebackMoney != null ? ` · gave back ${formatMoney(excursion.givebackMoney, currency)}` : ""}
               </p>
             </div>
             <div>
-              <p className="text-[11px] text-faint">MFE to exit</p>
+              <p className="text-[11px] text-faint">MFE → Exit</p>
               <p className="num mt-0.5 font-medium text-ink">{formatDurationMs(timing.timeFromMfeToExitMs)}</p>
             </div>
           </div>
 
           {timing.timeInProfitPct != null ? (
-            <div className="mt-3 border-t border-hair pt-2.5">
+            <div className="mt-2.5 border-t border-hair pt-2">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="text-muted">Time in profit vs drawdown</span>
+                <span className="text-muted">Profit / DD</span>
                 <span className="num text-ink">
-                  {Math.round(timing.timeInProfitPct)}% profit ({formatDurationMs(timing.timeInProfitMs)}) ·{" "}
-                  {formatDurationMs(timing.timeInDrawdownMs)} DD
+                  {Math.round(timing.timeInProfitPct)}% ({formatDurationMs(timing.timeInProfitMs)}) · {formatDurationMs(timing.timeInDrawdownMs)}
                 </span>
               </div>
               <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-loss/35">
@@ -581,11 +538,11 @@ export function ExecutionMemoryDetailPage({
         </Card>
       </div>
 
-      {/* Psychology & Factors */}
-      {(psychology.tags.length > 0 || psychology.factors.length > 0 || psychology.narrative) ? (
+      {/* Tags & Factors */}
+      {(psychology.tags.length > 0 || psychology.factors.length > 0) ? (
         <div>
-          <SectionLabel>Behavioral breakdown</SectionLabel>
-          <Card className="space-y-2.5 p-3.5">
+          <SectionLabel>Behavior</SectionLabel>
+          <Card className="space-y-2 p-3.5">
             {psychology.tags.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
                 {psychology.tags.map((tag) => (
@@ -606,13 +563,10 @@ export function ExecutionMemoryDetailPage({
               </div>
             ) : null}
             {psychology.factors.length > 0 ? (
-              <div className="space-y-1.5 border-t border-hair pt-2">
+              <div className="space-y-1 border-t border-hair pt-2">
                 {psychology.factors.map((f, i) => (
-                  <div key={`${f.label}-${i}`} className="flex items-start justify-between gap-3 text-[12px]">
-                    <div className="min-w-0">
-                      <p className="font-medium text-ink">{f.label}</p>
-                      {f.detail ? <p className="text-[11px] text-muted">{f.detail}</p> : null}
-                    </div>
+                  <div key={`${f.label}-${i}`} className="flex items-center justify-between gap-3 text-[12px]">
+                    <span className="truncate text-ink">{f.label}</span>
                     <span className={cn("num shrink-0 font-semibold", f.delta >= 0 ? "text-profit" : "text-loss")}>
                       {f.delta >= 0 ? `+${f.delta}` : f.delta}
                     </span>
@@ -620,20 +574,17 @@ export function ExecutionMemoryDetailPage({
                 ))}
               </div>
             ) : null}
-            {psychology.narrative ? (
-              <p className="border-t border-hair pt-2 text-[12px] leading-relaxed text-muted">{psychology.narrative}</p>
-            ) : null}
           </Card>
         </div>
       ) : null}
 
-      {/* Full Chronological Timeline */}
+      {/* Timeline */}
       {timeline.length > 0 ? (
         <div>
-          <SectionLabel right={`${timeline.length} events`}>Chronological timeline (NY)</SectionLabel>
+          <SectionLabel right={`${timeline.length}`}>Timeline (NY)</SectionLabel>
           <Card className="divide-y divide-hair">
             {timeline.map((ev) => (
-              <div key={ev.id} className="flex items-start justify-between gap-3 px-3.5 py-2.5 text-[12px]">
+              <div key={ev.id} className="flex items-start justify-between gap-3 px-3.5 py-2 text-[12px]">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span
@@ -655,7 +606,7 @@ export function ExecutionMemoryDetailPage({
                 <div className="num shrink-0 text-right text-[11px]">
                   <p className="text-muted">{ev.nyTime ? ev.nyTime.replace(" NY", "") : "—"}</p>
                   {ev.timeGapSincePrevActionMs != null && ev.timeGapSincePrevActionMs > 0 ? (
-                    <p className="text-faint">+{formatDurationMs(ev.timeGapSincePrevActionMs)}</p>
+                    <p className="text-faint">Δ {formatDurationMs(ev.timeGapSincePrevActionMs)}</p>
                   ) : null}
                 </div>
               </div>

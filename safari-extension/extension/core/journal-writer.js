@@ -158,9 +158,9 @@
       direction: mapDirection(trade.side),
       entryPrice: trade.averageEntry,
       exitPrice: trade.finalExitPrice,
-      stopLoss: rp.finalSl != null ? rp.finalSl : rp.initialSl != null ? rp.initialSl : null,
+      stopLoss: rp.initialSl != null ? rp.initialSl : rp.finalSl != null ? rp.finalSl : null,
       initialStopLoss: rp.initialSl != null ? rp.initialSl : null,
-      takeProfit: rp.finalTp != null ? rp.finalTp : rp.initialTp != null ? rp.initialTp : null,
+      takeProfit: rp.initialTp != null ? rp.initialTp : rp.finalTp != null ? rp.finalTp : null,
       ...(nativeStopAdjustments.length > 0 ? { stopAdjustments: nativeStopAdjustments } : {}),
       ...(nativePartialExits.length > 0 ? { partialExits: nativePartialExits } : {}),
       ...(res.mfe && typeof res.mfe.money === "number"
@@ -539,6 +539,15 @@
         const patch = {};
         if (activeChallengeId && !e.challengeId) {
           patch.challengeId = activeChallengeId;
+        }
+        const initSl = e.initialStopLoss != null ? e.initialStopLoss : (e.execution && e.execution.riskPlan && e.execution.riskPlan.initialSl != null ? e.execution.riskPlan.initialSl : null);
+        if (initSl != null && e.stopLoss !== initSl) {
+          patch.stopLoss = initSl;
+          if (e.initialStopLoss == null) patch.initialStopLoss = initSl;
+        }
+        const initTp = e.execution && e.execution.riskPlan && e.execution.riskPlan.initialTp != null ? e.execution.riskPlan.initialTp : null;
+        if (initTp != null && e.takeProfit !== initTp) {
+          patch.takeProfit = initTp;
         }
         if (e.captureSource.timezone !== "America/New_York" && EventModel && typeof EventModel.makeTimestamps === "function") {
           const entryMs = Number(e.captureSource.entryTimeMs);

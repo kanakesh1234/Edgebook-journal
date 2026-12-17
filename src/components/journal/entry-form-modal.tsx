@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { setupRules, type JournalEntry, type PlanRuleState, type TradeDirection } from "@/lib/types";
+import { setupRules, type CurrencyCode, type JournalEntry, type PlanRuleState, type TradeDirection } from "@/lib/types";
 import { currencySymbol, formatDateMedium, formatSignedMoney, todayKey, weekdayLong } from "@/lib/format";
 import { useApp, persistFailedSince, type EntryDraft } from "@/lib/store";
 import { useUi } from "@/lib/ui-store";
@@ -32,6 +32,7 @@ import { WinOddsRing } from "./win-odds-ring";
 import { ruleStats, statFor } from "@/lib/rule-stats";
 import { MISTAKE_CATEGORIES } from "@/lib/mistakes";
 import { Sym } from "@/components/journal/symbols";
+import { extractExecutionMemory } from "@/lib/execution-memory";
 import type { PlanDraft } from "@/lib/prediction";
 import {
   BinaryChoice,
@@ -391,9 +392,25 @@ function EntryFormModalInner({
       setExitTime(editing.exitTime ?? "");
       setEntryPrice(editing.entryPrice != null ? String(editing.entryPrice) : "");
       setExitPrice(editing.exitPrice != null ? String(editing.exitPrice) : "");
-      setStopLoss(editing.stopLoss != null ? String(editing.stopLoss) : "");
-      setTakeProfit(editing.takeProfit != null ? String(editing.takeProfit) : "");
-      setLevelsOpen(editing.stopLoss != null || editing.takeProfit != null);
+      const mem = extractExecutionMemory(editing);
+      const rawSl = mem.initialSl ?? editing.initialStopLoss ?? editing.stopLoss ?? null;
+      const slIsLegacyTrailed =
+        rawSl != null &&
+        editing.entryPrice != null &&
+        editing.direction != null &&
+        mem.slStats.count > 0 &&
+        (editing.direction === "long" ? rawSl >= editing.entryPrice : rawSl <= editing.entryPrice);
+      const initSl = slIsLegacyTrailed ? null : rawSl;
+      const initTp = mem.initialTp ?? editing.takeProfit ?? null;
+      setStopLoss(initSl != null ? String(initSl) : "");
+      setTakeProfit(initTp != null ? String(initTp) : "");
+      setLevelsOpen(
+        initSl != null ||
+          initTp != null ||
+          mem.slStats.count > 0 ||
+          mem.tpStats.count > 0 ||
+          mem.partials.length > 0,
+      );
       setQuantity(editing.quantity != null ? String(editing.quantity) : "1");
       setChallengeId(editing.challengeId ?? settings.primaryChallengeId ?? challenges[0]?.id ?? "");
 
@@ -763,7 +780,7 @@ function EntryFormModalInner({
       entryPrice: entryN,
       exitPrice: exitN,
       stopLoss: stopN,
-      initialStopLoss: editing?.initialStopLoss,
+      initialStopLoss: stopN ?? editing?.initialStopLoss,
       stopAdjustments: editing?.stopAdjustments,
       takeProfit: targetN,
       maxProfit: editing?.maxProfit,
@@ -1383,6 +1400,7 @@ function EntryFormModalInner({
                             </p>
                           )}
                           {levelStats.length > 0 && <StatStrip stats={levelStats} />}
+                          {editing && <MovedLevelsStrip entry={editing} currency={settings.currency} />}
                         </div>
                       )}
                     </div>
@@ -2015,6 +2033,51 @@ function ImportBody({
  * Minimal Apple HIG pill strip for Major-Impact news.
  * Hidden completely when there is no high-impact news on that date.
  */
+function MovedLevelsStrip({ entry, currency }: { entry: JournalEntry; currency: CurrencyCode }) {
+  const mem = useMemo(() => extractExecutionMemory(entry), [entry]);
+  const hasSl = mem.slStats.count > 0 && mem.finalSl != null;
+  const hasTp = mem.tpStats.count > 0 && mem.finalTp != null;
+  const hasPartials = mem.partials.length > 0;
+  if (!hasSl && !hasTp && !hasPartials) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-line bg-raised px-3.5 py-2.5 text-[12px]">
+      {hasSl && (
+        <span className="num inline-flex items-center gap-1.5 rounded-full bg-ink/[0.05] px-2.5 py-1 text-ink">
+          <span className="text-faint">{mem.slStats.trailedCount > 0 ? "Trailed SL" : "Moved SL"}</span>
+          <span className="font-semibold">{mem.finalSl}</span>
+          {mem.slStats.count > 1 && <span className="text-faint">×{mem.slStats.count}</span>}
+        </span>
+      )}
+      {hasTp && (
+        <span className="num inline-flex items-center gap-1.5 rounded-full bg-ink/[0.05] px-2.5 py-1 text-ink">
+          <span className="text-faint">Trailed TP</span>
+          <span className="font-semibold">{mem.finalTp}</span>
+          {mem.tpStats.count > 1 && <span className="text-faint">×{mem.tpStats.count}</span>}
+        </span>
+      )}
+      {mem.partials.map((p) => (
+        <span
+          key={p.partialNumber}
+          className="num inline-flex items-center gap-1.5 rounded-full bg-ink/[0.05] px-2.5 py-1 text-ink"
+        >
+          <span className="text-faint">{mem.partials.length > 1 ? `P${p.partialNumber}` : "Partial"}</span>
+          <span className="font-semibold">{p.qty} qty</span>
+          {p.rAtTime != null ? (
+            <span className={cn("font-semibold", p.rAtTime >= 0 ? "text-profit" : "text-loss")}>
+              {p.rAtTime >= 0 ? `+${p.rAtTime}` : p.rAtTime}R
+            </span>
+          ) : p.pnl != null ? (
+            <span className={cn("font-semibold", p.pnl >= 0 ? "text-profit" : "text-loss")}>
+              {formatSignedMoney(p.pnl, currency)}
+            </span>
+          ) : null}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function ForexFactoryFormProfile({ date, entryTime }: { date: string; entryTime?: string }) {
   const ff = useForexFactoryNews(date, Boolean(date));
   const nearby = useMemo(
