@@ -38,7 +38,7 @@ const NY = 'America/New_York';
 function nyStamp(iso: string): string {
   return new Intl.DateTimeFormat('en-US', {
     timeZone: NY, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
-  }).format(new Date(iso)) + ' ET';
+  }).format(new Date(iso)) + ' NY';
 }
 
 function isWeekendNy(iso: string): boolean {
@@ -50,7 +50,7 @@ function describeEmpty(symbol: string, providerSymbol: string, startUtc: string,
   const win = `${nyStamp(startUtc)} → ${nyStamp(endUtc)}`;
   const hint = isWeekendNy(startUtc)
     ? 'That start falls on a weekend — futures are closed.'
-    : 'Likely a market holiday, the CME daily break (5–6 PM ET), or a date outside LSE\u2019s history.';
+    : 'Likely a market holiday, the CME daily break (5–6 PM NY), or a date outside LSE\u2019s history.';
   const via = providerSymbol !== symbol ? ` (priced from ${providerSymbol})` : '';
   return `No ${symbol}${via} candles for ${win}. ${hint}`;
 }

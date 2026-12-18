@@ -88,7 +88,7 @@ export const TIME_WINDOW_PRESETS: DailyTimeWindowPreset[] = [
 ];
 
 const BASE_TIMEZONES: TimeZoneOption[] = [
-  { id: "America/New_York", label: "New York", shortCode: "ET", city: "America/New_York" },
+  { id: "America/New_York", label: "New York", shortCode: "NY", city: "America/New_York" },
   { id: "America/Chicago", label: "Chicago", shortCode: "CT", city: "America/Chicago" },
   { id: "Europe/London", label: "London", shortCode: "UK", city: "Europe/London" },
   { id: "Europe/Berlin", label: "Frankfurt", shortCode: "CET", city: "Europe/Berlin" },
@@ -127,7 +127,7 @@ export function shortZoneCode(timeZone: string): string {
   } catch {
     // ignore
   }
-  return timeZone.split("/").pop()?.replace(/_/g, " ") || "ET";
+  return timeZone.split("/").pop()?.replace(/_/g, " ") || "NY";
 }
 
 export function parseHHMMToMinutes(hhmm: string): number {
@@ -498,7 +498,39 @@ export function formatWindowTransitionToast(nextBarUtc: number, w: DailyTimeWind
   const tz = w.timeZone || TRADING_TZ;
   const day = dayLabelFmt(tz).format(new Date(nextBarUtc * 1000));
   const time = hmFmt(tz).format(new Date(nextBarUtc * 1000));
-  return `Window closed · next session ${day}, ${time}`;
+  return `Window closed · next session ${day}, ${time} ${shortZoneCode(tz)}`;
+}
+
+const DRAFT_WINDOW_KEY = "edgebook:bt-draft-window:v1";
+
+export function loadDraftDailyWindow(): DailyTimeWindow {
+  if (typeof window === "undefined") return { ...DEFAULT_DAILY_WINDOW };
+  try {
+    const raw = window.sessionStorage.getItem(DRAFT_WINDOW_KEY);
+    if (!raw) return { ...DEFAULT_DAILY_WINDOW };
+    const parsed = JSON.parse(raw) as Partial<DailyTimeWindow>;
+    if (typeof parsed.startTime === "string" && typeof parsed.endTime === "string") {
+      return {
+        ...DEFAULT_DAILY_WINDOW,
+        ...parsed,
+        timeZone: parsed.timeZone || TRADING_TZ,
+        fullDay: Boolean(parsed.fullDay),
+        flattenAtEnd: parsed.flattenAtEnd ?? true,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { ...DEFAULT_DAILY_WINDOW };
+}
+
+export function saveDraftDailyWindow(w: DailyTimeWindow): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(DRAFT_WINDOW_KEY, JSON.stringify(w));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 const CUSTOM_PRESETS_KEY = "edgebook:bt-window-presets:v1";

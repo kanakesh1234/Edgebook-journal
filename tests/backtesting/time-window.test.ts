@@ -364,11 +364,11 @@ function makeBar(unixSec: number, close: number): CandleData {
     flattenAtEnd: true,
   });
   assert.equal(sFull.windowLabel, "Full day");
-  assert.equal(sKz.windowLabel, "08:30–11:30");
+  assert.equal(sKz.windowLabel, "08:30–11:30 NY");
 
   const opts = buildWindowFilterOptions([sFull, sKz]);
-  assert.equal(opts.length, 3); // All + Full day + 08:30–11:30
-  const filtered = filterSessions([sFull, sKz], "", "recent", "all", "all", "all", "08:30–11:30");
+  assert.equal(opts.length, 3); // All + Full day + 08:30–11:30 NY
+  const filtered = filterSessions([sFull, sKz], "", "recent", "all", "all", "all", "08:30–11:30 NY");
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0]?.id, "kz");
 }

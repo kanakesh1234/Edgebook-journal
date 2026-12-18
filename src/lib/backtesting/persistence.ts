@@ -20,6 +20,7 @@
 
 import type { ChartLayoutId, ChartPaneConfig } from './layouts';
 import type { BacktestSessionSummary, BacktestConfig, BacktestStatus, ChartSettings, DrawingLineStyle, DrawingObject, DrawingToolType, PriceAlert } from './types';
+import { shortZoneCode } from './time-window';
 import type { SimOrder, SimPosition, SimTrade } from './engine/order-engine';
 import type { AccountState } from './engine/account-tracker';
 
@@ -411,9 +412,9 @@ export function sessionToSummary(session: PersistedSession): BacktestSessionSumm
     windowLabel: session.config.dailyWindow
       ? session.config.dailyWindow.fullDay
         ? 'Full day'
-        : `${session.config.dailyWindow.startTime}–${session.config.dailyWindow.endTime}`
+        : `${session.config.dailyWindow.startTime}–${session.config.dailyWindow.endTime} ${shortZoneCode(session.config.dailyWindow.timeZone || 'America/New_York')}`
       : session.config.customSession
-        ? `${session.config.customSession.startTime}–${session.config.customSession.endTime}`
+        ? `${session.config.customSession.startTime}–${session.config.customSession.endTime} ${shortZoneCode(session.config.customSession.timezone || 'America/New_York')}`
         : 'Full day',
     windowPresetId: session.config.dailyWindow?.presetId ?? 'full_day',
     startingBalance: acc.startingBalance,

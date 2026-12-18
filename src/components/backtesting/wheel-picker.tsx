@@ -1,12 +1,15 @@
 "use client";
 
 import {
+  forwardRef,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type Ref,
 } from "react";
 import { useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
@@ -20,27 +23,22 @@ export interface WheelOption<T extends string | number = string> {
   searchKey?: string;
 }
 
+export interface WheelColumnHandle<T extends string | number = string | number> {
+  /** Immediately snap any in-flight scroll/momentum to its settled row and return its value. */
+  flush: () => T;
+}
+
+export interface TimeWheelPickerHandle {
+  /** Immediately resolve all columns (hour, minute, optional AM/PM) and return settled HH:MM. */
+  flush: () => string;
+}
+
 const ROW_HEIGHT = 40;
 const VISIBLE_ROWS = 5;
 const WHEEL_HEIGHT = ROW_HEIGHT * VISIBLE_ROWS; // 200px
 const WHEEL_PAD = (WHEEL_HEIGHT - ROW_HEIGHT) / 2; // 80px
 
-/**
- * Reusable iOS-style CSS scroll-snap barrel wheel column.
- * Supports wheel/trackpad, touch, click, live settle, and keyboard + digit typing.
- */
-export function WheelColumn<T extends string | number>({
-  options,
-  value,
-  onChange,
-  onConfirm,
-  onClose,
-  ariaLabel,
-  numeric = false,
-  align = "center",
-  hideHighlight = false,
-  className,
-}: {
+interface WheelColumnProps<T extends string | number> {
   options: readonly WheelOption<T>[];
   value: T;
   onChange: (next: T) => void;
@@ -51,7 +49,27 @@ export function WheelColumn<T extends string | number>({
   align?: "left" | "center" | "right";
   hideHighlight?: boolean;
   className?: string;
-}) {
+}
+
+/**
+ * Reusable iOS-style CSS scroll-snap barrel wheel column.
+ * Supports wheel/trackpad, touch, click, live settle, and keyboard + digit typing.
+ */
+function WheelColumnInner<T extends string | number>(
+  {
+    options,
+    value,
+    onChange,
+    onConfirm,
+    onClose,
+    ariaLabel,
+    numeric = false,
+    align = "center",
+    hideHighlight = false,
+    className,
+  }: WheelColumnProps<T>,
+  ref: Ref<WheelColumnHandle<T>>,
+) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const settleTimerRef = useRef<number | null>(null);
   const progTimerRef = useRef<number | null>(null);
@@ -120,6 +138,32 @@ export function WheelColumn<T extends string | number>({
       }, smooth && !reducedMotion ? 240 : 40);
     },
     [cancelProgrammatic, options.length, reducedMotion],
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      flush: () => {
+        if (settleTimerRef.current) {
+          window.clearTimeout(settleTimerRef.current);
+          settleTimerRef.current = null;
+        }
+        const elNow = scrollRef.current;
+        if (!elNow || options.length === 0) return lastEmittedRef.current;
+        const targetScrollTop =
+          programmaticTargetRef.current !== null ? programmaticTargetRef.current : elNow.scrollTop;
+        cancelProgrammatic();
+        const rawIdx = Math.max(0, Math.min(options.length - 1, Math.round(targetScrollTop / ROW_HEIGHT)));
+        const safeIdx = findNearestEnabled(rawIdx);
+        elNow.scrollTop = safeIdx * ROW_HEIGHT;
+        setFloatIndex(safeIdx);
+        const opt = options[safeIdx];
+        if (!opt) return lastEmittedRef.current;
+        lastEmittedRef.current = opt.value;
+        return opt.value;
+      },
+    }),
+    [cancelProgrammatic, findNearestEnabled, options],
   );
 
   // Sync scroll position on mount and when external value changes (e.g. "All day", "Today", or clamp)
@@ -223,6 +267,7 @@ export function WheelColumn<T extends string | number>({
     scrollToIndex(resolved, true);
     const opt = options[resolved];
     if (opt && !opt.disabled && opt.value !== value) {
+      lastEmittedRef.current = opt.value;
       haptic.selection();
       onChange(opt.value);
     }
@@ -245,12 +290,18 @@ export function WheelColumn<T extends string | number>({
       e.preventDefault();
       const first = findNearestEnabled(0, 1);
       scrollToIndex(first, true);
-      if (options[first]) onChange(options[first].value);
+      if (options[first]) {
+        lastEmittedRef.current = options[first].value;
+        onChange(options[first].value);
+      }
     } else if (e.key === "End") {
       e.preventDefault();
       const last = findNearestEnabled(options.length - 1, -1);
       scrollToIndex(last, true);
-      if (options[last]) onChange(options[last].value);
+      if (options[last]) {
+        lastEmittedRef.current = options[last].value;
+        onChange(options[last].value);
+      }
     } else if (e.key === "Enter") {
       e.preventDefault();
       onConfirm?.();
@@ -275,6 +326,7 @@ export function WheelColumn<T extends string | number>({
       if (match >= 0) {
         scrollToIndex(match, true);
         if (options[match].value !== value) {
+          lastEmittedRef.current = options[match].value;
           haptic.selection();
           onChange(options[match].value);
         }
@@ -287,6 +339,7 @@ export function WheelColumn<T extends string | number>({
           typeBufferRef.current = e.key.toLowerCase();
           scrollToIndex(single, true);
           if (options[single].value !== value) {
+            lastEmittedRef.current = options[single].value;
             haptic.selection();
             onChange(options[single].value);
           }
@@ -380,6 +433,10 @@ export function WheelColumn<T extends string | number>({
   );
 }
 
+export const WheelColumn = forwardRef(WheelColumnInner) as <T extends string | number>(
+  props: WheelColumnProps<T> & { ref?: Ref<WheelColumnHandle<T>> },
+) => ReturnType<typeof WheelColumnInner>;
+
 /** Detect locale 12h vs 24h preference once on client. */
 export function useLocaleUses12Hour(): boolean {
   const [use12h, setUse12h] = useState(false);
@@ -398,21 +455,27 @@ export function useLocaleUses12Hour(): boolean {
  * iOS-style Time Wheel Picker using CSS scroll-snap WheelColumns (Hour, Minute, optional AM/PM).
  * All columns share one locked 40px center highlight band for exact vertical alignment.
  */
-export function TimeWheelPicker({
-  label,
-  zoneLabel = "ET",
-  valueHHMM,
-  onChange,
-  onConfirm,
-  onClose,
-}: {
-  label: string;
-  zoneLabel?: string;
-  valueHHMM: string;
-  onChange: (nextHHMM: string) => void;
-  onConfirm?: () => void;
-  onClose?: () => void;
-}) {
+export const TimeWheelPicker = forwardRef<
+  TimeWheelPickerHandle,
+  {
+    label: string;
+    zoneLabel?: string;
+    valueHHMM: string;
+    onChange: (nextHHMM: string) => void;
+    onConfirm?: () => void;
+    onClose?: () => void;
+  }
+>(function TimeWheelPicker(
+  {
+    label,
+    zoneLabel = "NY",
+    valueHHMM,
+    onChange,
+    onConfirm,
+    onClose,
+  },
+  ref,
+) {
   const use12h = useLocaleUses12Hour();
   const [rawH, rawM] = valueHHMM.split(":").map((n) => Number(n) || 0);
   const hour24 = Math.max(0, Math.min(23, rawH));
@@ -420,6 +483,10 @@ export function TimeWheelPicker({
 
   const isPm = hour24 >= 12;
   const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+
+  const hourRef = useRef<WheelColumnHandle<number>>(null);
+  const minuteRef = useRef<WheelColumnHandle<number>>(null);
+  const merRef = useRef<WheelColumnHandle<"AM" | "PM">>(null);
 
   const hourOptions = useMemo<WheelOption<number>[]>(() => {
     if (use12h) {
@@ -451,6 +518,30 @@ export function TimeWheelPicker({
     [],
   );
 
+  useImperativeHandle(
+    ref,
+    () => ({
+      flush: () => {
+        const hRaw = hourRef.current ? Number(hourRef.current.flush()) : use12h ? hour12 : hour24;
+        const mRaw = minuteRef.current ? Number(minuteRef.current.flush()) : minute;
+        const merRaw = use12h
+          ? merRef.current
+            ? merRef.current.flush()
+            : isPm
+              ? "PM"
+              : "AM"
+          : null;
+        const next24 = use12h
+          ? merRaw === "PM"
+            ? (hRaw % 12) + 12
+            : hRaw % 12
+          : hRaw;
+        return `${String(next24).padStart(2, "0")}:${String(mRaw).padStart(2, "0")}`;
+      },
+    }),
+    [use12h, hour12, hour24, minute, isPm],
+  );
+
   const emitTime = (h24: number, m: number) => {
     onChange(`${String(h24).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
   };
@@ -476,6 +567,7 @@ export function TimeWheelPicker({
         />
 
         <WheelColumn
+          ref={hourRef}
           ariaLabel={`${label} hour`}
           options={hourOptions}
           value={use12h ? hour12 : hour24}
@@ -501,6 +593,7 @@ export function TimeWheelPicker({
           :
         </span>
         <WheelColumn
+          ref={minuteRef}
           ariaLabel={`${label} minute`}
           options={minuteOptions}
           value={minute}
@@ -513,6 +606,7 @@ export function TimeWheelPicker({
         />
         {use12h && (
           <WheelColumn
+            ref={merRef}
             ariaLabel={`${label} AM or PM`}
             options={merOptions}
             value={isPm ? "PM" : "AM"}
@@ -529,4 +623,4 @@ export function TimeWheelPicker({
       </div>
     </div>
   );
-}
+});

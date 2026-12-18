@@ -1437,7 +1437,7 @@ function RemoteChartInner() {
       if (!snap) return;
       const target = nyHHMMToUtcSec(hhmm, snap.currentTime);
       if (target === null) {
-        flashNotice("Enter time as HH:MM (ET)");
+        flashNotice("Enter time as HH:MM (NY)");
         return;
       }
       send({ type: "jump-to-time", time: target });
@@ -2021,7 +2021,7 @@ function RemoteChartInner() {
 
             {/* Jump to Time (NY ET) */}
             <div className="mt-3">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Jump to Time (ET)</div>
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Jump to Time (NY)</div>
               <div className="mt-1.5 flex items-center gap-1.5">
                 <input
                   type="time"

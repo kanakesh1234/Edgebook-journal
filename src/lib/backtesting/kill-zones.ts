@@ -69,7 +69,7 @@ export const KILL_ZONE_PRESETS: KillZonePreset[] = [
 ];
 
 export const KILL_ZONE_TIMEZONES: Array<{ id: string; label: string }> = [
-  { id: "America/New_York", label: "NY (ET)" },
+  { id: "America/New_York", label: "New York (NY)" },
   { id: "Europe/London", label: "London (GMT/BST)" },
   { id: "Asia/Tokyo", label: "Tokyo (JST)" },
   { id: "UTC", label: "UTC" },

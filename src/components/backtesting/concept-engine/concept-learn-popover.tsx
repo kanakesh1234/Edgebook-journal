@@ -33,7 +33,7 @@ const etTimeFmt = new Intl.DateTimeFormat("en-US", {
 });
 
 function formatEt(sec: number): string {
-  return `${etTimeFmt.format(new Date(sec * 1000))} ET`;
+  return `${etTimeFmt.format(new Date(sec * 1000))} NY`;
 }
 
 export default function ConceptLearnPopover({

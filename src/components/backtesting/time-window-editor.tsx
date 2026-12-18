@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AnimatePresence } from "motion/react";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
@@ -10,11 +10,12 @@ import {
   DEFAULT_DAILY_WINDOW,
   minutesToHHMM,
   parseHHMMToMinutes,
+  shortZoneCode,
   windowDurationMinutes,
 } from "@/lib/backtesting/time-window";
 import type { DailyTimeWindow } from "@/lib/backtesting/types";
 import { ChevronRightIcon } from "@/components/ui/icons";
-import { TimeWheelPicker } from "./wheel-picker";
+import { TimeWheelPicker, type TimeWheelPickerHandle } from "./wheel-picker";
 
 interface TimeWindowEditorProps {
   value: DailyTimeWindow;
@@ -25,56 +26,129 @@ interface TimeWindowEditorProps {
 
 /**
  * Super-simple Apple-style daily time window selector:
- * - Collapsed: single borderless 44px row ("Time window" left, "All day ›" or "08:30 – 11:30 ET ›" right)
- * - Expanded inline: Start & End iOS scroll-snap wheels side-by-side + tiny "All day" button.
+ * - Collapsed: single borderless 44px row ("Time window" left, "All day ›" or "08:30 – 11:30 NY ›" right)
+ * - Expanded inline: Start & End iOS scroll-snap wheels side-by-side + "All day" and "Done" actions.
  */
 export function TimeWindowEditor({ value, onChange }: TimeWindowEditorProps) {
   const [expanded, setExpanded] = useState(false);
+  const [draftStart, setDraftStart] = useState(value.startTime);
+  const [draftEnd, setDraftEnd] = useState(value.endTime);
 
+  const containerRef = useRef<HTMLDivElement>(null);
+  const startPickerRef = useRef<TimeWheelPickerHandle>(null);
+  const endPickerRef = useRef<TimeWheelPickerHandle>(null);
+  const allDayBtnRef = useRef<HTMLButtonElement>(null);
+
+  const zoneCode = shortZoneCode(value.timeZone || TRADING_TZ);
   const collapsedValue = value.fullDay
     ? "All day"
-    : `${value.startTime} – ${value.endTime} ET`;
+    : `${value.startTime} – ${value.endTime} ${zoneCode}`;
 
-  function handleTimeChange(side: "start" | "end", hhmm: string) {
-    let nextStart = side === "start" ? hhmm : value.startTime;
-    let nextEnd = side === "end" ? hhmm : value.endTime;
+  const openEditor = useCallback(() => {
+    setDraftStart(value.startTime);
+    setDraftEnd(value.endTime);
+    setExpanded(true);
+  }, [value.startTime, value.endTime]);
 
-    // Enforce minimum 5-minute window gently by nudging End
-    const dur = windowDurationMinutes(nextStart, nextEnd);
+  const discardAndClose = useCallback(() => {
+    setDraftStart(value.startTime);
+    setDraftEnd(value.endTime);
+    setExpanded(false);
+  }, [value.startTime, value.endTime]);
+
+  const commitAndClose = useCallback(() => {
+    haptic.selection();
+    const settledStart = startPickerRef.current?.flush() ?? draftStart;
+    let settledEnd = endPickerRef.current?.flush() ?? draftEnd;
+
+    // If End <= Start and not equal, windowDurationMinutes handles overnight wrap (> 5 min).
+    // If duration < 5 minutes (including End === Start), gently adjust End to the 5-minute minimum.
+    const dur = windowDurationMinutes(settledStart, settledEnd);
     if (dur < 5) {
-      const startMins = parseHHMMToMinutes(nextStart);
-      nextEnd = minutesToHHMM((startMins + 5) % 1440);
+      const startMins = parseHHMMToMinutes(settledStart);
+      settledEnd = minutesToHHMM((startMins + 5) % 1440);
     }
 
+    setDraftStart(settledStart);
+    setDraftEnd(settledEnd);
     onChange({
       presetId: "custom",
-      startTime: nextStart,
-      endTime: nextEnd,
+      startTime: settledStart,
+      endTime: settledEnd,
       timeZone: TRADING_TZ,
       fullDay: false,
       flattenAtEnd: true,
     });
-  }
+    setExpanded(false);
+  }, [draftStart, draftEnd, onChange]);
 
-  function clearToAllDay() {
+  const clearToAllDay = useCallback(() => {
     haptic.selection();
+    setDraftStart(DEFAULT_DAILY_WINDOW.startTime);
+    setDraftEnd(DEFAULT_DAILY_WINDOW.endTime);
     onChange({
       ...DEFAULT_DAILY_WINDOW,
       fullDay: true,
       timeZone: TRADING_TZ,
       flattenAtEnd: true,
     });
-  }
+    setExpanded(false);
+  }, [onChange]);
+
+  // Keep draft synced with external value when collapsed
+  useEffect(() => {
+    if (!expanded) {
+      setDraftStart(value.startTime);
+      setDraftEnd(value.endTime);
+    }
+  }, [expanded, value.startTime, value.endTime]);
+
+  // Click outside or Escape discards unsaved changes and collapses
+  useEffect(() => {
+    if (!expanded) return;
+    const onPointerDown = (e: MouseEvent | PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        discardAndClose();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        discardAndClose();
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [expanded, discardAndClose]);
+
+  const handleDrawerKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (document.activeElement === allDayBtnRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      commitAndClose();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      discardAndClose();
+    }
+  };
 
   return (
-    <div>
+    <div ref={containerRef}>
       {/* Collapsed / toggle single quiet row: ~44px, no box, no border */}
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => {
           haptic.selection();
-          setExpanded((o) => !o);
+          if (expanded) discardAndClose();
+          else openEditor();
         }}
         className="eb-interactive eb-focus-ring flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[10px] px-1.5 text-left hover:bg-[var(--eb-bg-fill)]"
       >
@@ -104,28 +178,34 @@ export function TimeWindowEditor({ value, onChange }: TimeWindowEditorProps) {
       <AnimatePresence initial={false}>
         {expanded && (
           <Collapse>
-            <div className="mt-2 space-y-2.5 rounded-[16px] bg-[var(--eb-bg-fill)] p-3">
+            <div
+              onKeyDown={handleDrawerKeyDown}
+              className="mt-2 space-y-2.5 rounded-[16px] bg-[var(--eb-bg-fill)] p-3"
+            >
               <div className="grid grid-cols-2 gap-2.5">
                 <TimeWheelPicker
+                  ref={startPickerRef}
                   label="Start"
-                  zoneLabel="ET"
-                  valueHHMM={value.startTime}
-                  onChange={(hhmm) => handleTimeChange("start", hhmm)}
-                  onConfirm={() => setExpanded(false)}
-                  onClose={() => setExpanded(false)}
+                  zoneLabel="NY"
+                  valueHHMM={draftStart}
+                  onChange={setDraftStart}
+                  onConfirm={commitAndClose}
+                  onClose={discardAndClose}
                 />
                 <TimeWheelPicker
+                  ref={endPickerRef}
                   label="End"
-                  zoneLabel="ET"
-                  valueHHMM={value.endTime}
-                  onChange={(hhmm) => handleTimeChange("end", hhmm)}
-                  onConfirm={() => setExpanded(false)}
-                  onClose={() => setExpanded(false)}
+                  zoneLabel="NY"
+                  valueHHMM={draftEnd}
+                  onChange={setDraftEnd}
+                  onConfirm={commitAndClose}
+                  onClose={discardAndClose}
                 />
               </div>
 
               <div className="flex items-center justify-between px-1">
                 <button
+                  ref={allDayBtnRef}
                   type="button"
                   onClick={clearToAllDay}
                   className={cn(
@@ -139,10 +219,7 @@ export function TimeWindowEditor({ value, onChange }: TimeWindowEditorProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    haptic.selection();
-                    setExpanded(false);
-                  }}
+                  onClick={commitAndClose}
                   className="eb-interactive eb-focus-ring min-h-[36px] rounded-full px-3 text-[12px] font-medium text-[var(--eb-text-secondary)] hover:bg-[var(--eb-bg-fill-hover)] hover:text-[var(--eb-text-primary)]"
                 >
                   Done

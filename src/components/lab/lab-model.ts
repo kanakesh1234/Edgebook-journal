@@ -3,6 +3,7 @@ import { setupRules } from "@/lib/types";
 import { setupStats, tradesForSetup, type SetupStats } from "@/lib/setup-stats";
 import { challengeProgress, type ChallengeProgress } from "@/lib/challenges";
 import type { BacktestSessionSummary, BacktestStatus } from "@/lib/backtesting/types";
+import { shortZoneCode } from "@/lib/backtesting/time-window";
 import { calendarUtcDate, formatNyDate } from "@/lib/tz";
 import type { Tone } from "./lab-ui";
 
@@ -279,7 +280,7 @@ export function buildWindowFilterOptions(
     const label =
       s.windowLabel ??
       (s.sessionWindow?.fullDay === false
-        ? `${s.sessionWindow.startTime}–${s.sessionWindow.endTime}`
+        ? `${s.sessionWindow.startTime}–${s.sessionWindow.endTime} ${shortZoneCode(s.sessionWindow.timeZone || "America/New_York")}`
         : "Full day");
     if (label === "Full day") {
       hasFullDay = true;
@@ -322,7 +323,7 @@ export function filterSessions(
       const wLabel =
         s.windowLabel ??
         (s.sessionWindow?.fullDay === false
-          ? `${s.sessionWindow.startTime}–${s.sessionWindow.endTime}`
+          ? `${s.sessionWindow.startTime}–${s.sessionWindow.endTime} ${shortZoneCode(s.sessionWindow.timeZone || "America/New_York")}`
           : "Full day");
       if (wLabel !== windowFilter) return false;
     }

@@ -10,6 +10,7 @@ import {
   getKillZoneLabel,
   type KillZoneId,
 } from "@/lib/backtesting/kill-zones";
+import { shortZoneCode } from "@/lib/backtesting/time-window";
 import { I } from "./tv-icons";
 import { focusFirstItem, onMenuKeyDown, useOutside } from "./tv-ui";
 import { useDraggable } from "./use-draggable";
@@ -79,7 +80,7 @@ export default function ReplayToolbar({ shifted, onClose }: { shifted: boolean; 
   const kzActive = hasSessionWindow || killZone.id !== "off";
   const kzColor = hasSessionWindow ? "#D8B36A" : getKillZoneColor(killZone);
   const kzLabel = hasSessionWindow
-    ? `${dailyWindow.startTime}–${dailyWindow.endTime}`
+    ? `${dailyWindow.startTime}–${dailyWindow.endTime} ${shortZoneCode(dailyWindow.timeZone)}`
     : getKillZoneLabel(killZone);
 
   const selectKz = (id: KillZoneId) => {

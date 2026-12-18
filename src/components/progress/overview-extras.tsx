@@ -694,7 +694,7 @@ function HalfHourPnlCard({
               className="pointer-events-none absolute top-1 right-1 z-20 rounded-full border border-line bg-overlay/95 px-3 py-1 text-[11.5px] shadow-[var(--shadow-rest)] backdrop-blur-md"
               role="status"
             >
-              <span className="num font-medium text-ink">{hovered.slot} ET</span>
+              <span className="num font-medium text-ink">{hovered.slot} NY</span>
               <span className="text-faint">
                 {" "}
                 · {hovered.trades} {hovered.trades === 1 ? "trade" : "trades"} ·{" "}

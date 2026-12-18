@@ -249,7 +249,7 @@ export default function RemoteOrderSheet({
         ? "bg-rose-500/55"
         : "bg-amber-500/55";
 
-  const timeEt = replayTime > 0 ? `${NY_TIME_FMT.format(new Date(replayTime * 1000))} ET` : "—";
+  const timeEt = replayTime > 0 ? `${NY_TIME_FMT.format(new Date(replayTime * 1000))} NY` : "—";
 
   return (
     <div

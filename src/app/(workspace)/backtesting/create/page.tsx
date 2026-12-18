@@ -52,7 +52,9 @@ import {
   DEFAULT_DAILY_WINDOW,
   countTradingDaysInclusive,
   formatTimeWindowFooter,
+  loadDraftDailyWindow,
   resolvePeriodForWindowUtc,
+  saveDraftDailyWindow,
   validateDailyWindow,
 } from "@/lib/backtesting/time-window";
 import type { TrailingBasis } from "@/lib/types";
@@ -632,6 +634,17 @@ export default function CreateBacktestPage() {
   const [toDate, setToDate] = useState("");
   const [anchored, setAnchored] = useState(false);
   const [dailyWindow, setDailyWindow] = useState<DailyTimeWindow>({ ...DEFAULT_DAILY_WINDOW });
+
+  // Restore saved time window within the same browser visit.
+  useEffect(() => {
+    const saved = loadDraftDailyWindow();
+    if (saved) setDailyWindow(saved);
+  }, []);
+
+  const handleDailyWindowChange = (next: DailyTimeWindow) => {
+    setDailyWindow(next);
+    saveDraftDailyWindow(next);
+  };
   const [earliestBySymbol, setEarliestBySymbol] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -1197,7 +1210,7 @@ export default function CreateBacktestPage() {
                 </p>
               )}
 
-              <TimeWindowEditor value={dailyWindow} onChange={setDailyWindow} />
+              <TimeWindowEditor value={dailyWindow} onChange={handleDailyWindowChange} />
             </motion.section>
 
             {/* RIGHT COLUMN: Either Real normal expanded layout, Prop guided setup, or completed Prop Rules card */}

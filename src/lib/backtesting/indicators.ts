@@ -29,7 +29,7 @@ export const CATALOG: Record<IndicatorKind, IndicatorDef> = {
   sma: { name: "Moving Average (SMA)", desc: "Simple moving average of close", pane: false, paramLabels: ["Length"], defaults: [20] },
   ema: { name: "Moving Average Exponential (EMA)", desc: "Exponential moving average of close", pane: false, paramLabels: ["Length"], defaults: [21] },
   wma: { name: "Weighted Moving Average (WMA)", desc: "Linearly weighted moving average", pane: false, paramLabels: ["Length"], defaults: [20] },
-  vwap: { name: "VWAP", desc: "Volume-weighted average price, resets each futures session (6 PM ET)", pane: false, paramLabels: [], defaults: [] },
+  vwap: { name: "VWAP", desc: "Volume-weighted average price, resets each futures session (6 PM NY)", pane: false, paramLabels: [], defaults: [] },
   bb: { name: "Bollinger Bands", desc: "SMA ± standard deviations", pane: false, paramLabels: ["Length", "Mult"], defaults: [20, 2] },
   volume: { name: "Volume", desc: "Traded volume per bar", pane: false, paramLabels: [], defaults: [] },
   rsi: { name: "Relative Strength Index (RSI)", desc: "Wilder momentum oscillator, 0–100", pane: true, paramLabels: ["Length"], defaults: [14] },

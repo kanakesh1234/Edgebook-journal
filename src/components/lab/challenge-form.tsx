@@ -173,7 +173,7 @@ function TrajectoryMiniChart({ preset }: { preset: PropPreset }) {
       </svg>
       <div className="num flex items-center justify-between pb-1.5 text-[10.5px]">
         <span className="text-faint">
-          {preset.sessionClock === "futures" ? "6pm ET" : preset.sessionClock === "cfd" ? "5pm ET" : "Daily"}
+          {preset.sessionClock === "futures" ? "6pm NY" : preset.sessionClock === "cfd" ? "5pm NY" : "Daily"}
         </span>
         <span className="font-medium text-loss">Fail {fullUsd(fail)}</span>
       </div>

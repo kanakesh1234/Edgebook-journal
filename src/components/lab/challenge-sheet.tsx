@@ -114,9 +114,9 @@ function ChallengeBody({
 
   const clockLabel =
     c.sessionClock === "futures"
-      ? "Futures · 6:00 PM ET"
+      ? "Futures · 6:00 PM NY"
       : c.sessionClock === "cfd"
-        ? "CFD & Forex · 5:00 PM ET"
+        ? "CFD & Forex · 5:00 PM NY"
         : "NY Calendar Day";
 
   const limits: [string, string][] = [["Session clock", clockLabel]];

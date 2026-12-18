@@ -133,7 +133,7 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
         hour: "2-digit",
         minute: "2-digit",
         hour12: false,
-      }).format(new Date(eventEpochSec * 1000)) + " ET"
+      }).format(new Date(eventEpochSec * 1000)) + " NY"
     : "—";
   const net = accountState.netPnl;
   const returnPct = config.startingBalance > 0 ? (net / config.startingBalance) * 100 : 0;

@@ -555,7 +555,7 @@ export function TradeReel(props: ReelProps<TradeCard>) {
 
   const long = entry.direction === "long";
   const title = `${entry.instrument} ${long ? "Long" : "Short"}`;
-  const times = entry.entryTime ? `${entry.entryTime}${entry.exitTime ? `–${entry.exitTime}` : ""} ET` : null;
+  const times = entry.entryTime ? `${entry.entryTime}${entry.exitTime ? `–${entry.exitTime}` : ""} NY` : null;
   const date = new Date(`${entry.date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
   const sign = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "");
   const label = `${title}, ${date}, ${money(entry.pnl)}`;
