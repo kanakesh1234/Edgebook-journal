@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
+import { useApp } from "@/lib/store";
+import { resolveReplayStrategy } from "@/lib/strategies";
+import { formatCompactSizeLabel, resolvePropMetaFromConfig } from "@/lib/backtesting/prop-challenge";
+import { formatTimeWindowFooter, resolveWindowFromConfig } from "@/lib/backtesting/time-window";
+import { FirmLogo } from "@/components/lab/firm-logo";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import { CHART_LAYOUTS, type ChartLayoutId } from "@/lib/backtesting/layouts";
 import { setThemeChoice, useTheme } from "@/lib/theme";
@@ -110,6 +115,11 @@ interface Props {
 
 export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketOpen, onToggleTicket, onOpenSettings, onToggleFocus }: Props) {
   const config = useBacktest((s) => s.config);
+  const setups = useApp((s) => s.settings.playbook ?? []);
+  const strategy = resolveReplayStrategy(config?.strategyId, config?.strategyName, setups);
+  const propMeta = resolvePropMetaFromConfig(config);
+  const dailyWindow = resolveWindowFromConfig(config);
+  const windowFooterLabel = formatTimeWindowFooter(dailyWindow);
   const instruments = useBacktest((s) => s.instruments);
   const active = useBacktest((s) => s.activeInstrument);
   const switchInstrument = useBacktest((s) => s.switchInstrument);
@@ -353,6 +363,22 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
           <button type="button" className={`tv-tbtn${replayOpen ? " is-on" : ""}`} data-tip="Bar replay controls" aria-label="Bar replay controls" aria-pressed={replayOpen} onClick={onToggleReplay}>
             <I name="replay" size={20} filled={replayOpen} /><span className="tv-hide-sm">Replay</span>
           </button>
+          {propMeta && (
+            <button
+              type="button"
+              className="tv-firm-pill"
+              data-tip={`${propMeta.firmName ?? "Prop firm"}${propMeta.planName ? ` · ${propMeta.planName}` : ""} (${propMeta.sizeLabel || formatCompactSizeLabel(config?.startingBalance ?? 0)})`}
+              onClick={() => useBacktest.getState().setShowResults(true)}
+            >
+              <FirmLogo firm={propMeta.firm} fallbackMonogram="PF" size="xs" />
+              <span className="tv-firm-pill-name">
+                {propMeta.firmName ?? "Prop"}{" "}
+                <em className="tv-firm-pill-size">
+                  {(propMeta.sizeLabel || formatCompactSizeLabel(config?.startingBalance ?? 0)).replace(/^\$/, "")}
+                </em>
+              </span>
+            </button>
+          )}
           <i className="tv-sep" />
         </>
       )}
@@ -466,6 +492,20 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
       )}
       {mobile && <i className="tv-sep" />}
       <span className="tv-session-name" data-tip={config?.sessionName ?? "Session"}>{config?.sessionName ?? "Session"}</span>
+      {windowFooterLabel && (
+        <span
+          className="tv-strategy-tag tabular-nums"
+          title={`Daily replay window: ${windowFooterLabel}`}
+        >
+          <span>{windowFooterLabel}</span>
+        </span>
+      )}
+      {strategy && (
+        <span className="tv-strategy-tag" title={strategy.name}>
+          <span className="tv-strategy-dot" style={{ backgroundColor: strategy.color }} />
+          <span>{strategy.name}</span>
+        </span>
+      )}
 
       {!mobile && (
         <Dropdown

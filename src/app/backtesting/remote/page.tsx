@@ -181,6 +181,95 @@ function checklistStatusBadge(status: ChecklistStepStatus) {
   }
 }
 
+function ResolveRemoteIcon({
+  name,
+  size = 20,
+}: {
+  name: "skipBack" | "prevBar" | "play" | "pause" | "nextBar" | "skipFwd" | "more" | "hand" | "lock";
+  size?: number;
+}) {
+  const common = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.5,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true as const,
+  };
+  switch (name) {
+    case "skipBack":
+      return (
+        <svg {...common}>
+          <path d="M5.5 5.5v13" />
+          <path d="M12.5 7l-5 5 5 5" />
+          <path d="M18 7l-5 5 5 5" />
+        </svg>
+      );
+    case "prevBar":
+      return (
+        <svg {...common}>
+          <path d="M7.5 6v12" />
+          <path d="M16 6.5L10.5 12l5.5 5.5" />
+        </svg>
+      );
+    case "play":
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+          <path d="M8.5 5.8v12.4a.8.8 0 0 0 1.24.67l9.5-6.2a.8.8 0 0 0 0-1.34l-9.5-6.2a.8.8 0 0 0-1.24.67Z" />
+        </svg>
+      );
+    case "pause":
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+          <rect x="7" y="5.5" width="3.5" height="13" rx="1.2" />
+          <rect x="13.5" y="5.5" width="3.5" height="13" rx="1.2" />
+        </svg>
+      );
+    case "nextBar":
+      return (
+        <svg {...common}>
+          <path d="M8 6.5L13.5 12 8 17.5" />
+          <path d="M16.5 6v12" />
+        </svg>
+      );
+    case "skipFwd":
+      return (
+        <svg {...common}>
+          <path d="M6 7l5 5-5 5" />
+          <path d="M11.5 7l5 5-5 5" />
+          <path d="M18.5 5.5v13" />
+        </svg>
+      );
+    case "more":
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+          <circle cx="6" cy="12" r="1.45" />
+          <circle cx="12" cy="12" r="1.45" />
+          <circle cx="18" cy="12" r="1.45" />
+        </svg>
+      );
+    case "hand":
+      return (
+        <svg {...common}>
+          <path d="M18 11.5V6.8a1.3 1.3 0 0 0-2.6 0v4.2" />
+          <path d="M15.4 10.5V5.3a1.3 1.3 0 0 0-2.6 0v5.2" />
+          <path d="M12.8 10.5V5.8a1.3 1.3 0 0 0-2.6 0v6.4" />
+          <path d="M10.2 12.2l-1.9-1.9a1.35 1.35 0 0 0-1.9 1.9l3.1 3.7A5.8 5.8 0 0 0 14 18.5h1.2a4.3 4.3 0 0 0 4.3-4.3v-2.7a1.5 1.5 0 0 0-1.5-1.5" />
+        </svg>
+      );
+    case "lock":
+      return (
+        <svg {...common}>
+          <rect x="5.5" y="10.5" width="13" height="9" rx="2.2" />
+          <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+        </svg>
+      );
+  }
+}
+
 function resolveViewport(s: BacktestSyncSnapshot): SyncViewportRange | null {
   if (s.viewport) return s.viewport;
   if (s.visibleRange && Number.isFinite(s.visibleRange.from) && Number.isFinite(s.visibleRange.to)) {
@@ -220,6 +309,17 @@ function RemoteChartInner() {
   const [jumpFilter, setJumpFilter] = useState<ConceptJumpFilter>("all");
   const [jumpTimeInput, setJumpTimeInput] = useState("09:30");
   const [dismissedReviewId, setDismissedReviewId] = useState<string | null>(null);
+  const [statusPopoverOpen, setStatusPopoverOpen] = useState(false);
+  const [readOnlyTooltipOpen, setReadOnlyTooltipOpen] = useState(false);
+  const [dockAutoHidden, setDockAutoHidden] = useState(false);
+  const [dockTooltip, setDockTooltip] = useState<string | null>(null);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const panActiveRef = useRef(false);
+  const panStartRef = useRef<{ x: number; y: number } | null>(null);
+  const dockTouchedRef = useRef(false);
+  const autoHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dockTooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // M4 Safe Order Execution state
   const [orderSheetAction, setOrderSheetAction] = useState<RemoteOrderAction | null>(null);
@@ -514,13 +614,78 @@ function RemoteChartInner() {
   }, [token, reconnectNonce, requestHostResync]);
 
   useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (mq) {
+      setReducedMotion(mq.matches);
+      const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+      mq.addEventListener?.("change", onChange);
+      return () => mq.removeEventListener?.("change", onChange);
+    }
+    return undefined;
+  }, []);
+
+  useEffect(() => {
     return () => {
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       if (orderBannerTimerRef.current) clearTimeout(orderBannerTimerRef.current);
+      if (autoHideTimerRef.current) clearTimeout(autoHideTimerRef.current);
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+      if (dockTooltipTimerRef.current) clearTimeout(dockTooltipTimerRef.current);
     };
   }, []);
 
+  const wakeDock = useCallback(() => {
+    if (autoHideTimerRef.current) {
+      clearTimeout(autoHideTimerRef.current);
+      autoHideTimerRef.current = null;
+    }
+    setDockAutoHidden(false);
+  }, []);
+
+  const scheduleDockHideAfterPan = useCallback(() => {
+    if (controlsDrawerOpen || checklistDrawerOpen || orderSheetAction !== null || dockTouchedRef.current) {
+      return;
+    }
+    if (autoHideTimerRef.current) clearTimeout(autoHideTimerRef.current);
+    autoHideTimerRef.current = setTimeout(() => {
+      autoHideTimerRef.current = null;
+      if (!dockTouchedRef.current && !controlsDrawerOpen && !checklistDrawerOpen && orderSheetAction === null) {
+        setDockAutoHidden(true);
+      }
+    }, 3000);
+  }, [controlsDrawerOpen, checklistDrawerOpen, orderSheetAction]);
+
+  useEffect(() => {
+    if (controlsDrawerOpen || checklistDrawerOpen || orderSheetAction !== null) {
+      wakeDock();
+    }
+  }, [controlsDrawerOpen, checklistDrawerOpen, orderSheetAction, wakeDock]);
+
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setStatusPopoverOpen(false);
+      setReadOnlyTooltipOpen(false);
+      setDockTooltip(null);
+      setControlsDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, []);
+
   const hasInitialSnap = snap !== null;
+
+  useEffect(() => {
+    if (!hasInitialSnap || !chartRef.current) return;
+    chartRef.current.applyOptions({
+      rightPriceScale: {
+        scaleMargins: {
+          top: 0.14,
+          bottom: dockAutoHidden || conn === "ended" ? 0.1 : 0.22,
+        },
+      },
+    });
+  }, [dockAutoHidden, hasInitialSnap, conn]);
 
   // Create chart ONLY AFTER the first snapshot arrives (zero flash of defaults)
   useEffect(() => {
@@ -1319,9 +1484,6 @@ function RemoteChartInner() {
   const pillGlass = pal.darkBg
     ? "border-white/[0.11] bg-[#141418]/86 text-white"
     : "border-black/[0.08] bg-white/90 text-[#15130f]";
-  const dockBg = pal.darkBg
-    ? "border-white/[0.10] bg-[#0e1016] text-white"
-    : "border-black/[0.08] bg-[#f5f4f0] text-[#15130f]";
 
   const pairedSymbols = useMemo(() => {
     const fromInst = snap?.availableInstruments?.filter(Boolean) ?? [];
@@ -1339,20 +1501,61 @@ function RemoteChartInner() {
     conn === "connected" &&
     (snap?.status === "paused" || snap?.status === "running");
 
+  const startLongPress = (label: string) => {
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = setTimeout(() => {
+      setDockTooltip(label);
+      if (dockTooltipTimerRef.current) clearTimeout(dockTooltipTimerRef.current);
+      dockTooltipTimerRef.current = setTimeout(() => setDockTooltip(null), 1600);
+    }, 450);
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
   return (
     <div
       className="relative flex h-[100dvh] w-screen flex-col overflow-hidden select-none transition-colors duration-200"
       style={{
         backgroundColor: surfaceBg,
         color: pal.darkBg ? "#ffffff" : "#15130f",
-        fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', sans-serif",
-        paddingTop: "env(safe-area-inset-top)",
-        paddingLeft: "env(safe-area-inset-left)",
-        paddingRight: "env(safe-area-inset-right)",
+        fontFamily: '-apple-system, "SF Pro Text", "SF Pro Display", Inter, system-ui, sans-serif',
       }}
     >
-      {/* Dedicated chart pan region — physically separated above the bottom control dock */}
-      <div className="relative flex-1 min-h-0 w-full overflow-hidden">
+      {/* Full-bleed edge-to-edge chart viewport */}
+      <div
+        className="relative flex-1 min-h-0 w-full overflow-hidden"
+        onPointerDownCapture={(e) => {
+          panActiveRef.current = true;
+          panStartRef.current = { x: e.clientX, y: e.clientY };
+          wakeDock();
+          if (!(e.target as HTMLElement | null)?.closest("[data-remote-top-popover]")) {
+            setStatusPopoverOpen(false);
+            setReadOnlyTooltipOpen(false);
+          }
+        }}
+        onPointerMoveCapture={(e) => {
+          if (!panActiveRef.current || !panStartRef.current) return;
+          if (Math.hypot(e.clientX - panStartRef.current.x, e.clientY - panStartRef.current.y) > 8) {
+            scheduleDockHideAfterPan();
+          }
+        }}
+        onPointerUpCapture={() => {
+          panActiveRef.current = false;
+          panStartRef.current = null;
+        }}
+        onPointerCancelCapture={() => {
+          panActiveRef.current = false;
+          panStartRef.current = null;
+        }}
+        onWheelCapture={() => {
+          scheduleDockHideAfterPan();
+        }}
+      >
         {hasInitialSnap ? (
           <div ref={containerRef} className="h-full w-full" />
         ) : (
@@ -1376,90 +1579,162 @@ function RemoteChartInner() {
           </div>
         )}
 
-        {/* Top-left floating symbol + price + status pill */}
+        {/* Merged Top-left Status Pill + quiet Read-only Lock Chip (respects safe-area-inset-*) */}
         {hasInitialSnap && (
           <div
-            data-sync-status={conn}
-            data-sync-mode={syncMode}
-            data-slow-connection={syncMode === "poll" ? "true" : "false"}
-            data-sync-lag-ms={lastLagMs ?? ""}
-            data-sync-payload-bytes={lastPayloadBytes}
-            data-sync-seq={snap.seq ?? ""}
-            data-sync-kind={lastUpdateKind}
-            data-sync-view-mode={viewMode}
-            data-sync-resync-count={resyncCount}
-            data-sync-replay-time={snap.currentTime}
-            data-sync-candle-index={snap.candleIndex ?? ""}
-            data-sync-last-bar={lastCandle?.time ?? ""}
-            data-sync-concepts-enabled={conceptEnabled ? "true" : "false"}
-            data-sync-concept-count={displayedOverlay.concepts.length}
-            data-sync-smt-count={smtCount}
-            data-sync-reaction-count={displayedOverlay.reactions.length}
-            data-sync-grade={checklist?.grade ?? "NONE"}
-            data-sync-practice-hidden={hiddenForPractice ? "true" : "false"}
-            data-sync-allow-orders={ordersAllowed ? "true" : "false"}
-            data-sync-paused-for-confirm={snap.pausedForConfirm ? "true" : "false"}
-            data-sync-open-qty={openPositionQty}
-            data-sync-last-order-rtt-ms={lastOrderRttMs ?? ""}
-            data-sync-smt-feedback-events={smtFeedbackProfile?.events.length ?? 0}
-            className={`absolute left-2.5 top-2.5 z-20 flex max-w-[calc(100%-122px)] items-center gap-1.5 rounded-full border px-2.5 py-1.5 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.28)] ${pillGlass}`}
+            data-remote-top-popover
+            className="absolute z-20 flex max-w-[calc(100%-76px)] items-center gap-1.5"
+            style={{
+              top: "calc(env(safe-area-inset-top) + 10px)",
+              left: "calc(env(safe-area-inset-left) + 12px)",
+            }}
           >
-            <span
-              className={`h-2 w-2 rounded-full shrink-0 ${conn === "reconnecting" ? "animate-pulse" : ""}`}
-              style={{ backgroundColor: statusColor }}
-            />
-            <span className="text-[12px] font-semibold tracking-[-0.01em] whitespace-nowrap">
-              {`${snap.symbol} · ${snap.timeframe}`}
-            </span>
-            {lastCandle && (
-              <span className="text-[12px] font-medium tabular-nums opacity-75 whitespace-nowrap">
-                {lastPriceStr}
-              </span>
-            )}
-            <span
-              className="text-[11px] font-medium whitespace-nowrap"
-              style={{ color: statusColor }}
-            >
-              {statusLabel}
-            </span>
-            {syncMode === "poll" && (
-              <span
-                data-testid="remote-slow-connection"
-                className="shrink-0 rounded-full border border-[#FF9F0A]/35 bg-[#FF9F0A]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#FFD60A] whitespace-nowrap"
-              >
-                Slow
-              </span>
-            )}
-            {conn === "disconnected" && (
+            <div className="relative min-w-0">
               <button
                 type="button"
-                onClick={() => setReconnectNonce((n) => n + 1)}
-                className="ml-1 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white"
+                onClick={() => {
+                  setStatusPopoverOpen((o) => !o);
+                  setReadOnlyTooltipOpen(false);
+                }}
+                aria-expanded={statusPopoverOpen}
+                data-testid="remote-status-pill"
+                data-sync-status={conn}
+                data-sync-mode={syncMode}
+                data-slow-connection={syncMode === "poll" ? "true" : "false"}
+                data-sync-lag-ms={lastLagMs ?? ""}
+                data-sync-payload-bytes={lastPayloadBytes}
+                data-sync-seq={snap.seq ?? ""}
+                data-sync-kind={lastUpdateKind}
+                data-sync-view-mode={viewMode}
+                data-sync-resync-count={resyncCount}
+                data-sync-replay-time={snap.currentTime}
+                data-sync-candle-index={snap.candleIndex ?? ""}
+                data-sync-last-bar={lastCandle?.time ?? ""}
+                data-sync-concepts-enabled={conceptEnabled ? "true" : "false"}
+                data-sync-concept-count={displayedOverlay.concepts.length}
+                data-sync-smt-count={smtCount}
+                data-sync-reaction-count={displayedOverlay.reactions.length}
+                data-sync-grade={checklist?.grade ?? "NONE"}
+                data-sync-practice-hidden={hiddenForPractice ? "true" : "false"}
+                data-sync-allow-orders={ordersAllowed ? "true" : "false"}
+                data-sync-paused-for-confirm={snap.pausedForConfirm ? "true" : "false"}
+                data-sync-open-qty={openPositionQty}
+                data-sync-last-order-rtt-ms={lastOrderRttMs ?? ""}
+                data-sync-smt-feedback-events={smtFeedbackProfile?.events.length ?? 0}
+                className="flex h-8 max-w-full items-center gap-2 rounded-full border border-white/[0.08] bg-[#141418]/72 px-3 text-[12px] font-medium text-white/92 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition-[background-color,transform] duration-[150ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97]"
               >
-                Retry
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 ${conn === "reconnecting" ? "animate-pulse" : ""}`}
+                  style={{
+                    backgroundColor:
+                      conn === "connected" ? "#30D158" : conn === "reconnecting" ? "#F59E0B" : "#F87171",
+                  }}
+                />
+                <span className="truncate whitespace-nowrap font-semibold tracking-[-0.01em] text-white/92">
+                  {snap.symbol} · {snap.timeframe}
+                  {lastCandle ? (
+                    <span className="font-medium tabular-nums text-white/70"> · {lastPriceStr}</span>
+                  ) : null}
+                </span>
+                {conn === "disconnected" && (
+                  <span className="shrink-0 text-[11px] font-normal text-white/55">Reconnecting…</span>
+                )}
+                {syncMode === "poll" && (
+                  <span
+                    data-testid="remote-slow-connection"
+                    title="Slow connection"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#F59E0B]"
+                  />
+                )}
               </button>
+
+              {statusPopoverOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Host connection status"
+                  className="absolute left-0 top-[calc(100%+8px)] w-[240px] rounded-[16px] border border-white/[0.08] bg-[#141418]/92 px-3.5 py-3 text-[12px] text-white/92 shadow-[0_16px_42px_rgba(0,0,0,0.55)] backdrop-blur-2xl"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-white/92">
+                      {conn === "connected"
+                        ? "Connected to host"
+                        : conn === "reconnecting"
+                          ? "Reconnecting…"
+                          : "Disconnected"}
+                    </span>
+                    <span className="text-[11px] text-white/55">
+                      {snap.playing ? "Playing" : "Paused"}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11.5px] text-white/55 tabular-nums">
+                    {snap.symbol} · {snap.timeframe} · {snap.speed}× ·{" "}
+                    {syncMode === "poll" ? "Poll fallback" : "Live sync"}
+                  </p>
+                  {conn === "disconnected" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReconnectNonce((n) => n + 1);
+                        setStatusPopoverOpen(false);
+                      }}
+                      className="mt-2.5 flex h-8 w-full items-center justify-center rounded-full bg-white/10 text-[12px] font-medium text-white/92 transition hover:bg-white/15 active:scale-[0.97]"
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {!ordersAllowed && (
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  data-testid="remote-orders-disabled"
+                  onClick={() => {
+                    setReadOnlyTooltipOpen((o) => !o);
+                    setStatusPopoverOpen(false);
+                  }}
+                  aria-label="Read-only: orders are disabled by the host"
+                  className="flex h-8 items-center gap-1 px-2 text-[11px] font-medium text-white/35 transition-colors hover:text-white/60 active:scale-[0.96]"
+                >
+                  <ResolveRemoteIcon name="lock" size={13} />
+                  <span className="hidden min-[380px]:inline">Read-only</span>
+                </button>
+                {readOnlyTooltipOpen && (
+                  <div
+                    role="tooltip"
+                    className="absolute left-0 top-[calc(100%+8px)] w-max max-w-[220px] rounded-[12px] border border-white/[0.08] bg-[#141418]/92 px-3 py-2 text-[11.5px] font-medium text-white/85 shadow-[0_12px_32px_rgba(0,0,0,0.5)] backdrop-blur-2xl"
+                  >
+                    Orders are disabled by the host
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
 
-        {/* Top-right Free Pan / Re-sync View toggle */}
+        {/* Top-right Free Pan / Re-sync icon pill (32px, safe-area inset) */}
         {hasInitialSnap && conn !== "ended" && (
           <button
             type="button"
             onClick={handleToggleViewMode}
             aria-pressed={viewMode === "free"}
+            aria-label={viewMode === "free" ? "Re-sync view" : "Free pan"}
+            title="Free pan"
             data-testid="remote-view-toggle"
-            className={`absolute right-2.5 top-2.5 z-20 flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.28)] transition active:scale-[0.95] ${
+            style={{
+              top: "calc(env(safe-area-inset-top) + 10px)",
+              right: "calc(env(safe-area-inset-right) + 12px)",
+            }}
+            className={`absolute z-20 flex h-8 min-w-[32px] items-center justify-center rounded-full border px-2.5 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition-[background-color,border-color,color,transform] duration-[150ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.96] ${
               viewMode === "free"
-                ? "border-[#FACC15]/45 bg-[#FACC15]/20 text-[#FDE047]"
-                : pillGlass
+                ? "border-[#EAB308]/45 bg-[#EAB308]/16 text-[#FDE047]"
+                : "border-white/[0.08] bg-[#141418]/72 text-white/85"
             }`}
           >
-            <span
-              className="h-1.5 w-1.5 rounded-full shrink-0"
-              style={{ backgroundColor: viewMode === "free" ? "#FACC15" : "#30D158" }}
-            />
-            <span>{viewMode === "free" ? "Re-sync" : "Free Pan"}</span>
+            <ResolveRemoteIcon name="hand" size={16} />
+            <span className="sr-only">{viewMode === "free" ? "Re-sync" : "Free Pan"}</span>
           </button>
         )}
 
@@ -1467,7 +1742,11 @@ function RemoteChartInner() {
         {hasInitialSnap && openPositionQty > 0 && conn !== "ended" && (
           <div
             data-testid="remote-position-strip"
-            className={`absolute left-2.5 top-12 z-20 flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-semibold backdrop-blur-xl shadow-md ${
+            style={{
+              top: "calc(env(safe-area-inset-top) + 50px)",
+              left: "calc(env(safe-area-inset-left) + 12px)",
+            }}
+            className={`absolute z-20 flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-semibold backdrop-blur-xl shadow-md ${
               openPositionSide === "buy"
                 ? "border-emerald-400/35 bg-emerald-950/80 text-emerald-100"
                 : "border-rose-400/35 bg-rose-950/80 text-rose-100"
@@ -1508,7 +1787,11 @@ function RemoteChartInner() {
               setControlsDrawerOpen(false);
             }}
             data-testid="remote-post-trade-pill"
-            className="absolute left-2.5 top-12 z-20 flex items-center gap-1.5 rounded-full border border-violet-400/40 bg-violet-950/85 px-2.5 py-1 text-[11px] font-semibold text-violet-100 backdrop-blur-xl shadow-md"
+            style={{
+              top: "calc(env(safe-area-inset-top) + 50px)",
+              left: "calc(env(safe-area-inset-left) + 12px)",
+            }}
+            className="absolute z-20 flex items-center gap-1.5 rounded-full border border-violet-400/40 bg-violet-950/85 px-2.5 py-1 text-[11px] font-semibold text-violet-100 backdrop-blur-xl shadow-md"
           >
             <span>Post-Trade Review · {closedReview.planFollowed}</span>
             {closedReview.rrAchieved !== null && (
@@ -1524,7 +1807,11 @@ function RemoteChartInner() {
         {showSingleInstrumentSmtHint && openPositionQty === 0 && !closedReview && conn !== "ended" && (
           <div
             data-testid="remote-smt-hint"
-            className={`absolute left-2.5 top-12 z-20 rounded-full border px-2.5 py-1 text-[10.5px] font-medium backdrop-blur-xl ${pillGlass}`}
+            style={{
+              top: "calc(env(safe-area-inset-top) + 50px)",
+              left: "calc(env(safe-area-inset-left) + 12px)",
+            }}
+            className={`absolute z-20 rounded-full border px-2.5 py-1 text-[10.5px] font-medium backdrop-blur-xl ${pillGlass}`}
           >
             Load a second instrument to see SMT
           </div>
@@ -1536,7 +1823,11 @@ function RemoteChartInner() {
             type="button"
             onClick={() => send({ type: "set-practice-reveal", revealed: !conceptOverlay?.practiceRevealed })}
             data-testid="remote-practice-reveal"
-            className={`absolute right-2.5 top-12 z-20 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold backdrop-blur-xl shadow-md transition active:scale-[0.95] ${
+            style={{
+              top: "calc(env(safe-area-inset-top) + 50px)",
+              right: "calc(env(safe-area-inset-right) + 12px)",
+            }}
+            className={`absolute z-20 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold backdrop-blur-xl shadow-md transition active:scale-[0.95] ${
               hiddenForPractice
                 ? "border-amber-400/50 bg-amber-500/25 text-amber-100"
                 : "border-emerald-400/45 bg-emerald-500/20 text-emerald-200"
@@ -1552,7 +1843,8 @@ function RemoteChartInner() {
             role="status"
             data-testid="remote-order-result"
             data-order-status={orderBanner.status}
-            className={`absolute inset-x-3 bottom-2.5 z-30 flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-[12px] font-semibold backdrop-blur-2xl shadow-[0_12px_32px_rgba(0,0,0,0.55)] ${
+            style={{ bottom: "calc(env(safe-area-inset-bottom) + 84px)" }}
+            className={`absolute inset-x-3 z-30 flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-[12px] font-semibold backdrop-blur-2xl shadow-[0_12px_32px_rgba(0,0,0,0.55)] ${
               orderBanner.status === "filled"
                 ? "border-emerald-400/45 bg-emerald-950/92 text-emerald-100"
                 : "border-rose-400/45 bg-rose-950/92 text-rose-100"
@@ -1574,7 +1866,8 @@ function RemoteChartInner() {
         {cmdNotice && !orderBanner && (
           <div
             role="status"
-            className="absolute bottom-2.5 left-1/2 z-30 -translate-x-1/2 rounded-full border border-[#FF9F0A]/30 bg-[#141418]/94 px-3.5 py-1.5 text-[12px] font-medium text-[#FFD60A] backdrop-blur-xl shadow-lg whitespace-nowrap"
+            style={{ bottom: "calc(env(safe-area-inset-bottom) + 84px)" }}
+            className="absolute left-1/2 z-30 -translate-x-1/2 rounded-full border border-[#FF9F0A]/30 bg-[#141418]/94 px-3.5 py-1.5 text-[12px] font-medium text-[#FFD60A] backdrop-blur-xl shadow-lg whitespace-nowrap"
           >
             {cmdNotice}
           </div>
@@ -1582,50 +1875,97 @@ function RemoteChartInner() {
 
         {/* Compact active SMT feedback profile strip with 1-tap Reset */}
         {conceptOverlayVisible && conn !== "ended" && !selectedConcept && !checklistDrawerOpen && !controlsDrawerOpen && !orderBanner && !cmdNotice && (
-          <div className="pointer-events-none absolute bottom-9 left-2.5 z-20">
+          <div
+            style={{
+              bottom: "calc(env(safe-area-inset-bottom) + 84px)",
+              left: "calc(env(safe-area-inset-left) + 12px)",
+            }}
+            className="pointer-events-none absolute z-20"
+          >
             <div className="pointer-events-auto">
               <SmtFeedbackStrip profile={smtFeedbackProfile} onReset={handleRemoteSmtReset} compact />
             </div>
           </div>
         )}
 
-        {/* Click-to-Learn bottom sheet */}
-        {selectedConcept && conn !== "ended" && (
-          <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-40">
-            <div className="pointer-events-auto relative">
-              <ConceptLearnPopover
-                concept={selectedConcept}
-                reactions={selectedConceptReactions}
-                pastExampleCount={pastExampleCount}
-                onShowAnotherExample={handleShowAnotherExample}
-                onClose={() => setSelectedConceptId(null)}
-                presentation="sheet"
-                smtFeedbackProfile={smtFeedbackProfile}
-                replayTime={snap?.currentTime}
-                onSmtFeedback={handleRemoteSmtFeedback}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* M4 Controls & Jump Sheet (Timeframe, Instrument, Jump-to-Time, Concept Jump Filter, Concept Engine Controls) */}
+        {/* M4 Controls & Jump Sheet (Bottom sheet in portrait, side popover in landscape, blurred backdrop) */}
         {controlsDrawerOpen && snap && conn !== "ended" && (
-          <section
-            aria-label="Remote Replay and Concept Controls"
-            data-testid="remote-controls-drawer"
-            className="absolute inset-x-2.5 bottom-2.5 z-30 max-h-[72%] overflow-y-auto rounded-2xl border border-white/[0.14] bg-[#0d111a]/96 p-3.5 text-slate-100 shadow-[0_20px_56px_rgba(0,0,0,0.72)] backdrop-blur-2xl"
-          >
-            <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <span className="text-[13px] font-semibold text-white">Chart &amp; Concept Controls</span>
-              <button
-                type="button"
-                onClick={() => setControlsDrawerOpen(false)}
-                aria-label="Close Controls"
-                className="flex h-9 w-9 items-center justify-center rounded-full text-[13px] text-slate-400 hover:bg-white/10 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
+          <>
+            <div
+              aria-hidden
+              onClick={() => setControlsDrawerOpen(false)}
+              className="fixed inset-0 z-[25] bg-black/35 backdrop-blur-sm"
+            />
+            <section
+              aria-label="Remote Replay and Concept Controls"
+              data-testid="remote-controls-drawer"
+              style={{
+                paddingBottom: "calc(env(safe-area-inset-bottom) + 14px)",
+              }}
+              className="fixed inset-x-2.5 bottom-2.5 z-30 max-h-[72dvh] overflow-y-auto rounded-[20px] border border-white/[0.08] bg-[#141418]/92 px-4 pt-2.5 text-white/92 shadow-[0_24px_60px_rgba(0,0,0,0.72)] backdrop-blur-2xl [@media(orientation:landscape)]:inset-x-auto [@media(orientation:landscape)]:right-3 [@media(orientation:landscape)]:top-14 [@media(orientation:landscape)]:bottom-auto [@media(orientation:landscape)]:w-[348px] [@media(orientation:landscape)]:max-h-[calc(100dvh-76px)] [@media(orientation:landscape)]:pb-4"
+            >
+              <div aria-hidden className="mx-auto mb-2.5 h-1 w-9 rounded-full bg-white/25" />
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
+                <span className="text-[13.5px] font-semibold tracking-[-0.01em] text-white/92">
+                  Controls
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setControlsDrawerOpen(false)}
+                  aria-label="Close Controls"
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-[13px] text-white/55 hover:bg-white/10 hover:text-white/92"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Speed & Coach quick row inside sheet (keeps speed accessible at <360px portrait) */}
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-white/55">Speed</span>
+                  {SPEEDS.map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() => send({ type: "set-speed", speed: sp })}
+                      className={`h-8 min-w-[36px] rounded-full px-2 text-[11.5px] font-medium tabular-nums transition active:scale-[0.96] ${
+                        snap.speed === sp
+                          ? "bg-[#EAB308]/16 text-[#FDE047] ring-1 ring-inset ring-[#EAB308]/40"
+                          : "bg-white/[0.06] text-white/65 hover:text-white/92"
+                      }`}
+                    >
+                      {sp}×
+                    </button>
+                  ))}
+                </div>
+                {conceptEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChecklistDrawerOpen((o) => !o);
+                      setControlsDrawerOpen(false);
+                      setSelectedConceptId(null);
+                    }}
+                    aria-expanded={checklistDrawerOpen}
+                    aria-label="Toggle NY 9:30 Checklist and Trade Coach"
+                    data-testid="remote-checklist-toggle"
+                    className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-medium transition active:scale-[0.96] ${
+                      checklistDrawerOpen
+                        ? "border-[#EAB308]/45 bg-[#EAB308]/16 text-[#FDE047]"
+                        : checklistPillTone
+                    }`}
+                  >
+                    <span>NY 9:30 · {checklistPillText}</span>
+                    {(liveCoach || closedReview) && (
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                          liveCoach ? "bg-sky-400" : "bg-violet-400"
+                        }`}
+                      />
+                    )}
+                  </button>
+                )}
+              </div>
 
             {/* Paired Instrument Switch */}
             {pairedSymbols.length > 1 && (
@@ -1869,7 +2209,8 @@ function RemoteChartInner() {
                 </>
               )}
             </div>
-          </section>
+            </section>
+          </>
         )}
 
         {/* Guided NY 9:30 Open Checklist + Live Trade Coach + Post-Trade Review Drawer */}
@@ -2057,202 +2398,221 @@ function RemoteChartInner() {
             ) : null}
           </section>
         )}
-      </div>
-
-      {/* Dedicated Bottom Control Dock (physically below chart canvas — zero overlap with live edge) */}
-      {conn !== "ended" && snap && (
-        <footer
-          data-testid="remote-bottom-dock"
-          className={`shrink-0 border-t px-2.5 pt-2 ${dockBg}`}
-          style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 8px)" }}
-        >
-          {/* Row 1: Safe Order Controls (or explicit host-disabled indicator) */}
-          <div className="mb-2">
-            {!ordersAllowed ? (
+        {/* Floating Apple Control Dock — centered 16px above safe-area bottom, max 360px wide */}
+        {conn !== "ended" && snap && (
+          <footer
+            data-testid="remote-bottom-dock"
+            onPointerEnter={() => {
+              dockTouchedRef.current = true;
+              wakeDock();
+            }}
+            onPointerLeave={() => {
+              dockTouchedRef.current = false;
+              cancelLongPress();
+            }}
+            onPointerDown={() => {
+              dockTouchedRef.current = true;
+              wakeDock();
+            }}
+            onPointerUp={() => {
+              dockTouchedRef.current = false;
+              cancelLongPress();
+            }}
+            onPointerCancel={() => {
+              dockTouchedRef.current = false;
+              cancelLongPress();
+            }}
+            style={{
+              bottom: "calc(env(safe-area-inset-bottom) + 16px)",
+              opacity: dockAutoHidden ? 0.25 : 1,
+              transform: dockAutoHidden && !reducedMotion ? "translateY(8px)" : "translateY(0)",
+              transition: reducedMotion
+                ? "opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1)"
+                : "opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+            }}
+            className="pointer-events-none fixed inset-x-0 z-20 flex flex-col items-center gap-2 px-4"
+          >
+            {dockTooltip && (
               <div
-                data-testid="remote-orders-disabled"
-                className="flex h-10 items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-[11.5px] text-white/60"
+                role="tooltip"
+                className="rounded-full border border-white/[0.08] bg-[#141418]/90 px-3 py-1 text-[11px] font-medium text-white/90 backdrop-blur-xl shadow-lg"
               >
-                <span>Orders disabled by host</span>
-                <span className="text-[10px] uppercase tracking-wider opacity-70">Read-only</span>
+                {dockTooltip}
               </div>
-            ) : (
-              <div className="grid grid-cols-4 gap-1.5">
+            )}
+
+            {ordersAllowed && (
+              <div className="pointer-events-auto flex w-full max-w-[360px] items-center justify-center gap-1.5 rounded-full border border-white/[0.08] bg-[#141418]/72 p-1 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.42)]">
                 <button
                   type="button"
                   disabled={!canTradeNow}
                   onClick={() => setOrderSheetAction("buy")}
                   data-testid="remote-btn-buy"
-                  className="flex h-11 items-center justify-center rounded-xl border border-emerald-400/45 bg-emerald-500/20 text-[12.5px] font-bold text-emerald-100 transition active:scale-[0.96] disabled:opacity-40"
+                  className="flex h-11 flex-1 items-center justify-center rounded-full bg-emerald-500/18 text-[12px] font-semibold text-emerald-200 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
                 >
-                  {isSendingOrder ? "Sending…" : "Buy"}
+                  {isSendingOrder ? "…" : "Buy"}
                 </button>
                 <button
                   type="button"
                   disabled={!canTradeNow}
                   onClick={() => setOrderSheetAction("sell")}
                   data-testid="remote-btn-sell"
-                  className="flex h-11 items-center justify-center rounded-xl border border-rose-400/45 bg-rose-500/20 text-[12.5px] font-bold text-rose-100 transition active:scale-[0.96] disabled:opacity-40"
+                  className="flex h-11 flex-1 items-center justify-center rounded-full bg-rose-500/18 text-[12px] font-semibold text-rose-200 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
                 >
-                  {isSendingOrder ? "Sending…" : "Sell"}
+                  {isSendingOrder ? "…" : "Sell"}
                 </button>
-                <button
-                  type="button"
-                  disabled={!canTradeNow || openPositionQty < 2}
-                  onClick={() => setOrderSheetAction("partial_close")}
-                  data-testid="remote-btn-partial"
-                  className="flex h-11 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 text-[11.5px] font-semibold text-amber-100 transition active:scale-[0.96] disabled:opacity-35"
-                >
-                  Partial
-                </button>
-                <button
-                  type="button"
-                  disabled={!canTradeNow || openPositionQty <= 0}
-                  onClick={() => setOrderSheetAction("close")}
-                  data-testid="remote-btn-close"
-                  className="flex h-11 items-center justify-center rounded-xl border border-white/15 bg-white/[0.07] text-[11.5px] font-semibold text-white transition active:scale-[0.96] disabled:opacity-35"
-                >
-                  Close
-                </button>
+                {openPositionQty >= 2 && (
+                  <button
+                    type="button"
+                    disabled={!canTradeNow}
+                    onClick={() => setOrderSheetAction("partial_close")}
+                    data-testid="remote-btn-partial"
+                    className="flex h-11 items-center justify-center rounded-full bg-amber-500/15 px-3 text-[11.5px] font-medium text-amber-200 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
+                  >
+                    Partial
+                  </button>
+                )}
+                {openPositionQty > 0 && (
+                  <button
+                    type="button"
+                    disabled={!canTradeNow}
+                    onClick={() => setOrderSheetAction("close")}
+                    data-testid="remote-btn-close"
+                    className="flex h-11 items-center justify-center rounded-full bg-white/[0.08] px-3 text-[11.5px] font-medium text-white/90 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
+                  >
+                    Close
+                  </button>
+                )}
               </div>
             )}
-          </div>
 
-          {/* Row 2: One-handed Replay, Concept Jump, Speed, Checklist & Controls (fits 390px cleanly) */}
-          <div className={`grid gap-1 ${conceptEnabled ? "grid-cols-8" : "grid-cols-7"}`}>
-            <button
-              type="button"
-              onClick={() => send({ type: "jump-concept", direction: "prev", filter: jumpFilter })}
-              aria-label="Jump to previous concept"
-              data-testid="remote-btn-prev-concept"
-              className="flex h-11 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-white/85 active:scale-[0.94]"
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M7.5 4L3.5 8L7.5 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                <circle cx="11.5" cy="8" r="2" fill="#FACC15" />
-              </svg>
-            </button>
+            {/* Main 56px Translucent Dock Pill */}
+            <div className="pointer-events-auto flex h-[56px] w-full max-w-[360px] items-center justify-between rounded-full border border-white/[0.08] bg-[#141418]/72 px-1.5 backdrop-blur-2xl shadow-[0_14px_40px_rgba(0,0,0,0.5)]">
+              <button
+                type="button"
+                onClick={() => send({ type: "jump-concept", direction: "prev", filter: jumpFilter })}
+                onPointerDown={() => startLongPress("Skip back")}
+                onPointerUp={cancelLongPress}
+                onPointerCancel={cancelLongPress}
+                title="Skip back"
+                aria-label="Skip back"
+                data-testid="remote-btn-prev-concept"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/85 transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:bg-white/[0.08] hover:text-white active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
+              >
+                <ResolveRemoteIcon name="skipBack" size={20} />
+              </button>
 
-            <button
-              type="button"
-              onClick={() => send({ type: "step-back" })}
-              aria-label="Step back one candle"
-              data-testid="remote-btn-step-back"
-              className="flex h-11 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-white/85 active:scale-[0.94]"
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M10.5 3.5L6 8L10.5 12.5M4.5 3.5V12.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
+              <button
+                type="button"
+                onClick={() => send({ type: "step-back" })}
+                onPointerDown={() => startLongPress("Previous bar")}
+                onPointerUp={cancelLongPress}
+                onPointerCancel={cancelLongPress}
+                title="Previous bar"
+                aria-label="Previous bar"
+                data-testid="remote-btn-step-back"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/85 transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:bg-white/[0.08] hover:text-white active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
+              >
+                <ResolveRemoteIcon name="prevBar" size={20} />
+              </button>
 
-            <button
-              type="button"
-              onClick={() => send({ type: "toggle-play" })}
-              aria-label={snap.playing ? "Pause" : "Play"}
-              data-testid="remote-btn-play"
-              className="flex h-11 items-center justify-center rounded-xl text-[#0B0B0F] transition active:scale-[0.94]"
-              style={{
-                background: snap.playing
-                  ? "linear-gradient(180deg, #34D399, #10B981)"
-                  : "linear-gradient(180deg, #FACC15, #EAB308)",
-              }}
-            >
-              {snap.playing ? (
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <rect x="3.5" y="3" width="3.2" height="10" rx="1" />
-                  <rect x="9.3" y="3" width="3.2" height="10" rx="1" />
-                </svg>
-              ) : (
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <path d="M4.5 3.2C4.5 2.66 5.09 2.32 5.56 2.6L13.1 7.15C13.55 7.42 13.55 8.08 13.1 8.35L5.56 12.9C5.09 13.18 4.5 12.84 4.5 12.3V3.2Z" />
-                </svg>
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => send({ type: "toggle-play" })}
+                onPointerDown={() => startLongPress(snap.playing ? "Pause" : "Play")}
+                onPointerUp={cancelLongPress}
+                onPointerCancel={cancelLongPress}
+                aria-label={snap.playing ? "Pause" : "Play"}
+                title={snap.playing ? "Pause" : "Play"}
+                data-testid="remote-btn-play"
+                className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#EAB308] text-[#0B0B0F] shadow-[0_2px_12px_rgba(234,179,8,0.35)] transition-[transform,filter] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:brightness-105 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
+              >
+                <span
+                  className={`absolute inset-0 flex items-center justify-center transition-all duration-180 ease-[cubic-bezier(0.2,0.8,0.2,1)] ${
+                    snap.playing ? "scale-75 opacity-0" : "scale-100 opacity-100"
+                  }`}
+                >
+                  <ResolveRemoteIcon name="play" size={20} />
+                </span>
+                <span
+                  className={`absolute inset-0 flex items-center justify-center transition-all duration-180 ease-[cubic-bezier(0.2,0.8,0.2,1)] ${
+                    snap.playing ? "scale-100 opacity-100" : "scale-75 opacity-0"
+                  }`}
+                >
+                  <ResolveRemoteIcon name="pause" size={20} />
+                </span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => send({ type: "step-fwd" })}
-              aria-label="Step forward one candle"
-              data-testid="remote-btn-step-fwd"
-              className="flex h-11 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-white/85 active:scale-[0.94]"
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M5.5 3.5L10 8L5.5 12.5M11.5 3.5V12.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
+              <button
+                type="button"
+                onClick={() => send({ type: "step-fwd" })}
+                onPointerDown={() => startLongPress("Next bar")}
+                onPointerUp={cancelLongPress}
+                onPointerCancel={cancelLongPress}
+                title="Next bar"
+                aria-label="Next bar"
+                data-testid="remote-btn-step-fwd"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/85 transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:bg-white/[0.08] hover:text-white active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
+              >
+                <ResolveRemoteIcon name="nextBar" size={20} />
+              </button>
 
-            <button
-              type="button"
-              onClick={() => send({ type: "jump-concept", direction: "next", filter: jumpFilter })}
-              aria-label="Jump to next concept"
-              data-testid="remote-btn-next-concept"
-              className="flex h-11 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-white/85 active:scale-[0.94]"
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <circle cx="4.5" cy="8" r="2" fill="#FACC15" />
-                <path d="M8.5 4L12.5 8L8.5 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
+              <button
+                type="button"
+                onClick={() => send({ type: "jump-concept", direction: "next", filter: jumpFilter })}
+                onPointerDown={() => startLongPress("Skip forward")}
+                onPointerUp={cancelLongPress}
+                onPointerCancel={cancelLongPress}
+                title="Skip forward"
+                aria-label="Skip forward"
+                data-testid="remote-btn-next-concept"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/85 transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:bg-white/[0.08] hover:text-white active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
+              >
+                <ResolveRemoteIcon name="skipFwd" size={20} />
+              </button>
 
-            <button
-              type="button"
-              onClick={cycleSpeed}
-              aria-label="Change replay speed"
-              data-testid="remote-btn-speed"
-              className="flex h-11 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] px-1 text-[12px] font-semibold tabular-nums text-white/90 active:scale-[0.94]"
-            >
-              {snap.speed}×
-            </button>
+              <span aria-hidden className="hidden min-[360px]:block h-5 w-px shrink-0 bg-white/[0.08]" />
 
-            {conceptEnabled && (
+              <button
+                type="button"
+                onClick={cycleSpeed}
+                onPointerDown={() => startLongPress("Replay speed")}
+                onPointerUp={cancelLongPress}
+                onPointerCancel={cancelLongPress}
+                aria-label="Change replay speed"
+                title="Cycle replay speed"
+                data-testid="remote-btn-speed"
+                className="hidden min-[360px]:inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-full px-1.5 text-[12px] font-medium tabular-nums text-white/55 transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:bg-white/[0.06] hover:text-white/92 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
+              >
+                {snap.speed}×
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
-                  setChecklistDrawerOpen((o) => !o);
-                  setControlsDrawerOpen(false);
+                  setControlsDrawerOpen((o) => !o);
+                  setChecklistDrawerOpen(false);
                   setSelectedConceptId(null);
                 }}
-                aria-expanded={checklistDrawerOpen}
-                aria-label="Toggle NY 9:30 Checklist and Trade Coach"
-                data-testid="remote-checklist-toggle"
-                className={`relative flex h-11 items-center justify-center gap-0.5 rounded-xl border px-1 text-[10.5px] font-semibold transition active:scale-[0.94] ${
-                  checklistDrawerOpen
-                    ? "border-amber-400/55 bg-amber-400/25 text-amber-200"
-                    : checklistPillTone
+                onPointerDown={() => startLongPress("Controls & settings")}
+                onPointerUp={cancelLongPress}
+                onPointerCancel={cancelLongPress}
+                aria-expanded={controlsDrawerOpen}
+                aria-label="More controls"
+                title="More controls"
+                data-testid="remote-controls-toggle"
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308] ${
+                  controlsDrawerOpen
+                    ? "bg-[#EAB308]/16 text-[#FDE047]"
+                    : "text-white/75 hover:bg-white/[0.08] hover:text-white/92"
                 }`}
               >
-                <span className="truncate">{checklistPillText}</span>
-                {(liveCoach || closedReview) && (
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                      liveCoach ? "bg-sky-400" : "bg-violet-400"
-                    }`}
-                  />
-                )}
+                <ResolveRemoteIcon name="more" size={20} />
               </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                setControlsDrawerOpen((o) => !o);
-                setChecklistDrawerOpen(false);
-                setSelectedConceptId(null);
-              }}
-              aria-expanded={controlsDrawerOpen}
-              aria-label="Open Chart and Concept Controls"
-              data-testid="remote-controls-toggle"
-              className={`flex h-11 items-center justify-center rounded-xl border text-[15px] transition active:scale-[0.94] ${
-                controlsDrawerOpen
-                  ? "border-sky-400/55 bg-sky-500/20 text-sky-100"
-                  : "border-white/[0.10] bg-white/[0.05] text-white/85"
-              }`}
-            >
-              ⚙
-            </button>
-          </div>
-        </footer>
-      )}
+            </div>
+          </footer>
+        )}
+      </div>
 
       {/* M4 Order Confirmation Sheet (Press-and-Hold 650ms) */}
       {orderSheetAction && snap && lastCandle && conn !== "ended" && (

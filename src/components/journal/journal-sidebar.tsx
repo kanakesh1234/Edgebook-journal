@@ -7,7 +7,7 @@ import { SPRING } from "./journal-ui";
 import { monthLabel, type Lens, type YearNode } from "./journal-model";
 import { cn } from "@/lib/utils";
 
-export type SidebarSetup = { id: string; name: string; count: number };
+export type SidebarSetup = { id: string; name: string; count: number; color?: string };
 export type SidebarLesson = { id: string; title: string; count: number };
 export type SidebarMistake = { key: string; label: string; count: number };
 
@@ -38,9 +38,9 @@ export const Heading = ({ children }: { children: React.ReactNode }) => (
 
 /** The navigator: Library · Dates (Year ▸ Month) · Setups. Selection mirrors the Folder view's path. */
 export function SidebarContent({
-  total, review, tree, path, lens, setups, lessons = [], mistakes = [], onLens, onPath,
+  total, review, replayCount = 0, tree, path, lens, setups, lessons = [], mistakes = [], onLens, onPath,
 }: {
-  total: number; review: number; tree: YearNode[]; path: string; lens: Lens; setups: SidebarSetup[]; lessons?: SidebarLesson[]; mistakes?: SidebarMistake[];
+  total: number; review: number; replayCount?: number; tree: YearNode[]; path: string; lens: Lens; setups: SidebarSetup[]; lessons?: SidebarLesson[]; mistakes?: SidebarMistake[];
   onLens: (l: Lens) => void; onPath: (p: string) => void;
 }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set(tree[0] ? [tree[0].key] : []));
@@ -57,6 +57,9 @@ export function SidebarContent({
       {lens.kind === "ids" && <Row icon="filter" label={lens.label} count={lens.ids.length} selected onClick={() => undefined} />}
       <Row icon="tray" label="All trades" count={total} selected={lens.kind === "all" && !path} onClick={() => { onLens({ kind: "all" }); onPath(""); }} />
       <Row icon="circleHalf" label="Needs review" count={review} selected={lens.kind === "review" && !path} onClick={() => { onLens({ kind: "review" }); onPath(""); }} />
+      {replayCount > 0 && (
+        <Row icon="play" label="Replays" count={replayCount} selected={lens.kind === "replays" && !path} onClick={() => { onLens({ kind: "replays" }); onPath(""); }} />
+      )}
 
       {tree.length > 0 && <Heading>Dates</Heading>}
       {tree.map((y) => {
@@ -90,7 +93,23 @@ export function SidebarContent({
 
       {setups.length > 0 && <Heading>Setups</Heading>}
       {setups.map((s) => (
-        <Row key={s.id} icon="book" label={s.name} count={s.count} selected={lens.kind === "setup" && lens.id === s.id} onClick={() => { onLens({ kind: "setup", id: s.id }); onPath(""); }} />
+        <Row
+          key={s.id}
+          icon={s.color ? undefined : "book"}
+          lead={
+            s.color ? (
+              <span
+                aria-hidden
+                className="mx-1 h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: s.color }}
+              />
+            ) : undefined
+          }
+          label={s.name}
+          count={s.count}
+          selected={lens.kind === "setup" && lens.id === s.id}
+          onClick={() => { onLens({ kind: "setup", id: s.id }); onPath(""); }}
+        />
       ))}
 
       {mistakes.length > 0 && <Heading>Mistakes</Heading>}

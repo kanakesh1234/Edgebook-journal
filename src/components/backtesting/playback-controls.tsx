@@ -34,12 +34,17 @@ export default function PlaybackControls() {
   const playing = useBacktest((s) => s.playing);
   const speed = useBacktest((s) => s.speed);
   const status = useBacktest((s) => s.status);
+  const fundedContinuation = useBacktest((s) => s.fundedContinuation);
   const setPlaying = useBacktest((s) => s.setPlaying);
   const setSpeed = useBacktest((s) => s.setSpeed);
   const advanceClock = useBacktest((s) => s.advanceClock);
   const stepBack = useBacktest((s) => s.stepBack);
 
-  const isFinished = status === "completed" || status === "breached";
+  const isFinished =
+    status === "completed" ||
+    status === "breached" ||
+    status === "failed" ||
+    (status === "passed" && !fundedContinuation);
 
   return (
     <div className="flex items-center gap-2">

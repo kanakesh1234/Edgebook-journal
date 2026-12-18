@@ -9,8 +9,15 @@ import { getLseApiKey } from "@/lib/server/lse-key";
 const LSE_BASE = "https://api.londonstrategicedge.com/vault";
 
 let cachedSymbols: string[] | null = null;
+let cachedEarliestDates: Record<string, string> = {};
 let cachedAt = 0;
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+function extractIsoDatePrefix(val: unknown): string | null {
+  if (typeof val !== "string") return null;
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(val.trim());
+  return match ? match[1] : null;
+}
 
 export async function GET(request: Request) {
   const me = sessionEmail(request);
@@ -28,7 +35,10 @@ export async function GET(request: Request) {
   }
 
   if (cachedSymbols && Date.now() - cachedAt < CACHE_TTL_MS) {
-    return NextResponse.json({ symbols: cachedSymbols });
+    return NextResponse.json({
+      symbols: cachedSymbols,
+      ...(Object.keys(cachedEarliestDates).length > 0 ? { earliestDates: cachedEarliestDates } : {}),
+    });
   }
 
   try {
@@ -59,15 +69,35 @@ const TRADABLE_DATASETS = new Set([
 ]);
 
     let symbols: string[] = [];
+    const earliestDates: Record<string, string> = {};
     if (Array.isArray(raw)) {
       const seen = new Set<string>();
-      for (const item of raw as Array<string | { symbol?: string; ticker?: string; name?: string; dataset?: string }>) {
-        if (typeof item !== "string" && item.dataset && !TRADABLE_DATASETS.has(item.dataset.toLowerCase())) {
+      for (const item of raw as Array<string | Record<string, unknown>>) {
+        if (
+          typeof item !== "string" &&
+          typeof item.dataset === "string" &&
+          !TRADABLE_DATASETS.has(item.dataset.toLowerCase())
+        ) {
           continue;
         }
-        const sym = (typeof item === "string" ? item : item.symbol || item.ticker || "").trim();
+        const rawSym = typeof item === "string" ? item : item.symbol || item.ticker;
+        const sym = typeof rawSym === "string" ? rawSym.trim() : "";
         if (!sym) continue;
         const key = sym.toUpperCase();
+        if (typeof item !== "string") {
+          const minCandidate =
+            extractIsoDatePrefix(item.earliestDate) ??
+            extractIsoDatePrefix(item.earliest_date) ??
+            extractIsoDatePrefix(item.minDate) ??
+            extractIsoDatePrefix(item.min_date) ??
+            extractIsoDatePrefix(item.startDate) ??
+            extractIsoDatePrefix(item.start_date) ??
+            extractIsoDatePrefix(item.start) ??
+            extractIsoDatePrefix(item.from);
+          if (minCandidate && (!earliestDates[key] || minCandidate < earliestDates[key])) {
+            earliestDates[key] = minCandidate;
+          }
+        }
         if (seen.has(key)) continue;
         seen.add(key);
         symbols.push(sym);
@@ -81,9 +111,13 @@ const TRADABLE_DATASETS = new Set([
     }
 
     cachedSymbols = symbols;
+    cachedEarliestDates = earliestDates;
     cachedAt = Date.now();
 
-    return NextResponse.json({ symbols });
+    return NextResponse.json({
+      symbols,
+      ...(Object.keys(cachedEarliestDates).length > 0 ? { earliestDates: cachedEarliestDates } : {}),
+    });
   } catch {
     return NextResponse.json(
       { error: "Failed to fetch catalog from market data provider.", symbols: [] },

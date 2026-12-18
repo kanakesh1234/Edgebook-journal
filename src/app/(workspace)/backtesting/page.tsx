@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
+import { useApp } from "@/lib/store";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 import { PlusIcon } from "@/components/ui/icons";
@@ -11,6 +12,8 @@ import { FilterSortMenu, SearchField, btnPrimary, type MenuGroup } from "@/compo
 import {
   BT_FILTERS,
   BT_SORTS,
+  buildFirmFilterOptions,
+  buildWindowFilterOptions,
   type BtFilter,
   type BtSort,
   type ChallengeInfo,
@@ -35,6 +38,7 @@ export default function BacktestingPage() {
 
 function BacktestingWorkspace() {
   const lab = useLab();
+  const setups = useApp((s) => s.settings.playbook ?? []);
   const sessions = useBacktest((s) => s.sessions);
   const sessionsLoading = useBacktest((s) => s.sessionsLoading);
   const loadSessionList = useBacktest((s) => s.loadSessionList);
@@ -46,6 +50,9 @@ function BacktestingWorkspace() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<BtSort>("recent");
   const [status, setStatus] = useState<BtFilter>("all");
+  const [strategy, setStrategy] = useState<string>("all");
+  const [firm, setFirm] = useState<string>("all");
+  const [windowFilter, setWindowFilter] = useState<string>("all");
   const [selectMode, setSelectMode] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -65,16 +72,47 @@ function BacktestingWorkspace() {
     setQuery("");
     setStatus("all");
     setSort("recent");
+    setStrategy("all");
+    setFirm("all");
+    setWindowFilter("all");
   }, []);
+
+  const firmOptions = useMemo(() => buildFirmFilterOptions(sessions), [sessions]);
+  const windowOptions = useMemo(() => buildWindowFilterOptions(sessions), [sessions]);
+
+  const strategyOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of setups) map.set(s.id, s.name);
+    for (const sess of sessions) {
+      if (sess.strategyId && sess.strategyName && !map.has(sess.strategyId)) {
+        map.set(sess.strategyId, sess.strategyName);
+      }
+    }
+    const items = Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+    return [
+      { id: "all", label: "All strategies" },
+      ...items,
+      { id: "none", label: "No strategy" },
+    ];
+  }, [setups, sessions]);
 
   const groups: MenuGroup[] = useMemo(
     () => [
-      { label: "Status", value: status, options: BT_FILTERS, onChange: (id) => setStatus(id as BtFilter) },
+      { label: "Result / Status", value: status, options: BT_FILTERS, onChange: (id) => setStatus(id as BtFilter) },
+      ...(firmOptions.length > 2
+        ? [{ label: "Prop firm", value: firm, options: firmOptions, onChange: (id: string) => setFirm(id) }]
+        : []),
+      ...(windowOptions.length > 2
+        ? [{ label: "Time window", value: windowFilter, options: windowOptions, onChange: (id: string) => setWindowFilter(id) }]
+        : []),
+      ...(strategyOptions.length > 2
+        ? [{ label: "Strategy", value: strategy, options: strategyOptions, onChange: (id: string) => setStrategy(id) }]
+        : []),
       { label: "Sort by", value: sort, options: BT_SORTS, onChange: (id) => setSort(id as BtSort) },
     ],
-    [status, sort],
+    [status, firm, firmOptions, windowFilter, windowOptions, strategy, strategyOptions, sort],
   );
-  const dirty = status !== "all" || sort !== "recent";
+  const dirty = status !== "all" || sort !== "recent" || strategy !== "all" || firm !== "all" || windowFilter !== "all";
 
   return (
     <div className="w-full pb-28 sm:pb-16">
@@ -133,6 +171,9 @@ function BacktestingWorkspace() {
           query={query}
           sort={sort}
           status={status}
+          strategy={strategy}
+          firm={firm}
+          windowFilter={windowFilter}
           onClear={clear}
           selectMode={selectMode}
           onSelectModeChange={setSelectMode}

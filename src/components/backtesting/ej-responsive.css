@@ -119,7 +119,8 @@
     border-color: color-mix(in srgb, var(--tv-down) 35%, transparent);
     background: color-mix(in srgb, var(--tv-down) 12%, transparent);
   }
-  .tv-session-name {
+  .tv-session-name,
+  .tv-strategy-tag {
     display: none;
   }
   .tv-hide-sm {
@@ -377,7 +378,8 @@
     padding: 0 10px;
     gap: 4px;
   }
-  .tv-session-name {
+  .tv-session-name,
+  .tv-strategy-tag {
     display: none;
   }
   .tv-account {
@@ -426,6 +428,11 @@
     justify-content: flex-start;
     height: 34px;
     padding: 0 10px;
+  }
+  .tv-paper-bar.is-prop-bar {
+    height: auto;
+    min-height: 52px;
+    padding: 6px 14px;
   }
   .tv-paper-title {
     margin-left: 0;

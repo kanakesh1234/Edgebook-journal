@@ -41,6 +41,14 @@ import {
 } from "@/components/ui/icons";
 import { Segmented, StatusPill, useRetained } from "./lab-ui";
 import { FirmLogo } from "./firm-logo";
+import {
+  buildPlanFamilies,
+  compactUsd,
+  parsePlanVariant,
+  summarizeFirm,
+  type FirmCardSummary,
+  type ParsedPlanInfo,
+} from "./prop-firm-picker";
 import "@/components/lessons/lessons.css";
 
 export type FormState = { mode: "new" } | { mode: "edit"; challenge: Challenge };
@@ -85,13 +93,6 @@ const stepTransitionVariants: Variants = {
 
 const num = (v: string) => v.replace(/[^\d.]/g, "");
 const intOnly = (v: string) => v.replace(/[^\d]/g, "");
-const compactUsd = (n: number) => {
-  const abs = Math.abs(n);
-  const sign = n < 0 ? "-" : "";
-  if (abs >= 1000 && abs % 1000 === 0) return `${sign}$${abs / 1000}K`;
-  if (abs >= 1000 && (abs * 2) % 1000 === 0) return `${sign}$${(abs / 1000).toFixed(1)}K`;
-  return `${sign}$${abs.toLocaleString("en-US")}`;
-};
 const fullUsd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 
 function ChevronDownIcon({ className }: { className?: string }) {
@@ -100,127 +101,6 @@ function ChevronDownIcon({ className }: { className?: string }) {
       <path d="m6 9 6 6 6-6" />
     </svg>
   );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Firm summary stats for Step 1 cards                                */
-/* ------------------------------------------------------------------ */
-
-interface FirmCardSummary {
-  plans: string[];
-  sizeRange: string;
-  drawdownLabel: string;
-  dailyLossRange: string;
-  minDaysRange: string;
-}
-
-interface ParsedPlanInfo {
-  family: string;
-  subLabel: string | null;
-  isConsistencyAddon: boolean;
-  addonConsistencyPct: number | null;
-}
-
-function parsePlanVariant(preset: PropPreset, firmPlanNames: Set<string>): ParsedPlanInfo {
-  let raw = preset.planName.trim();
-  let isConsistencyAddon = false;
-  let addonConsistencyPct: number | null = null;
-
-  // Pattern A: "LucidFlex (50% consistency add-on)", "LucidDaily EOD (50% consistency add-on)"
-  const parenMatch = raw.match(/\s*\((\d+)%\s+consistency(?:\s+add-on)?\)\s*$/i);
-  if (parenMatch) {
-    isConsistencyAddon = true;
-    addonConsistencyPct = Number(parenMatch[1]) || preset.consistencyLimitPct;
-    raw = raw.slice(0, parenMatch.index).trim();
-  } else if (/\s+Consistency\s*$/i.test(raw)) {
-    // Pattern B: "XFA Consistency" when base "XFA" exists in the same firm
-    const baseCandidate = raw.replace(/\s+Consistency\s*$/i, "").trim();
-    if (firmPlanNames.has(baseCandidate)) {
-      isConsistencyAddon = true;
-      addonConsistencyPct = preset.consistencyLimitPct;
-      raw = baseCandidate;
-    }
-  }
-
-  let family = raw;
-  let subLabel: string | null = null;
-
-  // Group multi-phase / funded suffixes under one base family
-  const phaseMatch = raw.match(
-    /^(.+?)\s+(Phase\s+\d+|Step\s+\d+|Funded|Challenge|Verification|FTMO Account|Pro Trader)$/i,
-  );
-  if (phaseMatch && phaseMatch[1].trim().length >= 2) {
-    family = phaseMatch[1].trim();
-    subLabel = phaseMatch[2].trim();
-  } else {
-    // Group EOD / Intraday siblings under their base family (e.g. "LucidDaily EOD" / "LucidDaily Intraday")
-    const ddMatch = raw.match(/^(.+?)\s+(EOD|Intraday)$/i);
-    if (ddMatch && ddMatch[1].trim().length >= 3) {
-      const base = ddMatch[1].trim();
-      const hasSibling =
-        firmPlanNames.has(base) ||
-        (firmPlanNames.has(`${base} EOD`) && firmPlanNames.has(`${base} Intraday`));
-      if (hasSibling) {
-        family = base;
-        subLabel = ddMatch[2];
-      }
-    }
-  }
-
-  return { family, subLabel, isConsistencyAddon, addonConsistencyPct };
-}
-
-function summarizeFirm(firmId: string): FirmCardSummary {
-  const presets = presetsForFirm(firmId);
-  const rawNames = new Set(presets.map((p) => p.planName.trim()));
-  const planSet = new Set<string>();
-  let minSize = Infinity;
-  let maxSize = 0;
-  let minDll = Infinity;
-  let maxDll = 0;
-  let minDays = Infinity;
-  let maxDays = 0;
-  const ddModes = new Set<string>();
-
-  for (const p of presets) {
-    planSet.add(parsePlanVariant(p, rawNames).family);
-    if (p.startingBalance < minSize) minSize = p.startingBalance;
-    if (p.startingBalance > maxSize) maxSize = p.startingBalance;
-    if (p.drawdownMode === "static") ddModes.add("Static");
-    else if (p.trailingBasis === "eod") ddModes.add("EOD");
-    else ddModes.add("Intraday");
-    if (p.dailyLossLimit != null && p.dailyLossLimit > 0) {
-      if (p.dailyLossLimit < minDll) minDll = p.dailyLossLimit;
-      if (p.dailyLossLimit > maxDll) maxDll = p.dailyLossLimit;
-    }
-    if (p.minTradingDays != null && p.minTradingDays > 0) {
-      if (p.minTradingDays < minDays) minDays = p.minTradingDays;
-      if (p.minTradingDays > maxDays) maxDays = p.minTradingDays;
-    }
-  }
-
-  const sizeRange =
-    minSize === Infinity
-      ? "Custom"
-      : minSize === maxSize
-        ? compactUsd(minSize)
-        : `${compactUsd(minSize)}–${compactUsd(maxSize)}`;
-  const dailyLossRange =
-    minDll === Infinity
-      ? "None"
-      : minDll === maxDll
-        ? compactUsd(minDll)
-        : `${compactUsd(minDll)}–${compactUsd(maxDll)}`;
-  const minDaysRange =
-    minDays === Infinity ? "None" : minDays === maxDays ? `${minDays}d` : `${minDays}–${maxDays}d`;
-
-  return {
-    plans: [...planSet],
-    sizeRange,
-    drawdownLabel: [...ddModes].slice(0, 2).join(" · ") || "Trailing",
-    dailyLossRange,
-    minDaysRange,
-  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -863,93 +743,10 @@ function WizardCanvas({
     [firmPresets],
   );
 
-  const planFamilies = useMemo(() => {
-    const filtered = firmPresets;
-
-    type SubBucket = {
-      key: string;
-      track: PlanTrack;
-      subLabel: string | null;
-      basePresets: PropPreset[];
-      addonMap: Map<number, PropPreset[]>;
-    };
-    type FamilyBucket = {
-      family: string;
-      tracks: Set<PlanTrack>;
-      subs: Map<string, SubBucket>;
-    };
-
-    const famMap = new Map<string, FamilyBucket>();
-    for (const p of filtered) {
-      const parsed = parsePlanVariant(p, firmPlanNameSet);
-      let fam = famMap.get(parsed.family);
-      if (!fam) {
-        fam = { family: parsed.family, tracks: new Set<PlanTrack>(), subs: new Map() };
-        famMap.set(parsed.family, fam);
-      }
-      fam.tracks.add(p.planTrack);
-
-      const subKey = `${p.planTrack}::${parsed.subLabel ?? ""}`;
-      let sub = fam.subs.get(subKey);
-      if (!sub) {
-        sub = {
-          key: subKey,
-          track: p.planTrack,
-          subLabel: parsed.subLabel,
-          basePresets: [],
-          addonMap: new Map(),
-        };
-        fam.subs.set(subKey, sub);
-      }
-
-      if (parsed.isConsistencyAddon) {
-        const pct = parsed.addonConsistencyPct ?? p.consistencyLimitPct ?? 0;
-        const list = sub.addonMap.get(pct) ?? [];
-        list.push(p);
-        sub.addonMap.set(pct, list);
-      } else {
-        sub.basePresets.push(p);
-      }
-    }
-
-    return [...famMap.values()].map((fam) => {
-      const multiTrack = fam.tracks.size > 1;
-      const subVariants = [...fam.subs.values()].map((sub) => {
-        const trackTag =
-          sub.track === "instant" ? "Instant" : sub.track === "funded" ? "Funded" : "Evaluation";
-        let label = sub.subLabel ?? trackTag;
-        if (sub.subLabel && multiTrack) {
-          const impliesStage = /funded|account|pro trader/i.test(sub.subLabel);
-          if (!impliesStage) {
-            label = `${sub.track === "evaluation" ? "Eval" : trackTag} · ${sub.subLabel}`;
-          }
-        }
-        const addonOptions = [...sub.addonMap.entries()]
-          .sort((a, b) => a[0] - b[0])
-          .map(([pct, presets]) => ({ pct, presets }));
-        return {
-          key: sub.key,
-          label,
-          track: sub.track,
-          basePresets: sub.basePresets,
-          addonOptions,
-        };
-      });
-      const primaryTrack: PlanTrack = fam.tracks.has("evaluation")
-        ? "evaluation"
-        : fam.tracks.has("funded")
-          ? "funded"
-          : "instant";
-      return {
-        key: fam.family,
-        family: fam.family,
-        primaryTrack,
-        hasMultipleTracks: multiTrack,
-        hasConsistencyVariants: subVariants.some((s) => s.addonOptions.length > 0),
-        subVariants,
-      };
-    });
-  }, [firmPresets, firmPlanNameSet]);
+  const planFamilies = useMemo(
+    () => (firmId ? buildPlanFamilies(firmId) : []),
+    [firmId],
+  );
 
   const currentFamilyKey = useMemo(() => {
     if (planFamilies.some((f) => f.key === selectedPlanTab)) return selectedPlanTab;

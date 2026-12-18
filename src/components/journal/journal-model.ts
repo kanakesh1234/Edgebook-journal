@@ -16,7 +16,7 @@ export type SortKey = "newest" | "oldest" | "best" | "worst" | "rr" | "mistake";
 export type MistakeFilter = string;
 export type ViewMode = "list" | "grid" | "folders";
 export type Lens =
-  | { kind: "all" } | { kind: "review" } | { kind: "setup"; id: string } | { kind: "lesson"; id: string }
+  | { kind: "all" } | { kind: "review" } | { kind: "replays" } | { kind: "setup"; id: string } | { kind: "lesson"; id: string }
   /** Trades carrying one classified recurring mistake (see lib/review/mistakes). */
   | { kind: "mistake"; key: string }
   /** An explicit set of trades, e.g. the evidence behind a review row. */

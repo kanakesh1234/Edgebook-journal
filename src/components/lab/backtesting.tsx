@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { BacktestSessionSummary } from "@/lib/backtesting/types";
+import { useApp } from "@/lib/store";
+import { resolveReplayStrategy } from "@/lib/strategies";
 import { formatMoney, formatPct } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { pnlClass } from "@/components/ui/misc";
 import { CandlestickIcon, PlusIcon, TrashIcon, ArrowRightIcon, CheckIcon, XIcon } from "@/components/ui/icons";
+import { ReplaySessionPills } from "@/components/backtesting/replay-session-pills";
 import { CardMotion, KebabMenu, ResultsLine, SPRING, StatusPill, btn, btnPrimary, btnText, plural } from "./lab-ui";
 import { ago, btStatus, filterSessions, fmtDay, fmtProfitFactor, type BtFilter, type BtSort } from "./lab-model";
 import { useLab } from "./lab-overlays";
@@ -18,6 +21,9 @@ export function BacktestsView({
   query,
   sort,
   status,
+  strategy = "all",
+  firm = "all",
+  windowFilter = "all",
   onClear,
   selectMode: controlledSelectMode,
   onSelectModeChange,
@@ -27,12 +33,18 @@ export function BacktestsView({
   query: string;
   sort: BtSort;
   status: BtFilter;
+  strategy?: string;
+  firm?: string;
+  windowFilter?: string;
   onClear: () => void;
   selectMode?: boolean;
   onSelectModeChange?: (next: boolean) => void;
 }) {
   const lab = useLab();
-  const list = useMemo(() => filterSessions(sessions, query, sort, status), [sessions, query, sort, status]);
+  const list = useMemo(
+    () => filterSessions(sessions, query, sort, status, strategy, firm, windowFilter),
+    [sessions, query, sort, status, strategy, firm, windowFilter],
+  );
   const q = query.trim();
 
   const [uncontrolledSelectMode, setUncontrolledSelectMode] = useState(false);
@@ -275,6 +287,7 @@ function SessionCard({
   onStartSelect: () => void;
 }) {
   const lab = useLab();
+  const setups = useApp((a) => a.settings.playbook ?? []);
   const st = btStatus(s.status);
   const started = s.totalTrades > 0;
   return (
@@ -287,7 +300,24 @@ function SessionCard({
       <div className="lb-card-body">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
-            <StatusPill tone={st.tone}>{st.label}</StatusPill>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusPill tone={st.tone}>{st.label}</StatusPill>
+              <ReplaySessionPills session={s} showResultPill={false} />
+              {(() => {
+                const strategyTag = resolveReplayStrategy(s.strategyId, s.strategyName, setups);
+                if (!strategyTag) return null;
+                return (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-well px-2.5 py-0.5 text-[11.5px] font-medium text-ink">
+                    <span
+                      aria-hidden
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: strategyTag.color }}
+                    />
+                    <span className="max-w-[140px] truncate">{strategyTag.name}</span>
+                  </span>
+                );
+              })()}
+            </div>
             <h3 className="lb-title mt-2.5">
               <button
                 type="button"
@@ -304,6 +334,7 @@ function SessionCard({
             </h3>
             <p className="lb-meta">
               {s.instruments.join(" + ")} · {s.timeframe} · {fmtDay(s.dateRange.start)}
+              {s.failureReason ? ` · ${s.failureReason}` : ""}
             </p>
           </div>
           {selectMode ? (

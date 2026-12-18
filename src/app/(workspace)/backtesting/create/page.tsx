@@ -2,184 +2,612 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
-import { currencySymbol } from "@/lib/format";
-import {
-  Collapse,
-  Disclosure,
-  FLOW_EASE,
-  GlassIconButton,
-  Hint,
-  IconBack,
-  Label,
-  PrimaryButton,
-  StepTitle,
-  TextBox,
-  glass,
-} from "@/components/journal/flow-ui";
+import { currencySymbol, formatMoney } from "@/lib/format";
+import { Collapse, FLOW_EASE } from "@/components/journal/flow-ui";
 import { useApp } from "@/lib/store";
 import { haptic } from "@/lib/haptics";
 import { nyDateKey } from "@/lib/tz";
-import { InstrumentPicker } from "@/components/backtesting/instrument-picker";
+import { formatAutoReplayName } from "@/lib/strategies";
+import { instrumentBySymbol } from "@/lib/backtesting/instruments";
 import {
-  SESSION_LIST,
-  resolvePeriodUtc,
-  sessionById,
+  DEFAULT_MIN_DATE,
+  FULL_MONTHS,
+  clampYearMonth,
+  parseYmdParts,
+  shiftDateByMonths,
+  stepCalendarDay,
+} from "@/lib/backtesting/calendar-dates";
+import { InstrumentPicker } from "@/components/backtesting/instrument-picker";
+import { StrategySelector } from "@/components/backtesting/strategy-selector";
+import { TimeWindowEditor } from "@/components/backtesting/time-window-editor";
+import { WheelColumn, type WheelOption } from "@/components/backtesting/wheel-picker";
+import {
+  ArrowLeftIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from "@/components/ui/icons";
+import {
+  firmMetaById,
+  presetById,
+  presetsForFirm,
+  type PropPreset,
+} from "@/lib/prop-presets";
+import { FirmLogo } from "@/components/lab/firm-logo";
+import {
+  PropFirmPickerModal,
+  buildPlanFamilies,
+} from "@/components/lab/prop-firm-picker";
+import {
+  drawdownTypeLabel,
+  firmMatchesInstrumentScope,
+  loadLastPropSelection,
+  propMarketForInstruments,
+  propRulesFromPreset,
+  saveLastPropSelection,
+} from "@/lib/backtesting/prop-challenge";
+import {
+  DEFAULT_DAILY_WINDOW,
+  countTradingDaysInclusive,
+  formatTimeWindowFooter,
+  resolvePeriodForWindowUtc,
+  validateDailyWindow,
+} from "@/lib/backtesting/time-window";
+import type { TrailingBasis } from "@/lib/types";
+import {
   validateBacktestConfig,
   type ConfigValidationError,
 } from "@/lib/backtesting/sessions";
-import { type AccountType, type BacktestConfig, type DrawdownMode, type SessionId, type Timeframe } from "@/lib/backtesting/types";
+import type {
+  AccountType,
+  BacktestConfig,
+  DailyTimeWindow,
+  DrawdownMode,
+  Timeframe,
+} from "@/lib/backtesting/types";
 import { useBacktest } from "@/lib/backtesting/store";
 
-const MARKETS = SESSION_LIST.filter((x) => x.id !== "custom");
-const TIMEFRAME: Timeframe = "1m"; // changeable on the chart itself
+const TIMEFRAME: Timeframe = "1m";
 
-/* ----------------------------- date helpers ----------------------------- */
-// Calendar days are plain YYYY-MM-DD strings handled in UTC, so the user's own timezone can never shift a day.
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (y: number, m: number, d: number) => `${y}-${pad(m + 1)}-${pad(d)}`;
-const MONTH_FMT = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
-const DAY_FMT = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-const LONG_FMT = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+const MONTH_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const DAY_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const DAY_NO_YEAR_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+const LONG_FMT = new Intl.DateTimeFormat("en-US", {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
 const toUtc = (key: string) => new Date(`${key}T00:00:00Z`);
 const WEEKDAYS = ["M", "T", "W", "T", "F", "S", "S"];
 
-/** Most recent weekday before today (New York), the latest day we offer. */
 function lastTradingDay(): string {
   const d = toUtc(nyDateKey(new Date()));
-  do d.setUTCDate(d.getUTCDate() - 1);
-  while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
-  return d.toISOString().slice(0, 10);
-}
-
-/** The first day of a range that ends on `max` and covers `n` trading days (weekends skipped). */
-function tradingDaysBack(max: string, n: number): string {
-  const d = toUtc(max);
-  let left = n - 1;
-  while (left > 0) {
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) {
     d.setUTCDate(d.getUTCDate() - 1);
-    if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) left--;
   }
   return d.toISOString().slice(0, 10);
 }
 
-const Chevron = ({ dir }: { dir: "l" | "r" }) => (
-  <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d={dir === "l" ? "M14.5 6 8.5 12l6 6" : "M9.5 6l6 6-6 6"} />
-  </svg>
-);
-
-/** Apple-style segmented control: quiet inset track, a raised white pill that glides to the choice. */
-function Seg<T extends string>({ value, options, onChange, layoutId, label }: { value: T; options: { id: T; label: string }[]; onChange: (id: T) => void; layoutId: string; label: string }) {
+function SectionHeading({ children }: { children: string }) {
   return (
-    <div role="tablist" aria-label={label} className="grid h-[50px] w-full rounded-[16px] border border-line/60 bg-well p-[3px] shadow-[inset_0_1px_2px_rgb(0_0_0/0.06)] dark:border-line" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
-      {options.map((o) => {
-        const on = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            role="tab"
-            aria-selected={on}
-            onClick={() => { if (!on) haptic.selection(); onChange(o.id); }}
-            className={cn("relative rounded-[13px] text-[15px] tracking-[-0.01em] transition-colors duration-200", on ? "font-semibold text-ink" : "font-medium text-muted hover:text-ink")}
-          >
-            {on && (
-              <motion.span
-                layoutId={layoutId}
-                transition={{ type: "spring", stiffness: 520, damping: 38 }}
-                className="absolute inset-0 rounded-[13px] bg-raised shadow-[0_1px_1px_rgb(0_0_0/0.06),0_6px_14px_-6px_rgb(0_0_0/0.22)] ring-1 ring-black/[0.05] dark:ring-white/10"
-              />
-            )}
-            <span className="relative">{o.label}</span>
-          </button>
-        );
-      })}
-    </div>
+    <h2 className="text-[12px] font-medium tracking-[-0.005em] text-[var(--eb-text-secondary)]">
+      {children}
+    </h2>
   );
 }
 
-
-
-/** Apple-style range calendar: tap a first day, tap a last day. One tap on the same day = a single day. */
-function RangeCalendar({ from, to, anchored, max, onPick, jump }: { from: string; to: string; anchored: boolean; max: string; onPick: (day: string) => void; /** A new object moves the calendar to that day's month (used by the quick ranges). */ jump?: { day: string; n: number } }) {
-  const seed = toUtc(from || max);
-  const [view, setView] = useState({ y: seed.getUTCFullYear(), m: seed.getUTCMonth() });
-  useEffect(() => {
-    if (!jump) return;
-    const d = toUtc(jump.day);
-    setView({ y: d.getUTCFullYear(), m: d.getUTCMonth() });
-  }, [jump]);
-  const maxD = toUtc(max);
-  const atMax = view.y === maxD.getUTCFullYear() && view.m === maxD.getUTCMonth();
-  const atMin = view.y <= 2010 && view.m === 0;
-
-  const lead = (new Date(Date.UTC(view.y, view.m, 1)).getUTCDay() + 6) % 7; // Monday-first
-  const days = new Date(Date.UTC(view.y, view.m + 1, 0)).getUTCDate();
-  const cells: (number | null)[] = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
-  const go = (delta: number) => setView((v) => { const d = new Date(Date.UTC(v.y, v.m + delta, 1)); return { y: d.getUTCFullYear(), m: d.getUTCMonth() }; });
-  const nav = "grid h-9 w-9 pointer-coarse:h-11 pointer-coarse:w-11 place-items-center rounded-full text-muted transition-colors hover:bg-ink/[0.05] hover:text-ink disabled:pointer-events-none disabled:opacity-30";
-
+function FieldLabel({
+  children,
+  htmlFor,
+}: {
+  children: string;
+  htmlFor?: string;
+}) {
   return (
-    <div className="rounded-[22px] border border-line bg-raised px-2.5 pb-3 pt-2.5 sm:px-4">
-      <div className="mb-1 flex items-center justify-between">
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.p key={`${view.y}-${view.m}`} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.14 }} className="pl-2 text-[16px] font-semibold tracking-[-0.01em] text-ink">
-            {MONTH_FMT.format(new Date(Date.UTC(view.y, view.m, 1)))}
-          </motion.p>
-        </AnimatePresence>
-        <div className="flex items-center gap-0.5">
-          <button type="button" aria-label="Previous month" disabled={atMin} onClick={() => go(-1)} className={nav}><Chevron dir="l" /></button>
-          <button type="button" aria-label="Next month" disabled={atMax} onClick={() => go(1)} className={nav}><Chevron dir="r" /></button>
-        </div>
-      </div>
+    <label
+      htmlFor={htmlFor}
+      className="block text-[12px] font-medium text-[var(--eb-text-secondary)]"
+    >
+      {children}
+    </label>
+  );
+}
 
-      <div className="grid grid-cols-7 pb-1">
-        {WEEKDAYS.map((w, i) => (
-          <span key={i} className="py-1.5 text-center text-[11px] font-semibold uppercase tracking-[0.08em] text-faint">{w}</span>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-7 gap-y-1">
-        {cells.map((d, i) => {
-          if (d === null) return <span key={`b${i}`} />;
-          const key = ymd(view.y, view.m, d);
-          const dow = (lead + d - 1) % 7;
-          const off = dow > 4 || key > max;
-          const isStart = key === from;
-          const isEnd = key === to;
-          const inRange = !!from && !!to && key >= from && key <= to && from !== to;
+function SegmentedControl<T extends string>({
+  value,
+  onChange,
+  options,
+  label,
+  layoutId,
+  compact = false,
+  scrollable = false,
+  className,
+}: {
+  value: T;
+  onChange: (next: T) => void;
+  options: { id: T; label: string }[];
+  label: string;
+  layoutId: string;
+  compact?: boolean;
+  scrollable?: boolean;
+  className?: string;
+}) {
+  const reducedMotion = useReducedMotion();
+  return (
+    <LayoutGroup id={layoutId}>
+      <div
+        role="tablist"
+        aria-label={label}
+        className={cn(
+          "inline-flex items-center rounded-full bg-[var(--eb-bg-fill)] p-1",
+          scrollable
+            ? "max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            : "w-full",
+          className,
+        )}
+      >
+        {options.map((o) => {
+          const on = value === o.id;
           return (
-            <div
-              key={key}
+            <button
+              key={o.id}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              onClick={() => {
+                haptic.selection();
+                onChange(o.id);
+              }}
               className={cn(
-                "relative flex justify-center py-px",
-                inRange && "bg-gold/[0.14]",
-                inRange && (isStart || dow === 0) && "rounded-l-full",
-                inRange && (isEnd || dow === 6) && "rounded-r-full",
+                "eb-interactive eb-focus-ring relative z-10 flex items-center justify-center rounded-full font-medium tracking-[-0.01em] whitespace-nowrap",
+                scrollable ? "shrink-0" : "flex-1",
+                compact ? "min-h-[34px] px-3 text-[12.5px]" : "min-h-[38px] px-3 text-[13px]",
+                on
+                  ? "text-[var(--eb-text-primary)]"
+                  : "text-[var(--eb-text-secondary)] hover:text-[var(--eb-text-primary)]",
               )}
             >
-              <button
-                type="button"
-                disabled={off}
-                aria-label={LONG_FMT.format(toUtc(key))}
-                aria-pressed={isStart || isEnd}
-                onClick={() => { haptic.selection(); onPick(key); }}
-                className={cn(
-                  "grid aspect-square w-full max-w-[2.75rem] place-items-center rounded-full text-[15px] tabular-nums transition-all duration-150 active:scale-[0.92]",
-                  isStart || isEnd
-                    ? "bg-gradient-to-b from-gold-strong to-gold-deep font-semibold text-on-gold shadow-[0_6px_14px_-6px_var(--gold-strong),inset_0_1px_0_rgb(255_255_255/0.28)]"
-                    : off ? "cursor-default text-faint/40" : "text-ink hover:bg-ink/[0.06]",
-                  from && to && anchored && !off && key !== from && "hover:bg-gold/10",
-                )}
-              >
-                {d}
-              </button>
-            </div>
+              {on && (
+                <motion.span
+                  layoutId={`${layoutId}-pill`}
+                  transition={
+                    reducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }
+                  }
+                  className="absolute inset-0 -z-10 rounded-full bg-[var(--eb-bg-elevated)] shadow-[0_1px_4px_rgba(0,0,0,0.28)]"
+                />
+              )}
+              {o.label}
+            </button>
           );
         })}
       </div>
+    </LayoutGroup>
+  );
+}
+
+/**
+ * Single-entry calendar with custom iOS Month/Year scroll-snap wheel popover,
+ * hover range band preview, keyboard navigation, and exact week-row fit (no dead bottom row).
+ */
+function RangeCalendar({
+  from,
+  to,
+  anchored,
+  min,
+  max,
+  todayKey,
+  onPick,
+}: {
+  from: string;
+  to: string;
+  anchored: boolean;
+  min: string;
+  max: string;
+  todayKey: string;
+  onPick: (day: string) => void;
+}) {
+  const minP = parseYmdParts(min) ?? { y: 2010, m: 0, d: 1 };
+  const maxP = parseYmdParts(max) ?? { y: 2026, m: 11, d: 31 };
+  const todayP = parseYmdParts(todayKey) ?? maxP;
+
+  const initialSeed = clampYearMonth(
+    Number((to || from || max).slice(0, 4)),
+    Number((to || from || max).slice(5, 7)) - 1,
+    min,
+    max,
+  );
+
+  const [view, setView] = useState(initialSeed);
+  const [wheelOpen, setWheelOpen] = useState(false);
+  const [hoverDay, setHoverDay] = useState<string | null>(null);
+  const [focusedDay, setFocusedDay] = useState<string>(from || max);
+  const [pendingFocusDay, setPendingFocusDay] = useState<string | null>(null);
+
+  const headerAnchorRef = useRef<HTMLDivElement>(null);
+  const dayButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const reducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    setView((v) => clampYearMonth(v.y, v.m, min, max));
+  }, [min, max]);
+
+  useEffect(() => {
+    if (!anchored) setHoverDay(null);
+  }, [anchored]);
+
+  useEffect(() => {
+    if (!pendingFocusDay) return;
+    const frame = requestAnimationFrame(() => {
+      dayButtonRefs.current[pendingFocusDay]?.focus();
+      setPendingFocusDay(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pendingFocusDay, view]);
+
+  useEffect(() => {
+    if (!wheelOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (headerAnchorRef.current && !headerAnchorRef.current.contains(e.target as Node)) {
+        setWheelOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setWheelOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [wheelOpen]);
+
+  const atMax = view.y > maxP.y || (view.y === maxP.y && view.m >= maxP.m);
+  const atMin = view.y < minP.y || (view.y === minP.y && view.m <= minP.m);
+
+  // Size grid strictly to exact week rows present in this month (5 or 6 rows, zero dead bottom space).
+  const lead = (new Date(Date.UTC(view.y, view.m, 1)).getUTCDay() + 6) % 7;
+  const days = new Date(Date.UTC(view.y, view.m + 1, 0)).getUTCDate();
+  const weekRows = Math.ceil((lead + days) / 7);
+  const cells: (number | null)[] = [
+    ...Array(lead).fill(null),
+    ...Array.from({ length: days }, (_, i) => i + 1),
+  ];
+  while (cells.length < weekRows * 7) cells.push(null);
+
+  const moveMonth = (delta: number) => {
+    setView((v) => clampYearMonth(v.y, v.m + delta, min, max));
+  };
+
+  const monthOptions = useMemo<WheelOption<number>[]>(
+    () =>
+      FULL_MONTHS.map((label, mIdx) => {
+        const disabled =
+          (view.y === minP.y && mIdx < minP.m) ||
+          (view.y === maxP.y && mIdx > maxP.m);
+        return {
+          value: mIdx,
+          label,
+          disabled,
+          searchKey: String(mIdx + 1).padStart(2, "0"),
+        };
+      }),
+    [view.y, minP.y, minP.m, maxP.y, maxP.m],
+  );
+
+  const yearOptions = useMemo<WheelOption<number>[]>(() => {
+    const out: WheelOption<number>[] = [];
+    for (let y = minP.y; y <= maxP.y; y += 1) {
+      out.push({ value: y, label: String(y), searchKey: String(y) });
+    }
+    return out;
+  }, [minP.y, maxP.y]);
+
+  const effectiveRange = useMemo(() => {
+    if (anchored && from && hoverDay) {
+      return hoverDay < from ? [hoverDay, from] : [from, hoverDay];
+    }
+    if (from && to) {
+      return to < from ? [to, from] : [from, to];
+    }
+    return null;
+  }, [anchored, from, to, hoverDay]);
+
+  const viewTransition = reducedMotion
+    ? { duration: 0 }
+    : { duration: 0.16, ease: [0.2, 0.8, 0.2, 1] as const };
+
+  function handleCalendarKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (wheelOpen) return;
+    if (e.key === "PageUp" || e.key === "PageDown") {
+      e.preventDefault();
+      const delta = (e.key === "PageDown" ? 1 : -1) * (e.shiftKey ? 12 : 1);
+      const base =
+        focusedDay && parseYmdParts(focusedDay)
+          ? focusedDay
+          : ymd(view.y, view.m, 1);
+      const nextKey = shiftDateByMonths(base, delta, min, max);
+      if (nextKey) {
+        const np = parseYmdParts(nextKey);
+        if (np) {
+          setView({ y: np.y, m: np.m });
+          setFocusedDay(nextKey);
+          setPendingFocusDay(nextKey);
+        }
+      }
+      return;
+    }
+
+    if (!(e.target as HTMLElement | null)?.closest('[data-cal-day-grid="true"]')) return;
+
+    let dayDelta = 0;
+    if (e.key === "ArrowRight") dayDelta = 1;
+    else if (e.key === "ArrowLeft") dayDelta = -1;
+    else if (e.key === "ArrowDown") dayDelta = 7;
+    else if (e.key === "ArrowUp") dayDelta = -7;
+    if (dayDelta === 0) return;
+
+    e.preventDefault();
+    const fallbackStart =
+      from && from.startsWith(`${view.y}-${pad(view.m + 1)}`)
+        ? from
+        : ymd(view.y, view.m, 1);
+    const seedKey = focusedDay || fallbackStart;
+    const nextKey = stepCalendarDay(seedKey, dayDelta, min, max);
+    if (!nextKey) return;
+    const np = parseYmdParts(nextKey);
+    if (!np) return;
+    if (np.y !== view.y || np.m !== view.m) {
+      setView({ y: np.y, m: np.m });
+    }
+    setFocusedDay(nextKey);
+    setPendingFocusDay(nextKey);
+    if (anchored) setHoverDay(nextKey);
+  }
+
+  return (
+    <div
+      onKeyDown={handleCalendarKeyDown}
+      className="rounded-[20px] bg-[var(--eb-bg-fill)] p-6"
+    >
+      {/* Header: Month/Year custom wheel trigger on left + prev/next arrows on right */}
+      <div className="relative mb-2 flex items-center justify-between gap-2">
+        <div ref={headerAnchorRef} className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              haptic.selection();
+              setWheelOpen((o) => !o);
+            }}
+            aria-expanded={wheelOpen}
+            aria-haspopup="dialog"
+            aria-label={`Choose month and year, currently ${MONTH_FMT.format(new Date(Date.UTC(view.y, view.m, 1)))}`}
+            className="eb-interactive eb-focus-ring inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-2.5 text-[15px] font-semibold tracking-[-0.01em] text-[var(--eb-text-primary)] hover:bg-[var(--eb-bg-fill-hover)]"
+          >
+            <span>{MONTH_FMT.format(new Date(Date.UTC(view.y, view.m, 1)))}</span>
+            <ChevronDownIcon
+              className={cn(
+                "h-4 w-4 text-[var(--eb-text-secondary)] transition-transform duration-200",
+                wheelOpen && "rotate-180 text-[var(--eb-accent)]",
+              )}
+              strokeWidth={1.5}
+            />
+          </button>
+
+          {wheelOpen && (
+            <div
+              role="dialog"
+              aria-label="Month and year picker"
+              className="eb-popover-in absolute left-0 top-[calc(100%+8px)] z-50 w-[min(304px,calc(100vw-48px))] rounded-[20px] bg-[var(--eb-bg-elevated)]/94 p-3 shadow-[var(--eb-shadow-popover)] ring-1 ring-inset ring-[var(--eb-hairline-strong)] backdrop-blur-2xl"
+            >
+              <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-2">
+                <WheelColumn
+                  ariaLabel="Month"
+                  options={monthOptions}
+                  value={view.m}
+                  align="left"
+                  onChange={(nextM) =>
+                    setView((v) => clampYearMonth(v.y, Number(nextM), min, max))
+                  }
+                  onConfirm={() => setWheelOpen(false)}
+                  onClose={() => setWheelOpen(false)}
+                />
+                <WheelColumn
+                  ariaLabel="Year"
+                  options={yearOptions}
+                  value={view.y}
+                  numeric
+                  onChange={(nextY) =>
+                    setView((v) => clampYearMonth(Number(nextY), v.m, min, max))
+                  }
+                  onConfirm={() => setWheelOpen(false)}
+                  onClose={() => setWheelOpen(false)}
+                />
+              </div>
+
+              <div className="mt-2 flex items-center justify-center border-t border-[var(--eb-hairline)] pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic.selection();
+                    const clamped = clampYearMonth(todayP.y, todayP.m, min, max);
+                    setView(clamped);
+                    setWheelOpen(false);
+                  }}
+                  className="eb-interactive eb-focus-ring min-h-[36px] rounded-full px-4 text-[13px] font-medium text-[var(--eb-accent-text)] hover:bg-[var(--eb-accent-tint)]"
+                >
+                  Today
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label="Previous month"
+            disabled={atMin}
+            onClick={() => {
+              haptic.selection();
+              moveMonth(-1);
+            }}
+            className="eb-interactive eb-focus-ring grid h-11 w-11 place-items-center rounded-full text-[var(--eb-text-secondary)] hover:bg-[var(--eb-bg-fill-hover)] hover:text-[var(--eb-text-primary)] disabled:pointer-events-none disabled:opacity-30"
+          >
+            <ChevronLeftIcon className="h-[18px] w-[18px]" strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            aria-label="Next month"
+            disabled={atMax}
+            onClick={() => {
+              haptic.selection();
+              moveMonth(1);
+            }}
+            className="eb-interactive eb-focus-ring grid h-11 w-11 place-items-center rounded-full text-[var(--eb-text-secondary)] hover:bg-[var(--eb-bg-fill-hover)] hover:text-[var(--eb-text-primary)] disabled:pointer-events-none disabled:opacity-30"
+          >
+            <ChevronRightIcon className="h-[18px] w-[18px]" strokeWidth={1.5} />
+          </button>
+        </div>
+      </div>
+
+      {/* Day Grid */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={`day-${view.y}-${view.m}`}
+          initial={reducedMotion ? false : { opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={reducedMotion ? undefined : { opacity: 0, scale: 0.98 }}
+          transition={viewTransition}
+        >
+          <div className="grid grid-cols-7 pb-0.5">
+            {WEEKDAYS.map((w, i) => (
+              <span
+                key={i}
+                className="py-1 text-center text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--eb-text-tertiary)]"
+              >
+                {w}
+              </span>
+            ))}
+          </div>
+
+          <div
+            role="grid"
+            data-cal-day-grid="true"
+            aria-label={MONTH_FMT.format(new Date(Date.UTC(view.y, view.m, 1)))}
+            onMouseLeave={() => {
+              if (anchored) setHoverDay(null);
+            }}
+            className="grid grid-cols-7 gap-y-0.5"
+          >
+            {cells.map((d, i) => {
+              if (d === null) return <span key={`b${i}`} className="h-[44px]" />;
+              const key = ymd(view.y, view.m, d);
+              const dow = (lead + d - 1) % 7;
+              const isDisabled = dow > 4 || key < min || key > max;
+              const rStart = effectiveRange ? effectiveRange[0] : from;
+              const rEnd = effectiveRange ? effectiveRange[1] : to;
+              const isStart = key === rStart;
+              const isEnd = key === rEnd;
+              const isSelected = (key === from || key === to) && (!anchored || key === from);
+              const isPreviewEnd = Boolean(anchored && hoverDay && key === hoverDay && !isDisabled);
+              const hasMultiRange = Boolean(rStart && rEnd && rStart !== rEnd);
+              const inRange = hasMultiRange && key >= rStart && key <= rEnd;
+              const isMid = inRange && !isStart && !isEnd;
+              const isToday = key === todayKey;
+
+              return (
+                <div key={key} className="relative flex items-center justify-center">
+                  {isMid && (
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "pointer-events-none absolute inset-y-0.5 inset-x-0 bg-[var(--eb-accent-band)]",
+                        dow === 0 && "rounded-l-full",
+                        dow === 6 && "rounded-r-full",
+                      )}
+                    />
+                  )}
+                  {inRange && isStart && dow !== 6 && (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute inset-y-0.5 left-1/2 right-0 bg-[var(--eb-accent-band)]"
+                    />
+                  )}
+                  {inRange && isEnd && dow !== 0 && (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute inset-y-0.5 left-0 right-1/2 bg-[var(--eb-accent-band)]"
+                    />
+                  )}
+
+                  <button
+                    ref={(el) => {
+                      dayButtonRefs.current[key] = el;
+                    }}
+                    type="button"
+                    disabled={isDisabled}
+                    aria-label={LONG_FMT.format(toUtc(key))}
+                    aria-pressed={isSelected}
+                    onFocus={() => {
+                      setFocusedDay(key);
+                      if (anchored && !isDisabled) setHoverDay(key);
+                    }}
+                    onMouseEnter={() => {
+                      if (anchored && !isDisabled) setHoverDay(key);
+                    }}
+                    onClick={() => {
+                      haptic.selection();
+                      setFocusedDay(key);
+                      onPick(key);
+                    }}
+                    className={cn(
+                      "eb-interactive eb-focus-ring relative z-10 grid h-[44px] w-[44px] place-items-center rounded-full text-[13.5px] tabular-nums",
+                      isSelected
+                        ? "bg-[color-mix(in_srgb,var(--eb-accent)_26%,transparent)] font-semibold text-[var(--eb-text-primary)] ring-1 ring-inset ring-[var(--eb-accent)]"
+                        : isPreviewEnd
+                          ? "bg-[var(--eb-accent-tint)] font-medium text-[var(--eb-text-primary)]"
+                          : isDisabled
+                            ? "cursor-default font-normal text-[var(--eb-text-tertiary)] opacity-45"
+                            : "font-normal text-[var(--eb-text-primary)] hover:bg-[var(--eb-bg-fill-hover)]",
+                      !isSelected &&
+                        isToday &&
+                        "ring-1 ring-inset ring-[var(--eb-hairline-strong)]",
+                    )}
+                  >
+                    {d}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }
@@ -187,44 +615,246 @@ function RangeCalendar({ from, to, anchored, max, onPick, jump }: { from: string
 export default function CreateBacktestPage() {
   const router = useRouter();
   const settings = useApp((s) => s.settings);
+  const setups = settings.playbook ?? [];
   const initSession = useBacktest((s) => s.initSession);
   const saveSession = useBacktest((s) => s.saveSession);
+
   const sym = currencySymbol(settings.currency);
+  const todayKey = useMemo(() => nyDateKey(new Date()), []);
   const maxDay = useMemo(lastTradingDay, []);
   const reduce = useReducedMotion();
 
+  const [replayName, setReplayName] = useState("");
+  const [strategyId, setStrategyId] = useState<string | null>(null);
   const [instruments, setInstruments] = useState<string[]>(["NQ"]);
-  const [sessionId, setSessionId] = useState<SessionId>("new-york");
 
-  // Replay range: one calendar, two taps.
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [anchored, setAnchored] = useState(false);
-  const [jump, setJump] = useState<{ day: string; n: number } | undefined>(undefined);
+  const [dailyWindow, setDailyWindow] = useState<DailyTimeWindow>({ ...DEFAULT_DAILY_WINDOW });
+  const [earliestBySymbol, setEarliestBySymbol] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetch("/api/market-data/catalog", { signal: ctrl.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { earliestDates?: Record<string, string> } | null) => {
+        if (!ctrl.signal.aborted && data?.earliestDates) {
+          setEarliestBySymbol(data.earliestDates);
+        }
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, []);
+
+  const minDate = useMemo(() => {
+    const primary = instruments[0];
+    if (!primary) return DEFAULT_MIN_DATE;
+    const spec = instrumentBySymbol(primary);
+    const providerKey = (spec?.providerSymbol ?? primary).toUpperCase();
+    const candidate =
+      earliestBySymbol[providerKey] ?? earliestBySymbol[primary.toUpperCase()];
+    if (candidate && parseYmdParts(candidate) && candidate <= maxDay) {
+      return candidate;
+    }
+    return DEFAULT_MIN_DATE;
+  }, [instruments, earliestBySymbol, maxDay]);
 
   const [accountType, setAccountType] = useState<AccountType>("personal");
-  const [startingBalance, setStartingBalance] = useState(String(settings.startingEquity || 50000));
+  const [startingBalance, setStartingBalance] = useState(
+    String(settings.startingEquity || 50000),
+  );
+
+  // Prop firm & preset state (reuses Trading Lab canonical catalog)
+  const [firmPickerOpen, setFirmPickerOpen] = useState(false);
+  const [propFirmId, setPropFirmId] = useState<string | null>(null);
+  const [propPlanFamilyKey, setPropPlanFamilyKey] = useState<string>("");
+  const [propSubKey, setPropSubKey] = useState<string>("");
+  const [propPresetId, setPropPresetId] = useState<string | null>(null);
+
+  // Guided sequence + edit state for Prop right column
+  const [editingSetup, setEditingSetup] = useState(false);
+  const [stepDoneInstrument, setStepDoneInstrument] = useState(true);
+  const [stepDoneFirm, setStepDoneFirm] = useState(false);
+  const [customizingRules, setCustomizingRules] = useState(false);
+
+  // Rule values (populated from selected prop preset; customizable)
+  const [profitTarget, setProfitTarget] = useState("3000");
   const [maxDrawdown, setMaxDrawdown] = useState("2500");
-  const [drawdownMode, setDrawdownMode] = useState<DrawdownMode>("static");
+  const [drawdownMode, setDrawdownMode] = useState<DrawdownMode>("trailing");
+  const [trailingBasis, setTrailingBasis] = useState<TrailingBasis>("eod");
   const [dailyLossLimit, setDailyLossLimit] = useState("");
   const [maxContracts, setMaxContracts] = useState("");
   const [consistencyEnabled, setConsistencyEnabled] = useState(false);
   const [consistencyPct, setConsistencyPct] = useState("30");
+  const [minTradingDays, setMinTradingDays] = useState("");
 
   const [errors, setErrors] = useState<ConfigValidationError[]>([]);
   const [creating, setCreating] = useState(false);
 
-  const session = sessionById(sessionId);
+  const existingChallenges = settings.challenges ?? [];
+  const propScope = useMemo(() => propMarketForInstruments(instruments), [instruments]);
+  const selectedFirmMeta = useMemo(() => firmMetaById(propFirmId), [propFirmId]);
+  const planFamilies = useMemo(
+    () => (propFirmId ? buildPlanFamilies(propFirmId) : []),
+    [propFirmId],
+  );
+  const activePlanFamily = useMemo(
+    () => planFamilies.find((f) => f.key === propPlanFamilyKey) ?? planFamilies[0] ?? null,
+    [planFamilies, propPlanFamilyKey],
+  );
+  const activeSubVariant = useMemo(
+    () =>
+      activePlanFamily?.subVariants.find((s) => s.key === propSubKey) ??
+      activePlanFamily?.subVariants[0] ??
+      null,
+    [activePlanFamily, propSubKey],
+  );
+  const sizePresets = useMemo<PropPreset[]>(() => {
+    if (!activeSubVariant) return [];
+    const list =
+      activeSubVariant.basePresets.length > 0
+        ? activeSubVariant.basePresets
+        : (activeSubVariant.addonOptions[0]?.presets ?? []);
+    return [...list].sort((a, b) => a.startingBalance - b.startingBalance);
+  }, [activeSubVariant]);
+  const selectedPreset = useMemo(
+    () => presetById(propPresetId) ?? sizePresets.find((p) => p.id === propPresetId) ?? null,
+    [propPresetId, sizePresets],
+  );
+  const basePresetRules = useMemo(
+    () => (selectedPreset ? propRulesFromPreset(selectedPreset) : null),
+    [selectedPreset],
+  );
+
+  const hasInstrument = instruments.length > 0;
+  const propFullyChosen =
+    accountType === "prop" && Boolean(selectedFirmMeta) && Boolean(selectedPreset);
+  // End state: ONLY the Rules card remains once setup is complete and not editing.
+  const propEndState = propFullyChosen && hasInstrument && !editingSetup;
+
+  function loadRulesFromPreset(preset: PropPreset) {
+    const r = propRulesFromPreset(preset);
+    setStartingBalance(String(preset.startingBalance));
+    setProfitTarget(r.profitTarget != null ? String(r.profitTarget) : "");
+    setMaxDrawdown(String(r.maxDrawdown));
+    setDrawdownMode(r.drawdownMode);
+    setTrailingBasis(r.trailingBasis ?? "eod");
+    setDailyLossLimit(r.dailyLossLimit != null ? String(r.dailyLossLimit) : "");
+    setMaxContracts(r.maxContracts != null ? String(r.maxContracts) : "");
+    setConsistencyEnabled(Boolean(r.consistencyRule?.enabled));
+    setConsistencyPct(
+      r.consistencyRule?.maxDailyProfitPct != null
+        ? String(r.consistencyRule.maxDailyProfitPct)
+        : "30",
+    );
+    setMinTradingDays(r.minTradingDays != null ? String(r.minTradingDays) : "");
+    setCustomizingRules(false);
+  }
+
+  function pickPreset(preset: PropPreset, collapseAfter = true) {
+    setPropFirmId(preset.firmId);
+    setPropPresetId(preset.id);
+    loadRulesFromPreset(preset);
+    saveLastPropSelection({ firmId: preset.firmId, presetId: preset.id });
+    setErrors((e) => e.filter((x) => !x.field.startsWith("propRules")));
+    if (collapseAfter) {
+      setStepDoneInstrument(true);
+      setStepDoneFirm(true);
+      setEditingSetup(false);
+    }
+  }
+
+  function handleSelectFirm(
+    firmId: string,
+    opts?: { preferredPresetId?: string | null; collapseAfter?: boolean; requireSizePick?: boolean },
+  ) {
+    const families = buildPlanFamilies(firmId);
+    const firmAll = presetsForFirm(firmId);
+    const preferred =
+      (opts?.preferredPresetId
+        ? firmAll.find((p) => p.id === opts.preferredPresetId)
+        : undefined) ??
+      firmAll.find((p) => p.startingBalance === 50000 && p.accountKind === "evaluation") ??
+      firmAll.find((p) => p.accountKind === "evaluation") ??
+      firmAll[0];
+
+    setPropFirmId(firmId);
+    setStepDoneFirm(true);
+    if (preferred && families.length > 0) {
+      const fam =
+        families.find((f) =>
+          f.subVariants.some(
+            (s) =>
+              s.basePresets.some((p) => p.id === preferred.id) ||
+              s.addonOptions.some((a) => a.presets.some((p) => p.id === preferred.id)),
+          ),
+        ) ?? families[0];
+      const sub =
+        fam.subVariants.find(
+          (s) =>
+            s.basePresets.some((p) => p.id === preferred.id) ||
+            s.addonOptions.some((a) => a.presets.some((p) => p.id === preferred.id)),
+        ) ?? fam.subVariants[0];
+      setPropPlanFamilyKey(fam.key);
+      if (sub) setPropSubKey(sub.key);
+
+      if (opts?.requireSizePick) {
+        // Collapses Firm step, leaves Plan & Size visible until user clicks a Size pill
+        setPropPresetId(null);
+      } else {
+        pickPreset(preferred, opts?.collapseAfter ?? true);
+      }
+    } else {
+      setPropPresetId(null);
+    }
+  }
+
+  // Hydrate last used firm & size on mount cleanly.
+  const hydratedPropRef = useRef(false);
+  useEffect(() => {
+    if (hydratedPropRef.current) return;
+    hydratedPropRef.current = true;
+    const saved = loadLastPropSelection();
+    if (!saved) return;
+    const firm = firmMetaById(saved.firmId);
+    if (firm && firmMatchesInstrumentScope(firm, propScope)) {
+      handleSelectFirm(saved.firmId, { preferredPresetId: saved.presetId, collapseAfter: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep selected firm compatible when instruments change (e.g. NQ -> EURUSD hides futures firms).
+  useEffect(() => {
+    if (!propFirmId) return;
+    const firm = firmMetaById(propFirmId);
+    if (firm && !firmMatchesInstrumentScope(firm, propScope)) {
+      setPropFirmId(null);
+      setPropPresetId(null);
+      setPropPlanFamilyKey("");
+      setPropSubKey("");
+      setStepDoneFirm(false);
+      setCustomizingRules(false);
+    }
+  }, [propFirmId, propScope]);
+
+  const selectedStrategy = useMemo(
+    () => (strategyId ? setups.find((s) => s.id === strategyId) ?? null : null),
+    [setups, strategyId],
+  );
   const errorFor = (field: string) => errors.find((e) => e.field === field)?.message;
-  const hasRange = !!fromDate && !!toDate;
-
-
+  const hasRange = Boolean(fromDate && toDate) && !anchored;
+  const tradingDaysCount = useMemo(
+    () => (hasRange ? countTradingDaysInclusive(fromDate, toDate) : 0),
+    [hasRange, fromDate, toDate],
+  );
+  const windowValidationError = useMemo(() => validateDailyWindow(dailyWindow), [dailyWindow]);
 
   function pickDay(day: string) {
     setErrors((e) => e.filter((x) => x.field !== "period"));
     if (!anchored) {
       setFromDate(day);
-      setToDate(day);
+      setToDate("");
       setAnchored(true);
     } else {
       const [a, b] = day < fromDate ? [day, fromDate] : [fromDate, day];
@@ -234,53 +864,142 @@ export default function CreateBacktestPage() {
     }
   }
 
-  // Quick ranges: one tap instead of two taps and some month-flipping. Always end on the latest trading day.
-  const presets = useMemo(() => [
-    { id: "day", label: "Last day", from: maxDay },
-    { id: "week", label: "Last 5 days", from: tradingDaysBack(maxDay, 5) },
-    { id: "two", label: "Last 2 weeks", from: tradingDaysBack(maxDay, 10) },
-  ], [maxDay]);
-  function applyPreset(from: string) {
-    setErrors((e) => e.filter((x) => x.field !== "period"));
-    setFromDate(from);
-    setToDate(maxDay);
+  function clearDateRange() {
+    haptic.selection();
+    setFromDate("");
+    setToDate("");
     setAnchored(false);
-    setJump((j) => ({ day: maxDay, n: (j?.n ?? 0) + 1 })); // show the month of the latest day
+    setErrors((e) => e.filter((x) => x.field !== "period"));
   }
 
-  // The window always spans the market session's own hours; the chart's playback controls do the rest.
+  const resolvedName = useMemo(() => {
+    const manual = replayName.trim();
+    if (manual) return manual;
+    if (hasRange) return formatAutoReplayName(instruments, fromDate, toDate);
+    return `${instruments[0] || "Replay"} replay`;
+  }, [replayName, hasRange, instruments, fromDate, toDate]);
+
+  // Edited state checks per tile
+  const editedStarting = Boolean(
+    selectedPreset && Number(startingBalance) !== selectedPreset.startingBalance,
+  );
+  const editedProfitTarget = Boolean(
+    basePresetRules &&
+      (profitTarget ? Number(profitTarget) : null) !== (basePresetRules.profitTarget ?? null),
+  );
+  const editedDrawdown = Boolean(
+    basePresetRules &&
+      (Number(maxDrawdown) !== basePresetRules.maxDrawdown ||
+        drawdownMode !== basePresetRules.drawdownMode ||
+        (drawdownMode === "trailing" &&
+          trailingBasis !== (basePresetRules.trailingBasis ?? "eod"))),
+  );
+  const editedDailyLoss = Boolean(
+    basePresetRules &&
+      (dailyLossLimit ? Number(dailyLossLimit) : null) !== (basePresetRules.dailyLossLimit ?? null),
+  );
+  const editedMaxContracts = Boolean(
+    basePresetRules &&
+      (maxContracts ? Number(maxContracts) : null) !== (basePresetRules.maxContracts ?? null),
+  );
+  const editedMinDays = Boolean(
+    basePresetRules &&
+      (minTradingDays ? Number(minTradingDays) : null) !== (basePresetRules.minTradingDays ?? null),
+  );
+  const editedConsistency = Boolean(
+    basePresetRules &&
+      (consistencyEnabled !== Boolean(basePresetRules.consistencyRule?.enabled) ||
+        (consistencyEnabled &&
+          Number(consistencyPct) !== (basePresetRules.consistencyRule?.maxDailyProfitPct ?? 30))),
+  );
+  const anyRuleEdited =
+    editedStarting ||
+    editedProfitTarget ||
+    editedDrawdown ||
+    editedDailyLoss ||
+    editedMaxContracts ||
+    editedMinDays ||
+    editedConsistency;
+
   const config = useMemo<Partial<BacktestConfig>>(() => {
-    const tz = session.timezone;
-    const period = hasRange ? resolvePeriodUtc(fromDate, session.startTime ?? "09:30", toDate, session.endTime ?? "16:00", tz) : null;
+    const period = hasRange
+      ? resolvePeriodForWindowUtc(fromDate, toDate, dailyWindow)
+      : null;
+
+    const propRulesPayload =
+      accountType === "prop" && basePresetRules && selectedPreset
+        ? {
+            ...basePresetRules,
+            maxDrawdown: Number(maxDrawdown) || 0,
+            drawdownMode,
+            trailingBasis: drawdownMode === "trailing" ? trailingBasis : null,
+            dailyLossLimit: dailyLossLimit ? Number(dailyLossLimit) : null,
+            profitTarget: profitTarget ? Number(profitTarget) : null,
+            maxContracts: maxContracts ? Number(maxContracts) : null,
+            minTradingDays: minTradingDays ? Number(minTradingDays) : null,
+            consistencyRule: consistencyEnabled
+              ? { enabled: true, maxDailyProfitPct: Number(consistencyPct) || 30 }
+              : undefined,
+            rulesCustomized: anyRuleEdited,
+          }
+        : undefined;
+
     return {
-      sessionName: `${instruments.join(" · ") || "Replay"} · ${fromDate || "session"}`,
+      sessionName: resolvedName,
+      strategyId: selectedStrategy?.id ?? null,
+      strategyName: selectedStrategy?.name ?? null,
       instruments,
       instrumentSymbol: instruments[0] || "NQ",
-      sessionId,
+      dailyWindow,
       accountType,
       startingBalance: Number(startingBalance) || 0,
       currency: settings.currency,
-      propRules:
-        accountType === "prop"
-          ? {
-              maxDrawdown: Number(maxDrawdown) || 0,
-              drawdownMode,
-              dailyLossLimit: dailyLossLimit ? Number(dailyLossLimit) : null,
-              maxContracts: maxContracts ? Number(maxContracts) : null,
-              consistencyRule: consistencyEnabled ? { enabled: true, maxDailyProfitPct: Number(consistencyPct) || 30 } : undefined,
-            }
-          : undefined,
+      propRules: propRulesPayload,
       periodStartUtc: period?.startUtc,
       periodEndUtc: period?.endUtc,
       timeframe: TIMEFRAME,
     };
-  }, [instruments, sessionId, session, accountType, startingBalance, settings.currency, maxDrawdown, drawdownMode, dailyLossLimit, maxContracts, consistencyEnabled, consistencyPct, fromDate, toDate, hasRange]);
+  }, [
+    resolvedName,
+    selectedStrategy,
+    instruments,
+    dailyWindow,
+    accountType,
+    startingBalance,
+    settings.currency,
+    basePresetRules,
+    selectedPreset,
+    profitTarget,
+    maxDrawdown,
+    drawdownMode,
+    trailingBasis,
+    dailyLossLimit,
+    maxContracts,
+    consistencyEnabled,
+    consistencyPct,
+    minTradingDays,
+    anyRuleEdited,
+    fromDate,
+    toDate,
+    hasRange,
+  ]);
+
+  const propReady = accountType !== "prop" || (Boolean(selectedFirmMeta) && Boolean(selectedPreset));
+  const canStart = hasInstrument && hasRange && propReady && !windowValidationError && !creating;
 
   async function handleCreate() {
+    if (!canStart) return;
     const found = validateBacktestConfig(config);
-    if (instruments.length === 0) found.push({ field: "instruments", message: "Select at least one instrument" });
+    if (instruments.length === 0) {
+      found.push({ field: "instruments", message: "Choose an instrument" });
+    }
     setErrors(found);
     if (found.length > 0) return;
+
+    if (accountType === "prop" && selectedFirmMeta && selectedPreset) {
+      saveLastPropSelection({ firmId: selectedFirmMeta.id, presetId: selectedPreset.id });
+    }
+
     try {
       initSession(config as BacktestConfig);
       await saveSession();
@@ -294,7 +1013,7 @@ export default function CreateBacktestPage() {
   }
 
   const onCreate = async () => {
-    if (creating) return;
+    if (!canStart) return;
     setCreating(true);
     try {
       await handleCreate();
@@ -303,7 +1022,6 @@ export default function CreateBacktestPage() {
     }
   };
 
-  // ⌘↵ / Ctrl↵ starts the replay, same shortcut as Plan Trade.
   const onCreateRef = useRef(onCreate);
   onCreateRef.current = onCreate;
   useEffect(() => {
@@ -317,175 +1035,912 @@ export default function CreateBacktestPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const firstError = errors[0]?.message ?? null;
-  const rangeText = hasRange ? (fromDate === toDate ? DAY_FMT.format(toUtc(fromDate)) : `${DAY_FMT.format(toUtc(fromDate))} – ${DAY_FMT.format(toUtc(toDate))}`) : "";
-  // One calm line in the footer: the error, else what to do next, else exactly what will start.
-  const footerHint = firstError ?? (anchored ? "Tap the last day, or the same day again for a single day" : !hasRange ? "Pick a start and end day to begin" : `${rangeText} · ${instruments.join(", ") || "no instrument"} · ${session.label}`);
-  const rise = (i: number) => (reduce ? {} : { initial: { opacity: 0, y: 12 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.5, ease: FLOW_EASE, delay: 0.05 + i * 0.07 } });
+  const firstError = errors[0]?.message ?? windowValidationError ?? null;
+  const rangeText = useMemo(() => {
+    if (!hasRange) return "";
+    if (fromDate === toDate) return DAY_FMT.format(toUtc(fromDate));
+    const sameYear = fromDate.slice(0, 4) === toDate.slice(0, 4);
+    const startFmt = sameYear ? DAY_NO_YEAR_FMT.format(toUtc(fromDate)) : DAY_FMT.format(toUtc(fromDate));
+    return `${startFmt} – ${DAY_FMT.format(toUtc(toDate))}`;
+  }, [hasRange, fromDate, toDate]);
+
+  const windowFooterSeg = useMemo(() => formatTimeWindowFooter(dailyWindow), [dailyWindow]);
+
+  const propHeaderSummary = useMemo(() => {
+    if (!selectedFirmMeta) return "";
+    const parts = [selectedFirmMeta.name];
+    if (activePlanFamily) parts.push(activePlanFamily.family);
+    else if (selectedPreset) parts.push(selectedPreset.planName);
+    if (selectedPreset) parts.push(selectedPreset.sizeLabel);
+    if (instruments.length > 0) parts.push(instruments.join(", "));
+    return parts.join(" · ");
+  }, [selectedFirmMeta, activePlanFamily, selectedPreset, instruments]);
+
+  const footerPropSegment = useMemo(() => {
+    if (accountType !== "prop" || !selectedFirmMeta) return null;
+    if (!selectedPreset) return selectedFirmMeta.name;
+    const planLabel = activePlanFamily?.family || selectedPreset.planName;
+    const cleanSize = selectedPreset.sizeLabel.replace(/^\$/, "");
+    return `${selectedFirmMeta.name} ${planLabel} ${cleanSize}`;
+  }, [accountType, selectedFirmMeta, activePlanFamily, selectedPreset]);
+
+  const footerPrimaryText = useMemo(() => {
+    if (firstError) return firstError;
+
+    const chosenSegs: string[] = [];
+    if (hasInstrument) chosenSegs.push(instruments.join(", "));
+    if (footerPropSegment) chosenSegs.push(footerPropSegment);
+
+    if (hasRange) {
+      chosenSegs.push(rangeText);
+      if (windowFooterSeg) chosenSegs.push(windowFooterSeg);
+      chosenSegs.push(`${tradingDaysCount} ${tradingDaysCount === 1 ? "day" : "days"}`);
+      return chosenSegs.join(" · ");
+    }
+
+    if (windowFooterSeg) chosenSegs.push(windowFooterSeg);
+
+    const prompt = !hasInstrument
+      ? "Choose an instrument"
+      : anchored
+        ? "Pick an end day"
+        : accountType === "prop" && !selectedFirmMeta
+          ? "Choose a firm to continue"
+          : accountType === "prop" && !selectedPreset
+            ? "Pick a size"
+            : "Pick a start and end day to begin";
+
+    return [...chosenSegs, prompt].join(" · ");
+  }, [
+    firstError,
+    hasInstrument,
+    instruments,
+    footerPropSegment,
+    hasRange,
+    rangeText,
+    windowFooterSeg,
+    tradingDaysCount,
+    anchored,
+    accountType,
+    selectedFirmMeta,
+    selectedPreset,
+  ]);
+
+  const startingNum = Number(startingBalance) || selectedPreset?.startingBalance || 0;
+  const lockLevelTarget =
+    basePresetRules?.lockLevelDelta != null ? startingNum + basePresetRules.lockLevelDelta : null;
+
+  const enterAnim = (delayIdx: number) =>
+    reduce
+      ? {}
+      : {
+          initial: { opacity: 0, y: 8 },
+          animate: { opacity: 1, y: 0 },
+          transition: {
+            duration: 0.22,
+            ease: FLOW_EASE,
+            delay: delayIdx * 0.04,
+          },
+        };
 
   return (
-    <div className="mx-auto w-full max-w-[40rem] pb-6 lg:max-w-[62rem]">
-      <div className="mb-4 flex items-center">
-        <GlassIconButton label="Back to Backtesting" onClick={() => router.push("/backtesting")}>
-          <IconBack />
-        </GlassIconButton>
+    <div className="eb-screen mx-auto w-full max-w-[40rem] pb-[calc(80px+var(--chrome-bottom,0px))] lg:max-w-[66rem] lg:pb-4">
+      {/* Quiet back navigation */}
+      <div className="mb-2 flex items-center">
+        <button
+          type="button"
+          onClick={() => router.push("/backtesting")}
+          aria-label="Back to Backtesting"
+          className="eb-interactive eb-focus-ring inline-flex min-h-[40px] items-center gap-2 rounded-full px-3 text-[13.5px] font-medium text-[var(--eb-text-secondary)] hover:bg-[var(--eb-bg-fill)] hover:text-[var(--eb-text-primary)]"
+        >
+          <ArrowLeftIcon className="h-4 w-4" strokeWidth={1.5} />
+          <span>Backtesting</span>
+        </button>
       </div>
 
+      {/* Main surface */}
       <motion.div
-        initial={{ opacity: 0, y: 10 }}
+        initial={reduce ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: FLOW_EASE }}
-        className="rounded-[28px] border border-line bg-surface shadow-lift dark:border-line-strong dark:ring-1 dark:ring-inset dark:ring-white/[0.06]"
+        transition={{ duration: 0.22, ease: FLOW_EASE }}
+        className="rounded-[20px] bg-[var(--eb-bg-panel)] ring-1 ring-inset ring-[var(--eb-hairline)]"
       >
-        <div className="mx-auto max-w-[32rem] px-4 pb-8 pt-7 sm:px-8 sm:pb-10 sm:pt-10 lg:max-w-none lg:px-12 lg:pb-12 lg:pt-12">
-          <motion.div {...rise(0)}>
-            <StepTitle title="New replay" subtitle="Pick the days, then trade them bar by bar." />
-          </motion.div>
+        <div className="px-6 pt-5 pb-5 lg:px-8 lg:pt-6 lg:pb-6">
+          {/* Header block: Replay Name + Strategy selector */}
+          <motion.header
+            {...enterAnim(0)}
+            className="relative z-30 border-b border-[var(--eb-hairline)] pb-4 lg:pb-5"
+          >
+            <p className="text-[12px] font-medium text-[var(--eb-text-tertiary)]">
+              New replay
+            </p>
 
-          {/* Phone & tablet: one calm column. Laptop & desktop: the calendar on the left, the settings beside it, nothing to scroll past. */}
-          <div className="mt-8 space-y-9 lg:mt-10 lg:grid lg:grid-cols-[minmax(0,27rem)_minmax(0,1fr)] lg:items-start lg:gap-x-14 lg:space-y-0">
-          <div className="space-y-9">
+            <div className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
+              <div className="min-w-0 flex-1">
+                <label htmlFor="eb-replay-name" className="sr-only">
+                  Replay name
+                </label>
+                <input
+                  id="eb-replay-name"
+                  type="text"
+                  value={replayName}
+                  onChange={(e) => setReplayName(e.target.value)}
+                  placeholder="Untitled replay"
+                  maxLength={90}
+                  autoComplete="off"
+                  className="eb-title-display w-full border-b border-transparent bg-transparent py-0.5 text-[24px] leading-tight text-[var(--eb-text-primary)] transition-colors duration-200 placeholder:text-[var(--eb-text-tertiary)] focus:border-[var(--eb-accent)] sm:text-[27px]"
+                />
+              </div>
 
-          {/* When — the one thing that matters */}
-          <motion.div {...rise(1)} className="space-y-3">
-            <Label>When</Label>
-            <div className="grid grid-cols-2 overflow-hidden rounded-[18px] border border-line bg-raised">
-              {([["From", fromDate, !anchored && !hasRange], ["To", toDate, anchored]] as const).map(([label, value, active], i) => (
-                <div key={label} className={cn("relative px-4 py-3 transition-colors duration-200", i === 1 && "border-l border-line", active && "bg-gold/[0.07]")}>
-                  <p className={cn("text-[11px] font-semibold uppercase tracking-[0.12em]", active ? "text-gold" : "text-faint")}>{label}</p>
-                  <AnimatePresence mode="wait" initial={false}>
-                    <motion.p key={value || "none"} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.14 }} className={cn("mt-0.5 text-[19px] font-semibold tracking-[-0.02em] tabular-nums", value ? "text-ink" : "text-faint/60")}>
-                      {value ? DAY_FMT.format(toUtc(value)) : "Select"}
-                    </motion.p>
-                  </AnimatePresence>
-                </div>
-              ))}
-            </div>
-            <div role="group" aria-label="Quick ranges" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden">
-              {presets.map((pr) => {
-                const on = fromDate === pr.from && toDate === maxDay && !anchored;
-                return (
-                  <button
-                    key={pr.id}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => { haptic.selection(); applyPreset(pr.from); }}
-                    className={cn("inline-flex h-8 pointer-coarse:h-10 shrink-0 items-center rounded-full border px-3.5 text-[13px] font-medium transition-all duration-200 active:scale-[0.96]", on ? "border-gold/55 bg-gold/10 text-gold" : "border-line bg-raised text-muted hover:border-line-strong hover:text-ink")}
-                  >
-                    {pr.label}
-                  </button>
-                );
-              })}
-            </div>
-            <RangeCalendar from={fromDate} to={toDate} anchored={anchored} max={maxDay} onPick={pickDay} jump={jump} />
-            {errorFor("period") && <p role="alert" className="text-[13px] text-loss">{errorFor("period")}</p>}
-          </motion.div>
-
-          </div>
-
-          <div className="space-y-9">
-          {/* Instruments */}
-          <motion.div {...rise(2)} className="space-y-3">
-            <Label>Instruments</Label>
-            <InstrumentPicker
-              selected={instruments}
-              onChange={(next) => {
-                setErrors((e) => e.filter((x) => x.field !== "instruments"));
-                setInstruments(next);
-              }}
-            />
-            {errorFor("instruments") && <p role="alert" className="text-[13px] text-loss">{errorFor("instruments")}</p>}
-          </motion.div>
-
-          {/* Market */}
-          <motion.div {...rise(3)} className="space-y-3">
-            <Label>Market</Label>
-            <Seg layoutId="seg-market" label="Market" value={sessionId} onChange={setSessionId} options={MARKETS.map((x) => ({ id: x.id, label: x.label }))} />
-          </motion.div>
-
-          {/* Account */}
-          <motion.div {...rise(4)} className="space-y-3">
-            <Label>Account</Label>
-            <Seg layoutId="seg-account" label="Account type" value={accountType} onChange={setAccountType} options={[{ id: "personal", label: "Real" }, { id: "prop", label: "Prop" }]} />
-            <div className="space-y-2 pt-1">
-              <Label htmlFor="start-balance">Starting balance</Label>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[16px] text-faint">{sym}</span>
-                <TextBox id="start-balance" type="number" min={0} step={100} inputMode="decimal" enterKeyHint="done" className="pl-9 text-[17px] font-medium tabular-nums" value={startingBalance} onChange={(e) => setStartingBalance(e.target.value)} />
+              <div className="flex shrink-0 items-center">
+                <StrategySelector value={strategyId} onChange={setStrategyId} />
               </div>
             </div>
-            {errorFor("startingBalance") && <p role="alert" className="text-[13px] text-loss">{errorFor("startingBalance")}</p>}
+          </motion.header>
 
-            <AnimatePresence initial={false}>
-              {accountType === "prop" && (
-                <Collapse>
-                  <div className="space-y-4 pt-2">
-                    <div className="grid items-start gap-3 sm:grid-cols-2">
-                      <div className="space-y-2">
-                        <Label htmlFor="max-dd">Max drawdown</Label>
-                        <TextBox id="max-dd" type="number" min={0} step={50} inputMode="decimal" className="tabular-nums" value={maxDrawdown} onChange={(e) => setMaxDrawdown(e.target.value)} />
-                        {errorFor("propRules.maxDrawdown") && <p role="alert" className="text-[13px] text-loss">{errorFor("propRules.maxDrawdown")}</p>}
-                      </div>
-                      <div className="space-y-2">
-                        <Label>Type</Label>
-                        <Seg layoutId="seg-dd" label="Drawdown type" value={drawdownMode} onChange={setDrawdownMode} options={[{ id: "static", label: "Static" }, { id: "trailing", label: "Trailing" }]} />
+          {/* Two columns on lg+, clean stack under 1100px */}
+          <div className="mt-5 grid grid-cols-1 gap-y-6 lg:mt-6 lg:grid-cols-[minmax(0,24.5rem)_minmax(0,1fr)] lg:items-start lg:gap-x-8">
+            {/* LEFT COLUMN: Calendar + slim Time window row directly below */}
+            <motion.section {...enterAnim(1)} className="space-y-3">
+              <RangeCalendar
+                from={fromDate}
+                to={toDate}
+                anchored={anchored}
+                min={minDate}
+                max={maxDay}
+                todayKey={todayKey}
+                onPick={pickDay}
+              />
+              {errorFor("period") && (
+                <p role="alert" className="text-[13px] font-medium text-loss">
+                  {errorFor("period")}
+                </p>
+              )}
+
+              <TimeWindowEditor value={dailyWindow} onChange={setDailyWindow} />
+            </motion.section>
+
+            {/* RIGHT COLUMN: Either Real normal expanded layout, Prop guided setup, or completed Prop Rules card */}
+            <motion.section {...enterAnim(2)} className="min-w-0 space-y-5">
+              {accountType === "personal" ? (
+                /* Real Mode: normal expanded layout (Instruments + Account + Starting balance) */
+                <>
+                  <div className="space-y-2.5">
+                    <SectionHeading>Instruments</SectionHeading>
+                    <InstrumentPicker
+                      selected={instruments}
+                      onChange={(next) => {
+                        setErrors((e) => e.filter((x) => x.field !== "instruments"));
+                        setInstruments(next);
+                      }}
+                    />
+                    {errorFor("instruments") && (
+                      <p role="alert" className="text-[13px] font-medium text-loss">
+                        {errorFor("instruments")}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-3.5">
+                    <SectionHeading>Account</SectionHeading>
+                    <SegmentedControl
+                      layoutId="seg-account"
+                      label="Account type"
+                      value={accountType}
+                      onChange={(nextType) => {
+                        setAccountType(nextType);
+                        if (nextType === "prop") {
+                          setEditingSetup(false);
+                          if (selectedFirmMeta && selectedPreset && hasInstrument) {
+                            loadRulesFromPreset(selectedPreset);
+                            setStepDoneInstrument(true);
+                            setStepDoneFirm(true);
+                          } else {
+                            setStepDoneInstrument(hasInstrument);
+                            setStepDoneFirm(Boolean(selectedFirmMeta));
+                          }
+                        }
+                      }}
+                      options={[
+                        { id: "personal", label: "Real" },
+                        { id: "prop", label: "Prop" },
+                      ]}
+                    />
+
+                    <div className="space-y-1.5">
+                      <FieldLabel htmlFor="start-balance">Starting balance</FieldLabel>
+                      <div className="eb-focus-within-ring flex h-11 items-center rounded-[12px] bg-[var(--eb-bg-fill)] px-3.5 transition-colors hover:bg-[var(--eb-bg-fill-hover)]">
+                        <span className="mr-2 text-[15px] text-[var(--eb-text-tertiary)]">
+                          {sym}
+                        </span>
+                        <input
+                          id="start-balance"
+                          type="number"
+                          min={0}
+                          step={100}
+                          inputMode="decimal"
+                          enterKeyHint="done"
+                          value={startingBalance}
+                          onChange={(e) => setStartingBalance(e.target.value)}
+                          className="min-w-0 flex-1 bg-transparent text-[16px] font-medium text-[var(--eb-text-primary)] tabular-nums placeholder:text-[var(--eb-text-tertiary)]"
+                        />
                       </div>
                     </div>
-                    <Disclosure label="More rules">
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="space-y-2">
-                          <Label htmlFor="daily-loss">Daily loss limit</Label>
-                          <TextBox id="daily-loss" type="number" min={0} step={50} inputMode="decimal" className="tabular-nums" value={dailyLossLimit} onChange={(e) => setDailyLossLimit(e.target.value)} />
+
+                    {errorFor("startingBalance") && (
+                      <p role="alert" className="text-[13px] font-medium text-loss">
+                        {errorFor("startingBalance")}
+                      </p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                /* Prop Mode: Guided collapsible steps -> Rules card ONLY */
+                <div className="space-y-4">
+                  {/* Guided / Editable setup steps: collapse away cleanly once complete */}
+                  <AnimatePresence initial={false}>
+                    {!propEndState && (
+                      <Collapse key="prop-guided-steps">
+                        <div className="space-y-4">
+                          {/* Step 1: Instruments (auto-collapses once picked) */}
+                          <AnimatePresence initial={false}>
+                            {(!hasInstrument || !stepDoneInstrument) && (
+                              <Collapse key="step-inst">
+                                <div className="space-y-2.5">
+                                  <SectionHeading>Instruments</SectionHeading>
+                                  <InstrumentPicker
+                                    selected={instruments}
+                                    onChange={(next) => {
+                                      setErrors((e) =>
+                                        e.filter((x) => x.field !== "instruments"),
+                                      );
+                                      setInstruments(next);
+                                    }}
+                                    onRowPicked={() => setStepDoneInstrument(true)}
+                                  />
+                                  {errorFor("instruments") && (
+                                    <p role="alert" className="text-[13px] font-medium text-loss">
+                                      {errorFor("instruments")}
+                                    </p>
+                                  )}
+                                </div>
+                              </Collapse>
+                            )}
+                          </AnimatePresence>
+
+                          {/* Step 2: Account (Real / Prop) */}
+                          <div className="space-y-2.5">
+                            <SectionHeading>Account</SectionHeading>
+                            <SegmentedControl
+                              layoutId="seg-account"
+                              label="Account type"
+                              value={accountType}
+                              onChange={(nextType) => {
+                                setAccountType(nextType);
+                                if (nextType === "personal") {
+                                  setStartingBalance(String(settings.startingEquity || 50000));
+                                  setEditingSetup(false);
+                                }
+                              }}
+                              options={[
+                                { id: "personal", label: "Real" },
+                                { id: "prop", label: "Prop" },
+                              ]}
+                            />
+                          </div>
+
+                          {/* Step 3: Firm (collapses once firm is selected unless changing in Edit) */}
+                          <AnimatePresence initial={false}>
+                            {(!selectedFirmMeta || !stepDoneFirm || editingSetup) && (
+                              <Collapse key="step-firm">
+                                <div className="space-y-1.5">
+                                  <FieldLabel>Firm</FieldLabel>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      haptic.selection();
+                                      setFirmPickerOpen(true);
+                                    }}
+                                    className="eb-interactive eb-focus-ring flex min-h-[48px] w-full items-center justify-between gap-3 rounded-[12px] bg-[var(--eb-bg-fill)] px-3.5 py-2 text-left hover:bg-[var(--eb-bg-fill-hover)]"
+                                  >
+                                    {selectedFirmMeta ? (
+                                      <span className="flex min-w-0 items-center gap-2.5">
+                                        <FirmLogo firm={selectedFirmMeta} size="xs" />
+                                        <span className="truncate text-[14px] font-medium text-[var(--eb-text-primary)]">
+                                          {selectedFirmMeta.name}
+                                        </span>
+                                      </span>
+                                    ) : (
+                                      <span className="flex min-w-0 items-center gap-2.5">
+                                        <span
+                                          aria-hidden
+                                          className="grid h-6 w-6 shrink-0 place-items-center rounded-[7px] bg-[var(--eb-bg-elevated)] font-mono text-[10.5px] font-semibold text-[var(--eb-text-tertiary)]"
+                                        >
+                                          PF
+                                        </span>
+                                        <span className="text-[14px] font-medium text-[var(--eb-text-secondary)]">
+                                          Choose your firm
+                                        </span>
+                                      </span>
+                                    )}
+                                    <ChevronRightIcon
+                                      className="h-4 w-4 shrink-0 text-[var(--eb-text-tertiary)]"
+                                      strokeWidth={1.5}
+                                    />
+                                  </button>
+                                </div>
+                              </Collapse>
+                            )}
+                          </AnimatePresence>
+
+                          {/* Step 4: Plan + Evaluation/Funded on ONE row, Size on ONE row */}
+                          <AnimatePresence initial={false}>
+                            {selectedFirmMeta && (
+                              <Collapse key="step-plan-size">
+                                <div className="space-y-3.5">
+                                  {(planFamilies.length > 0 ||
+                                    (activePlanFamily && activePlanFamily.subVariants.length > 1)) && (
+                                    <div className="space-y-1.5">
+                                      <FieldLabel>Plan</FieldLabel>
+                                      <div className="flex items-center gap-2">
+                                        {planFamilies.length > 0 && (
+                                          <div className="min-w-0 flex-1">
+                                            <SegmentedControl
+                                              layoutId="seg-prop-plan"
+                                              label="Plan family"
+                                              compact
+                                              scrollable
+                                              value={activePlanFamily?.key ?? ""}
+                                              onChange={(famKey) => {
+                                                setPropPlanFamilyKey(famKey);
+                                                const fam = planFamilies.find(
+                                                  (f) => f.key === famKey,
+                                                );
+                                                const firstSub = fam?.subVariants[0];
+                                                if (firstSub) {
+                                                  setPropSubKey(firstSub.key);
+                                                  const list =
+                                                    firstSub.basePresets.length > 0
+                                                      ? firstSub.basePresets
+                                                      : (firstSub.addonOptions[0]?.presets ?? []);
+                                                  const matching =
+                                                    list.find(
+                                                      (p) =>
+                                                        p.startingBalance ===
+                                                        selectedPreset?.startingBalance,
+                                                    ) ?? list[0];
+                                                  if (matching) {
+                                                    pickPreset(matching, false);
+                                                  }
+                                                }
+                                              }}
+                                              options={planFamilies.map((fam) => ({
+                                                id: fam.key,
+                                                label: fam.family,
+                                              }))}
+                                            />
+                                          </div>
+                                        )}
+
+                                        {activePlanFamily && activePlanFamily.subVariants.length > 1 && (
+                                          <div className="shrink-0">
+                                            <SegmentedControl
+                                              layoutId="seg-prop-track"
+                                              label="Account stage"
+                                              compact
+                                              scrollable
+                                              value={activeSubVariant?.key ?? ""}
+                                              onChange={(subKey) => {
+                                                setPropSubKey(subKey);
+                                                const sub = activePlanFamily.subVariants.find(
+                                                  (s) => s.key === subKey,
+                                                );
+                                                if (!sub) return;
+                                                const list =
+                                                  sub.basePresets.length > 0
+                                                    ? sub.basePresets
+                                                    : (sub.addonOptions[0]?.presets ?? []);
+                                                const matching =
+                                                  list.find(
+                                                    (p) =>
+                                                      p.startingBalance ===
+                                                      selectedPreset?.startingBalance,
+                                                  ) ?? list[0];
+                                                if (matching) {
+                                                  pickPreset(matching, false);
+                                                }
+                                              }}
+                                              options={activePlanFamily.subVariants.map((sub) => ({
+                                                id: sub.key,
+                                                label: sub.label,
+                                              }))}
+                                            />
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {sizePresets.length > 0 && (
+                                    <div className="space-y-1.5">
+                                      <FieldLabel>Account size</FieldLabel>
+                                      <SegmentedControl
+                                        layoutId="seg-prop-size"
+                                        label="Account size"
+                                        compact
+                                        scrollable
+                                        value={selectedPreset?.id ?? ""}
+                                        onChange={(pid) => {
+                                          const target = sizePresets.find((p) => p.id === pid);
+                                          if (target) pickPreset(target, true);
+                                        }}
+                                        options={sizePresets.map((p) => ({
+                                          id: p.id,
+                                          label: p.sizeLabel,
+                                        }))}
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              </Collapse>
+                            )}
+                          </AnimatePresence>
                         </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="max-contracts">Max contracts</Label>
-                          <TextBox id="max-contracts" type="number" min={0} step={1} inputMode="numeric" className="tabular-nums" value={maxContracts} onChange={(e) => setMaxContracts(e.target.value)} />
+                      </Collapse>
+                    )}
+                  </AnimatePresence>
+
+                  {/* Step 5: Prop Rules Card (20px radius, 24px padding matching Calendar; full rules on completion, shrinks to header strip while editing) */}
+                  {selectedFirmMeta && selectedPreset && basePresetRules && config.propRules && (
+                    <div className="rounded-[20px] bg-[var(--eb-bg-fill)] p-6">
+                      {/* Slim integrated header row inside Rules card */}
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                          <FirmLogo firm={selectedFirmMeta} size="xs" />
+                          <p
+                            title={propHeaderSummary}
+                            className="min-w-0 text-[13.5px] font-semibold leading-snug text-[var(--eb-text-primary)] tabular-nums"
+                          >
+                            {propHeaderSummary}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {propEndState && anyRuleEdited && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptic.selection();
+                                loadRulesFromPreset(selectedPreset);
+                              }}
+                              className="eb-interactive eb-focus-ring min-h-[36px] rounded-full px-2.5 text-[12px] font-medium text-[var(--eb-text-secondary)] hover:bg-[var(--eb-bg-fill-hover)] hover:text-[var(--eb-text-primary)]"
+                            >
+                              Reset to firm rules
+                            </button>
+                          )}
+                          {propEndState && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptic.selection();
+                                setCustomizingRules((v) => !v);
+                              }}
+                              className="eb-interactive eb-focus-ring min-h-[36px] rounded-full px-3 text-[12.5px] font-medium text-[var(--eb-accent-text)] hover:bg-[var(--eb-accent-tint)]"
+                            >
+                              {customizingRules ? "Done" : "Customize"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              haptic.selection();
+                              if (editingSetup) {
+                                setEditingSetup(false);
+                                setStepDoneInstrument(true);
+                                setStepDoneFirm(true);
+                              } else {
+                                setCustomizingRules(false);
+                                setStepDoneInstrument(false);
+                                setStepDoneFirm(false);
+                                setEditingSetup(true);
+                              }
+                            }}
+                            className="eb-interactive eb-focus-ring min-h-[36px] rounded-full px-3 text-[12.5px] font-medium text-[var(--eb-text-secondary)] hover:bg-[var(--eb-bg-fill-hover)] hover:text-[var(--eb-text-primary)]"
+                          >
+                            {editingSetup ? "Done" : "Edit"}
+                          </button>
                         </div>
                       </div>
-                      <div className="flex items-center justify-between gap-4">
-                        <p className="text-[15px] font-medium text-ink">Consistency rule</p>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={consistencyEnabled}
-                          aria-label="Consistency rule"
-                          onClick={() => { haptic.selection(); setConsistencyEnabled((v) => !v); }}
-                          className={cn("relative h-[30px] w-[50px] shrink-0 rounded-full transition-colors duration-200", consistencyEnabled ? "bg-profit" : "bg-ink/[0.15]")}
-                        >
-                          <span className={cn("absolute top-[2px] h-[26px] w-[26px] rounded-full bg-white shadow-[0_2px_4px_rgb(0_0_0/0.25)] transition-all duration-200", consistencyEnabled ? "left-[22px]" : "left-[2px]")} />
-                        </button>
-                      </div>
+
+                      {/* Collapsible 2-col Tile Body (expands cleanly only in Prop End State; shrinks away in Edit mode) */}
                       <AnimatePresence initial={false}>
-                        {consistencyEnabled && (
-                          <Collapse>
-                            <div className="max-w-[12rem] space-y-2">
-                              <Label htmlFor="consistency-pct">Max daily share (%)</Label>
-                              <TextBox id="consistency-pct" type="number" min={1} max={100} step={1} inputMode="numeric" className="tabular-nums" value={consistencyPct} onChange={(e) => setConsistencyPct(e.target.value)} />
+                        {propEndState && (
+                          <Collapse key="rules-card-body">
+                            <div className="mt-4 space-y-3.5 lg:max-h-[calc(100dvh-310px)] lg:overflow-y-auto lg:pr-0.5">
+                              {!customizingRules ? (
+                                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                  <RuleTile
+                                    label="Starting balance"
+                                    value={formatMoney(startingNum)}
+                                    edited={editedStarting}
+                                  />
+
+                                  {(profitTarget || basePresetRules.profitTarget != null) &&
+                                    Number(profitTarget || basePresetRules.profitTarget) > 0 && (
+                                      <RuleTile
+                                        label="Profit target"
+                                        value={formatMoney(
+                                          Number(profitTarget || basePresetRules.profitTarget),
+                                        )}
+                                        edited={editedProfitTarget}
+                                      />
+                                    )}
+
+                                  <RuleTile
+                                    label="Max drawdown"
+                                    value={formatMoney(Number(maxDrawdown) || 0)}
+                                    subValue={drawdownTypeLabel({
+                                      drawdownMode,
+                                      trailingBasis,
+                                    })}
+                                    edited={editedDrawdown}
+                                  />
+
+                                  {(dailyLossLimit || basePresetRules.dailyLossLimit != null) &&
+                                    Number(dailyLossLimit || basePresetRules.dailyLossLimit) > 0 && (
+                                      <RuleTile
+                                        label="Daily loss limit"
+                                        value={formatMoney(
+                                          Number(dailyLossLimit || basePresetRules.dailyLossLimit),
+                                        )}
+                                        edited={editedDailyLoss}
+                                      />
+                                    )}
+
+                                  {(maxContracts || basePresetRules.maxContractsRaw) && (
+                                    <RuleTile
+                                      label="Max contracts"
+                                      value={
+                                        maxContracts &&
+                                        basePresetRules.maxContractsRaw &&
+                                        Number(maxContracts) === basePresetRules.maxContracts
+                                          ? basePresetRules.maxContractsRaw
+                                          : maxContracts || basePresetRules.maxContractsRaw || ""
+                                      }
+                                      edited={editedMaxContracts}
+                                    />
+                                  )}
+
+                                  {(consistencyEnabled || basePresetRules.consistencyRule?.enabled) && (
+                                    <RuleTile
+                                      label="Consistency"
+                                      value={consistencyEnabled ? `${consistencyPct}%` : "Off"}
+                                      subValue={consistencyEnabled ? "max single day" : undefined}
+                                      edited={editedConsistency}
+                                    />
+                                  )}
+
+                                  {(minTradingDays || basePresetRules.minTradingDays != null) &&
+                                    Number(minTradingDays || basePresetRules.minTradingDays) > 0 && (
+                                      <RuleTile
+                                        label="Min trading days"
+                                        value={`${minTradingDays || basePresetRules.minTradingDays} ${
+                                          Number(minTradingDays || basePresetRules.minTradingDays) ===
+                                          1
+                                            ? "day"
+                                            : "days"
+                                        }`}
+                                        edited={editedMinDays}
+                                      />
+                                    )}
+
+                                  {lockLevelTarget != null && basePresetRules.lockLevelDelta != null && (
+                                    <RuleTile
+                                      label="Locks at"
+                                      value={formatMoney(lockLevelTarget)}
+                                      subValue={
+                                        basePresetRules.lockLevelDelta === 0
+                                          ? "At starting balance"
+                                          : `+${formatMoney(basePresetRules.lockLevelDelta)} above start`
+                                      }
+                                    />
+                                  )}
+                                </div>
+                              ) : (
+                                /* Inline editable tiles in Customize mode */
+                                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                  <EditableRuleTile
+                                    id="custom-sb"
+                                    label="Starting balance"
+                                    value={startingBalance}
+                                    onChange={setStartingBalance}
+                                    edited={editedStarting}
+                                  />
+                                  <EditableRuleTile
+                                    id="custom-pt"
+                                    label="Profit target"
+                                    value={profitTarget}
+                                    onChange={setProfitTarget}
+                                    placeholder="None"
+                                    edited={editedProfitTarget}
+                                  />
+                                  <EditableRuleTile
+                                    id="custom-dd"
+                                    label="Max drawdown"
+                                    value={maxDrawdown}
+                                    onChange={setMaxDrawdown}
+                                    edited={editedDrawdown}
+                                  />
+                                  <div className="rounded-[12px] bg-white/[0.04] p-3 in-[data-theme='light']:bg-black/[0.04]">
+                                    <div className="mb-1.5 flex items-center gap-1.5">
+                                      <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--eb-text-tertiary)]">
+                                        Drawdown type
+                                      </span>
+                                      {editedDrawdown && <EditedDot />}
+                                    </div>
+                                    <SegmentedControl
+                                      layoutId="custom-dd-mode"
+                                      label="Drawdown type"
+                                      compact
+                                      value={
+                                        drawdownMode === "static"
+                                          ? "static"
+                                          : trailingBasis === "eod"
+                                            ? "eod"
+                                            : "live"
+                                      }
+                                      onChange={(val) => {
+                                        if (val === "static") {
+                                          setDrawdownMode("static");
+                                        } else {
+                                          setDrawdownMode("trailing");
+                                          setTrailingBasis(val === "eod" ? "eod" : "live");
+                                        }
+                                      }}
+                                      options={[
+                                        { id: "static", label: "Static" },
+                                        { id: "eod", label: "EOD" },
+                                        { id: "live", label: "Trailing" },
+                                      ]}
+                                    />
+                                  </div>
+                                  <EditableRuleTile
+                                    id="custom-dll"
+                                    label="Daily loss limit"
+                                    value={dailyLossLimit}
+                                    onChange={setDailyLossLimit}
+                                    placeholder="None"
+                                    edited={editedDailyLoss}
+                                  />
+                                  <EditableRuleTile
+                                    id="custom-mc"
+                                    label="Max contracts"
+                                    value={maxContracts}
+                                    onChange={setMaxContracts}
+                                    placeholder="Unlimited"
+                                    edited={editedMaxContracts}
+                                  />
+                                  <EditableRuleTile
+                                    id="custom-min-days"
+                                    label="Min trading days"
+                                    value={minTradingDays}
+                                    onChange={setMinTradingDays}
+                                    placeholder="0"
+                                    edited={editedMinDays}
+                                  />
+                                  <div className="rounded-[12px] bg-white/[0.04] p-3 in-[data-theme='light']:bg-black/[0.04]">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5">
+                                        <label
+                                          htmlFor="custom-cons"
+                                          className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--eb-text-tertiary)]"
+                                        >
+                                          Consistency %
+                                        </label>
+                                        {editedConsistency && <EditedDot />}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={consistencyEnabled}
+                                        aria-label="Toggle consistency rule"
+                                        onClick={() => {
+                                          haptic.selection();
+                                          setConsistencyEnabled((v) => !v);
+                                        }}
+                                        className={cn(
+                                          "eb-interactive eb-focus-ring relative h-4 w-7 rounded-full",
+                                          consistencyEnabled
+                                            ? "bg-[var(--eb-accent)]"
+                                            : "bg-white/[0.16] in-[data-theme='light']:bg-black/[0.16]",
+                                        )}
+                                      >
+                                        <span
+                                          className={cn(
+                                            "absolute top-[2px] h-3 w-3 rounded-full bg-white shadow-xs transition-all duration-200",
+                                            consistencyEnabled ? "left-[14px]" : "left-[2px]",
+                                          )}
+                                        />
+                                      </button>
+                                    </div>
+                                    {consistencyEnabled ? (
+                                      <input
+                                        id="custom-cons"
+                                        type="number"
+                                        min={1}
+                                        max={100}
+                                        inputMode="numeric"
+                                        value={consistencyPct}
+                                        onChange={(e) => setConsistencyPct(e.target.value)}
+                                        className="eb-focus-ring mt-1.5 h-8 w-full rounded-[8px] bg-white/[0.05] px-2.5 text-[15px] font-semibold text-[var(--eb-text-primary)] tabular-nums"
+                                      />
+                                    ) : (
+                                      <p className="mt-1.5 text-[14px] font-semibold text-[var(--eb-text-tertiary)]">
+                                        Off
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Quiet 1-line verification note inside card */}
+                              <p className="pt-0.5 text-[11.5px] text-[var(--eb-text-tertiary)]">
+                                Rules loaded from {selectedFirmMeta.name}. Verify with the firm before trading live.
+                              </p>
                             </div>
                           </Collapse>
                         )}
                       </AnimatePresence>
-                    </Disclosure>
-                  </div>
-                </Collapse>
+                    </div>
+                  )}
+                </div>
               )}
-            </AnimatePresence>
-          </motion.div>
-          </div>
+
+              <PropFirmPickerModal
+                open={firmPickerOpen}
+                onClose={() => setFirmPickerOpen(false)}
+                selectedFirmId={propFirmId}
+                onSelectFirm={(id) => {
+                  const keepCollapse = !editingSetup;
+                  handleSelectFirm(id, {
+                    requireSizePick: true,
+                    collapseAfter: keepCollapse,
+                  });
+                }}
+                existingChallenges={existingChallenges}
+                instrumentScope={propScope}
+              />
+            </motion.section>
           </div>
         </div>
 
-        <footer className={cn("sticky bottom-[var(--chrome-bottom,0px)] z-20 rounded-b-[28px] border-t border-line/60 px-4 py-3 sm:px-8 sm:py-4 lg:px-12", glass.bar)}>
-          <div className="mx-auto flex max-w-[32rem] items-center justify-between gap-3 sm:gap-4 lg:max-w-none">
-            <div className="min-w-0 flex-1 text-[12.5px] text-faint">
-              <div className="truncate" aria-live="polite"><Hint text={footerHint} tone={firstError ? "warn" : "muted"} /></div>
+        {/* Sticky bottom bar: frosted opaque-enough surface, summary built from chosen items on left, gold CTA on right */}
+        <footer className="sticky bottom-[var(--chrome-bottom,0px)] z-30 rounded-b-[20px] border-t border-[var(--eb-hairline)] bg-[var(--eb-bg-panel)]/95 px-6 py-3.5 backdrop-blur-2xl lg:px-8">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <p
+                aria-live="polite"
+                title={footerPrimaryText}
+                className={cn(
+                  "min-w-0 truncate text-[13px] tabular-nums",
+                  firstError
+                    ? "font-medium text-loss"
+                    : hasRange
+                      ? "font-medium text-[var(--eb-text-primary)]"
+                      : "font-normal text-[var(--eb-text-secondary)]",
+                )}
+              >
+                {footerPrimaryText}
+              </p>
+
+              {(hasRange || anchored) && (
+                <button
+                  type="button"
+                  onClick={clearDateRange}
+                  className="eb-interactive eb-focus-ring shrink-0 rounded-full px-2 py-1 text-[12.5px] font-medium text-[var(--eb-text-secondary)] hover:bg-[var(--eb-bg-fill-hover)] hover:text-[var(--eb-text-primary)]"
+                >
+                  Clear
+                </button>
+              )}
             </div>
-            <PrimaryButton shortcut loading={creating} disabled={!hasRange} onClick={onCreate}>
-              Start replay
-            </PrimaryButton>
+
+            <button
+              type="button"
+              disabled={!canStart}
+              onClick={() => void onCreate()}
+              className={cn(
+                "eb-interactive eb-focus-ring inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full px-5 text-[14px] font-semibold tracking-[-0.01em]",
+                canStart
+                  ? "bg-[var(--eb-accent)] text-[var(--eb-on-accent)] hover:bg-[var(--eb-accent-bright)] hover:shadow-[0_0_24px_var(--eb-accent-glow)]"
+                  : "cursor-not-allowed bg-[var(--eb-bg-fill)] text-[var(--eb-text-tertiary)] opacity-75",
+              )}
+            >
+              <span>{creating ? "Starting…" : "Start replay"}</span>
+            </button>
           </div>
         </footer>
       </motion.div>
+    </div>
+  );
+}
+
+function EditedDot() {
+  return (
+    <span
+      aria-label="Edited"
+      className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eb-accent)]"
+    />
+  );
+}
+
+function RuleTile({
+  label,
+  value,
+  subValue,
+  edited = false,
+}: {
+  label: string;
+  value: string;
+  subValue?: string;
+  edited?: boolean;
+}) {
+  return (
+    <div className="rounded-[12px] bg-white/[0.04] p-3.5 in-[data-theme='light']:bg-black/[0.04]">
+      <div className="flex items-center gap-1.5">
+        <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--eb-text-tertiary)]">
+          {label}
+        </span>
+        {edited && <EditedDot />}
+      </div>
+      <p className="mt-1 break-words text-[15px] font-semibold leading-snug text-[var(--eb-text-primary)] tabular-nums">
+        {value}
+      </p>
+      {subValue && (
+        <p className="mt-0.5 break-words text-[11.5px] font-normal text-[var(--eb-text-secondary)]">
+          {subValue}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function EditableRuleTile({
+  id,
+  label,
+  value,
+  onChange,
+  placeholder,
+  edited = false,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  placeholder?: string;
+  edited?: boolean;
+}) {
+  return (
+    <div className="rounded-[12px] bg-white/[0.04] p-3 in-[data-theme='light']:bg-black/[0.04]">
+      <div className="flex items-center gap-1.5">
+        <label
+          htmlFor={id}
+          className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--eb-text-tertiary)]"
+        >
+          {label}
+        </label>
+        {edited && <EditedDot />}
+      </div>
+      <input
+        id={id}
+        type="number"
+        min={0}
+        step={50}
+        inputMode="decimal"
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="eb-focus-ring mt-1 h-8 w-full rounded-[8px] bg-white/[0.05] px-2.5 text-[15px] font-semibold text-[var(--eb-text-primary)] tabular-nums placeholder:text-[var(--eb-text-tertiary)]"
+      />
     </div>
   );
 }

@@ -215,3 +215,28 @@ function e(overrides: Partial<JournalEntry>): JournalEntry {
   assert.equal(ord4.wonIt.restNetPnl, -300);
   assert.equal(ord4.wonIt.restTotalR, -1.5);
 }
+
+{
+  // Strategy filtering matches by setupId, setup name via setups list, and "none"
+  const stratEntries: JournalEntry[] = [
+    e({ id: "st1", date: "2026-10-08", setupId: "setup-a", setup: "ORB" }),
+    e({ id: "st2", date: "2026-10-09", setupId: undefined, setup: "VWAP Fade" }),
+    e({ id: "st3", date: "2026-10-10", setupId: undefined, setup: "" }),
+  ];
+  const setups = [
+    { id: "setup-a", name: "ORB" },
+    { id: "setup-b", name: "VWAP Fade" },
+  ];
+  assert.deepEqual(
+    filterAnalyticsEntries(stratEntries, { window: "all", strategy: "setup-a" }, setups).map((x) => x.id),
+    ["st1"],
+  );
+  assert.deepEqual(
+    filterAnalyticsEntries(stratEntries, { window: "all", strategy: "setup-b" }, setups).map((x) => x.id),
+    ["st2"],
+  );
+  assert.deepEqual(
+    filterAnalyticsEntries(stratEntries, { window: "all", strategy: "none" }, setups).map((x) => x.id),
+    ["st3"],
+  );
+}

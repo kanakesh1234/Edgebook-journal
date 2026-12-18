@@ -18,6 +18,7 @@ import type {
   DrawingObject,
   DrawingToolType,
   BacktestSessionSummary,
+  DailyTimeWindow,
   PriceAlert,
 } from './types';
 import type { CandleData } from './data/types';
@@ -40,6 +41,7 @@ import { utcToNyDateKey, navigateToNextSession, navigateToPreviousSession, utcTo
 import { uid } from '../utils';
 import { barCovers, timeframeSec } from './journal-replay';
 import { clearAllLiveTicks, getLiveExecutionPrice, snapPriceToTick } from './live-tick';
+import { resolveEffectiveMaxContracts } from './prop-challenge';
 import {
   DEFAULT_KILL_ZONE,
   findNextKillZoneStartUtc,
@@ -50,6 +52,61 @@ import {
   presetForKillZone,
   type KillZoneConfig,
 } from './kill-zones';
+import {
+  DEFAULT_DAILY_WINDOW,
+  countMissingTradingDaysBetween,
+  findAdjacentWindowSessionStart,
+  findFirstWindowBar,
+  findNextWindowBar,
+  findPrevWindowBar,
+  formatTimeWindowCompact,
+  formatWindowTransitionToast,
+  isUtcInDailyWindow,
+  resolveWindowFromConfig,
+} from './time-window';
+
+function resolveActiveReplayWindow(
+  dailyWindow: DailyTimeWindow,
+  killZone: KillZoneConfig,
+): DailyTimeWindow | null {
+  if (!dailyWindow.fullDay) return dailyWindow;
+  if (killZone.id !== 'off') {
+    return {
+      presetId: killZone.id,
+      startTime: killZone.startHHMM,
+      endTime: killZone.endHHMM,
+      timeZone: killZone.timeZone,
+      fullDay: false,
+      flattenAtEnd: false,
+    };
+  }
+  return null;
+}
+
+function flattenOpenPositionsAtTime(
+  instruments: string[],
+  allCandles: Record<string, CandleData[]>,
+  closeTime: number,
+) {
+  const dateKey = closeTime > 0 ? utcToNyDateKey(closeTime) : '';
+  for (const sym of instruments) {
+    const engine = engineRegistry.orderEngines[sym];
+    if (!engine || engine.openPositions.length === 0) continue;
+    const spec = resolveInstrumentSpec(sym);
+    const bar = candleAtTime(allCandles[sym], closeTime);
+    const closePx =
+      getLiveExecutionPrice(sym, closeTime, spec.tickSize) ?? bar?.close ?? null;
+    for (const pos of [...engine.openPositions]) {
+      const trade = engine.closePosition(pos.orderId, closePx ?? pos.entryPrice, closeTime);
+      if (trade) {
+        engineRegistry.accountTracker?.recordTrade(
+          trade,
+          dateKey || utcToNyDateKey(trade.exitTime ?? trade.entryTime),
+        );
+      }
+    }
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /*  Engine registry — lives outside Zustand state.                    */
@@ -120,23 +177,28 @@ const engineRegistry: {
   accountTracker: null,
 };
 
-function buildAccountConfig(config: BacktestConfig): AccountConfig {
+function buildAccountConfig(config: BacktestConfig, fundedContinuation = false): AccountConfig {
   return {
     startingBalance: config.startingBalance,
     accountType: config.accountType,
     maxDrawdown: config.propRules?.maxDrawdown ?? null,
     drawdownMode: config.propRules?.drawdownMode ?? 'static',
+    trailingBasis: config.propRules?.trailingBasis ?? null,
+    lockLevelDelta: config.propRules?.lockLevelDelta ?? null,
     dailyLossLimit: config.propRules?.dailyLossLimit ?? null,
+    profitTarget: config.propRules?.profitTarget ?? null,
+    minTradingDays: config.propRules?.minTradingDays ?? null,
     consistencyRule: config.propRules?.consistencyRule ?? null,
+    fundedContinuation,
   };
 }
 
-function createEnginesForInstruments(instruments: string[], config: BacktestConfig): void {
+function createEnginesForInstruments(instruments: string[], config: BacktestConfig, fundedContinuation = false): void {
   engineRegistry.orderEngines = {};
   for (const symbol of instruments) {
     engineRegistry.orderEngines[symbol] = new OrderEngine(resolveInstrumentSpec(symbol));
   }
-  engineRegistry.accountTracker = new AccountTracker(buildAccountConfig(config));
+  engineRegistry.accountTracker = new AccountTracker(buildAccountConfig(config, fundedContinuation));
 }
 
 export interface BacktestStoreState {
@@ -226,11 +288,16 @@ export interface BacktestStoreState {
   tradePanelOpen: boolean;
   /** Active Kill Zone filter for replay (auto-advances across days/weekends/holidays). */
   killZone: KillZoneConfig;
-  /** Subtle transient pill shown when Kill Zone auto-jumps to the next trading day. */
+  /** Session-level configurable daily replay time window. */
+  dailyWindow: DailyTimeWindow;
+  skippedWindowNoticeShown: boolean;
+  /** Subtle transient pill shown when Kill Zone or Daily Window auto-jumps to the next trading day. */
   killZoneTransition: { id: string; label: string; zoneName: string; color: string } | null;
 
   /* --- Results --- */
   showResults: boolean;
+  fundedContinuation: boolean;
+  orderViolation: { id: string; message: string } | null;
 
   /* --- Session list --- */
   sessions: BacktestSessionSummary[];
@@ -372,6 +439,9 @@ export interface BacktestStoreState {
   navigatePrevDay: () => Promise<void>;
   endSession: () => void;
   setShowResults: (show: boolean) => void;
+  continueFundedSimulation: () => void;
+  restartSession: () => void;
+  clearOrderViolation: () => void;
 
   /** Session status. */
   setStatus: (status: BacktestStatus) => void;
@@ -447,11 +517,18 @@ const INITIAL_ACCOUNT_STATE: AccountState = {
   largestWin: 0,
   largestLoss: 0,
   peakEquity: 0,
+  drawdownThreshold: null,
   drawdownRemaining: null,
+  floorLocked: false,
   dailyLossRemaining: null,
   consistencyPct: null,
+  consistencyWarning: null,
+  tradingDays: 0,
+  targetProgressPct: null,
   breached: false,
   breachInfo: null,
+  passed: false,
+  passInfo: null,
 };
 
 type SetFn = (partial: Partial<BacktestStoreState> | ((s: BacktestStoreState) => Partial<BacktestStoreState>)) => void;
@@ -538,10 +615,14 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   selectingBar: false,
   tradePanelOpen: false,
   killZone: { ...DEFAULT_KILL_ZONE },
+  dailyWindow: { ...DEFAULT_DAILY_WINDOW },
+  skippedWindowNoticeShown: false,
   killZoneTransition: null,
 
-  // Results
+  // Results & Challenge outcome
   showResults: false,
+  fundedContinuation: false,
+  orderViolation: null,
 
   // Sessions
   sessions: [],
@@ -590,6 +671,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       pendingOrders: [],
       openPositions: [],
       closedTrades: [],
+      fundedContinuation: false,
+      orderViolation: null,
       drawings: Object.fromEntries(instruments.map(s => [s, []])),
       selectedDrawingId: null,
       drawHistory: { past: {}, future: {} },
@@ -598,6 +681,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       tradeScript: config.replayTrade ? 'pending' : 'off',
       tradePanelOpen: false,
       historyCandles: {},
+      dailyWindow: resolveWindowFromConfig(config),
+      skippedWindowNoticeShown: false,
+      killZoneTransition: null,
       accountState: {
         ...INITIAL_ACCOUNT_STATE,
         startingBalance: config.startingBalance,
@@ -641,12 +727,14 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     // Rebuild engines and replay closed trades so balance/drawdown/win-rate
     // reflect history exactly (open positions/pending orders aren't
     // persisted yet, so they start flat on reopen).
-    createEnginesForInstruments(instruments, session.config);
+    const hydratedFunded = session.status === 'passed' || session.status === 'completed';
+    createEnginesForInstruments(instruments, session.config, hydratedFunded);
     scriptPositionId = null;
     if (engineRegistry.accountTracker) {
       for (const trade of session.trades) {
         engineRegistry.accountTracker.recordTrade(trade, utcToNyDateKey(trade.exitTime ?? trade.entryTime));
       }
+      if (hydratedFunded) engineRegistry.accountTracker.enableFundedContinuation();
     }
     const savedPositions = session.openPositions ?? [];
     const savedOrders = session.pendingOrders ?? [];
@@ -679,6 +767,11 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       selectedDrawingId: null,
       drawHistory: { past: {}, future: {} },
       alerts: session.alerts || [],
+      fundedContinuation: hydratedFunded,
+      orderViolation: null,
+      dailyWindow: resolveWindowFromConfig(session.config),
+      skippedWindowNoticeShown: false,
+      killZoneTransition: null,
       tradeScript: resumeTradeScript(session.config, session.trades.length, session.clockPosition, activePane.timeframe),
       tradePanelOpen: false,
       historyCandles: {},
@@ -993,71 +1086,127 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     }
   },
 
-  setPlaying: (playing) => set({ playing }),
+  setPlaying: (playing) => {
+    const { status, fundedContinuation } = get();
+    if (playing && (status === 'failed' || status === 'breached' || (status === 'passed' && !fundedContinuation))) {
+      return;
+    }
+    set({ playing });
+  },
   setSpeed: (speed) => set({ speed }),
   setCurrentTime: (time) => set({ currentTime: time }),
 
   advanceClock: () => {
-    const { allCandles, activeInstrument, currentTime, instruments, killZone } = get();
+    const {
+      allCandles,
+      activeInstrument,
+      currentTime,
+      instruments,
+      killZone,
+      dailyWindow,
+      skippedWindowNoticeShown,
+      status,
+      fundedContinuation,
+    } = get();
+    if (status === 'failed' || status === 'breached' || (status === 'passed' && !fundedContinuation)) {
+      if (get().playing) set({ playing: false });
+      return;
+    }
     const candles = allCandles[activeInstrument] || [];
     const nextCandle = firstCandleAfter(candles, currentTime);
     if (nextCandle) {
-      // Kill Zone filter: if next bar exits the active window, smoothly jump to the next trading day's kill zone.
-      if (killZone.id !== 'off' && !isUtcInKillZone(nextCandle.time, killZone)) {
-        const jumpUtc = findNextKillZoneStartUtc(candles, currentTime, killZone);
+      const activeWin = resolveActiveReplayWindow(dailyWindow, killZone);
+      // Daily Window / Kill Zone filter: if next bar exits the active window, jump straight to next window start.
+      if (activeWin && !isUtcInDailyWindow(nextCandle.time, activeWin)) {
+        const isConfiguredWindow = !dailyWindow.fullDay;
+        if (isConfiguredWindow && dailyWindow.flattenAtEnd && currentTime > 0) {
+          flattenOpenPositionsAtTime(instruments, allCandles, currentTime);
+        }
+
+        const jumpUtc = findNextWindowBar(candles, currentTime, activeWin);
         if (jumpUtc === null) {
           set({ playing: false, status: 'completed' });
+          get().syncEngineState();
           return;
         }
         clearAllLiveTicks();
-        // If any positions or pending orders exist, run engines across skipped bars so SL/TP remain accurate.
-        const hasActiveOrders =
-          Object.values(engineRegistry.orderEngines).some(
-            (e) => e.openPositions.length > 0 || e.pendingOrders.length > 0,
-          );
-        if (hasActiveOrders) {
-          const startIdx = idxAtOrBefore(candles, currentTime) + 1;
-          const endIdx = idxAtOrBefore(candles, jumpUtc);
-          for (let i = Math.max(0, startIdx); i <= endIdx; i++) {
-            const t = candles[i].time;
-            for (const symbol of instruments) {
-              const engine = engineRegistry.orderEngines[symbol];
-              if (!engine) continue;
-              const bar = candleAtTime(allCandles[symbol], t);
-              if (bar) {
-                const trades = engine.processCandle(bar);
-                for (const trade of trades) {
-                  engineRegistry.accountTracker?.recordTrade(
-                    trade,
-                    utcToNyDateKey(trade.exitTime ?? trade.entryTime),
-                  );
+
+        // Only evaluate skipped bars for ad-hoc toolbar Kill Zone; configured Daily Windows skip out-of-window bars cleanly.
+        if (!isConfiguredWindow) {
+          const hasActiveOrders =
+            Object.values(engineRegistry.orderEngines).some(
+              (e) => e.openPositions.length > 0 || e.pendingOrders.length > 0,
+            );
+          if (hasActiveOrders) {
+            const startIdx = idxAtOrBefore(candles, currentTime) + 1;
+            const endIdx = idxAtOrBefore(candles, jumpUtc);
+            for (let i = Math.max(0, startIdx); i <= endIdx; i++) {
+              const t = candles[i].time;
+              for (const symbol of instruments) {
+                const engine = engineRegistry.orderEngines[symbol];
+                if (!engine) continue;
+                const bar = candleAtTime(allCandles[symbol], t);
+                if (bar) {
+                  const trades = engine.processCandle(bar);
+                  for (const trade of trades) {
+                    engineRegistry.accountTracker?.recordTrade(
+                      trade,
+                      utcToNyDateKey(trade.exitTime ?? trade.entryTime),
+                    );
+                  }
                 }
               }
             }
           }
         }
+
+        let totalOpenPnl = 0;
+        let anyOpen = false;
+        for (const sym of instruments) {
+          const engine = engineRegistry.orderEngines[sym];
+          if (!engine) continue;
+          const bar = candleAtTime(allCandles[sym], jumpUtc);
+          if (bar) engine.markToMarket(bar.close);
+          if (engine.openPositions.length > 0) anyOpen = true;
+          totalOpenPnl += engine.openPnl;
+        }
+
+        const missedDays = isConfiguredWindow
+          ? countMissingTradingDaysBetween(currentTime, jumpUtc, activeWin.timeZone)
+          : 0;
+        const shouldWarnSkipped = isConfiguredWindow && missedDays > 0 && !skippedWindowNoticeShown;
+        const baseLabel = isConfiguredWindow
+          ? formatWindowTransitionToast(jumpUtc, dailyWindow)
+          : formatKillZoneDayLabel(jumpUtc, killZone);
+        const label = shouldWarnSkipped
+          ? `${baseLabel} · skipped day with no data`
+          : baseLabel;
+
         set({
           currentTime: jumpUtc,
+          ...(shouldWarnSkipped ? { skippedWindowNoticeShown: true } : {}),
           killZoneTransition: {
             id: uid('kz'),
-            label: formatKillZoneDayLabel(jumpUtc, killZone),
-            zoneName: getKillZoneLabel(killZone),
-            color: getKillZoneColor(killZone),
+            label,
+            zoneName: isConfiguredWindow
+              ? formatTimeWindowCompact(dailyWindow)
+              : getKillZoneLabel(killZone),
+            color: isConfiguredWindow ? '#D8B36A' : getKillZoneColor(killZone),
           },
         });
+        const jumpDateKey = jumpUtc > 0 ? utcToNyDateKey(jumpUtc) : '';
+        engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, jumpUtc, jumpDateKey, anyOpen);
         get().updateVisibleCandles();
         get().syncEngineState();
-        const acct = engineRegistry.accountTracker?.state;
-        if (acct?.breached) {
-          set({ playing: false, status: 'breached' });
-        }
         return;
       }
 
       runTradeScript(nextCandle.time, 'pre');
+      const barDateKey = utcToNyDateKey(nextCandle.time);
       // Process every instrument's engine against its candle at (or up to)
       // the new time — the clock is global, so all engines step together.
       let totalOpenPnl = 0;
+      let anyOpen = false;
       for (const symbol of instruments) {
         const engine = engineRegistry.orderEngines[symbol];
         if (!engine) continue;
@@ -1072,9 +1221,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
             );
           }
         }
+        if (engine.openPositions.length > 0) anyOpen = true;
         totalOpenPnl += engine.openPositions.reduce((sum, p) => sum + p.unrealizedPnl, 0);
       }
-      engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, nextCandle.time);
+      engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, nextCandle.time, barDateKey, anyOpen);
 
       set({ currentTime: nextCandle.time });
       get().updateVisibleCandles();
@@ -1103,25 +1253,27 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
           });
         }
       }
-
-      const acct = engineRegistry.accountTracker?.state;
-      if (acct?.breached) {
-        set({ playing: false, status: 'breached' });
-      }
     } else {
       set({ playing: false, status: 'completed' });
     }
   },
 
   stepBack: () => {
-    const { allCandles, activeInstrument, currentTime } = get();
+    const { allCandles, activeInstrument, currentTime, dailyWindow, killZone, status } = get();
+    if (status === 'failed' || status === 'breached') return;
     const candles = allCandles[activeInstrument] || [];
-    const prevIdx = idxAtOrBefore(candles, currentTime - 1);
-    if (prevIdx >= 0) {
+    const activeWin = resolveActiveReplayWindow(dailyWindow, killZone);
+    const prevTime = activeWin
+      ? findPrevWindowBar(candles, currentTime, activeWin)
+      : (() => {
+          const prevIdx = idxAtOrBefore(candles, currentTime - 1);
+          return prevIdx >= 0 ? candles[prevIdx].time : null;
+        })();
+    if (prevTime !== null) {
       clearAllLiveTicks();
       // Note: stepping back does not unwind engine fills — historical
       // order simulation is forward-only, same as a real replay tape.
-      set({ currentTime: candles[prevIdx].time });
+      set({ currentTime: prevTime });
       get().updateVisibleCandles();
     }
   },
@@ -1138,13 +1290,38 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   setOpenPositions: (positions) => set({ openPositions: positions }),
 
   placeOrder: (side, quantity, opts) => {
-    const { activeInstrument, currentTime, status } = get();
-    if (status !== 'paused' && status !== 'running') return;
+    const { activeInstrument, currentTime, status, config, fundedContinuation } = get();
+    if (status !== 'paused' && status !== 'running' && !(status === 'passed' && fundedContinuation)) return;
     const symbol = opts?.symbol ?? activeInstrument;
     const engine = engineRegistry.orderEngines[symbol];
     if (!engine || quantity <= 0) return;
 
+    // Enforce Prop max contracts rule on opening/adding orders (reducing opposite side is allowed).
+    if (config?.accountType === 'prop' && config.propRules) {
+      const cap = resolveEffectiveMaxContracts(config.propRules, symbol);
+      if (cap !== null && cap > 0) {
+        const sameSideQty = engine.openPositions
+          .filter((p) => p.side === side)
+          .reduce((s, p) => s + p.quantity, 0);
+        const oppQty = engine.openPositions
+          .filter((p) => p.side !== side)
+          .reduce((s, p) => s + p.quantity, 0);
+        const projectedQty = Math.max(0, sameSideQty + quantity - oppQty);
+        if (projectedQty > cap) {
+          set({
+            orderViolation: {
+              id: uid('viol'),
+              message: `Max contracts exceeded (${projectedQty} > ${cap} allowed)`,
+            },
+          });
+          return;
+        }
+      }
+    }
+
     const type = opts?.type ?? 'market';
+    const orderDateKey = currentTime > 0 ? utcToNyDateKey(currentTime) : '';
+    if (orderDateKey) engineRegistry.accountTracker?.markDayActive(orderDateKey);
     if (type === 'market') {
       // Fill immediately at the exact live forming price displayed on screen
       // when active, falling back to the settled bar close when idle/paused at close.
@@ -1217,33 +1394,89 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
   syncEngineState: () => {
     const { orderEngines, accountTracker } = engineRegistry;
-    // Mark every open position to the current bar's close so Open P&L and
-    // equity are correct after ANY change (new order, close, SL/TP edit,
-    // bar advance) — not only when the clock ticks.
+    const st = get();
+    const { allCandles, currentTime, config, instruments, fundedContinuation } = st;
+    const dateKey = currentTime > 0 ? utcToNyDateKey(currentTime) : '';
+
+    // Mark every open position to current price so equity and prop rule checks stay exact.
     {
-      const { allCandles, currentTime } = get();
       let totalOpenPnl = 0;
+      let anyOpen = false;
       for (const [sym, engine] of Object.entries(orderEngines)) {
         const spec = resolveInstrumentSpec(sym);
         const px =
           getLiveExecutionPrice(sym, currentTime, spec.tickSize) ??
           priceAt(allCandles[sym], currentTime);
         if (px !== null) engine.markToMarket(px);
+        if (engine.openPositions.length > 0) anyOpen = true;
         totalOpenPnl += engine.openPnl;
       }
-      accountTracker?.setOpenPnl(totalOpenPnl, currentTime);
+      accountTracker?.setOpenPnl(totalOpenPnl, currentTime, dateKey, anyOpen);
     }
-    const pendingOrders = Object.values(orderEngines).flatMap(e => e.pendingOrders);
-    const openPositions = Object.values(orderEngines).flatMap(e => e.openPositions);
+
+    let nextStatusPatch: Partial<BacktestStoreState> = {};
+
+    // Prop rule enforcement: Breach immediately liquidates open positions, cancels orders, freezes replay & shows sheet.
+    if (accountTracker?.state.breached && st.status !== 'failed' && st.status !== 'breached') {
+      for (const sym of instruments) {
+        const engine = orderEngines[sym];
+        if (!engine) continue;
+        const spec = resolveInstrumentSpec(sym);
+        const closePx =
+          getLiveExecutionPrice(sym, currentTime, spec.tickSize) ??
+          priceAt(allCandles[sym], currentTime);
+        for (const pos of [...engine.openPositions]) {
+          const trade = engine.closePosition(pos.orderId, closePx ?? pos.entryPrice, currentTime);
+          if (trade) {
+            accountTracker.recordTrade(trade, dateKey || utcToNyDateKey(trade.exitTime ?? trade.entryTime));
+          }
+        }
+        for (const ord of [...engine.pendingOrders]) {
+          engine.cancelOrder(ord.id, currentTime);
+        }
+      }
+      accountTracker.setOpenPnl(0, currentTime, dateKey, false);
+      clearAllLiveTicks();
+      nextStatusPatch = {
+        playing: false,
+        status: 'failed',
+        showResults: true,
+      };
+    } else if (
+      accountTracker?.state.passed &&
+      !fundedContinuation &&
+      st.status !== 'passed' &&
+      st.status !== 'completed'
+    ) {
+      clearAllLiveTicks();
+      nextStatusPatch = {
+        playing: false,
+        status: 'passed',
+        showResults: true,
+      };
+    }
+
+    const pendingOrders = Object.values(orderEngines).flatMap((e) => e.pendingOrders);
+    const openPositions = Object.values(orderEngines).flatMap((e) => e.openPositions);
     const closedTrades = Object.values(orderEngines)
-      .flatMap(e => e.closedTrades)
+      .flatMap((e) => e.closedTrades)
       .sort((a, b) => (a.exitTime ?? 0) - (b.exitTime ?? 0));
+
     set({
       pendingOrders,
       openPositions,
       closedTrades,
-      accountState: accountTracker ? accountTracker.state : get().accountState,
+      accountState: accountTracker ? accountTracker.state : st.accountState,
+      ...nextStatusPatch,
     });
+
+    if (
+      (nextStatusPatch.status === 'failed' || nextStatusPatch.status === 'passed') &&
+      !config?.journalReplay &&
+      !config?.replayTrade
+    ) {
+      void get().saveSession();
+    }
   },
 
   addDrawing: (symbol, drawing) => {
@@ -1395,6 +1628,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     clearAllLiveTicks();
     set({ playing: false });
     const st0 = get();
+    if (st0.status === 'failed' || st0.status === 'breached' || (st0.status === 'passed' && !st0.fundedContinuation)) {
+      return;
+    }
     const candles = st0.allCandles[st0.activeInstrument] || [];
     const targetIdx = idxAtOrBefore(candles, time);
     if (targetIdx < 0) return;
@@ -1405,17 +1641,31 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
     let alerts = st0.alerts;
     let alertNotice = st0.alertNotice;
-    let breached = false;
     let curTime = st0.currentTime;
+    const activeWin = resolveActiveReplayWindow(st0.dailyWindow, st0.killZone);
+    let prevBarInWin = activeWin ? isUtcInDailyWindow(curTime, activeWin) : true;
 
     while (curIdx < targetIdx) {
       curIdx++;
       const nextCandle = candles[curIdx];
       if (!nextCandle) break;
-      curTime = nextCandle.time;
+      const t = nextCandle.time;
+      const inWin = activeWin ? isUtcInDailyWindow(t, activeWin) : true;
+
+      if (activeWin && !inWin) {
+        if (prevBarInWin && !st0.dailyWindow.fullDay && st0.dailyWindow.flattenAtEnd && curTime > 0) {
+          flattenOpenPositionsAtTime(instruments, st0.allCandles, curTime);
+        }
+        prevBarInWin = false;
+        continue;
+      }
+      prevBarInWin = true;
+      curTime = t;
+      const barDateKey = utcToNyDateKey(curTime);
 
       runTradeScript(curTime, 'pre');
       let totalOpenPnl = 0;
+      let anyOpen = false;
       for (const symbol of instruments) {
         const engine = engineRegistry.orderEngines[symbol];
         if (!engine) continue;
@@ -1429,9 +1679,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
             );
           }
         }
+        if (engine.openPositions.length > 0) anyOpen = true;
         totalOpenPnl += engine.openPositions.reduce((sum, p) => sum + p.unrealizedPnl, 0);
       }
-      engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, curTime);
+      engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, curTime, barDateKey, anyOpen);
       set({ currentTime: curTime });
       runTradeScript(curTime, 'post');
 
@@ -1454,8 +1705,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         }
       }
 
-      if (engineRegistry.accountTracker?.state?.breached) {
-        breached = true;
+      if (engineRegistry.accountTracker?.state?.breached || (engineRegistry.accountTracker?.state?.passed && !st0.fundedContinuation)) {
         break;
       }
     }
@@ -1464,7 +1714,6 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       currentTime: curTime,
       alerts,
       alertNotice,
-      ...(breached ? { status: 'breached' as const } : {}),
     });
     get().updateVisibleCandles();
     get().syncEngineState();
@@ -1616,9 +1865,32 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   navigateNextDay: async () => {
     const state = get();
     if (!state.config) return;
+    if (!state.dailyWindow.fullDay) {
+      const candles = state.allCandles[state.activeInstrument] || [];
+      const nextStart = findAdjacentWindowSessionStart(candles, state.currentTime, 1, state.dailyWindow);
+      if (nextStart !== null) {
+        clearAllLiveTicks();
+        if (state.dailyWindow.flattenAtEnd && state.currentTime > 0) {
+          flattenOpenPositionsAtTime(state.instruments, state.allCandles, state.currentTime);
+        }
+        set({
+          playing: false,
+          currentTime: nextStart,
+          killZoneTransition: {
+            id: uid('kz'),
+            label: formatWindowTransitionToast(nextStart, state.dailyWindow),
+            zoneName: formatTimeWindowCompact(state.dailyWindow),
+            color: '#D8B36A',
+          },
+        });
+        get().updateVisibleCandles();
+        get().syncEngineState();
+        return;
+      }
+    }
     const session = state.config.sessionId === 'custom' ? state.config.customSession : undefined;
-    const startTime = session?.startTime || '09:30';
-    const endTime = session?.endTime || '16:00';
+    const startTime = !state.dailyWindow.fullDay ? state.dailyWindow.startTime : session?.startTime || '09:30';
+    const endTime = !state.dailyWindow.fullDay ? state.dailyWindow.endTime : session?.endTime || '16:00';
     const currentDateKey = state.currentTime
       ? utcToNyDateKey(state.currentTime)
       : state.config.periodStartUtc?.slice(0, 10) || '';
@@ -1676,9 +1948,29 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   navigatePrevDay: async () => {
     const state = get();
     if (!state.config) return;
+    if (!state.dailyWindow.fullDay) {
+      const candles = state.allCandles[state.activeInstrument] || [];
+      const prevStart = findAdjacentWindowSessionStart(candles, state.currentTime, -1, state.dailyWindow);
+      if (prevStart !== null) {
+        clearAllLiveTicks();
+        set({
+          playing: false,
+          currentTime: prevStart,
+          killZoneTransition: {
+            id: uid('kz'),
+            label: formatWindowTransitionToast(prevStart, state.dailyWindow),
+            zoneName: formatTimeWindowCompact(state.dailyWindow),
+            color: '#D8B36A',
+          },
+        });
+        get().updateVisibleCandles();
+        get().syncEngineState();
+        return;
+      }
+    }
     const session = state.config.sessionId === 'custom' ? state.config.customSession : undefined;
-    const startTime = session?.startTime || '09:30';
-    const endTime = session?.endTime || '16:00';
+    const startTime = !state.dailyWindow.fullDay ? state.dailyWindow.startTime : session?.startTime || '09:30';
+    const endTime = !state.dailyWindow.fullDay ? state.dailyWindow.endTime : session?.endTime || '16:00';
     const currentDateKey = state.currentTime
       ? utcToNyDateKey(state.currentTime)
       : state.config.periodStartUtc?.slice(0, 10) || '';
@@ -1741,6 +2033,44 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   },
 
   setShowResults: (show) => set({ showResults: show }),
+
+  clearOrderViolation: () => set({ orderViolation: null }),
+
+  continueFundedSimulation: () => {
+    engineRegistry.accountTracker?.enableFundedContinuation();
+    set({
+      fundedContinuation: true,
+      status: 'paused',
+      showResults: false,
+      accountState: engineRegistry.accountTracker?.state ?? get().accountState,
+    });
+  },
+
+  restartSession: () => {
+    const st = get();
+    if (!st.config) return;
+    clearAllLiveTicks();
+    const rawCandles = st.allCandles[st.activeInstrument] ?? [];
+    const win = resolveWindowFromConfig(st.config);
+    const firstBarTime = (!win.fullDay ? findFirstWindowBar(rawCandles, win) : null) ?? rawCandles[0]?.time ?? 0;
+    createEnginesForInstruments(st.instruments, st.config, false);
+    scriptPositionId = null;
+    set({
+      status: 'paused',
+      playing: false,
+      currentTime: firstBarTime,
+      pendingOrders: [],
+      openPositions: [],
+      closedTrades: [],
+      accountState: engineRegistry.accountTracker?.state ?? null,
+      showResults: false,
+      fundedContinuation: false,
+      orderViolation: null,
+      skippedWindowNoticeShown: false,
+    });
+    st.updateVisibleCandles();
+    void st.saveSession();
+  },
 
   setKillZone: (patch) => {
     const st = get();
@@ -1808,6 +2138,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       pendingOrders: [],
       openPositions: [],
       closedTrades: [],
+      fundedContinuation: false,
+      orderViolation: null,
       accountState: null,
       drawings: {},
       activeDrawingTool: 'cursor',
@@ -1828,6 +2160,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       panes: [{ id: 'pane-1', symbol: '', timeframe: '1m', chartType: 'candlestick', scale: { ...DEFAULT_PANE_SCALE } }],
       selectingBar: false,
       killZone: { ...DEFAULT_KILL_ZONE },
+      dailyWindow: { ...DEFAULT_DAILY_WINDOW },
+      skippedWindowNoticeShown: false,
       killZoneTransition: null,
       showResults: false,
     });

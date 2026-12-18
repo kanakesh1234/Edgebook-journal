@@ -7,6 +7,7 @@
 /* ------------------------------------------------------------------ */
 
 import { zonedToUtc, TRADING_TZ } from "../tz";
+import { validateDailyWindow } from "./time-window";
 import type { BacktestConfig, TradingSession, SessionId } from "./types";
 
 export const SESSIONS: Record<Exclude<SessionId, "custom">, TradingSession> = {
@@ -54,9 +55,12 @@ export function validateBacktestConfig(config: Partial<BacktestConfig>): ConfigV
   const errors: ConfigValidationError[] = [];
 
   if (!config.instrumentSymbol) errors.push({ field: "instrumentSymbol", message: "Select an instrument." });
-  if (!config.sessionId) errors.push({ field: "sessionId", message: "Select a session." });
-  if (config.sessionId === "custom" && !config.customSession) {
+  if (config.sessionId === "custom" && !config.customSession && !config.dailyWindow) {
     errors.push({ field: "customSession", message: "Set a start and end time for the custom session." });
+  }
+  if (config.dailyWindow) {
+    const winErr = validateDailyWindow(config.dailyWindow);
+    if (winErr) errors.push({ field: "dailyWindow", message: winErr });
   }
   if (!config.accountType) errors.push({ field: "accountType", message: "Select an account type." });
   if (!config.startingBalance || config.startingBalance <= 0) {

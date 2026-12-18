@@ -33,6 +33,7 @@ import { clearLiveTick, getLiveExecutionPrice, publishLiveTick, setLiveTickPause
 import { haptic } from "@/lib/haptics";
 import { CandleAnimator } from "./candle-animator";
 import RiskHandles, { type LiveHandle } from "./risk-handles";
+import { SessionWindowShadePrimitive } from "./window-shade-primitive";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import { candleColorsFor, paletteFor, useChartAppearance } from "@/lib/backtesting/appearance";
 import { formatMoney } from "@/lib/format";
@@ -387,6 +388,7 @@ export default function BacktestChart({
   const selectingBar = useBacktest((s) => s.selectingBar);
   const status = useBacktest((s) => s.status);
   const playing = useBacktest((s) => s.playing);
+  const dailyWindow = useBacktest((s) => s.dailyWindow);
   const dataLoading = useBacktest((s) => s.dataLoading) || isLoading;
   const orderQty = useBacktest((s) => s.orderQty);
   const setOrderQty = useBacktest((s) => s.setOrderQty);
@@ -409,6 +411,7 @@ export default function BacktestChart({
   const lastTimeGridRef = useRef<number[] | null>(null);
   const conceptPrimitiveRef = useRef<ConceptOverlayPrimitive | null>(null);
   const primitiveRef = useRef<DrawingsPrimitive | null>(null);
+  const windowShadeRef = useRef<SessionWindowShadePrimitive | null>(null);
   const projRef = useRef<Projector | null>(null);
   const markersRef = useRef<{ setMarkers: (m: SeriesMarker<Time>[]) => void } | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
@@ -432,6 +435,7 @@ export default function BacktestChart({
   const candlesRef = useRef(candles); candlesRef.current = candles;
   const barSecRef = useRef(timeframeSeconds(timeframe)); barSecRef.current = timeframeSeconds(timeframe);
   const tickRef = useRef(tickSize); tickRef.current = tickSize;
+  const dailyWindowRef = useRef(dailyWindow); dailyWindowRef.current = dailyWindow;
   const livePxRef = useRef<LivePx | null>(null);
   const wasPlayingRef = useRef(playing);
   const pointValueRef = useRef(spec?.pointValue ?? 1); pointValueRef.current = spec?.pointValue ?? 1;
@@ -570,6 +574,15 @@ export default function BacktestChart({
     });
     series.attachPrimitive(primitive);
 
+    const windowShade = new SessionWindowShadePrimitive({
+      getProjector: () => proj,
+      getTimes: () => timesRef.current,
+      getWindow: () => dailyWindowRef.current,
+      getBarSec: () => barSecRef.current,
+      isDark: () => darkRef.current,
+    });
+    series.attachPrimitive(windowShade);
+
     chart.subscribeCrosshairMove((param) => {
       if (syncingCrosshairRef.current) return;
       const t = param.time ? (param.time as number) : null;
@@ -703,6 +716,7 @@ export default function BacktestChart({
     seriesRef.current = series;
     conceptPrimitiveRef.current = conceptPrimitive;
     primitiveRef.current = primitive;
+    windowShadeRef.current = windowShade;
     projRef.current = proj;
     controllerRef.current = controller;
     markersRef.current = null;
@@ -732,6 +746,7 @@ export default function BacktestChart({
       lastTimeGridRef.current = null;
       conceptPrimitiveRef.current = null;
       primitiveRef.current = null;
+      windowShadeRef.current = null;
       projRef.current = null;
       controllerRef.current = null;
       markersRef.current = null;
@@ -1012,7 +1027,8 @@ export default function BacktestChart({
   useEffect(() => {
     conceptPrimitiveRef.current?.repaint();
     primitiveRef.current?.repaint();
-  }, [candles, allTimes, epoch]);
+    windowShadeRef.current?.repaint();
+  }, [candles, allTimes, dailyWindow, epoch]);
 
   /* ---------------- order / position / alert lines ---------------- */
   useEffect(() => {

@@ -975,6 +975,8 @@ export interface PlaybookRule {
 export interface PlaybookSetup {
   id: string;
   name: string;
+  /** Optional accent dot color for selectors & tags. */
+  color?: string;
   purpose?: string;
   /** The idea behind the setup — where the edge comes from. */
   strategy?: string;

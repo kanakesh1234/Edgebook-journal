@@ -212,6 +212,8 @@ export const BT_STATUS: Record<BacktestStatus, { label: string; tone: Tone }> = 
   completed: { label: "Completed", tone: "profit" },
   terminated: { label: "Stopped", tone: "loss" },
   breached: { label: "Breached", tone: "loss" },
+  failed: { label: "Failed", tone: "loss" },
+  passed: { label: "Passed", tone: "gold" },
 };
 
 export const btStatus = (s: string) => BT_STATUS[s as BacktestStatus] ?? BT_STATUS.ready;
@@ -225,23 +227,120 @@ export const BT_SORTS: { id: BtSort; label: string }[] = [
   { id: "pnl", label: "Best P&L" },
   { id: "winrate", label: "Win rate" },
 ];
-export type BtFilter = "all" | "open" | "completed" | "stopped";
+export type BtFilter = "all" | "open" | "passed" | "failed" | "completed" | "stopped";
 export const BT_FILTERS: { id: BtFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "open", label: "In progress" },
+  { id: "passed", label: "Passed" },
+  { id: "failed", label: "Failed" },
   { id: "completed", label: "Completed" },
   { id: "stopped", label: "Stopped" },
 ];
 
-const btBucket = (s: BacktestSessionSummary): Exclude<BtFilter, "all"> =>
-  isResumable(s) ? "open" : s.status === "completed" ? "completed" : "stopped";
+const btBucket = (s: BacktestSessionSummary): Exclude<BtFilter, "all"> => {
+  if (isResumable(s)) return "open";
+  if (s.status === "passed") return "passed";
+  if (s.status === "failed" || s.status === "breached") return "failed";
+  if (s.status === "completed") return "completed";
+  return "stopped";
+};
 
-export function filterSessions(list: BacktestSessionSummary[], query: string, sort: BtSort, status: BtFilter): BacktestSessionSummary[] {
-  const out = list.filter(
-    (s) =>
-      (status === "all" || btBucket(s) === status) &&
-      matchesQuery([s.sessionName, s.timeframe, ...s.instruments], query),
-  );
+export function buildFirmFilterOptions(
+  list: ReadonlyArray<{ accountType?: string; firmId?: string | null; firmName?: string | null }>,
+): { id: string; label: string }[] {
+  const firms = new Map<string, string>();
+  let hasReal = false;
+  for (const s of list) {
+    const isProp = s.accountType === "prop" || Boolean(s.firmId || s.firmName);
+    if (!isProp) {
+      hasReal = true;
+      continue;
+    }
+    const id = s.firmId ?? s.firmName;
+    const label = s.firmName ?? s.firmId;
+    if (id && label && !firms.has(id)) firms.set(id, label);
+  }
+  const sorted = [...firms.entries()]
+    .sort((a, b) => a[1].localeCompare(b[1]))
+    .map(([id, label]) => ({ id, label }));
+  return [
+    { id: "all", label: "All firms" },
+    ...sorted,
+    ...(hasReal ? [{ id: "real", label: "Real / Paper" }] : []),
+  ];
+}
+
+export function buildWindowFilterOptions(
+  list: ReadonlyArray<Pick<BacktestSessionSummary, "windowLabel" | "sessionWindow">>,
+): { id: string; label: string }[] {
+  const windows = new Map<string, string>();
+  let hasFullDay = false;
+  for (const s of list) {
+    const label =
+      s.windowLabel ??
+      (s.sessionWindow?.fullDay === false
+        ? `${s.sessionWindow.startTime}–${s.sessionWindow.endTime}`
+        : "Full day");
+    if (label === "Full day") {
+      hasFullDay = true;
+    } else if (!windows.has(label)) {
+      windows.set(label, label);
+    }
+  }
+  const custom = [...windows.entries()]
+    .sort((a, b) => a[1].localeCompare(b[1]))
+    .map(([id, label]) => ({ id, label }));
+  return [
+    { id: "all", label: "All windows" },
+    ...(hasFullDay ? [{ id: "Full day", label: "Full day" }] : []),
+    ...custom,
+  ];
+}
+
+export function filterSessions(
+  list: BacktestSessionSummary[],
+  query: string,
+  sort: BtSort,
+  status: BtFilter,
+  strategy = "all",
+  firm = "all",
+  windowFilter = "all",
+): BacktestSessionSummary[] {
+  const out = list.filter((s) => {
+    if (status !== "all" && btBucket(s) !== status) return false;
+    if (strategy === "none") {
+      if (s.strategyId || s.strategyName) return false;
+    } else if (strategy !== "all") {
+      if (s.strategyId !== strategy && s.strategyName !== strategy) return false;
+    }
+    if (firm === "real") {
+      if (s.accountType === "prop" || s.firmId || s.firmName) return false;
+    } else if (firm !== "all") {
+      if (s.firmId !== firm && s.firmName !== firm) return false;
+    }
+    if (windowFilter !== "all") {
+      const wLabel =
+        s.windowLabel ??
+        (s.sessionWindow?.fullDay === false
+          ? `${s.sessionWindow.startTime}–${s.sessionWindow.endTime}`
+          : "Full day");
+      if (wLabel !== windowFilter) return false;
+    }
+    return matchesQuery(
+      [
+        s.sessionName,
+        s.strategyName ?? "",
+        s.firmName ?? "",
+        s.planName ?? "",
+        s.sizeLabel ?? "",
+        s.failureReason ?? "",
+        s.windowLabel ?? "",
+        s.timeframe,
+        ...s.instruments,
+      ],
+      query,
+    );
+  });
   switch (sort) {
     case "pnl":
       return out.sort((a, b) => b.netPnl - a.netPnl);

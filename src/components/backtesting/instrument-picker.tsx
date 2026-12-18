@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { INSTRUMENTS, resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import type { AssetClass, InstrumentSpec } from "@/lib/backtesting/types";
 import { CheckIcon, SearchIcon, XIcon } from "@/components/ui/icons";
-import "@/components/lessons/lessons.css";
-import "@/components/lab/lab.css";
 
 type CategoryFilter = "all" | AssetClass;
 
@@ -26,19 +25,61 @@ const ASSET_LABEL: Record<AssetClass, string> = {
   stock: "Stocks",
 };
 
+const POPULAR_SYMBOLS = ["NQ", "ES", "GC", "CL", "EURUSD", "BTCUSD"] as const;
+
+/** Parent future symbol → Micro contract counterpart symbol. */
+const PARENT_TO_MICRO: Record<string, string> = {
+  NQ: "MNQ",
+  ES: "MES",
+  YM: "MYM",
+  RTY: "M2K",
+  GC: "MGC",
+  CL: "MCL",
+};
+
+const MICRO_SYMBOLS = new Set(Object.values(PARENT_TO_MICRO));
+
+/** Clean, human-readable names displayed without truncation. */
+export const CLEAN_DISPLAY_NAMES: Record<string, string> = {
+  NQ: "Nasdaq-100",
+  ES: "S&P 500",
+  YM: "Dow Jones",
+  RTY: "Russell 2000",
+  GC: "Gold",
+  SI: "Silver",
+  CL: "Crude Oil WTI",
+  NG: "Natural Gas",
+  HG: "Copper",
+  ZB: "30-Year US Treasury Bond",
+  ZN: "10-Year US Treasury Note",
+  "6E": "Euro FX",
+  "6B": "British Pound",
+  "6J": "Japanese Yen",
+};
+
 interface InstrumentPickerProps {
   selected: string[];
   onChange: (next: string[]) => void;
+  onRowPicked?: (next: string[]) => void;
 }
 
-const PAGE_SIZE = 48;
+const PAGE_SIZE = 60;
+const ROW_H = 56;
+const LIST_VIEWPORT_HEIGHT = ROW_H * 4 + 8; // 224px + 8px padding = exact 4 rows without clipping
 
-export function InstrumentPicker({ selected, onChange }: InstrumentPickerProps) {
+export function InstrumentPicker({ selected, onChange, onRowPicked }: InstrumentPickerProps) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [catalogSymbols, setCatalogSymbols] = useState<string[]>([]);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [activeIndex, setActiveIndex] = useState<number>(-1);
+  const [microArmed, setMicroArmed] = useState<Record<string, boolean>>({});
+  const [fadeBottom, setFadeBottom] = useState(false);
+
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const reducedMotion = useReducedMotion();
 
   // Merge any additional symbols from the live LSE catalog endpoint.
   useEffect(() => {
@@ -56,9 +97,10 @@ export function InstrumentPicker({ selected, onChange }: InstrumentPickerProps) 
     };
   }, []);
 
-  // Reset pagination whenever the user changes the search query or asset class filter.
+  // Reset pagination & keyboard highlight when filters change.
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
+    setActiveIndex(-1);
   }, [query, category]);
 
   const allInstruments = useMemo<InstrumentSpec[]>(() => {
@@ -76,71 +118,162 @@ export function InstrumentPicker({ selected, onChange }: InstrumentPickerProps) 
       known.add(compact);
       extras.push(resolveInstrumentSpec(up));
     }
-    return [...INSTRUMENTS, ...extras];
+    // Exclude standalone micro rows; micros are toggled inline inside parent futures rows.
+    return [...INSTRUMENTS, ...extras].filter((inst) => !MICRO_SYMBOLS.has(inst.symbol));
   }, [catalogSymbols]);
+
+  const microBySymbol = useMemo(() => {
+    const map = new Map<string, InstrumentSpec>();
+    for (const inst of INSTRUMENTS) {
+      if (MICRO_SYMBOLS.has(inst.symbol)) {
+        map.set(inst.symbol, inst);
+      }
+    }
+    return map;
+  }, []);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return allInstruments.filter((inst) => {
       if (category !== "all" && inst.assetClass !== category) return false;
       if (!q) return true;
+      const cleanName = (CLEAN_DISPLAY_NAMES[inst.symbol] ?? inst.name).toLowerCase();
+      const microSym = PARENT_TO_MICRO[inst.symbol];
+      const microSpec = microSym ? microBySymbol.get(microSym) : undefined;
       return (
         inst.symbol.toLowerCase().includes(q) ||
+        cleanName.includes(q) ||
         inst.name.toLowerCase().includes(q) ||
         inst.exchange.toLowerCase().includes(q) ||
-        ASSET_LABEL[inst.assetClass].toLowerCase().includes(q)
+        ASSET_LABEL[inst.assetClass].toLowerCase().includes(q) ||
+        (microSym ? microSym.toLowerCase().includes(q) : false) ||
+        (microSpec ? microSpec.name.toLowerCase().includes(q) : false)
       );
     });
-  }, [allInstruments, query, category]);
+  }, [allInstruments, microBySymbol, query, category]);
 
   const visible = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
   const remaining = filtered.length - visible.length;
 
-  function toggle(symbol: string) {
+  const updateScrollFades = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const canScroll = el.scrollHeight > el.clientHeight + 2;
+    const hasMoreBelow =
+      remaining > 0 || (canScroll && el.scrollTop + el.clientHeight < el.scrollHeight - 4);
+    setFadeBottom(hasMoreBelow);
+    // Progressively load more as user scrolls near bottom
+    if (remaining > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - ROW_H * 2) {
+      setVisibleCount((c) => c + PAGE_SIZE);
+    }
+  }, [remaining]);
+
+  useEffect(() => {
+    if (listRef.current) {
+      listRef.current.scrollTop = 0;
+    }
+  }, [category, query]);
+
+  useEffect(() => {
+    updateScrollFades();
+  }, [visible.length, query, category, updateScrollFades]);
+
+  useEffect(() => {
+    if (activeIndex >= 0 && rowRefs.current[activeIndex]) {
+      rowRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIndex]);
+
+  function toggleExact(symbol: string) {
     haptic.selection();
-    onChange(
-      selected.includes(symbol)
-        ? selected.filter((x) => x !== symbol)
-        : [...selected, symbol],
-    );
+    const adding = !selected.includes(symbol);
+    const next = adding
+      ? [...selected, symbol]
+      : selected.filter((x) => x !== symbol);
+    onChange(next);
+    if (adding && next.length > 0) {
+      onRowPicked?.(next);
+    }
+  }
+
+  function handleRowToggle(parentSymbol: string) {
+    const microSym = PARENT_TO_MICRO[parentSymbol];
+    if (!microSym) {
+      toggleExact(parentSymbol);
+      return;
+    }
+
+    const parentSelected = selected.includes(parentSymbol);
+    const microSelected = selected.includes(microSym);
+    const useMicro = microSelected || (!parentSelected && Boolean(microArmed[parentSymbol]));
+
+    if (parentSelected) {
+      toggleExact(parentSymbol);
+    } else if (microSelected) {
+      toggleExact(microSym);
+    } else {
+      toggleExact(useMicro ? microSym : parentSymbol);
+    }
+  }
+
+  function handleMicroToggle(parentSymbol: string) {
+    const microSym = PARENT_TO_MICRO[parentSymbol];
+    if (!microSym) return;
+    haptic.selection();
+
+    const parentSelected = selected.includes(parentSymbol);
+    const microSelected = selected.includes(microSym);
+    const currentlyMicro = microSelected || (!parentSelected && Boolean(microArmed[parentSymbol]));
+
+    if (!currentlyMicro) {
+      // Turn Micro ON: swap parent -> micro if parent selected, or select micro immediately.
+      setMicroArmed((prev) => ({ ...prev, [parentSymbol]: true }));
+      if (parentSelected) {
+        const next = selected.filter((s) => s !== parentSymbol && s !== microSym);
+        next.splice(selected.indexOf(parentSymbol), 0, microSym);
+        onChange(next);
+      } else if (!microSelected) {
+        onChange([...selected, microSym]);
+      }
+    } else {
+      // Turn Micro OFF: swap micro -> parent if micro was selected.
+      setMicroArmed((prev) => ({ ...prev, [parentSymbol]: false }));
+      if (microSelected) {
+        const next = selected.filter((s) => s !== microSym && s !== parentSymbol);
+        next.splice(selected.indexOf(microSym), 0, parentSymbol);
+        onChange(next);
+      }
+    }
+  }
+
+  function handleKeyNavigation(e: React.KeyboardEvent<HTMLElement>) {
+    if (visible.length === 0) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev < visible.length - 1 ? prev + 1 : 0));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev > 0 ? prev - 1 : visible.length - 1));
+    } else if (e.key === "Enter") {
+      const targetIndex = activeIndex >= 0 && activeIndex < visible.length ? activeIndex : 0;
+      const target = visible[targetIndex];
+      if (target) {
+        e.preventDefault();
+        handleRowToggle(target.symbol);
+      }
+    }
   }
 
   return (
     <div className="space-y-3">
-      {/* Selected pairs strip */}
-      {selected.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {selected.map((sym) => (
-            <button
-              key={sym}
-              type="button"
-              onClick={() => toggle(sym)}
-              aria-label={`Remove ${sym}`}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-b from-gold-strong to-gold-deep px-3.5 text-[13px] font-semibold text-on-gold shadow-[0_6px_14px_-6px_var(--gold-strong),inset_0_1px_0_rgb(255_255_255/0.28)] transition-transform active:scale-[0.96]"
-            >
-              <span className="font-mono">{sym}</span>
-              <XIcon className="h-3 w-3 opacity-80" />
-            </button>
-          ))}
-          {selected.length > 1 && (
-            <button
-              type="button"
-              onClick={() => {
-                haptic.selection();
-                onChange([]);
-              }}
-              className="px-2 py-1 text-[12px] font-medium text-muted transition-colors hover:text-ink"
-            >
-              Clear all
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Apple-style search box (.sf) */}
-      <label className="sf w-full">
-        <span className="sr-only">Search trading pairs</span>
-        <SearchIcon className="h-[17px] w-[17px] text-faint" />
+      {/* Search bar */}
+      <label className="eb-focus-within-ring flex h-11 w-full cursor-text items-center gap-2.5 rounded-[12px] bg-[var(--eb-bg-fill)] px-3.5 transition-colors hover:bg-[var(--eb-bg-fill-hover)]">
+        <span className="sr-only">Search instruments</span>
+        <SearchIcon
+          className="h-4 w-4 shrink-0 text-[var(--eb-text-tertiary)]"
+          strokeWidth={1.5}
+        />
         <input
           ref={inputRef}
           type="text"
@@ -152,117 +285,240 @@ export function InstrumentPicker({ selected, onChange }: InstrumentPickerProps) 
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
-              if (query) setQuery("");
-              else inputRef.current?.blur();
-            } else if (e.key === "Enter" && filtered.length > 0) {
-              e.preventDefault();
-              toggle(filtered[0].symbol);
+              if (query) {
+                e.preventDefault();
+                setQuery("");
+              } else {
+                inputRef.current?.blur();
+              }
+              return;
             }
+            handleKeyNavigation(e);
           }}
-          placeholder={`Search ${allInstruments.length} pairs (NQ, EURUSD, XAUUSD, BTCUSD…)`}
+          placeholder="Search instruments"
+          aria-controls="eb-instrument-listbox"
+          className="min-w-0 flex-1 bg-transparent text-[14px] font-normal text-[var(--eb-text-primary)] placeholder:text-[var(--eb-text-tertiary)]"
         />
-        {query ? (
+        {query && (
           <button
             type="button"
-            aria-label="Clear search"
             onClick={() => {
               setQuery("");
               inputRef.current?.focus();
             }}
-            className="sf-clear"
+            aria-label="Clear search"
+            className="eb-interactive eb-focus-ring flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--eb-text-tertiary)] hover:bg-[var(--eb-bg-fill-hover)] hover:text-[var(--eb-text-primary)]"
           >
-            <XIcon className="h-3 w-3" />
+            <XIcon className="h-3.5 w-3.5" strokeWidth={1.5} />
           </button>
-        ) : null}
+        )}
       </label>
 
-      {/* Asset class filter pills */}
-      <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Asset class">
-        {CATEGORIES.map((cat) => {
-          const active = category === cat.id;
-          return (
-            <button
-              key={cat.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-on={active ? "true" : undefined}
-              onClick={() => {
-                haptic.selection();
-                setCategory(cat.id);
-              }}
-              className="sf-btn !h-8 !px-3 !text-[12.5px]"
-            >
-              {cat.label}
-            </button>
-          );
-        })}
-      </div>
+      {/* Apple segmented category control */}
+      <LayoutGroup id="eb-instrument-categories">
+        <div
+          role="tablist"
+          aria-label="Instrument category"
+          className="inline-flex w-full items-center rounded-full bg-[var(--eb-bg-fill)] p-1"
+        >
+          {CATEGORIES.map((cat) => {
+            const active = category === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  haptic.selection();
+                  setCategory(cat.id);
+                }}
+                className={cn(
+                  "eb-interactive eb-focus-ring relative z-10 flex h-9 flex-1 items-center justify-center rounded-full px-2 text-[12.5px] font-medium whitespace-nowrap",
+                  active
+                    ? "text-[var(--eb-text-primary)]"
+                    : "text-[var(--eb-text-secondary)] hover:text-[var(--eb-text-primary)]",
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="eb-cat-pill"
+                    transition={
+                      reducedMotion
+                        ? { duration: 0 }
+                        : { duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }
+                    }
+                    className="absolute inset-0 -z-10 rounded-full bg-[var(--eb-bg-elevated)] shadow-[0_1px_4px_rgba(0,0,0,0.28)]"
+                  />
+                )}
+                {cat.label}
+              </button>
+            );
+          })}
+        </div>
+      </LayoutGroup>
 
-      {/* Premium Apple-style card grid (.lab-portal) */}
-      <div className="max-h-[300px] overflow-y-auto pr-1">
+      {/* Single-column 4-row scroll-snap viewport (232px) with bottom fade only */}
+      <div
+        ref={listRef}
+        id="eb-instrument-listbox"
+        role="listbox"
+        aria-label="Instruments"
+        aria-multiselectable="true"
+        tabIndex={0}
+        onScroll={updateScrollFades}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            setActiveIndex(-1);
+            return;
+          }
+          handleKeyNavigation(e);
+        }}
+        data-fade-top="false"
+        data-fade-bottom={fadeBottom}
+        style={{ height: LIST_VIEWPORT_HEIGHT }}
+        className="eb-scroll-mask eb-focus-ring snap-y snap-mandatory overflow-y-auto rounded-[12px] py-1"
+      >
         {filtered.length === 0 ? (
-          <div className="rounded-[20px] border border-line bg-raised px-4 py-8 text-center text-[13.5px] text-muted">
-            No pairs match &ldquo;{query.trim()}&rdquo;
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {visible.map((inst) => {
-                const on = selected.includes(inst.symbol);
-                return (
-                  <button
-                    key={inst.symbol}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => toggle(inst.symbol)}
-                    className={cn(
-                      "lab-portal !animate-none group relative w-full overflow-hidden !rounded-[20px] px-4 py-3 text-left",
-                      on && "!border-gold/60 !bg-gold/[0.08]",
-                    )}
-                  >
-                    <div className="flex w-full items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[14.5px] font-semibold tracking-[-0.01em] text-ink">
-                            {inst.symbol}
-                          </span>
-                          <span className="rounded-full bg-ink/[0.06] px-2 py-0.5 text-[10.5px] font-medium text-muted">
-                            {inst.exchange}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 truncate text-[12.5px] text-muted">
-                          {inst.name}
-                        </p>
-                      </div>
-                      <span
-                        className={cn(
-                          "grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-colors",
-                          on
-                            ? "border-gold-deep bg-gradient-to-b from-gold-strong to-gold-deep text-on-gold"
-                            : "border-line bg-raised text-transparent group-hover:border-line-strong",
-                        )}
-                        aria-hidden
-                      >
-                        <CheckIcon className="h-3.5 w-3.5" />
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            {remaining > 0 && (
+          <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
+            <p className="text-[14px] font-normal text-[var(--eb-text-secondary)]">
+              No instruments found
+            </p>
+            {query && (
               <button
                 type="button"
                 onClick={() => {
-                  haptic.selection();
-                  setVisibleCount((count) => count + PAGE_SIZE);
+                  setQuery("");
+                  setCategory("all");
                 }}
-                className="w-full rounded-[14px] border border-line bg-raised px-4 py-2 text-[12.5px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
+                className="eb-interactive eb-focus-ring min-h-[40px] rounded-full px-4 text-[13px] font-medium text-[var(--eb-accent-text)] hover:bg-[var(--eb-accent-tint)]"
               >
-                Show {Math.min(PAGE_SIZE, remaining)} more ({remaining.toLocaleString()} remaining)
+                Clear filter
               </button>
             )}
+          </div>
+        ) : (
+          <div>
+            {visible.map((inst, index) => {
+              const microSym = PARENT_TO_MICRO[inst.symbol];
+              const parentSelected = selected.includes(inst.symbol);
+              const microSelected = microSym ? selected.includes(microSym) : false;
+              const isSelected = parentSelected || microSelected;
+              const isMicroOn = Boolean(
+                microSym && (microSelected || (!parentSelected && microArmed[inst.symbol])),
+              );
+              const isHighlighted = index === activeIndex;
+              const displayName = CLEAN_DISPLAY_NAMES[inst.symbol] ?? inst.name;
+              const prevInst = index > 0 ? visible[index - 1] : null;
+              const prevMicro = prevInst ? PARENT_TO_MICRO[prevInst.symbol] : undefined;
+              const prevSelected = Boolean(
+                prevInst && (selected.includes(prevInst.symbol) || (prevMicro && selected.includes(prevMicro))),
+              );
+              const showDivider = index > 0 && !isSelected && !prevSelected;
+
+              return (
+                <div
+                  key={inst.symbol}
+                  ref={(el) => {
+                    rowRefs.current[index] = el;
+                  }}
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    setActiveIndex(index);
+                    handleRowToggle(inst.symbol);
+                  }}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  className={cn(
+                    "eb-interactive group relative flex h-[56px] shrink-0 snap-start cursor-pointer items-center justify-between gap-3 rounded-[12px] px-3.5 select-none active:scale-[0.99]",
+                    isSelected
+                      ? "bg-[var(--eb-accent-tint)] hover:bg-[var(--eb-accent-tint-hover)]"
+                      : isHighlighted
+                        ? "bg-[var(--eb-bg-fill)]"
+                        : "hover:bg-[var(--eb-bg-fill)]",
+                  )}
+                >
+                  {showDivider && (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[var(--eb-hairline)]"
+                    />
+                  )}
+
+                  {/* Left: bold mono ticker (+ active micro ticker) + clean full name + hover-only exchange */}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2">
+                      <span
+                        className={cn(
+                          "shrink-0 font-mono text-[14px] font-semibold tracking-[-0.01em]",
+                          isSelected
+                            ? "text-[var(--eb-accent-text)]"
+                            : "text-[var(--eb-text-primary)]",
+                        )}
+                      >
+                        {inst.symbol}
+                      </span>
+                      {isMicroOn && microSym && (
+                        <span className="shrink-0 font-mono text-[11.5px] font-medium text-[var(--eb-accent-text)]">
+                          {microSym}
+                        </span>
+                      )}
+                      <span className="truncate text-[13.5px] font-normal text-[var(--eb-text-secondary)]">
+                        {displayName}
+                      </span>
+                    </div>
+                    <span className="block h-0 overflow-hidden text-[10.5px] font-medium tracking-[0.04em] text-[var(--eb-text-tertiary)] uppercase opacity-0 transition-opacity duration-150 group-hover:h-auto group-hover:opacity-100">
+                      {inst.exchange}
+                    </span>
+                  </div>
+
+                  {/* Right: compact 28x16 iOS Micro switch (only if micro contract exists) + gold selection check */}
+                  <div className="flex shrink-0 items-center gap-3">
+                    {microSym && (
+                      <div
+                        className="inline-flex items-center gap-1.5"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleMicroToggle(inst.symbol);
+                        }}
+                      >
+                        <span className="text-[11px] font-medium text-[var(--eb-text-tertiary)]">
+                          Micro
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isMicroOn}
+                          aria-label={`Micro contract ${microSym} for ${inst.symbol}`}
+                          className={cn(
+                            "eb-interactive eb-focus-ring relative h-4 w-7 rounded-full transition-colors duration-200 after:absolute after:-inset-y-2 after:-inset-x-1",
+                            isMicroOn
+                              ? "bg-[var(--eb-accent)]"
+                              : "bg-white/[0.16] in-[data-theme='light']:bg-black/[0.16]",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "absolute top-[2px] h-3 w-3 rounded-full bg-white shadow-xs transition-all duration-200",
+                              isMicroOn ? "left-[14px]" : "left-[2px]",
+                            )}
+                          />
+                        </button>
+                      </div>
+                    )}
+
+                    <span className="flex h-5 w-5 items-center justify-center">
+                      {isSelected && (
+                        <CheckIcon
+                          className="eb-check-in h-4 w-4 text-[var(--eb-accent)]"
+                          strokeWidth={1.75}
+                        />
+                      )}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

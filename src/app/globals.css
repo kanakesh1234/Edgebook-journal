@@ -1719,3 +1719,199 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     0 8px 18px -4px rgba(0, 0, 0, 0.32),
     0 0 0 7px color-mix(in srgb, var(--gold-strong) 24%, transparent);
 }
+
+/* =====================================================================
+   Edgebook Apple-Inspired Design Tokens (reusable across screens)
+   - Hierarchy via typography, weight (400/500/600), and opacity (92/55/35%)
+   - Layered surfaces with 6-8% hairlines instead of hard box borders
+   - Restrained gold accent for selection, focus rings, and primary CTAs
+   ===================================================================== */
+:root {
+  --eb-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  --eb-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+
+  /* Surfaces (light theme parity) */
+  --eb-bg-canvas: var(--canvas, #f7f7f9);
+  --eb-bg-panel: rgba(255, 255, 255, 0.88);
+  --eb-bg-elevated: rgba(255, 255, 255, 0.96);
+  --eb-bg-fill: rgba(11, 11, 14, 0.045);
+  --eb-bg-fill-hover: rgba(11, 11, 14, 0.075);
+  --eb-bg-bar: rgba(247, 247, 249, 0.82);
+
+  /* Text hierarchy: ~92% / ~55% / ~35% */
+  --eb-text-primary: rgba(11, 11, 14, 0.92);
+  --eb-text-secondary: rgba(11, 11, 14, 0.56);
+  --eb-text-tertiary: rgba(11, 11, 14, 0.36);
+
+  /* Hairlines (6-8% opacity) */
+  --eb-hairline: rgba(11, 11, 14, 0.07);
+  --eb-hairline-strong: rgba(11, 11, 14, 0.11);
+
+  /* Radii */
+  --eb-radius-panel: 18px;
+  --eb-radius-control: 12px;
+  --eb-radius-row: 10px;
+  --eb-radius-pill: 9999px;
+
+  /* Strict 4/8px spacing tokens */
+  --eb-space-1: 4px;
+  --eb-space-2: 8px;
+  --eb-space-3: 12px;
+  --eb-space-4: 16px;
+  --eb-space-6: 24px;
+  --eb-space-8: 32px;
+
+  /* Gold accent — restrained */
+  --eb-accent: var(--gold-strong, #c59b45);
+  --eb-accent-bright: var(--gold, #d8b36a);
+  --eb-accent-text: #9d7624;
+  --eb-accent-tint: rgba(197, 155, 69, 0.12);
+  --eb-accent-tint-hover: rgba(197, 155, 69, 0.17);
+  --eb-accent-band: rgba(197, 155, 69, 0.10);
+  --eb-accent-glow: rgba(197, 155, 69, 0.28);
+  --eb-on-accent: #14110b;
+
+  /* Motion */
+  --eb-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --eb-duration-fast: 160ms;
+  --eb-duration-base: 200ms;
+
+  /* Popover elevation */
+  --eb-shadow-popover:
+    0 20px 44px -12px rgba(0, 0, 0, 0.18),
+    0 4px 14px -4px rgba(0, 0, 0, 0.08),
+    0 0 0 1px rgba(11, 11, 14, 0.07);
+}
+
+[data-theme="dark"] {
+  --eb-bg-canvas: #0b0b0e;
+  --eb-bg-panel: #121216;
+  --eb-bg-elevated: #1a1a20;
+  --eb-bg-fill: rgba(255, 255, 255, 0.05);
+  --eb-bg-fill-hover: rgba(255, 255, 255, 0.08);
+  --eb-bg-bar: rgba(11, 11, 14, 0.78);
+
+  --eb-text-primary: rgba(255, 255, 255, 0.92);
+  --eb-text-secondary: rgba(255, 255, 255, 0.55);
+  --eb-text-tertiary: rgba(255, 255, 255, 0.35);
+
+  --eb-hairline: rgba(255, 255, 255, 0.07);
+  --eb-hairline-strong: rgba(255, 255, 255, 0.11);
+
+  --eb-accent: #d8b36a;
+  --eb-accent-bright: #e3c27e;
+  --eb-accent-text: #d8b36a;
+  --eb-accent-tint: rgba(216, 179, 106, 0.115);
+  --eb-accent-tint-hover: rgba(216, 179, 106, 0.16);
+  --eb-accent-band: rgba(216, 179, 106, 0.11);
+  --eb-accent-glow: rgba(216, 179, 106, 0.24);
+  --eb-on-accent: #12100b;
+
+  --eb-shadow-popover:
+    0 24px 56px -12px rgba(0, 0, 0, 0.72),
+    0 8px 20px -6px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.eb-screen {
+  font-family: var(--eb-font-sans);
+  color: var(--eb-text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+.eb-title-display {
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  color: var(--eb-text-primary);
+}
+
+/* Visible gold focus ring (2px, offset 2px) */
+.eb-focus-ring:focus-visible,
+.eb-focus-within-ring:focus-within {
+  outline: 2px solid var(--eb-accent);
+  outline-offset: 2px;
+}
+
+/* Subtle press + smooth Apple ease-out */
+.eb-interactive {
+  transition:
+    background-color var(--eb-duration-base) var(--eb-ease-out),
+    color var(--eb-duration-base) var(--eb-ease-out),
+    border-color var(--eb-duration-base) var(--eb-ease-out),
+    box-shadow var(--eb-duration-base) var(--eb-ease-out),
+    transform var(--eb-duration-fast) var(--eb-ease-out),
+    opacity var(--eb-duration-base) var(--eb-ease-out);
+}
+.eb-interactive:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.98);
+}
+
+/* Thin auto-hiding scrollbar + soft edge fade mask */
+.eb-scroll-mask {
+  --eb-mask-top: 0px;
+  --eb-mask-bottom: 0px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--eb-mask-top),
+    #000 calc(100% - var(--eb-mask-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--eb-mask-top),
+    #000 calc(100% - var(--eb-mask-bottom)),
+    transparent 100%
+  );
+}
+.eb-scroll-mask[data-fade-top="true"] { --eb-mask-top: 22px; }
+.eb-scroll-mask[data-fade-bottom="true"] { --eb-mask-bottom: 26px; }
+.eb-scroll-mask:hover,
+.eb-scroll-mask:focus-within {
+  scrollbar-color: var(--eb-hairline-strong) transparent;
+}
+.eb-scroll-mask::-webkit-scrollbar {
+  width: 5px;
+}
+.eb-scroll-mask::-webkit-scrollbar-track {
+  background: transparent;
+}
+.eb-scroll-mask::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 9999px;
+}
+.eb-scroll-mask:hover::-webkit-scrollbar-thumb,
+.eb-scroll-mask:focus-within::-webkit-scrollbar-thumb {
+  background: var(--eb-hairline-strong);
+}
+
+@keyframes eb-check-in {
+  from { opacity: 0; transform: scale(0.75); }
+  to { opacity: 1; transform: scale(1); }
+}
+.eb-check-in {
+  animation: eb-check-in 180ms var(--eb-ease-out) both;
+}
+
+@keyframes eb-popover-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.eb-popover-in {
+  animation: eb-popover-in 180ms var(--eb-ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eb-interactive,
+  .eb-check-in,
+  .eb-popover-in {
+    transition: none !important;
+    animation: none !important;
+  }
+  .eb-interactive:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: none !important;
+  }
+}

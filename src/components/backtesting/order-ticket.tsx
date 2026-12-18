@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
+import { resolveEffectiveMaxContracts } from "@/lib/backtesting/prop-challenge";
 import type { OrderType } from "@/lib/backtesting/types";
 import { I } from "./tv-icons";
 import { useCompactDock } from "./mobile-sheet";
@@ -12,6 +13,10 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
   const compactDock = useCompactDock();
   const symbol = useBacktest((s) => s.activeInstrument);
   const status = useBacktest((s) => s.status);
+  const fundedContinuation = useBacktest((s) => s.fundedContinuation);
+  const config = useBacktest((s) => s.config);
+  const orderViolation = useBacktest((s) => s.orderViolation);
+  const clearOrderViolation = useBacktest((s) => s.clearOrderViolation);
   const qty = useBacktest((s) => s.orderQty);
   const setQty = useBacktest((s) => s.setOrderQty);
   const placeOrder = useBacktest((s) => s.placeOrder);
@@ -28,7 +33,12 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
   const step = spec?.tickSize ?? 0.25;
   const parsedQty = Math.floor(Number(qtyText));
   const qtyOk = qtyText.trim() !== "" && Number.isFinite(parsedQty) && parsedQty >= 1;
-  const canTrade = status === "paused" || status === "running";
+  const canTrade =
+    status === "paused" || status === "running" || (status === "passed" && fundedContinuation);
+  const maxContractsCap =
+    config?.accountType === "prop"
+      ? resolveEffectiveMaxContracts(config.propRules, symbol)
+      : null;
   const needsPrice = type !== "market";
   const priceOk = !needsPrice || parseFloat(price) > 0;
 
@@ -40,6 +50,7 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
   };
 
   const submit = (side: "buy" | "sell") => {
+    clearOrderViolation();
     const opts: { type?: OrderType; price?: number; stopLoss?: number; takeProfit?: number } = {};
     if (needsPrice) { opts.type = type; opts.price = parseFloat(price); }
     if (parseFloat(sl) > 0) opts.stopLoss = parseFloat(sl);
@@ -66,7 +77,10 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
           <input type="number" inputMode="decimal" step={step} value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Price" style={{ fontSize: 16 }} />
         </label>
       )}
-      <label className="tv-field"><span>Units</span>
+      <label className="tv-field">
+        <span>
+          Units{maxContractsCap ? ` (max ${maxContractsCap})` : ""}
+        </span>
         <div className="tv-qty">
           <button type="button" aria-label="Decrease units" onClick={() => setQty(qty - 1)}>−</button>
           <input
@@ -95,6 +109,11 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
         <button type="button" className="tv-btn-sell" style={{ touchAction: "manipulation" }} disabled={!canTrade || !priceOk || !qtyOk} onClick={() => submit("sell")}>Sell</button>
         <button type="button" className="tv-btn-buy" style={{ touchAction: "manipulation" }} disabled={!canTrade || !priceOk || !qtyOk} onClick={() => submit("buy")}>Buy</button>
       </div>
+      {orderViolation && (
+        <p role="alert" style={{ marginTop: 8, fontSize: 12, color: "var(--tv-down)", lineHeight: 1.35 }}>
+          {orderViolation.message}
+        </p>
+      )}
       {hasPosition && <button type="button" className="tv-btn-flat" style={{ touchAction: "manipulation" }} onClick={() => flatten(symbol)}>Close position</button>}
     </div>
   );

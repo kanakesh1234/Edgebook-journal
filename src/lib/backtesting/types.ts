@@ -7,7 +7,7 @@
 /*  all build against.                                                 */
 /* ------------------------------------------------------------------ */
 
-import type { CurrencyCode } from "../types";
+import type { AccountSessionClock, ConsistencyBasis, ConsistencyScope, CurrencyCode, TrailingBasis } from "../types";
 
 /* --------------------------- Sessions & timezone --------------------------- */
 
@@ -80,6 +80,27 @@ export interface PropAccountRules {
   dailyLossLimit: number | null;
   maxContracts: number | null;
   consistencyRule?: ConsistencyRule;
+  /** Prop firm / preset metadata loaded from Trading Lab's canonical prop catalog. */
+  presetId?: string | null;
+  firmId?: string | null;
+  firmName?: string | null;
+  planName?: string | null;
+  sizeLabel?: string | null;
+  profitTarget?: number | null;
+  trailingBasis?: TrailingBasis | null;
+  lockLevelDelta?: number | null;
+  dailyLossMode?: 'soft' | 'hard';
+  dailyLossPctOfDayStart?: number | null;
+  maxContractsRaw?: string | null;
+  minTradingDays?: number | null;
+  minDayProfit?: number | null;
+  consistencyScope?: ConsistencyScope | null;
+  consistencyBasis?: ConsistencyBasis | null;
+  consistencyExactIsOver?: boolean;
+  sessionClock?: AccountSessionClock;
+  newsRestriction?: string | null;
+  holdingRestriction?: string | null;
+  rulesCustomized?: boolean;
 }
 
 /* -------------------------------- Timeframes -------------------------------- */
@@ -122,14 +143,37 @@ export interface ReplayTradeRef {
   exitClock: string | null;
 }
 
+export interface DailyTimeWindow {
+  presetId: string;
+  /** Wall-clock 24h "HH:MM" in `timeZone`. Ignored when `fullDay` is true. */
+  startTime: string;
+  /** Wall-clock 24h "HH:MM" in `timeZone`. Ignored when `fullDay` is true. */
+  endTime: string;
+  /** IANA timezone identifier, e.g. "America/New_York". */
+  timeZone: string;
+  /** True when replaying the entire trading day without time filtering. */
+  fullDay: boolean;
+  /** Automatically close open positions when a daily window ends. Defaults to true. */
+  flattenAtEnd: boolean;
+  /** Optional preset display label (e.g. "NY killzone" or custom preset name). */
+  label?: string;
+}
+
 /** What the setup screen collects before a backtest can start. */
 export interface BacktestConfig {
   instrumentSymbol: string;
   sessionName: string;
+  /** Optional strategy / playbook setup ID linked at replay creation. */
+  strategyId?: string | null;
+  /** Snapshot of the strategy name when the session was saved. */
+  strategyName?: string | null;
   instruments: string[];
-  sessionId: SessionId;
+  /** Legacy Market session ID (optional; kept for backward-compat with old saved sessions). */
+  sessionId?: SessionId;
   /** Only used when sessionId === "custom". Wall-clock "HH:mm" in `customTimezone`. */
   customSession?: { startTime: string; endTime: string; timezone: string };
+  /** Customizable daily time window. Missing on legacy sessions -> treated as Full day. */
+  dailyWindow?: DailyTimeWindow;
   accountType: AccountType;
   startingBalance: number;
   currency: CurrencyCode;
@@ -146,7 +190,7 @@ export interface BacktestConfig {
 
 /* -------------------------------- Backtest state -------------------------------- */
 
-export type BacktestStatus = "ready" | "running" | "paused" | "completed" | "terminated" | "breached";
+export type BacktestStatus = "ready" | "running" | "paused" | "completed" | "terminated" | "breached" | "failed" | "passed";
 
 export interface BacktestState {
   id: string;
@@ -220,9 +264,19 @@ export interface BacktestTrade {
 export interface BacktestSessionSummary {
   id: string;
   sessionName: string;
+  strategyId?: string | null;
+  strategyName?: string | null;
+  firmId?: string | null;
+  firmName?: string | null;
+  planName?: string | null;
+  sizeLabel?: string | null;
+  failureReason?: string | null;
+  challengeOutcome?: 'passed' | 'failed' | null;
   instruments: string[];
   dateRange: { start: string; end: string };
-  sessionWindow: { startTime: string; endTime: string };
+  sessionWindow: { startTime: string; endTime: string; timeZone?: string; fullDay?: boolean };
+  windowLabel?: string | null;
+  windowPresetId?: string | null;
   startingBalance: number;
   endingBalance: number;
   netPnl: number;

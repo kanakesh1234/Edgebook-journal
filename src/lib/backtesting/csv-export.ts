@@ -75,7 +75,7 @@ export function generateTradesCsv(
       escCsv(t.durationSeconds),
       escCsv(t.mae.toFixed(2)),
       escCsv(t.mfe.toFixed(2)),
-      escCsv(config.sessionId),
+      escCsv(config.sessionId ?? (config.dailyWindow?.fullDay === false ? `${config.dailyWindow.startTime}-${config.dailyWindow.endTime}` : 'full-day')),
       escCsv(config.accountType),
     ].join(','));
   }

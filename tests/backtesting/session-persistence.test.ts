@@ -114,12 +114,13 @@ const lsMap = new Map<string, string>();
 };
 
 const { useBacktest } = await import("../../src/lib/backtesting/store.ts");
-const { listBacktestSessions } = await import("../../src/lib/backtesting/persistence.ts");
+const { listBacktestSessions, sessionToSummary } = await import("../../src/lib/backtesting/persistence.ts");
 
 const S = () => useBacktest.getState();
-const mkCfg = (name: string) => ({
+const mkCfg = (name: string, strategy?: { strategyId: string; strategyName: string }) => ({
   instrumentSymbol: "NQ",
   sessionName: name,
+  ...(strategy ?? {}),
   instruments: ["NQ"],
   sessionId: "custom" as never,
   accountType: "static" as never,
@@ -130,8 +131,8 @@ const mkCfg = (name: string) => ({
   timeframe: "1m" as never,
 });
 
-// Create session 1 with drawing + open position + pending order + temp measure
-S().initSession(mkCfg("Session One") as never);
+// Create session 1 with drawing + open position + pending order + temp measure + strategy metadata
+S().initSession(mkCfg("Session One", { strategyId: "strat-orb", strategyName: "Opening Range Break" }) as never);
 S().setCandleData("NQ", [{ time: 60, open: 20000, high: 20020, low: 19990, close: 20010, volume: 5 }]);
 useBacktest.setState({ currentTime: 60, status: "paused" });
 S().updateVisibleCandles();
@@ -149,10 +150,17 @@ await S().saveSession();
 
 const listed = await listBacktestSessions();
 assert.equal(listed.length, 2, "both sessions saved to IndexedDB");
+const persistedOne = listed.find((s) => s.id === id1);
+assert.ok(persistedOne);
+const summaryOne = sessionToSummary(persistedOne);
+assert.equal(summaryOne.strategyId, "strat-orb", "session summary preserves strategyId");
+assert.equal(summaryOne.strategyName, "Opening Range Break", "session summary preserves strategyName");
 
-// Reset in-memory store, then reload session 1 and verify drawings + open position + pending order restored
+// Reset in-memory store, then reload session 1 and verify drawings + open position + pending order + strategy restored
 S().reset();
 await S().loadSession(id1);
+assert.equal(S().config?.strategyId, "strat-orb", "loaded config preserves strategyId");
+assert.equal(S().config?.strategyName, "Opening Range Break", "loaded config preserves strategyName");
 assert.equal(S().drawings.NQ.length, 1, "temp drawing stripped, real drawing persisted");
 assert.equal(S().drawings.NQ[0].id, "keep-1");
 assert.equal(S().openPositions.length, 1, "open position restored on reload");

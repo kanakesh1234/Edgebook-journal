@@ -275,7 +275,7 @@ async function fetchSessionFromCloud(id: string): Promise<PersistedSession | nul
 /* ------------------------------ public API ------------------------------ */
 
 export async function saveBacktestSession(session: PersistedSession): Promise<void> {
-  if (isJournalReplay(session)) return; // journal replays are never saved to IndexedDB or Drive
+  if (isJournalReplay(session) || typeof indexedDB === 'undefined') return; // journal replays and Node/SSR are never persisted locally
   const prevQueue = saveQueues.get(session.id) ?? Promise.resolve();
   const next = prevQueue.catch(() => undefined).then(async () => {
     // The store stamps createdAt = now on every save; keep the original so "created" never drifts.
@@ -372,18 +372,50 @@ export async function purgeReplaySessions(exceptId?: string | null): Promise<num
 /** Convert a persisted session to a summary for the session list. */
 export function sessionToSummary(session: PersistedSession): BacktestSessionSummary {
   const acc = session.accountState;
+  const prop = session.config.propRules;
+  const challengeOutcome =
+    session.status === 'passed'
+      ? 'passed'
+      : session.status === 'failed' || session.status === 'breached'
+        ? 'failed'
+        : null;
   return {
     id: session.id,
     sessionName: session.config.sessionName || 'Untitled Session',
+    strategyId: session.config.strategyId ?? null,
+    strategyName: session.config.strategyName ?? null,
+    firmId: prop?.firmId ?? null,
+    firmName: prop?.firmName ?? null,
+    planName: prop?.planName ?? null,
+    sizeLabel: prop?.sizeLabel ?? null,
+    failureReason: acc.breachInfo?.reason ?? null,
+    challengeOutcome,
     instruments: session.config.instruments || [session.config.instrumentSymbol],
     dateRange: {
       start: session.config.periodStartUtc,
       end: session.config.periodEndUtc,
     },
-    sessionWindow: {
-      startTime: session.config.customSession?.startTime || '09:30',
-      endTime: session.config.customSession?.endTime || '16:00',
-    },
+    sessionWindow: session.config.dailyWindow && !session.config.dailyWindow.fullDay
+      ? {
+          startTime: session.config.dailyWindow.startTime,
+          endTime: session.config.dailyWindow.endTime,
+          timeZone: session.config.dailyWindow.timeZone,
+          fullDay: false,
+        }
+      : {
+          startTime: session.config.customSession?.startTime || '09:30',
+          endTime: session.config.customSession?.endTime || '16:00',
+          timeZone: session.config.customSession?.timezone || 'America/New_York',
+          fullDay: !session.config.dailyWindow ? true : Boolean(session.config.dailyWindow.fullDay),
+        },
+    windowLabel: session.config.dailyWindow
+      ? session.config.dailyWindow.fullDay
+        ? 'Full day'
+        : `${session.config.dailyWindow.startTime}–${session.config.dailyWindow.endTime}`
+      : session.config.customSession
+        ? `${session.config.customSession.startTime}–${session.config.customSession.endTime}`
+        : 'Full day',
+    windowPresetId: session.config.dailyWindow?.presetId ?? 'full_day',
     startingBalance: acc.startingBalance,
     endingBalance: acc.balance,
     netPnl: acc.netPnl,

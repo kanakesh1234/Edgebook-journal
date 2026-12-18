@@ -1,9 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState, Suspense } from "react";
+import { useEffect, useMemo, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useBacktest } from "@/lib/backtesting/store";
 import { loadSymbolCandles, resolveClock } from "@/lib/backtesting/data/loader";
+import {
+  findFirstWindowBar,
+  findNextWindowBar,
+  findPrevWindowBar,
+  isUtcInDailyWindow,
+  resolveWindowFromConfig,
+} from "@/lib/backtesting/time-window";
 import { useTheme } from "@/lib/theme";
 import ChartPane from "@/components/backtesting/chart-pane";
 import NyOpenPanel from "@/components/backtesting/concept-engine/ny-open-panel";
@@ -43,6 +50,14 @@ import {
   timeframeToSeconds,
 } from "@/lib/backtesting/engine/candle-aggregator";
 import "@/components/backtesting/tv.css";
+import { FirmLogo } from "@/components/lab/firm-logo";
+import {
+  computeBufferHealth,
+  formatCompactSizeLabel,
+  isChallengeFailedStatus,
+  resolvePropMetaFromConfig,
+} from "@/lib/backtesting/prop-challenge";
+import { formatMoney } from "@/lib/format";
 import "@/components/backtesting/ej.css";
 import "@/components/backtesting/ej-tools.css";
 import "@/components/backtesting/ej-responsive.css";
@@ -73,6 +88,15 @@ function BacktestWorkspaceInner() {
   const showResults = useBacktest((s) => s.showResults);
   const selectedDrawingId = useBacktest((s) => s.selectedDrawingId);
   const alertNotice = useBacktest((s) => s.alertNotice);
+  const account = useBacktest((s) => s.accountState);
+  const orderViolation = useBacktest((s) => s.orderViolation);
+  const propMeta = useMemo(() => resolvePropMetaFromConfig(config), [config]);
+  const propDdHealth = propMeta
+    ? computeBufferHealth(account?.drawdownRemaining ?? null, propMeta.rules.maxDrawdown)
+    : null;
+  const propDailyHealth = propMeta
+    ? computeBufferHealth(account?.dailyLossRemaining ?? null, propMeta.rules.dailyLossLimit)
+    : null;
 
   const loadSession = useBacktest((s) => s.loadSession);
   const setCandleData = useBacktest((s) => s.setCandleData);
@@ -480,7 +504,13 @@ function BacktestWorkspaceInner() {
           if (base1m.length === 0) return;
           const minT = base1m[0].time;
           const maxT = base1m[base1m.length - 1].time;
-          const target = Math.max(minT, Math.min(maxT, rawTarget));
+          let target = Math.max(minT, Math.min(maxT, rawTarget));
+          if (!st.dailyWindow.fullDay && !isUtcInDailyWindow(target, st.dailyWindow)) {
+            target =
+              findNextWindowBar(base1m, target - 1, st.dailyWindow) ??
+              findPrevWindowBar(base1m, target + 1, st.dailyWindow) ??
+              target;
+          }
           if (target > st.currentTime) {
             st.advanceTo(target);
           } else if (target < st.currentTime) {
@@ -498,7 +528,12 @@ function BacktestWorkspaceInner() {
         if (ctrl.type === "play") st.setPlaying(true);
         else if (ctrl.type === "pause") st.setPlaying(false);
         else if (ctrl.type === "toggle-play") {
-          if (st.status !== "completed" && st.status !== "breached") st.setPlaying(!st.playing);
+          const blocked =
+            st.status === "completed" ||
+            st.status === "breached" ||
+            st.status === "failed" ||
+            (st.status === "passed" && !st.fundedContinuation);
+          if (!blocked) st.setPlaying(!st.playing);
         } else if (ctrl.type === "step-fwd") {
           if (!st.playing) st.advanceClock();
         } else if (ctrl.type === "step-back") {
@@ -836,7 +871,12 @@ function BacktestWorkspaceInner() {
                 firstPaintDone = true;
                 setDataLoading(false);
                 const st = useBacktest.getState();
-                setCurrentTime(resolveClock(partial, resumeTarget));
+                const win = resolveWindowFromConfig(st.config);
+                let nextClock = resolveClock(partial, resumeTarget);
+                if (!win.fullDay && nextClock > 0 && !isUtcInDailyWindow(nextClock, win)) {
+                  nextClock = findFirstWindowBar(partial, win) ?? nextClock;
+                }
+                setCurrentTime(nextClock);
                 updateVisibleCandles();
                 if (st.status === "ready") setStatus("paused");
                 for (const p of st.panes) {
@@ -878,7 +918,12 @@ function BacktestWorkspaceInner() {
 
       // Final clock / visible alignment after all slices finish.
       const st = useBacktest.getState();
-      setCurrentTime(resolveClock(anchor.candles, st.currentTime));
+      const win = resolveWindowFromConfig(st.config);
+      let finalClock = resolveClock(anchor.candles, st.currentTime);
+      if (!win.fullDay && finalClock > 0 && !isUtcInDailyWindow(finalClock, win)) {
+        finalClock = findFirstWindowBar(anchor.candles, win) ?? finalClock;
+      }
+      setCurrentTime(finalClock);
       updateVisibleCandles();
       if (st.status === "ready") setStatus("paused");
       for (const p of st.panes) {
@@ -911,7 +956,7 @@ function BacktestWorkspaceInner() {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       const st = useBacktest.getState();
-      const canTrade = st.status === "paused" || st.status === "running";
+      const canTrade = st.status === "paused" || st.status === "running" || (st.status === "passed" && st.fundedContinuation);
 
       if (e.ctrlKey && e.altKey && e.code === "KeyH") { e.preventDefault(); st.setDrawingsHidden(!st.drawingsHidden); return; }
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -1020,6 +1065,12 @@ function BacktestWorkspaceInner() {
     return () => clearTimeout(id);
   }, [alertNotice]);
 
+  useEffect(() => {
+    if (!orderViolation) return;
+    toast({ kind: "error", text: orderViolation.message, ms: 5000 });
+    useBacktest.getState().clearOrderViolation();
+  }, [orderViolation]);
+
   // (Multi-pane candle projection now runs cleanly inside each ChartPane)
 
   if (!config) {
@@ -1072,6 +1123,66 @@ function BacktestWorkspaceInner() {
             </div>
 
             {compactDock && favVisible && !panelsHidden && <FavoritesBar />}
+            {propMeta && account && !panelsHidden && (
+              <div className="tv-prop-hud" role="status" aria-label="Prop challenge live metrics">
+                <span className="tv-prop-hud-firm">
+                  <FirmLogo
+                    firm={
+                      propMeta.firm ??
+                      (propMeta.firmName
+                        ? {
+                            id: propMeta.firmId ?? "prop",
+                            name: propMeta.firmName,
+                            monogram: propMeta.firmName.slice(0, 2).toUpperCase(),
+                            accent: "#eab308",
+                          }
+                        : null)
+                    }
+                    fallbackMonogram="PF"
+                    size="xs"
+                  />
+                  <span>
+                    {propMeta.firmName ?? "Prop"}{" "}
+                    {propMeta.sizeLabel || formatCompactSizeLabel(config.startingBalance)}
+                  </span>
+                </span>
+                <span className="tv-prop-hud-sep" aria-hidden />
+                <span className="tv-prop-hud-item">
+                  <span>Equity</span>
+                  <b>{formatMoney(account.equity)}</b>
+                </span>
+                {account.drawdownRemaining != null && propDdHealth && propMeta.rules.maxDrawdown > 0 && (
+                  <span className={`tv-prop-hud-item is-${propDdHealth.tone}`}>
+                    <span>Drawdown buffer</span>
+                    <b>{formatMoney(account.drawdownRemaining)}</b>
+                    <span className="tv-prop-hud-bar" aria-hidden>
+                      <i style={{ width: `${propDdHealth.pct}%` }} />
+                    </span>
+                  </span>
+                )}
+                {account.dailyLossRemaining != null &&
+                  propDailyHealth &&
+                  propMeta.rules.dailyLossLimit != null &&
+                  propMeta.rules.dailyLossLimit > 0 && (
+                    <span className={`tv-prop-hud-item is-${propDailyHealth.tone}`}>
+                      <span>Daily buffer</span>
+                      <b>{formatMoney(account.dailyLossRemaining)}</b>
+                      <span className="tv-prop-hud-bar" aria-hidden>
+                        <i style={{ width: `${propDailyHealth.pct}%` }} />
+                      </span>
+                    </span>
+                  )}
+                {account.targetProgressPct != null && (
+                  <span className="tv-prop-hud-item is-target">
+                    <span>Target</span>
+                    <b>{Math.min(999, Math.round(account.targetProgressPct))}%</b>
+                    <span className="tv-prop-hud-bar" aria-hidden>
+                      <i style={{ width: `${Math.min(100, Math.max(0, account.targetProgressPct))}%` }} />
+                    </span>
+                  </span>
+                )}
+              </div>
+            )}
             {replayOpen && <ReplayToolbar shifted={!!selectedDrawingId} onClose={() => setReplayOpen(false)} />}
             {ticketOpen && compactDock && <OrderTicket onClose={() => setTicketOpen(false)} />}
             {conceptEnabled && checklistOpen && compactDock && !panelsHidden && (
@@ -1109,11 +1220,21 @@ function BacktestWorkspaceInner() {
               </div>
             )}
 
-            {(status === "completed" || status === "breached") && !showResults && (
-              <div className={`tv-banner ${status === "completed" ? "ok" : "bad"}`}>
+            {(status === "completed" || status === "passed" || isChallengeFailedStatus(status)) && !showResults && (
+              <div className={`tv-banner ${isChallengeFailedStatus(status) ? "bad" : "ok"}`}>
                 <EJMark size={20} title="" />
-                <b>{status === "completed" ? "Session complete" : "Account breached"}</b>
-                <button type="button" className="tv-linkbtn" onClick={() => useBacktest.getState().setShowResults(true)}>View results</button>
+                <b>
+                  {status === "passed"
+                    ? "Challenge passed"
+                    : isChallengeFailedStatus(status)
+                      ? propMeta
+                        ? "Challenge failed"
+                        : "Account breached"
+                      : "Session complete"}
+                </b>
+                <button type="button" className="tv-linkbtn" onClick={() => useBacktest.getState().setShowResults(true)}>
+                  View results
+                </button>
               </div>
             )}
           </div>

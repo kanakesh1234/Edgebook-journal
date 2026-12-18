@@ -4,6 +4,11 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import type { CurrencyCode, JournalEntry } from "@/lib/types";
+import type { BacktestSessionSummary } from "@/lib/backtesting/types";
+import { useApp } from "@/lib/store";
+import { resolveReplayStrategy } from "@/lib/strategies";
+import { ReplaySessionPills } from "@/components/backtesting/replay-session-pills";
+import { fmtDay } from "@/components/lab/lab-model";
 import {
   computeDisciplineStats,
   computeSlices,
@@ -36,13 +41,16 @@ function fmtR(v: number): string {
 
 export function StrategiesView({
   entries,
+  sessions = [],
   unit,
   currency,
 }: {
   entries: JournalEntry[];
+  sessions?: BacktestSessionSummary[];
   unit: StatUnit;
   currency: CurrencyCode;
 }) {
+  const playbook = useApp((s) => s.settings.playbook ?? []);
   const reduce = useReducedMotion();
   const [selectedSetup, setSelectedSetup] = useState<string | null>(null);
   const [sliceKind, setSliceKind] = useState<SliceKind>("day");
@@ -115,7 +123,78 @@ export function StrategiesView({
     [strategyEntries],
   );
 
+  const replayCards = sessions.length > 0 ? (
+    <motion.section
+      initial={reduce ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.28, delay: 0.12, ease: IOS_EASE }}
+      className="panel overflow-hidden lg:col-span-12"
+      aria-label="Replay sessions"
+    >
+      <div className="flex items-baseline justify-between border-b border-line-soft px-5 py-4">
+        <div>
+          <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint">
+            Backtesting
+          </p>
+          <h3 className="mt-0.5 text-[15px] font-semibold tracking-[-0.012em] text-ink">
+            Replay sessions
+          </h3>
+        </div>
+        <Link
+          href="/backtesting"
+          className="text-[12px] font-medium text-muted transition-colors hover:text-ink"
+        >
+          All replays ›
+        </Link>
+      </div>
+
+      <div className="divide-y divide-line-soft">
+        {sessions.map((sess) => {
+          const st = resolveReplayStrategy(sess.strategyId, sess.strategyName, playbook);
+          return (
+            <Link
+              key={sess.id}
+              href={`/backtesting/session?id=${sess.id}`}
+              className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[13px] transition-colors hover:bg-well"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="truncate font-medium text-ink">{sess.sessionName}</span>
+                  <ReplaySessionPills session={sess} />
+                  {st && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-well px-2 py-0.5 text-[11px] font-medium text-ink">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: st.color }} />
+                      <span>{st.name}</span>
+                    </span>
+                  )}
+                </div>
+                <p className="num mt-0.5 text-[11.5px] text-faint">
+                  {sess.instruments.join(" + ")} · {fmtDay(sess.dateRange.start)} · {sess.totalTrades}{" "}
+                  {sess.totalTrades === 1 ? "trade" : "trades"} · {Math.round(sess.winRate)}% win
+                  {sess.failureReason ? ` · ${sess.failureReason}` : ""}
+                </p>
+              </div>
+              <span
+                className={cn(
+                  "num shrink-0 font-medium",
+                  sess.netPnl > 0 ? "text-profit" : sess.netPnl < 0 ? "text-loss" : "text-muted",
+                )}
+              >
+                {sess.netPnl === 0
+                  ? formatMoney(0, currency)
+                  : formatSignedMoney(sess.netPnl, currency, { compact: true })}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+    </motion.section>
+  ) : null;
+
   if (strategies.length === 0 || !activeRow) {
+    if (replayCards) {
+      return <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">{replayCards}</div>;
+    }
     return (
       <section className="panel px-6 py-12 text-center" aria-label="Strategies">
         <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-gold">Strategies</p>
@@ -559,6 +638,8 @@ export function StrategiesView({
           </div>
         </motion.section>
       </div>
+
+      {replayCards}
     </div>
   );
 }

@@ -5,7 +5,12 @@ import { motion } from "motion/react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { useBacktest } from "@/lib/backtesting/store";
+import { useApp } from "@/lib/store";
+import { resolveReplayStrategy } from "@/lib/strategies";
+import { resolvePropMetaFromConfig } from "@/lib/backtesting/prop-challenge";
+import { FirmLogo } from "@/components/lab/firm-logo";
 import { formatMoney, formatPct, formatSignedMoney } from "@/lib/format";
+import { CheckIcon, XIcon } from "@/components/ui/icons";
 import { generateTradesCsv, downloadCsv } from "@/lib/backtesting/csv-export";
 import type { SimTrade } from "@/lib/backtesting/engine/order-engine";
 import EJMark from "./ej-mark";
@@ -82,6 +87,10 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
   const gid = useId().replace(/:/g, "");
 
   const visible = showResults && !!config && !!accountState;
+  const continueFundedSimulation = useBacktest((s) => s.continueFundedSimulation);
+  const restartSession = useBacktest((s) => s.restartSession);
+  const setTradePanelOpen = useBacktest((s) => s.setTradePanelOpen);
+  const currentTime = useBacktest((s) => s.currentTime);
 
   useEffect(() => {
     if (!visible) return;
@@ -110,7 +119,22 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
   if (!visible || !config || !accountState || typeof document === "undefined") return null;
 
   const hasTrades = accountState.totalTrades > 0;
-  const isBreached = status === "breached";
+  const isBreached = status === "breached" || status === "failed" || Boolean(accountState.breached);
+  const isPassed = status === "passed" || (!isBreached && Boolean(accountState.passed));
+  const isPropChallenge = config.accountType === "prop" && (isBreached || isPassed);
+  const propMeta = resolvePropMetaFromConfig(config);
+  const eventEpochSec =
+    (isBreached ? accountState.breachInfo?.time : accountState.passInfo?.time) || currentTime;
+  const eventTimeLabel = eventEpochSec
+    ? new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/New_York",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(new Date(eventEpochSec * 1000)) + " ET"
+    : "—";
   const net = accountState.netPnl;
   const returnPct = config.startingBalance > 0 ? (net / config.startingBalance) * 100 : 0;
   const tone = net > 0 ? "profit" : net < 0 ? "loss" : "flat";
@@ -169,34 +193,140 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
       <motion.div
         role="dialog"
         aria-modal="true"
-        aria-label={isBreached ? "Account breached" : "Session results"}
+        aria-label={
+          isPropChallenge
+            ? isBreached
+              ? "Challenge failed"
+              : "Challenge passed"
+            : isBreached
+              ? "Account breached"
+              : "Session results"
+        }
         initial={{ opacity: 0, y: 20, scale: 0.965 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.46, ease: APPLE_EASE }}
+        transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="relative flex max-h-[92dvh] w-full max-w-[520px] flex-col overflow-hidden rounded-t-[30px] border border-line bg-overlay/95 text-ink shadow-overlay backdrop-saturate-150 dark:border-white/[0.1] sm:rounded-[30px]"
+        className="relative flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-[24px] border border-white/[0.1] bg-[#141418]/95 text-white shadow-[0_28px_72px_rgba(0,0,0,0.75)] backdrop-blur-2xl sm:rounded-[24px]"
       >
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-6 sm:px-8 sm:pt-7">
-          {/* Quiet Top Header */}
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <EJMark size={22} title="" />
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className={cn("h-1.5 w-1.5 rounded-full", isBreached ? "bg-loss" : "bg-profit")} />
-                  <p className="truncate text-[11.5px] font-medium tracking-[-0.005em] text-muted">
-                    {isBreached ? "Breached" : "Session complete"} · {instruments} · {config.timeframe}
-                  </p>
+          {isPropChallenge ? (
+            <>
+              {/* Prop Challenge Header: Muted Red on FAIL / Restrained Gold on PASS */}
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex min-w-0 items-start gap-3.5">
+                  <div
+                    className={cn(
+                      "grid h-11 w-11 shrink-0 place-items-center rounded-full",
+                      isBreached
+                        ? "bg-[#f87171]/12 text-[#f87171]"
+                        : "bg-[#d8b36a]/14 text-[#d8b36a]",
+                    )}
+                  >
+                    {isBreached ? (
+                      <XIcon className="h-5 w-5" strokeWidth={1.75} />
+                    ) : (
+                      <CheckIcon className="h-5 w-5" strokeWidth={1.75} />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    {propMeta && (
+                      <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] font-medium text-white/60">
+                        <FirmLogo firm={propMeta.firm} fallbackMonogram="PF" size="xs" />
+                        <span>
+                          {[propMeta.firmName, propMeta.planName, propMeta.sizeLabel]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      </div>
+                    )}
+                    <h2 className="font-display text-[24px] font-semibold leading-tight tracking-[-0.02em] text-white/95">
+                      {isBreached ? "Challenge failed" : "Challenge passed"}
+                    </h2>
+                    <p className="mt-1 text-[13.5px] text-white/65">
+                      {isBreached
+                        ? accountState.breachInfo?.reason ?? "Max drawdown breached"
+                        : `Target reached (${formatSignedMoney(net)}) across ${accountState.tradingDays} trading ${accountState.tradingDays === 1 ? "day" : "days"}`}
+                    </p>
+                  </div>
                 </div>
-                <h2 className="mt-0.5 truncate font-display text-[19px] font-semibold tracking-[-0.02em] text-ink">
-                  {config.sessionName}
-                </h2>
+                <GlassIconButton label="Close results" onClick={() => setShowResults(false)}>
+                  <IconClose />
+                </GlassIconButton>
               </div>
-            </div>
-            <GlassIconButton label="Close and resume session" onClick={() => setShowResults(false)}>
-              <IconClose />
-            </GlassIconButton>
-          </div>
+
+              {/* Consistency warning banner if approaching/passing with high single-day share */}
+              {isPassed && accountState.consistencyWarning && (
+                <div className="mt-4 rounded-[14px] bg-amber-400/12 px-4 py-3 text-[13px] text-amber-200 ring-1 ring-inset ring-amber-400/25">
+                  <strong className="font-medium">Consistency notice:</strong>{" "}
+                  {accountState.consistencyWarning}. You may need additional profitable days for payout eligibility.
+                </div>
+              )}
+
+              {/* Key Stats Grid */}
+              <div className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-[16px] bg-white/[0.07] ring-1 ring-inset ring-white/[0.07] sm:grid-cols-3">
+                {[
+                  { label: "Final equity", value: formatMoney(accountState.equity) },
+                  {
+                    label: "Net P&L",
+                    value: formatSignedMoney(net),
+                    tone: net > 0 ? "text-emerald-400" : net < 0 ? "text-[#f87171]" : "text-white/90",
+                  },
+                  { label: "Trades", value: String(accountState.totalTrades) },
+                  { label: "Win rate", value: hasTrades ? formatPct(accountState.winRate) : "—" },
+                  { label: "Days traded", value: String(accountState.tradingDays) },
+                  {
+                    label: isBreached ? "Breach time" : "Pass time",
+                    value: eventTimeLabel,
+                  },
+                ].map((item) => (
+                  <div key={item.label} className="bg-[#18181d] px-4 py-3">
+                    <p className="text-[11px] font-medium text-white/45">{item.label}</p>
+                    <p className={cn("mt-1 text-[16px] font-semibold tracking-[-0.015em] tabular-nums", item.tone ?? "text-white/92")}>
+                      {item.value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Quiet Top Header (Personal / non-prop) */}
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <EJMark size={22} title="" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={cn("h-1.5 w-1.5 rounded-full", isBreached ? "bg-loss" : "bg-profit")} />
+                      <p className="truncate text-[11.5px] font-medium tracking-[-0.005em] text-muted">
+                        {isBreached ? "Breached" : "Session complete"} · {instruments} · {config.timeframe}
+                      </p>
+                      {(() => {
+                        const setups = useApp.getState().settings.playbook ?? [];
+                        const st = resolveReplayStrategy(
+                          config.strategyId,
+                          config.strategyName,
+                          setups,
+                        );
+                        if (!st) return null;
+                        return (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-well px-2 py-0.5 text-[11px] font-medium text-ink">
+                            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: st.color }} />
+                            <span>{st.name}</span>
+                          </span>
+                        );
+                      })()}
+                    </div>
+                    <h2 className="mt-0.5 truncate font-display text-[19px] font-semibold tracking-[-0.02em] text-ink">
+                      {config.sessionName}
+                    </h2>
+                  </div>
+                </div>
+                <GlassIconButton label="Close and resume session" onClick={() => setShowResults(false)}>
+                  <IconClose />
+                </GlassIconButton>
+              </div>
+            </>
+          )}
 
           {/* Hero P&L + Smooth Equity Sparkline */}
           <motion.div
@@ -318,12 +448,52 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
         </div>
 
         {/* Clean Action Footer */}
-        <div className="flex flex-col-reverse gap-2 border-t border-line-soft bg-surface/60 px-6 py-4 pb-[max(1rem,var(--safe-bottom,0px))] sm:flex-row sm:items-center sm:px-8">
-          <div className="sm:mr-auto">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.07] bg-white/[0.02] px-6 py-4 pb-[max(1rem,var(--safe-bottom,0px))] sm:px-8">
+          <div className="mr-auto">
             <QuietButton onClick={handleExportCsv}>Export CSV</QuietButton>
           </div>
-          <TintedButton onClick={() => setShowResults(false)}>Resume</TintedButton>
-          <PrimaryButton onClick={onReturnToSessions}>Done</PrimaryButton>
+          {isPropChallenge && isBreached ? (
+            <>
+              <QuietButton onClick={onReturnToSessions}>Back to Backtesting</QuietButton>
+              <button
+                type="button"
+                onClick={restartSession}
+                className="inline-flex min-h-[44px] items-center rounded-full bg-white/[0.08] px-4 text-[13.5px] font-medium text-white/92 transition hover:bg-white/[0.13]"
+              >
+                Retry from start
+              </button>
+              <PrimaryButton
+                onClick={() => {
+                  setShowResults(false);
+                  setTradePanelOpen(true);
+                }}
+              >
+                Review trades
+              </PrimaryButton>
+            </>
+          ) : isPropChallenge && isPassed ? (
+            <>
+              <button
+                type="button"
+                onClick={continueFundedSimulation}
+                className="inline-flex min-h-[44px] items-center rounded-full bg-white/[0.08] px-4 text-[13.5px] font-medium text-white/92 transition hover:bg-white/[0.13]"
+              >
+                Keep trading (funded simulation)
+              </button>
+              <PrimaryButton onClick={onReturnToSessions}>Finish</PrimaryButton>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowResults(false)}
+                className="inline-flex min-h-[44px] items-center rounded-full bg-white/[0.08] px-4 text-[13.5px] font-medium text-white/92 transition hover:bg-white/[0.13]"
+              >
+                Resume
+              </button>
+              <PrimaryButton onClick={onReturnToSessions}>Done</PrimaryButton>
+            </>
+          )}
         </div>
       </motion.div>
     </motion.div>,

@@ -29,6 +29,7 @@ export default function ReplayToolbar({ shifted, onClose }: { shifted: boolean; 
   const playing = useBacktest((s) => s.playing);
   const speed = useBacktest((s) => s.speed);
   const status = useBacktest((s) => s.status);
+  const fundedContinuation = useBacktest((s) => s.fundedContinuation);
   const selecting = useBacktest((s) => s.selectingBar);
   const setPlaying = useBacktest((s) => s.setPlaying);
   const setSpeed = useBacktest((s) => s.setSpeed);
@@ -40,6 +41,7 @@ export default function ReplayToolbar({ shifted, onClose }: { shifted: boolean; 
   const dataLoading = useBacktest((s) => s.dataLoading);
 
   const killZone = useBacktest((s) => s.killZone);
+  const dailyWindow = useBacktest((s) => s.dailyWindow);
   const setKillZone = useBacktest((s) => s.setKillZone);
   const killZoneTransition = useBacktest((s) => s.killZoneTransition);
   const clearKillZoneTransition = useBacktest((s) => s.clearKillZoneTransition);
@@ -66,12 +68,19 @@ export default function ReplayToolbar({ shifted, onClose }: { shifted: boolean; 
   }, [killZoneTransition, clearKillZoneTransition]);
 
   const { ref: barRef, gripProps, surfaceProps } = useDraggable("replay", { fullViewport: true });
-  const finished = status === "completed" || status === "breached";
+  const finished =
+    status === "completed" ||
+    status === "breached" ||
+    status === "failed" ||
+    (status === "passed" && !fundedContinuation);
   const [moreOpen, setMoreOpen] = useState(false);
 
-  const kzActive = killZone.id !== "off";
-  const kzColor = getKillZoneColor(killZone);
-  const kzLabel = getKillZoneLabel(killZone);
+  const hasSessionWindow = !dailyWindow.fullDay;
+  const kzActive = hasSessionWindow || killZone.id !== "off";
+  const kzColor = hasSessionWindow ? "#D8B36A" : getKillZoneColor(killZone);
+  const kzLabel = hasSessionWindow
+    ? `${dailyWindow.startTime}–${dailyWindow.endTime}`
+    : getKillZoneLabel(killZone);
 
   const selectKz = (id: KillZoneId) => {
     setKillZone({ id });

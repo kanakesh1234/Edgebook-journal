@@ -12,6 +12,10 @@ export interface AnalyticsFilter {
   symbol?: string | "all";
   side?: "all" | "long" | "short";
   session?: string | "all";
+  strategy?: string | "all";
+  firm?: string | "all";
+  replayStatus?: string | "all";
+  replayWindow?: string | "all";
 }
 
 function sessionLabelFor(entry: JournalEntry): string {
@@ -24,10 +28,11 @@ function sessionLabelFor(entry: JournalEntry): string {
   return "After hours";
 }
 
-/** Filter entries by trading-day window (last N distinct trading days), symbol, side, and session. */
+/** Filter entries by trading-day window (last N distinct trading days), symbol, side, session, and strategy. */
 export function filterAnalyticsEntries(
   entries: JournalEntry[],
   filter: AnalyticsFilter,
+  setups: ReadonlyArray<{ id: string; name: string }> = [],
 ): JournalEntry[] {
   let list = entries;
 
@@ -39,6 +44,19 @@ export function filterAnalyticsEntries(
   }
   if (filter.session && filter.session !== "all") {
     list = list.filter((e) => sessionLabelFor(e) === filter.session);
+  }
+  if (filter.strategy && filter.strategy !== "all") {
+    if (filter.strategy === "none") {
+      list = list.filter((e) => !e.setupId && !e.setup?.trim());
+    } else {
+      const setupName = setups.find((s) => s.id === filter.strategy)?.name;
+      list = list.filter(
+        (e) =>
+          e.setupId === filter.strategy ||
+          e.setup === filter.strategy ||
+          (setupName ? e.setup === setupName : false),
+      );
+    }
   }
 
   if (filter.window !== "all" && list.length > 0) {

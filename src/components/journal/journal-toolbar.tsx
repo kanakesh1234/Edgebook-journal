@@ -3,6 +3,7 @@
 import type { RefObject } from "react";
 import { motion } from "motion/react";
 import { todayKey } from "@/lib/format";
+import { BT_FILTERS, type BtFilter } from "@/components/lab/lab-model";
 import { Sym, type SymName } from "./symbols";
 import { IconButton, MenuDivider, MenuHeading, MenuItem, Popover, SPRING } from "./journal-ui";
 import type { MistakeFilter, Outcome, SortKey, ViewMode } from "./journal-model";
@@ -30,12 +31,23 @@ export function JournalToolbar(p: {
   query: string; onQuery: (q: string) => void; searchRef: RefObject<HTMLInputElement | null>;
   outcome: Outcome; onOutcome: (o: Outcome) => void;
   instrument: string; instruments: string[]; onInstrument: (i: string) => void;
+  strategy?: string; strategies?: { id: string; name: string; color: string }[]; onStrategy?: (id: string) => void;
+  firm?: string; firms?: { id: string; label: string }[]; onFirm?: (id: string) => void;
+  replayWindow?: string; replayWindows?: { id: string; label: string }[]; onReplayWindow?: (id: string) => void;
+  replayStatus?: BtFilter; onReplayStatus?: (status: BtFilter) => void;
   mistake: MistakeFilter; mistakes: { key: string; label: string; count: number }[]; onMistake: (m: MistakeFilter) => void;
   sort: SortKey; onSort: (s: SortKey) => void;
   onJump: (date: string) => void;
   selectMode: boolean; onSelectMode: () => void; canSelect: boolean;
 }) {
-  const filterCount = (p.outcome !== "all" ? 1 : 0) + (p.instrument !== "all" ? 1 : 0) + (p.mistake !== "all" ? 1 : 0);
+  const filterCount =
+    (p.outcome !== "all" ? 1 : 0) +
+    (p.instrument !== "all" ? 1 : 0) +
+    (p.strategy && p.strategy !== "all" ? 1 : 0) +
+    (p.firm && p.firm !== "all" ? 1 : 0) +
+    (p.replayWindow && p.replayWindow !== "all" ? 1 : 0) +
+    (p.replayStatus && p.replayStatus !== "all" ? 1 : 0) +
+    (p.mistake !== "all" ? 1 : 0);
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 py-2">
       <div className="flex min-w-0 flex-1 items-center gap-0.5">
@@ -93,6 +105,63 @@ export function JournalToolbar(p: {
                   </div>
                 </>
               )}
+              {p.strategies && p.strategies.length > 0 && p.onStrategy && (
+                <>
+                  <MenuDivider />
+                  <MenuHeading>Strategy</MenuHeading>
+                  <div className="max-h-48 overflow-y-auto">
+                    <MenuItem checked={(p.strategy ?? "all") === "all"} onClick={() => { p.onStrategy?.("all"); close(); }}>All strategies</MenuItem>
+                    {p.strategies.map((st) => (
+                      <MenuItem key={st.id} checked={p.strategy === st.id} onClick={() => { p.onStrategy?.(st.id); close(); }}>
+                        <span className="inline-flex items-center gap-2">
+                          <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: st.color }} />
+                          <span className="truncate">{st.name}</span>
+                        </span>
+                      </MenuItem>
+                    ))}
+                    <MenuItem checked={p.strategy === "none"} onClick={() => { p.onStrategy?.("none"); close(); }}>No strategy</MenuItem>
+                  </div>
+                </>
+              )}
+              {p.firms && p.firms.length > 2 && p.onFirm && (
+                <>
+                  <MenuDivider />
+                  <MenuHeading>Prop firm</MenuHeading>
+                  <div className="max-h-48 overflow-y-auto">
+                    {p.firms.map((f) => (
+                      <MenuItem key={f.id} checked={(p.firm ?? "all") === f.id} onClick={() => { p.onFirm?.(f.id); close(); }}>
+                        {f.label}
+                      </MenuItem>
+                    ))}
+                  </div>
+                </>
+              )}
+              {p.replayWindows && p.replayWindows.length > 2 && p.onReplayWindow && (
+                <>
+                  <MenuDivider />
+                  <MenuHeading>Time window</MenuHeading>
+                  <div className="max-h-48 overflow-y-auto">
+                    {p.replayWindows.map((w) => (
+                      <MenuItem key={w.id} checked={(p.replayWindow ?? "all") === w.id} onClick={() => { p.onReplayWindow?.(w.id); close(); }}>
+                        {w.label}
+                      </MenuItem>
+                    ))}
+                  </div>
+                </>
+              )}
+              {p.onReplayStatus && (
+                <>
+                  <MenuDivider />
+                  <MenuHeading>Challenge result</MenuHeading>
+                  <div className="max-h-48 overflow-y-auto">
+                    {BT_FILTERS.filter((f) => f.id === "all" || f.id === "passed" || f.id === "failed" || f.id === "open" || f.id === "completed").map((f) => (
+                      <MenuItem key={f.id} checked={(p.replayStatus ?? "all") === f.id} onClick={() => { p.onReplayStatus?.(f.id); close(); }}>
+                        {f.label}
+                      </MenuItem>
+                    ))}
+                  </div>
+                </>
+              )}
               {p.mistakes.length > 0 && (
                 <>
                   <MenuDivider />
@@ -108,7 +177,7 @@ export function JournalToolbar(p: {
               {filterCount > 0 && (
                 <>
                   <MenuDivider />
-                  <MenuItem onClick={() => { p.onOutcome("all"); p.onInstrument("all"); p.onMistake("all"); close(); }}>Clear filters</MenuItem>
+                  <MenuItem onClick={() => { p.onOutcome("all"); p.onInstrument("all"); p.onStrategy?.("all"); p.onMistake("all"); close(); }}>Clear filters</MenuItem>
                 </>
               )}
             </>

@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import Link from "next/link";
 import { useApp } from "@/lib/store";
+import { useBacktest } from "@/lib/backtesting/store";
+import { resolveReplayStrategy } from "@/lib/strategies";
+import { filterSessions, fmtDay, type BtFilter } from "@/components/lab/lab-model";
+import { ReplaySessionPills } from "@/components/backtesting/replay-session-pills";
 import { useUi } from "@/lib/ui-store";
 import { scopeToPrimary } from "@/lib/challenges";
 import {
@@ -75,6 +80,11 @@ export default function ProgressPage() {
   const dayLogs = useApp((s) => s.dayLogs);
   const rawSettings = useApp((s) => s.settings);
   const feeLedger = rawSettings.feeLedger ?? [];
+  const replaySessions = useBacktest((s) => s.sessions);
+  const loadSessionList = useBacktest((s) => s.loadSessionList);
+  useEffect(() => {
+    void loadSessionList();
+  }, [loadSessionList]);
   const openNewEntry = useUi((s) => s.openNewEntry);
   const reduce = useReducedMotion();
 
@@ -142,11 +152,46 @@ export default function ProgressPage() {
 
   const isLowData = scopedEntries.length < MIN_TRADES_THRESHOLD;
   const activeEntries = previewSample ? sampleEntries : scopedEntries;
-  const filteredEntries = useMemo(
-    () => filterAnalyticsEntries(activeEntries, filter),
-    [activeEntries, filter],
-  );
-  const filterKey = `${filter.window}:${filter.symbol ?? "all"}:${filter.side ?? "all"}:${filter.session ?? "all"}`;
+  const playbook = useMemo(() => settings.playbook ?? [], [settings]);
+  const challenges = useMemo(() => settings.challenges ?? [], [settings]);
+  const filteredEntries = useMemo(() => {
+    const base = filterAnalyticsEntries(activeEntries, filter, playbook);
+    if (!filter.firm || filter.firm === "all") return base;
+    if (filter.firm === "real") {
+      return base.filter((e) => {
+        if (!e.challengeId) return true;
+        const ch = challenges.find((c) => c.id === e.challengeId);
+        return !ch || (!ch.firmId && !ch.firmName);
+      });
+    }
+    return base.filter((e) => {
+      if (!e.challengeId) return false;
+      const ch = challenges.find((c) => c.id === e.challengeId);
+      return Boolean(ch && (ch.firmId === filter.firm || ch.firmName === filter.firm));
+    });
+  }, [activeEntries, filter, playbook, challenges]);
+  const filteredReplaySessions = useMemo(() => {
+    let list = filterSessions(
+      replaySessions,
+      "",
+      "recent",
+      (filter.replayStatus && filter.replayStatus !== "all" ? filter.replayStatus : "all") as BtFilter,
+      filter.strategy && filter.strategy !== "all" ? filter.strategy : "all",
+      filter.firm && filter.firm !== "all" ? filter.firm : "all",
+      filter.replayWindow && filter.replayWindow !== "all" ? filter.replayWindow : "all",
+    );
+    if (filter.symbol && filter.symbol !== "all") {
+      list = list.filter((s) => s.instruments.includes(filter.symbol!));
+    }
+    if (filter.window && filter.window !== "all" && list.length > 0) {
+      const limitDays =
+        filter.window === "7d" ? 7 : filter.window === "30d" ? 30 : filter.window === "42d" ? 42 : 90;
+      const cutoff = new Date(Date.now() - limitDays * 86400_000).toISOString().slice(0, 10);
+      list = list.filter((s) => s.dateRange.end.slice(0, 10) >= cutoff);
+    }
+    return list;
+  }, [replaySessions, filter]);
+  const filterKey = `${filter.window}:${filter.symbol ?? "all"}:${filter.side ?? "all"}:${filter.session ?? "all"}:${filter.strategy ?? "all"}:${filter.firm ?? "all"}:${filter.replayStatus ?? "all"}:${filter.replayWindow ?? "all"}`;
 
   const stats = useMemo(() => computeStats(filteredEntries, settings), [filteredEntries, settings]);
   const insights = useMemo(() => computeInsights(filteredEntries), [filteredEntries]);
@@ -278,8 +323,8 @@ export default function ProgressPage() {
         </div>
       )}
 
-      {/* Clean Empty State when < 10 real trades and not previewing (except Prop, Context, and Execution tabs which use real plans, challenges & captured trades) */}
-      {isLowData && !previewSample && tab !== "prop" && tab !== "context" && tab !== "execution" ? (
+      {/* Clean Empty State when < 10 real trades and not previewing (except Prop, Context, Execution, and Strategies with replay sessions) */}
+      {isLowData && !previewSample && tab !== "prop" && tab !== "context" && tab !== "execution" && !(tab === "strategies" && replaySessions.length > 0) ? (
         <section className="panel mx-auto max-w-xl px-6 py-14 text-center sm:px-12">
           <div className="relative mx-auto grid w-fit place-items-center">
             <Ring value={scopedEntries.length / MIN_TRADES_THRESHOLD} size={112} stroke={9} />
@@ -306,6 +351,7 @@ export default function ProgressPage() {
           {tab !== "prop" && (
             <ProgressFilterBar
               entries={activeEntries}
+              replaySessions={replaySessions}
               filteredCount={filteredEntries.length}
               filter={filter}
               onChange={setFilter}
@@ -313,7 +359,7 @@ export default function ProgressPage() {
             />
           )}
 
-          {tab !== "prop" && filteredEntries.length === 0 && isAnalyticsFiltered(filter) ? (
+          {tab !== "prop" && filteredEntries.length === 0 && filteredReplaySessions.length === 0 && isAnalyticsFiltered(filter) ? (
             <section className="panel px-6 py-14 text-center">
               <h2 className="text-[22px] font-semibold tracking-[-0.025em] text-ink">No matching trades</h2>
               <div className="mt-6">
@@ -616,6 +662,59 @@ export default function ProgressPage() {
                         <DailyBars data={stats.daily} currency={settings.currency} height={220} />
                       </section>
                     )}
+
+                    {filteredReplaySessions.length > 0 && (
+                      <section className="panel overflow-hidden" aria-label="Backtest replays">
+                        <div className="flex items-baseline justify-between border-b border-line-soft px-6 py-4">
+                          <div>
+                            <h2 className="text-[19px] font-semibold tracking-[-0.022em] text-ink">Backtest replays</h2>
+                          </div>
+                          <Link href="/backtesting" className="text-[12.5px] font-medium text-muted transition-colors hover:text-ink">
+                            All replays ›
+                          </Link>
+                        </div>
+                        <div className="divide-y divide-line-soft">
+                          {filteredReplaySessions.map((sess) => {
+                            const st = resolveReplayStrategy(sess.strategyId, sess.strategyName, playbook);
+                            return (
+                              <Link
+                                key={sess.id}
+                                href={`/backtesting/session?id=${sess.id}`}
+                                className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 text-[13.5px] transition-colors hover:bg-well"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="truncate font-medium text-ink">{sess.sessionName}</span>
+                                    <ReplaySessionPills session={sess} />
+                                    {st && (
+                                      <span className="inline-flex items-center gap-1.5 rounded-full bg-well px-2.5 py-0.5 text-[11.5px] font-medium text-ink">
+                                        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: st.color }} />
+                                        <span>{st.name}</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="num mt-0.5 text-[12px] text-faint">
+                                    {sess.instruments.join(" + ")} · {fmtDay(sess.dateRange.start)} · {sess.totalTrades}{" "}
+                                    {sess.totalTrades === 1 ? "trade" : "trades"} · {Math.round(sess.winRate)}% win
+                                    {sess.failureReason ? ` · ${sess.failureReason}` : ""}
+                                  </p>
+                                </div>
+                                <span
+                                  className={cn(
+                                    "num shrink-0 font-semibold",
+                                    sess.netPnl > 0 ? "text-profit" : sess.netPnl < 0 ? "text-loss" : "text-muted",
+                                  )}
+                                >
+                                  {sess.netPnl === 0
+                                    ? formatMoney(0, settings.currency)
+                                    : formatSignedMoney(sess.netPnl, settings.currency, { compact: true })}
+                                </span>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
                   </>
                 )}
 
@@ -673,6 +772,7 @@ export default function ProgressPage() {
                 {tab === "strategies" && (
                   <StrategiesView
                     entries={filteredEntries}
+                    sessions={filteredReplaySessions}
                     unit={unit}
                     currency={settings.currency}
                   />

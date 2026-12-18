@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { JournalEntry } from "@/lib/types";
+import type { BacktestSessionSummary } from "@/lib/backtesting/types";
+import { useApp } from "@/lib/store";
+import { resolveReplayStrategy, strategyColor } from "@/lib/strategies";
+import { BT_FILTERS, buildFirmFilterOptions, buildWindowFilterOptions, type BtFilter } from "@/components/lab/lab-model";
 import type { AnalyticsFilter, AnalyticsWindow } from "@/lib/stats-deep";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
@@ -15,6 +19,10 @@ export const DEFAULT_ANALYTICS_FILTER: AnalyticsFilter = {
   symbol: "all",
   side: "all",
   session: "all",
+  strategy: "all",
+  firm: "all",
+  replayStatus: "all",
+  replayWindow: "all",
 };
 
 export const WINDOW_OPTIONS: { id: AnalyticsWindow; label: string }[] = [
@@ -39,7 +47,11 @@ export function isAnalyticsFiltered(filter: AnalyticsFilter): boolean {
     filter.window !== "all" ||
     (filter.symbol != null && filter.symbol !== "all") ||
     (filter.side != null && filter.side !== "all") ||
-    (filter.session != null && filter.session !== "all")
+    (filter.session != null && filter.session !== "all") ||
+    (filter.strategy != null && filter.strategy !== "all") ||
+    (filter.firm != null && filter.firm !== "all") ||
+    (filter.replayStatus != null && filter.replayStatus !== "all") ||
+    (filter.replayWindow != null && filter.replayWindow !== "all")
   );
 }
 
@@ -60,7 +72,19 @@ export function parseFilterParams(search: string): AnalyticsFilter {
   const rawSession = params.get("session")?.trim() ?? "";
   const session = VALID_SESSIONS.has(rawSession) ? rawSession : "all";
 
-  return { window: windowVal, symbol, side, session };
+  const rawStrategy = params.get("strategy")?.trim() ?? "";
+  const strategy = rawStrategy.length > 0 && rawStrategy !== "all" ? rawStrategy : "all";
+
+  const rawFirm = params.get("firm")?.trim() ?? "";
+  const firm = rawFirm.length > 0 && rawFirm !== "all" ? rawFirm : "all";
+
+  const rawReplayStatus = params.get("result")?.trim() ?? "";
+  const replayStatus = rawReplayStatus.length > 0 && rawReplayStatus !== "all" ? rawReplayStatus : "all";
+
+  const rawReplayWindow = params.get("rwin")?.trim() ?? "";
+  const replayWindow = rawReplayWindow.length > 0 && rawReplayWindow !== "all" ? rawReplayWindow : "all";
+
+  return { window: windowVal, symbol, side, session, strategy, firm, replayStatus, replayWindow };
 }
 
 export function writeFilterParams(params: URLSearchParams, filter: AnalyticsFilter): void {
@@ -75,17 +99,31 @@ export function writeFilterParams(params: URLSearchParams, filter: AnalyticsFilt
 
   if (filter.session && filter.session !== "all") params.set("session", filter.session);
   else params.delete("session");
+
+  if (filter.strategy && filter.strategy !== "all") params.set("strategy", filter.strategy);
+  else params.delete("strategy");
+
+  if (filter.firm && filter.firm !== "all") params.set("firm", filter.firm);
+  else params.delete("firm");
+
+  if (filter.replayStatus && filter.replayStatus !== "all") params.set("result", filter.replayStatus);
+  else params.delete("result");
+
+  if (filter.replayWindow && filter.replayWindow !== "all") params.set("rwin", filter.replayWindow);
+  else params.delete("rwin");
 }
 
-type MenuId = "symbol" | "side" | "session";
+type MenuId = "symbol" | "side" | "session" | "strategy" | "firm" | "result" | "rwin";
 
 interface DropdownOption {
   id: string;
   label: string;
+  color?: string;
 }
 
 export interface ProgressFilterBarProps {
   entries: JournalEntry[];
+  replaySessions?: BacktestSessionSummary[];
   filteredCount: number;
   filter: AnalyticsFilter;
   onChange: (next: AnalyticsFilter) => void;
@@ -94,11 +132,14 @@ export interface ProgressFilterBarProps {
 
 export function ProgressFilterBar({
   entries,
+  replaySessions = [],
   filteredCount,
   filter,
   onChange,
   onReset,
 }: ProgressFilterBarProps) {
+  const playbook = useApp((s) => s.settings.playbook ?? []);
+  const challenges = useApp((s) => s.settings.challenges ?? []);
   const reduce = useReducedMotion();
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -139,11 +180,60 @@ export function ProgressFilterBar({
     return [{ id: "all", label: "All sessions" }, ...sessions.map((s) => ({ id: s, label: s }))];
   }, [entries, filter.session]);
 
+  const strategyOptions = useMemo<DropdownOption[]>(() => {
+    const map = new Map<string, DropdownOption>();
+    for (const s of playbook) {
+      map.set(s.id, { id: s.id, label: s.name, color: strategyColor(s) });
+    }
+    for (const sess of replaySessions) {
+      const resolved = resolveReplayStrategy(sess.strategyId, sess.strategyName, playbook);
+      if (resolved && !map.has(resolved.id)) {
+        map.set(resolved.id, { id: resolved.id, label: resolved.name, color: resolved.color });
+      }
+    }
+    for (const e of entries) {
+      const name = e.setup?.trim();
+      if (!name) continue;
+      const byId = e.setupId ? playbook.find((s) => s.id === e.setupId) : undefined;
+      if (byId) continue;
+      if (![...map.values()].some((opt) => opt.label.toLowerCase() === name.toLowerCase())) {
+        map.set(name, { id: name, label: name, color: strategyColor({ id: name, name }) });
+      }
+    }
+    const items = [...map.values()].sort((a, b) => a.label.localeCompare(b.label));
+    return [
+      { id: "all", label: "All strategies" },
+      ...items,
+      { id: "none", label: "No strategy" },
+    ];
+  }, [playbook, replaySessions, entries]);
+
+  const firmOptions = useMemo<DropdownOption[]>(
+    () => buildFirmFilterOptions([...replaySessions, ...challenges]),
+    [replaySessions, challenges],
+  );
+  const windowOptions = useMemo<DropdownOption[]>(
+    () => buildWindowFilterOptions(replaySessions),
+    [replaySessions],
+  );
+  const resultOptions = useMemo<DropdownOption[]>(
+    () => BT_FILTERS.filter((f) => f.id === "all" || f.id === "passed" || f.id === "failed" || f.id === "open" || f.id === "completed"),
+    [],
+  );
+
   const filtered = isAnalyticsFiltered(filter);
 
   const activeSymbol = filter.symbol && filter.symbol !== "all" ? filter.symbol : "all";
   const activeSide = filter.side && filter.side !== "all" ? filter.side : "all";
   const activeSession = filter.session && filter.session !== "all" ? filter.session : "all";
+  const activeStrategy = filter.strategy && filter.strategy !== "all" ? filter.strategy : "all";
+  const activeStrategyOpt = strategyOptions.find((o) => o.id === activeStrategy);
+  const activeFirm = filter.firm && filter.firm !== "all" ? filter.firm : "all";
+  const activeFirmOpt = firmOptions.find((o) => o.id === activeFirm);
+  const activeResult = filter.replayStatus && filter.replayStatus !== "all" ? (filter.replayStatus as BtFilter) : "all";
+  const activeResultOpt = resultOptions.find((o) => o.id === activeResult);
+  const activeWindow = filter.replayWindow && filter.replayWindow !== "all" ? filter.replayWindow : "all";
+  const activeWindowOpt = windowOptions.find((o) => o.id === activeWindow);
 
   return (
     <div
@@ -243,6 +333,89 @@ export function ProgressFilterBar({
             setOpenMenu(null);
           }}
         />
+
+        {/* Strategy Dropdown */}
+        {strategyOptions.length > 2 && (
+          <FilterPillDropdown
+            label="Strategy"
+            ariaLabel="Filter by strategy"
+            value={activeStrategy}
+            displayValue={
+              activeStrategy === "all"
+                ? "Strategy"
+                : activeStrategyOpt?.label ?? activeStrategy
+            }
+            displayColor={activeStrategy !== "all" ? activeStrategyOpt?.color : undefined}
+            options={strategyOptions}
+            open={openMenu === "strategy"}
+            onToggle={() => setOpenMenu((m) => (m === "strategy" ? null : "strategy"))}
+            onSelect={(val) => {
+              haptic.selection();
+              onChange({ ...filter, strategy: val });
+              setOpenMenu(null);
+            }}
+          />
+        )}
+
+        {/* Firm Dropdown */}
+        {firmOptions.length > 2 && (
+          <FilterPillDropdown
+            label="Firm"
+            ariaLabel="Filter by prop firm"
+            value={activeFirm}
+            displayValue={
+              activeFirm === "all" ? "Firm" : activeFirmOpt?.label ?? activeFirm
+            }
+            options={firmOptions}
+            open={openMenu === "firm"}
+            onToggle={() => setOpenMenu((m) => (m === "firm" ? null : "firm"))}
+            onSelect={(val) => {
+              haptic.selection();
+              onChange({ ...filter, firm: val });
+              setOpenMenu(null);
+            }}
+          />
+        )}
+
+        {/* Challenge Result Dropdown */}
+        {replaySessions.length > 0 && (
+          <FilterPillDropdown
+            label="Result"
+            ariaLabel="Filter replays by challenge result"
+            value={activeResult}
+            displayValue={
+              activeResult === "all" ? "Result" : activeResultOpt?.label ?? activeResult
+            }
+            options={resultOptions}
+            open={openMenu === "result"}
+            onToggle={() => setOpenMenu((m) => (m === "result" ? null : "result"))}
+            onSelect={(val) => {
+              haptic.selection();
+              onChange({ ...filter, replayStatus: val });
+              setOpenMenu(null);
+            }}
+          />
+        )}
+
+        {/* Replay Time Window Dropdown */}
+        {windowOptions.length > 2 && (
+          <FilterPillDropdown
+            label="Replay window"
+            ariaLabel="Filter replays by daily window"
+            value={activeWindow}
+            displayValue={
+              activeWindow === "all" ? "Window" : activeWindowOpt?.label ?? activeWindow
+            }
+            options={windowOptions}
+            open={openMenu === "rwin"}
+            onToggle={() => setOpenMenu((m) => (m === "rwin" ? null : "rwin"))}
+            onSelect={(val) => {
+              haptic.selection();
+              onChange({ ...filter, replayWindow: val });
+              setOpenMenu(null);
+            }}
+          />
+        )}
       </div>
 
       {/* Right: Filtered trade count + 1-click Reset pill */}
@@ -283,6 +456,7 @@ function FilterPillDropdown({
   ariaLabel,
   value,
   displayValue,
+  displayColor,
   options,
   open,
   onToggle,
@@ -292,6 +466,7 @@ function FilterPillDropdown({
   ariaLabel: string;
   value: string;
   displayValue: string;
+  displayColor?: string;
   options: DropdownOption[];
   open: boolean;
   onToggle: () => void;
@@ -319,6 +494,13 @@ function FilterPillDropdown({
               : "border-transparent bg-ink/[0.06] text-muted hover:bg-ink/[0.09] hover:text-ink",
         )}
       >
+        {displayColor && (
+          <span
+            aria-hidden
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: displayColor }}
+          />
+        )}
         <span className="max-w-[120px] truncate">{displayValue}</span>
         <ChevronDownIcon
           className={cn(
@@ -356,7 +538,16 @@ function FilterPillDropdown({
                       : "text-ink/85 hover:bg-ink/[0.06] hover:text-ink",
                   )}
                 >
-                  <span className="truncate">{opt.label}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    {opt.color && (
+                      <span
+                        aria-hidden
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: opt.color }}
+                      />
+                    )}
+                    <span className="truncate">{opt.label}</span>
+                  </span>
                   {selected && <CheckIcon className="h-3.5 w-3.5 shrink-0 text-gold" />}
                 </button>
               );
