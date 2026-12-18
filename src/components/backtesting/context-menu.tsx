@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useBacktest } from "@/lib/backtesting/store";
 import { uid } from "@/lib/utils";
 import { TOOLS } from "@/lib/backtesting/drawings/tools";
@@ -205,13 +206,12 @@ export default function ChartContextMenu({
   useLayoutEffect(() => {
     if (mobile) return;
     const el = ref.current;
-    const parent = el?.parentElement;
-    if (!el || !parent) return;
-    const maxL = Math.max(4, parent.clientWidth - el.offsetWidth - 6);
-    const maxT = Math.max(4, parent.clientHeight - el.offsetHeight - 6);
+    if (!el) return;
+    const maxL = Math.max(8, window.innerWidth - el.offsetWidth - 8);
+    const maxT = Math.max(8, window.innerHeight - el.offsetHeight - 8);
     setPos({
-      left: Math.max(4, Math.min(x, maxL)),
-      top: Math.max(4, Math.min(y, maxT)),
+      left: Math.max(8, Math.min(x, maxL)),
+      top: Math.max(8, Math.min(y, maxT)),
     });
   }, [x, y, items.length, mobile]);
 
@@ -232,8 +232,8 @@ export default function ChartContextMenu({
     );
   }
 
-  return (
-    <div ref={ref} className="tv-menu tv-ctx" role="menu" aria-label="Chart actions" onKeyDown={(e) => onMenuKeyDown(e, ref.current, onClose)} style={{ left: pos.left, top: pos.top }} onContextMenu={(e) => e.preventDefault()}>
+  const menuEl = (
+    <div ref={ref} className="tv-menu tv-ctx" role="menu" aria-label="Chart actions" onKeyDown={(e) => onMenuKeyDown(e, ref.current, onClose)} style={{ position: "fixed", left: pos.left, top: pos.top, zIndex: 9995 }} onContextMenu={(e) => e.preventDefault()}>
       {items.map((it, i) =>
         it === "sep" ? <div key={i} className="tv-menu-sep" role="separator" /> : (
           <button key={i} type="button" role="menuitem" className={`tv-menu-item${it.danger ? " is-danger" : ""}`} disabled={it.disabled} onClick={it.onClick}>
@@ -244,4 +244,10 @@ export default function ChartContextMenu({
       )}
     </div>
   );
+
+  if (typeof document !== "undefined") {
+    const portalTarget = document.querySelector(".tv-root") ?? document.body;
+    return createPortal(menuEl, portalTarget);
+  }
+  return menuEl;
 }

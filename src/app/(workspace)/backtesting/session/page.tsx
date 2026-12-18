@@ -50,14 +50,10 @@ import {
   timeframeToSeconds,
 } from "@/lib/backtesting/engine/candle-aggregator";
 import "@/components/backtesting/tv.css";
-import { FirmLogo } from "@/components/lab/firm-logo";
 import {
-  computeBufferHealth,
-  formatCompactSizeLabel,
   isChallengeFailedStatus,
   resolvePropMetaFromConfig,
 } from "@/lib/backtesting/prop-challenge";
-import { formatMoney } from "@/lib/format";
 import "@/components/backtesting/ej.css";
 import "@/components/backtesting/ej-tools.css";
 import "@/components/backtesting/ej-responsive.css";
@@ -88,15 +84,8 @@ function BacktestWorkspaceInner() {
   const showResults = useBacktest((s) => s.showResults);
   const selectedDrawingId = useBacktest((s) => s.selectedDrawingId);
   const alertNotice = useBacktest((s) => s.alertNotice);
-  const account = useBacktest((s) => s.accountState);
   const orderViolation = useBacktest((s) => s.orderViolation);
   const propMeta = useMemo(() => resolvePropMetaFromConfig(config), [config]);
-  const propDdHealth = propMeta
-    ? computeBufferHealth(account?.drawdownRemaining ?? null, propMeta.rules.maxDrawdown)
-    : null;
-  const propDailyHealth = propMeta
-    ? computeBufferHealth(account?.dailyLossRemaining ?? null, propMeta.rules.dailyLossLimit)
-    : null;
 
   const loadSession = useBacktest((s) => s.loadSession);
   const setCandleData = useBacktest((s) => s.setCandleData);
@@ -311,7 +300,7 @@ function BacktestWorkspaceInner() {
     qrAllowOrdersRef.current = false; // Default OFF for every new pairing
     qrAutoPauseRef.current = true; // Default ON for every new pairing
     recentOrderResultsRef.current = [];
-    setQrSession((cur) => (cur ? { ...cur, regenerating: true } : cur));
+    setQrSession((cur) => (cur ? { ...cur, x, y, popoverOpen: keepOpen, regenerating: true } : cur));
     void (async () => {
       if (prevTok) void backtestSyncTransport.revokeSession(prevTok);
       try {
@@ -1123,66 +1112,6 @@ function BacktestWorkspaceInner() {
             </div>
 
             {compactDock && favVisible && !panelsHidden && <FavoritesBar />}
-            {propMeta && account && !panelsHidden && (
-              <div className="tv-prop-hud" role="status" aria-label="Prop challenge live metrics">
-                <span className="tv-prop-hud-firm">
-                  <FirmLogo
-                    firm={
-                      propMeta.firm ??
-                      (propMeta.firmName
-                        ? {
-                            id: propMeta.firmId ?? "prop",
-                            name: propMeta.firmName,
-                            monogram: propMeta.firmName.slice(0, 2).toUpperCase(),
-                            accent: "#eab308",
-                          }
-                        : null)
-                    }
-                    fallbackMonogram="PF"
-                    size="xs"
-                  />
-                  <span>
-                    {propMeta.firmName ?? "Prop"}{" "}
-                    {propMeta.sizeLabel || formatCompactSizeLabel(config.startingBalance)}
-                  </span>
-                </span>
-                <span className="tv-prop-hud-sep" aria-hidden />
-                <span className="tv-prop-hud-item">
-                  <span>Equity</span>
-                  <b>{formatMoney(account.equity)}</b>
-                </span>
-                {account.drawdownRemaining != null && propDdHealth && propMeta.rules.maxDrawdown > 0 && (
-                  <span className={`tv-prop-hud-item is-${propDdHealth.tone}`}>
-                    <span>Drawdown buffer</span>
-                    <b>{formatMoney(account.drawdownRemaining)}</b>
-                    <span className="tv-prop-hud-bar" aria-hidden>
-                      <i style={{ width: `${propDdHealth.pct}%` }} />
-                    </span>
-                  </span>
-                )}
-                {account.dailyLossRemaining != null &&
-                  propDailyHealth &&
-                  propMeta.rules.dailyLossLimit != null &&
-                  propMeta.rules.dailyLossLimit > 0 && (
-                    <span className={`tv-prop-hud-item is-${propDailyHealth.tone}`}>
-                      <span>Daily buffer</span>
-                      <b>{formatMoney(account.dailyLossRemaining)}</b>
-                      <span className="tv-prop-hud-bar" aria-hidden>
-                        <i style={{ width: `${propDailyHealth.pct}%` }} />
-                      </span>
-                    </span>
-                  )}
-                {account.targetProgressPct != null && (
-                  <span className="tv-prop-hud-item is-target">
-                    <span>Target</span>
-                    <b>{Math.min(999, Math.round(account.targetProgressPct))}%</b>
-                    <span className="tv-prop-hud-bar" aria-hidden>
-                      <i style={{ width: `${Math.min(100, Math.max(0, account.targetProgressPct))}%` }} />
-                    </span>
-                  </span>
-                )}
-              </div>
-            )}
             {replayOpen && <ReplayToolbar shifted={!!selectedDrawingId} onClose={() => setReplayOpen(false)} />}
             {ticketOpen && compactDock && <OrderTicket onClose={() => setTicketOpen(false)} />}
             {conceptEnabled && checklistOpen && compactDock && !panelsHidden && (

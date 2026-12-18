@@ -457,6 +457,25 @@ export interface BacktestStoreState {
 export type ActiveTool = DrawingToolType | 'cursor' | 'crosshair' | 'dot' | 'pointer' | 'eraser' | 'zoom' | null;
 
 const HISTORY_CAP = 60;
+const TRADE_PANEL_STORAGE_PREFIX = 'edgebook.backtesting.tradePanelOpen.';
+
+function readSessionTradePanelOpen(sessionId: string | null): boolean {
+  if (!sessionId || typeof window === 'undefined') return false;
+  try {
+    return window.sessionStorage.getItem(TRADE_PANEL_STORAGE_PREFIX + sessionId) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeSessionTradePanelOpen(sessionId: string | null, open: boolean): void {
+  if (!sessionId || typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(TRADE_PANEL_STORAGE_PREFIX + sessionId, open ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 /** How far back (calendar days) initial left-hand context reaches, by timeframe. */
 function lookbackDays(tf: string): number {
@@ -773,7 +792,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       skippedWindowNoticeShown: false,
       killZoneTransition: null,
       tradeScript: resumeTradeScript(session.config, session.trades.length, session.clockPosition, activePane.timeframe),
-      tradePanelOpen: false,
+      tradePanelOpen: readSessionTradePanelOpen(session.id),
       historyCandles: {},
       hourlyHistoryCandles: {},
       dailyHistoryCandles: {},
@@ -1622,7 +1641,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     st.updatePane(st.activePaneId, { scale: nextScale });
   },
   setSelectingBar: (v) => set({ selectingBar: v }),
-  setTradePanelOpen: (v) => set({ tradePanelOpen: v }),
+  setTradePanelOpen: (v) => {
+    writeSessionTradePanelOpen(get().sessionId, v);
+    set({ tradePanelOpen: v });
+  },
 
   advanceTo: (time) => {
     clearAllLiveTicks();

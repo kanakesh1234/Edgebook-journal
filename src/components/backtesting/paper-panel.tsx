@@ -6,9 +6,7 @@ import { getLiveExecutionPrice } from "@/lib/backtesting/live-tick";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import {
   computeBufferHealth,
-  drawdownTypeLabel,
   formatCompactSizeLabel,
-  parseMaxContractsCount,
   resolvePropMetaFromConfig,
 } from "@/lib/backtesting/prop-challenge";
 import { FirmLogo } from "@/components/lab/firm-logo";
@@ -52,8 +50,6 @@ export default function PaperPanel() {
   const cancelOrder = useBacktest((s) => s.cancelPendingOrder);
 
   const [tab, setTab] = useState<Tab>("positions");
-  const [rulesPopoverOpen, setRulesPopoverOpen] = useState(false);
-  const rulesPopoverRef = useRef<HTMLDivElement>(null);
   const compactDock = useCompactDock();
   const prevCompactRef = useRef(false);
 
@@ -68,25 +64,6 @@ export default function PaperPanel() {
     }
     prevCompactRef.current = compactDock;
   }, [compactDock, setOpen]);
-
-  // Close prop rules popover on Escape or outside pointer click.
-  useEffect(() => {
-    if (!rulesPopoverOpen) return;
-    function onDown(e: MouseEvent) {
-      if (rulesPopoverRef.current && !rulesPopoverRef.current.contains(e.target as Node)) {
-        setRulesPopoverOpen(false);
-      }
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setRulesPopoverOpen(false);
-    }
-    document.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [rulesPopoverOpen]);
 
   const lastOf = (sym: string) =>
     getLiveExecutionPrice(sym, currentTime, resolveInstrumentSpec(sym).tickSize) ??
@@ -160,121 +137,28 @@ export default function PaperPanel() {
               />
             </button>
           ) : (
-            /* Prop Firm Identity + Rules Popover */
-            <div ref={rulesPopoverRef} className="relative flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                className="tv-prop-identity"
-                aria-expanded={rulesPopoverOpen}
-                aria-haspopup="dialog"
-                onClick={() => setRulesPopoverOpen((v) => !v)}
-              >
-                <FirmLogo firm={propMeta.firm} fallbackMonogram="PF" size="xs" />
-                <span className="tv-prop-firm-name">{propMeta.firmName ?? "Prop Firm"}</span>
-                <span className="tv-prop-firm-plan">
-                  · {[propMeta.planName, cleanSizeBadge].filter(Boolean).join(" · ")}
-                </span>
-                <I
-                  name="chevronRight"
-                  size={14}
-                  className={cn("ej-chev transition-transform", rulesPopoverOpen && "rotate-90")}
-                />
-              </button>
-
-              <button
-                type="button"
-                className="tv-prop-drawer-btn"
-                aria-expanded={open}
-                aria-controls="ej-paper-body"
-                data-tip={open ? "Collapse positions & history" : "Expand positions & history"}
-                onClick={() => setOpen(!open)}
-              >
-                <I
-                  name="chevronDown"
-                  size={14}
-                  className="ej-chev"
-                  style={{ transform: open ? "none" : "rotate(-90deg)" }}
-                />
-              </button>
-
-              {/* Read-only Apple-style Rules Summary Popover */}
-              {rulesPopoverOpen && config && (
-                <div
-                  role="dialog"
-                  aria-label="Prop firm rules summary"
-                  className="eb-popover-in tv-prop-popover"
-                >
-                  <div className="tv-prop-pop-head">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <FirmLogo firm={propMeta.firm} fallbackMonogram="PF" size="xs" />
-                      <div className="min-w-0">
-                        <p className="truncate text-[13px] font-semibold text-white/92">
-                          {propMeta.firmName}
-                        </p>
-                        <p className="truncate text-[11.5px] text-white/55">
-                          {[propMeta.planName, propMeta.sizeLabel].filter(Boolean).join(" · ")}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                  <dl className="tv-prop-pop-rows">
-                    <div>
-                      <dt>Starting balance</dt>
-                      <dd>{formatMoney(config.startingBalance)}</dd>
-                    </div>
-                    <div>
-                      <dt>Profit target</dt>
-                      <dd>
-                        {propMeta.rules.profitTarget != null && propMeta.rules.profitTarget > 0
-                          ? formatMoney(propMeta.rules.profitTarget)
-                          : "None"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Max drawdown</dt>
-                      <dd>
-                        {formatMoney(propMeta.rules.maxDrawdown)} ·{" "}
-                        {drawdownTypeLabel(propMeta.rules)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Daily loss limit</dt>
-                      <dd>
-                        {propMeta.rules.dailyLossLimit != null && propMeta.rules.dailyLossLimit > 0
-                          ? formatMoney(propMeta.rules.dailyLossLimit)
-                          : "None"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Max contracts</dt>
-                      <dd>
-                        {propMeta.rules.rulesCustomized
-                          ? (propMeta.rules.maxContracts ?? "Unlimited")
-                          : (propMeta.rules.maxContractsRaw ??
-                            parseMaxContractsCount(propMeta.rules.maxContracts) ??
-                            "Unlimited")}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Consistency rule</dt>
-                      <dd>
-                        {propMeta.rules.consistencyRule?.enabled
-                          ? `Max ${propMeta.rules.consistencyRule.maxDailyProfitPct}% / day`
-                          : "None"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Min trading days</dt>
-                      <dd>
-                        {propMeta.rules.minTradingDays != null && propMeta.rules.minTradingDays > 0
-                          ? `${propMeta.rules.minTradingDays} days`
-                          : "None"}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              )}
-            </div>
+            /* Prop Firm Identity — single toggle for account drawer */
+            <button
+              type="button"
+              className="tv-prop-identity"
+              aria-expanded={open}
+              aria-controls="ej-paper-body"
+              data-tip={open ? "Collapse account panel" : "Expand account panel"}
+              style={{ touchAction: "manipulation" }}
+              onClick={() => setOpen(!open)}
+            >
+              <FirmLogo firm={propMeta.firm} fallbackMonogram="PF" size="xs" />
+              <span className="tv-prop-firm-name">{propMeta.firmName ?? "Prop Firm"}</span>
+              <span className="tv-prop-firm-plan">
+                · {[propMeta.planName, cleanSizeBadge].filter(Boolean).join(" · ")}
+              </span>
+              <I
+                name="chevronDown"
+                size={14}
+                className="ej-chev"
+                style={{ transform: open ? "none" : "rotate(-90deg)" }}
+              />
+            </button>
           )}
 
           {compactDock && open && (
@@ -414,8 +298,8 @@ export default function PaperPanel() {
           )}
         </div>
 
-        {open && (
-          <>
+        <div className={`tv-paper-collapse${open ? " is-open" : ""}`} aria-hidden={!open}>
+          <div className="tv-paper-collapse-inner">
             <div className="tv-tabs" role="tablist" aria-label="Paper trading">
               {(
                 [
@@ -429,6 +313,7 @@ export default function PaperPanel() {
                   key={id}
                   type="button"
                   role="tab"
+                  tabIndex={open ? 0 : -1}
                   aria-selected={tab === id}
                   className={`tv-tab${tab === id ? " is-on" : ""}`}
                   style={{ touchAction: "manipulation" }}
@@ -689,8 +574,8 @@ export default function PaperPanel() {
                   </table>
                 ))}
             </div>
-          </>
-        )}
+          </div>
+        </div>
       </div>
     </>
   );

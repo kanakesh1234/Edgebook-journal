@@ -1473,8 +1473,8 @@ export default function BacktestChart({
       price: Math.round(raw / tk) * tk,
       time: proj.xToTime(x) ?? 0,
       drawingId: hit?.d.id ?? null,
-      clientX: clientX - (stageRef.current?.getBoundingClientRect().left ?? 0),
-      clientY: clientY - (stageRef.current?.getBoundingClientRect().top ?? 0),
+      clientX,
+      clientY,
       lastPrice: instantLast,
     });
     return true;

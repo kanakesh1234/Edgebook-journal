@@ -645,7 +645,11 @@ export async function POST(request: NextRequest) {
         recentCommandIds: [],
         pendingControls: [],
       };
-      await writeMetaJson(metaFileName(token), persisted);
+      try {
+        await writeMetaJson(metaFileName(token), persisted);
+      } catch {
+        if (effectiveMode === "poll") effectiveMode = "sse";
+      }
     }
 
     if (effectiveMode !== "poll") {
