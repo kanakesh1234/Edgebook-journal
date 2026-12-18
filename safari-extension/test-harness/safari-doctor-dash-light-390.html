@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Dashboard Connection Section — Light 390px</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px 18px; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; background: #e5e5ea; color: #1c1c1e; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  .wrap { display: flex; flex-direction: row; flex-wrap: nowrap; gap: 14px; align-items: flex-start; }
+  .cell { display: flex; flex-direction: column; gap: 5px; }
+  .lbl { font-size: 11px; color: #48484a; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; }
+  iframe { width: 390px; height: 430px; border: 1px solid rgba(128,128,128,0.28); border-radius: 16px; background: transparent; }
+</style>
+</head>
+<body>
+  <h1>Dashboard Connection Section — Light 390px</h1>
+  <div class="wrap">
+    <div class="cell"><div class="lbl">GREEN · Receiving broker data</div><iframe src="safari-doctor-dash-frame.html?theme=light&state=green"></iframe></div>
+    <div class="cell"><div class="lbl">AMBER · Tab found, no broker data yet</div><iframe src="safari-doctor-dash-frame.html?theme=light&state=amber"></iframe></div>
+    <div class="cell"><div class="lbl">RED · Not injected on trading tab</div><iframe src="safari-doctor-dash-frame.html?theme=light&state=red"></iframe></div>
+    <div class="cell"><div class="lbl">RED · Site access limited banner</div><iframe src="safari-doctor-dash-frame.html?theme=light&state=limited"></iframe></div>
+  </div>
+</body>
+</html>

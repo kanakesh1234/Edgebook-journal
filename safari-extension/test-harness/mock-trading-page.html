@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EdgeBook Mock Trading Harness (TradingView &amp; Vest Markets)</title>
+  <style>
+    :root {
+      --bg: #0e1117;
+      --panel: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --blue: #2f81f7;
+      --green: #2ea043;
+      --red: #f85149;
+      --amber: #d29922;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px 24px 48px;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+    .header h1 { margin: 0; font-size: 18px; }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(47, 129, 247, 0.16);
+      color: #79c0ff;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+      padding: 14px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    button {
+      background: #21262d;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 8px 13px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button:hover { border-color: #58a6ff; }
+    button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    button.good { background: var(--green); border-color: var(--green); color: #fff; }
+    button.danger { background: var(--red); border-color: var(--red); color: #fff; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+    }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .panel-head h2 { margin: 0; font-size: 15px; }
+    .price-pill {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 15px;
+      font-weight: 700;
+      color: #58a6ff;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; }
+    .status-log {
+      margin-top: 14px;
+      background: #090c10;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      max-height: 180px;
+      overflow: auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>Mock Trading Platform Harness</h1>
+      <div style="color: var(--muted); font-size: 12.5px; margin-top: 2px;">
+        Reproduces TradingView Paper Trading DOM &amp; Vest Markets Positions DOM locally (no real broker touched)
+      </div>
+    </div>
+    <span class="badge" id="platformBadge">Mode: Both Panels Active</span>
+  </div>
+
+  <!-- MOCK CONTROLS (ON MOCK PAGE ONLY) -->
+  <div class="controls" id="mockControls">
+    <button id="btnTvOpen" class="primary" type="button">1. TV Open Long 2 MES @ 6930 (SL 6920 / TP 6960)</button>
+    <button id="btnTvScale" type="button">2. TV Scale In +2 @ 6940</button>
+    <button id="btnTvSlMove" type="button">3. TV Move SL → BE (6930 @ 60% to TP)</button>
+    <button id="btnTvPartial" type="button">4. TV Partial Close 1 @ 6950</button>
+    <button id="btnTvCloseTp" class="good" type="button">5. TV Close Remaining 3 @ TP 6960</button>
+    <button id="btnVestOpen" class="primary" type="button">Vest Open Long 1 BTC-PERP @ 44000</button>
+    <button id="btnVestCloseSl" class="danger" type="button">Vest Close @ SL 43800</button>
+  </div>
+
+  <div class="grid">
+    <!-- TRADINGVIEW PAPER TRADING PANEL DOM -->
+    <section class="panel" data-name="bottom-widgetbar-content">
+      <div class="panel-head">
+        <h2>TradingView — Paper Trading Panel (Mock DOM)</h2>
+        <div>
+          Last Price:
+          <span class="price-pill" data-name="legend-source-item">
+            <span class="valueValue-mock" id="tvLastPrice">6930.00</span>
+          </span>
+        </div>
+      </div>
+      <div data-name="positions-tab">
+        <table data-name="positions-table">
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Side</th>
+              <th>Qty</th>
+              <th>Avg Fill Price</th>
+              <th>Stop Loss</th>
+              <th>Take Profit</th>
+            </tr>
+          </thead>
+          <tbody id="tvPositionsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- VEST MARKETS POSITIONS PANEL DOM -->
+    <section class="panel" data-testid="positions-table">
+      <div class="panel-head">
+        <h2>Vest Markets — Positions Panel (Mock DOM)</h2>
+        <div>Mark Price: <span class="price-pill" id="vestMarkHeader">44000.00</span></div>
+      </div>
+      <table data-table="positions">
+        <thead>
+          <tr>
+            <th>Account</th>
+            <th>Market</th>
+            <th>Value (Qty)</th>
+            <th>Open Price</th>
+            <th>Mid Price</th>
+            <th>Unr. PnL</th>
+            <th>Liq. Price</th>
+            <th>TP/SL</th>
+          </tr>
+        </thead>
+        <tbody id="vestPositionsBody"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <pre class="status-log" id="mockLog">Mock harness ready. Click buttons above to mutate the platform DOM.</pre>
+
+  <script>
+    (function () {
+      const tvBody = document.getElementById("tvPositionsBody");
+      const tvLastEl = document.getElementById("tvLastPrice");
+      const vestBody = document.getElementById("vestPositionsBody");
+      const vestMarkEl = document.getElementById("vestMarkHeader");
+      const logEl = document.getElementById("mockLog");
+
+      function log(msg) {
+        logEl.textContent = `[${new Date().toISOString()}] ${msg}\n` + logEl.textContent;
+      }
+
+      function renderTvRow(pos) {
+        if (!pos) {
+          tvBody.innerHTML = "";
+          return;
+        }
+        tvLastEl.textContent = String(pos.lastPrice);
+        tvBody.innerHTML = `
+          <tr data-name="position-row">
+            <td data-field="symbol">${pos.symbol}</td>
+            <td data-field="side">${pos.side}</td>
+            <td data-field="qty">${pos.qty}</td>
+            <td data-field="avgPrice">${pos.avgPrice}</td>
+            <td data-field="stopLoss">${pos.sl ?? ""}</td>
+            <td data-field="takeProfit">${pos.tp ?? ""}</td>
+          </tr>
+        `;
+      }
+
+      function renderVestRow(pos) {
+        if (!pos) {
+          vestBody.innerHTML = "";
+          return;
+        }
+        vestMarkEl.textContent = String(pos.markPrice);
+        vestBody.innerHTML = `
+          <tr data-testid="position-row">
+            <td>Primary</td>
+            <td data-testid="position-symbol">${pos.symbol}</td>
+            <td data-testid="position-size">${pos.qty}</td>
+            <td data-testid="position-entry">${pos.avgPrice}</td>
+            <td data-testid="position-mark">${pos.markPrice}</td>
+            <td data-testid="position-pnl">${pos.pnl}</td>
+            <td>41000</td>
+            <td>
+              <span data-testid="position-side" style="display:none">${pos.side}</span>
+              <span data-testid="position-sl">${pos.sl ?? ""}</span> /
+              <span data-testid="position-tp">${pos.tp ?? ""}</span>
+            </td>
+          </tr>
+        `;
+      }
+
+      // TradingView 5-step scenario buttons
+      document.getElementById("btnTvOpen").addEventListener("click", () => {
+        renderTvRow({ symbol: "MESZ2026", side: "Long", qty: 2, avgPrice: 6930, sl: 6920, tp: 6960, lastPrice: 6930 });
+        log("TV DOM: Opened Long 2 MESZ2026 @ 6930 (SL 6920, TP 6960)");
+      });
+
+      document.getElementById("btnTvScale").addEventListener("click", () => {
+        renderTvRow({ symbol: "MESZ2026", side: "Long", qty: 4, avgPrice: 6935, sl: 6920, tp: 6960, lastPrice: 6948 });
+        log("TV DOM: Scaled in +2 @ 6940 -> Avg 6935, Qty 4, Last 6948");
+      });
+
+      document.getElementById("btnTvSlMove").addEventListener("click", () => {
+        renderTvRow({ symbol: "MESZ2026", side: "Long", qty: 4, avgPrice: 6935, sl: 6930, tp: 6960, lastPrice: 6948 });
+        log("TV DOM: Moved SL 6920 -> 6930 (BE) at Last 6948 (60% to TP)");
+      });
+
+      document.getElementById("btnTvPartial").addEventListener("click", () => {
+        renderTvRow({ symbol: "MESZ2026", side: "Long", qty: 3, avgPrice: 6935, sl: 6930, tp: 6960, lastPrice: 6950 });
+        log("TV DOM: Partial close 1 @ 6950 -> Remaining Qty 3");
+      });
+
+      document.getElementById("btnTvCloseTp").addEventListener("click", () => {
+        tvLastEl.textContent = "6960";
+        // Emit final price tick before removing row so adapter captures exit price 6960 (TP)
+        renderTvRow({ symbol: "MESZ2026", side: "Long", qty: 3, avgPrice: 6935, sl: 6930, tp: 6960, lastPrice: 6960 });
+        setTimeout(() => {
+          renderTvRow(null);
+          log("TV DOM: Closed remaining 3 @ TP 6960 (positions table empty)");
+        }, 500);
+      });
+
+      // Vest Markets scenario buttons
+      document.getElementById("btnVestOpen").addEventListener("click", () => {
+        renderVestRow({ symbol: "BTC-PERP", side: "Long", qty: 1, avgPrice: 44000, markPrice: 44000, pnl: "$0.00", sl: 43800, tp: 44600 });
+        log("Vest DOM: Opened Long 1 BTC-PERP @ 44000 (SL 43800, TP 44600)");
+      });
+
+      document.getElementById("btnVestCloseSl").addEventListener("click", () => {
+        renderVestRow({ symbol: "BTC-PERP", side: "Long", qty: 1, avgPrice: 44000, markPrice: 43800, pnl: "-$200.00", sl: 43800, tp: 44600 });
+        setTimeout(() => {
+          renderVestRow(null);
+          log("Vest DOM: Closed 1 BTC-PERP @ SL 43800");
+        }, 500);
+      });
+    })();
+  </script>
+</body>
+</html>

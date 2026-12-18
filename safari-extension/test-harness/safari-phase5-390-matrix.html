@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>EdgeBook Phase 5 — 390px Dark &amp; Light Safari Matrix</title>
+  <style>
+    body { margin: 0; padding: 20px; background: #1a1a1f; color: #f4f1ea; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    h1 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: #a8a399; }
+    .grid { display: flex; gap: 24px; flex-wrap: nowrap; align-items: flex-start; }
+    .phone { width: 390px; flex-shrink: 0; border-radius: 28px; overflow: hidden; border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 20px 50px rgba(0,0,0,0.45); background: #0b0b0e; }
+    .phone-label { padding: 8px 14px; font-size: 12px; font-weight: 600; background: #131317; color: #d8b36a; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    iframe { display: block; width: 390px; height: 780px; border: 0; }
+  </style>
+</head>
+<body>
+  <h1>EdgeBook Phase 5 — 390px Responsive Matrix (Live Safari)</h1>
+  <div class="grid">
+    <div class="phone">
+      <div class="phone-label">390px · Dark · Detail Sheet &amp; Replay</div>
+      <iframe src="safari-phase5-preview.html?theme=dark&tab=journal&sheet=trade_mnq_detail_1"></iframe>
+    </div>
+    <div class="phone">
+      <div class="phone-label">390px · Light · Detail Sheet &amp; Replay</div>
+      <iframe src="safari-phase5-preview.html?theme=light&tab=journal&sheet=trade_mnq_detail_1"></iframe>
+    </div>
+    <div class="phone">
+      <div class="phone-label">390px · Light · Live Hero</div>
+      <iframe src="safari-phase5-preview.html?theme=light&tab=live"></iframe>
+    </div>
+  </div>
+</body>
+</html>

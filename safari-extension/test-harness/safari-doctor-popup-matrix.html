@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>EdgeBook Popup — Safari Visual Matrix (Dark & Light)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px 20px; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; background: #141416; color: #f5f5f7; }
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 12px; letter-spacing: -0.2px; }
+  h2 { font-size: 13px; font-weight: 600; margin: 14px 0 8px; color: #a1a1a6; text-transform: uppercase; letter-spacing: 0.5px; }
+  .row { display: flex; flex-wrap: nowrap; gap: 14px; align-items: flex-start; }
+  .cell { display: flex; flex-direction: column; gap: 6px; }
+  .lbl { font-size: 11px; color: #a1a1a6; font-weight: 500; }
+  iframe { width: 356px; height: 390px; border: 1px solid rgba(255,255,255,0.14); border-radius: 16px; background: transparent; }
+  .light-band { background: #e5e5ea; padding: 12px; border-radius: 18px; margin-top: 12px; }
+  .light-band h2 { color: #3a3a3c; margin-top: 0; }
+  .light-band .lbl { color: #3a3a3c; }
+  .light-band iframe { border-color: rgba(0,0,0,0.14); }
+</style>
+</head>
+<body>
+  <h1>EdgeBook Popup — Connection Doctor Matrix (Dark &amp; Light)</h1>
+  <h2>Dark Mode (356px)</h2>
+  <div class="row">
+    <div class="cell"><div class="lbl">GREEN · Receiving broker data + live trade</div><iframe src="safari-doctor-popup-frame.html?theme=dark&state=green"></iframe></div>
+    <div class="cell"><div class="lbl">AMBER · Tab found, no broker data yet</div><iframe src="safari-doctor-popup-frame.html?theme=dark&state=amber"></iframe></div>
+    <div class="cell"><div class="lbl">RED · Not injected on trading tab</div><iframe src="safari-doctor-popup-frame.html?theme=dark&state=red"></iframe></div>
+    <div class="cell"><div class="lbl">RED · Site access limited banner</div><iframe src="safari-doctor-popup-frame.html?theme=dark&state=limited"></iframe></div>
+  </div>
+  <div class="light-band">
+    <h2>Light Mode (356px)</h2>
+    <div class="row">
+      <div class="cell"><div class="lbl">GREEN · Receiving broker data + live trade</div><iframe src="safari-doctor-popup-frame.html?theme=light&state=green"></iframe></div>
+      <div class="cell"><div class="lbl">AMBER · Tab found, no broker data yet</div><iframe src="safari-doctor-popup-frame.html?theme=light&state=amber"></iframe></div>
+      <div class="cell"><div class="lbl">RED · Not injected on trading tab</div><iframe src="safari-doctor-popup-frame.html?theme=light&state=red"></iframe></div>
+      <div class="cell"><div class="lbl">RED · Site access limited banner</div><iframe src="safari-doctor-popup-frame.html?theme=light&state=limited"></iframe></div>
+    </div>
+  </div>
+</body>
+</html>

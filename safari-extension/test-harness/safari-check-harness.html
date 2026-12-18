@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>EdgeBook — Live Safari Responsive &amp; Motion Verification Harness</title>
+<style>
+  body { margin: 0; padding: 16px; background: #0c0c0e; color: #f5f5f7; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+  .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; font-size: 13px; }
+  .grid { display: flex; gap: 18px; align-items: flex-start; flex-wrap: nowrap; }
+  .frame-wrap { display: flex; flex-direction: column; gap: 6px; }
+  .label { font-size: 12px; color: #a1a1a6; font-weight: 600; }
+  iframe { border: 1px solid rgba(255,255,255,0.14); border-radius: 16px; background: #000; display: block; }
+</style>
+</head>
+<body>
+  <div class="bar"><strong id="title"></strong><span id="meta" style="color:#8e8e93"></span></div>
+  <div class="grid" id="grid"></div>
+  <script>
+    const q = new URLSearchParams(location.search);
+    const mode = q.get("mode") || "responsive";
+    const theme = q.get("theme") || "dark";
+    const tab = q.get("tab") || "live";
+    const anim = q.get("anim") || "card";
+    const grid = document.getElementById("grid");
+
+    if (mode === "responsive") {
+      const widths = (q.get("widths") || "1024,390").split(",").map(Number);
+      document.getElementById("title").textContent = `Responsive Check — ${theme.toUpperCase()} · ${tab.toUpperCase()}`;
+      document.getElementById("meta").textContent = `Widths: ${widths.join("px, ")}px · Live WebKit engine`;
+      for (const w of widths) {
+        const wrap = document.createElement("div");
+        wrap.className = "frame-wrap";
+        const lbl = document.createElement("div");
+        lbl.className = "label";
+        lbl.textContent = `${w}px × 860px (${theme} · ${tab})`;
+        const ifr = document.createElement("iframe");
+        ifr.width = w;
+        ifr.height = 860;
+        ifr.src = `safari-live-dashboard.html?theme=${theme}&tab=${tab}&paused=1`;
+        wrap.append(lbl, ifr);
+        grid.append(wrap);
+      }
+    } else {
+      const times = [0, 150, 400];
+      document.getElementById("title").textContent = `Motion Frame Check — ${anim.toUpperCase()} (${theme.toUpperCase()})`;
+      document.getElementById("meta").textContent = "Frames frozen natively via Web Animations API at 0ms · 150ms · 400ms";
+      const w = 450;
+      for (const ms of times) {
+        const wrap = document.createElement("div");
+        wrap.className = "frame-wrap";
+        const lbl = document.createElement("div");
+        lbl.className = "label";
+        lbl.textContent = `${anim} @ ${ms}ms`;
+        const ifr = document.createElement("iframe");
+        ifr.width = w;
+        ifr.height = 760;
+        ifr.src = `safari-live-dashboard.html?theme=${theme}&anim=${anim}&freezeMs=${ms}`;
+        wrap.append(lbl, ifr);
+        grid.append(wrap);
+      }
+    }
+  </script>
+</body>
+</html>
