@@ -2015,6 +2015,8 @@ function RemoteChartInner() {
       selectedDrawingId,
       drawings: mergedDrawings,
       globalLock: effectiveDrawingsLocked,
+      activeTool,
+      toolStyles: effectiveToolStyles,
       updateDrawing: updateRemoteDrawing,
       removeDrawing: removeRemoteDrawing,
       cloneDrawing: (sym, id) => {
@@ -2050,6 +2052,8 @@ function RemoteChartInner() {
       selectedDrawingId,
       mergedDrawings,
       effectiveDrawingsLocked,
+      activeTool,
+      effectiveToolStyles,
       updateRemoteDrawing,
       removeRemoteDrawing,
       addRemoteDrawing,
@@ -2794,7 +2798,7 @@ function RemoteChartInner() {
         )}
 
         {/* Movable Favorites Bar + Drawing Properties Bar + Inline Editors */}
-        {hasInitialSnap && favPrefs.visible && !dockFavoritesAtTop && !isFullscreen && (
+        {hasInitialSnap && favPrefs.visible && !dockFavoritesAtTop && (
           <FavoritesBar
             controller={favController}
             onBrowseTools={() => setToolsSheetOpen(true)}
@@ -2822,7 +2826,7 @@ function RemoteChartInner() {
           </button>
         )}
 
-        {hasInitialSnap && snap.symbol && !isFullscreen && (
+        {hasInitialSnap && snap.symbol && (
           <DrawingToolbar symbol={snap.symbol} store={drawingToolbarStore} />
         )}
 

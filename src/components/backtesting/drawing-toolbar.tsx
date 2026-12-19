@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useBacktest } from "@/lib/backtesting/store";
+import { useBacktest, type ActiveTool } from "@/lib/backtesting/store";
 import { SWATCHES, TOOLS } from "@/lib/backtesting/drawings/tools";
 import type { DrawingLineStyle, DrawingObject, DrawingToolType } from "@/lib/backtesting/types";
 import { isVirtualAutoDrawingId } from "@/lib/concept-engine/auto-mark";
@@ -14,6 +14,8 @@ export interface DrawingToolbarStore {
   selectedDrawingId: string | null;
   drawings: DrawingObject[] | undefined;
   globalLock: boolean;
+  activeTool?: ActiveTool;
+  toolStyles?: Partial<Record<DrawingToolType, Partial<DrawingObject>>>;
   updateDrawing: (symbol: string, id: string, patch: Partial<DrawingObject>, record?: boolean) => void;
   removeDrawing: (symbol: string, id: string) => void;
   cloneDrawing: (symbol: string, id: string) => void;
@@ -84,6 +86,8 @@ function ConnectedDrawingToolbar(props: Omit<DrawingToolbarProps, "store">) {
   const setToolStyle = useBacktest((s) => s.setToolStyle);
   const globalLock = useBacktest((s) => s.drawingsLocked);
   const undoDrawing = useBacktest((s) => s.undoDrawing);
+  const activeTool = useBacktest((s) => s.activeDrawingTool);
+  const toolStyles = useBacktest((s) => s.toolStyles);
 
   return (
     <DrawingToolbarInner
@@ -92,6 +96,8 @@ function ConnectedDrawingToolbar(props: Omit<DrawingToolbarProps, "store">) {
         selectedDrawingId,
         drawings,
         globalLock,
+        activeTool,
+        toolStyles,
         updateDrawing,
         removeDrawing,
         cloneDrawing,
@@ -125,6 +131,8 @@ function DrawingToolbarInner({
     setToolStyle,
     globalLock,
     undoDrawing,
+    activeTool,
+    toolStyles,
   } = store;
   const [open, setOpen] = useState<null | "color" | "width" | "style">(null);
   const mobile = useMobileUI();
@@ -132,12 +140,33 @@ function DrawingToolbarInner({
   const d =
     (drawings || []).find((x) => x.id === selectedId) ??
     virtualDrawings.find((x) => x.id === selectedId);
-  if (!d) return null;
-  const isVirtual = isVirtualAutoDrawingId(d.id);
-  const def = TOOLS[d.type];
-  const locked = !!d.locked || globalLock;
+  const activeToolType =
+    !d && activeTool && activeTool in TOOLS ? (activeTool as DrawingToolType) : null;
+  if (!d && !activeToolType) return null;
+
+  const isToolDefault = !d && activeToolType !== null;
+  const toolType = d ? d.type : activeToolType!;
+  const isVirtual = d ? isVirtualAutoDrawingId(d.id) : false;
+  const def = TOOLS[toolType];
+  const locked = d ? !!d.locked || globalLock : false;
+  const savedStyle = toolStyles?.[toolType] ?? {};
+  const curColor = d ? d.color : (savedStyle.color ?? def.color);
+  const curLineWidth = d ? d.lineWidth : (savedStyle.lineWidth ?? def.lineWidth);
+  const curLineStyle: DrawingLineStyle = d
+    ? (d.lineStyle ?? "solid")
+    : (savedStyle.lineStyle ?? "solid");
+  const curFillOpacity = d
+    ? (d.fillOpacity ?? def.fillOpacity ?? 0.15)
+    : (savedStyle.fillOpacity ?? def.fillOpacity ?? 0.15);
+  const curFontSize = d ? (d.fontSize ?? 14) : (savedStyle.fontSize ?? 14);
 
   const patch = (p: Partial<DrawingObject>) => {
+    if (isToolDefault) {
+      setToolStyle(toolType, p);
+      setOpen(null);
+      return;
+    }
+    if (!d) return;
     if (isVirtual) {
       onAdoptVirtual?.(d, p);
       setOpen(null);
@@ -149,6 +178,7 @@ function DrawingToolbarInner({
   };
 
   const handleClone = () => {
+    if (!d) return;
     if (isVirtual) {
       const copy: DrawingObject = { ...d, id: uid("drw"), locked: false };
       addDrawing(symbol, copy);
@@ -161,6 +191,7 @@ function DrawingToolbarInner({
   };
 
   const handleToggleLock = () => {
+    if (!d) return;
     if (isVirtual) {
       onAdoptVirtual?.(d, { locked: !d.locked });
       return;
@@ -169,6 +200,7 @@ function DrawingToolbarInner({
   };
 
   const handleHide = () => {
+    if (!d) return;
     if (isVirtual) {
       const adopted = onAdoptVirtual?.(d, { hidden: true });
       if (adopted) {
@@ -189,6 +221,7 @@ function DrawingToolbarInner({
   };
 
   const handleRemove = () => {
+    if (!d) return;
     if (isVirtual) {
       onDeleteVirtual?.(d.id);
       selectDrawing(null);
@@ -204,13 +237,13 @@ function DrawingToolbarInner({
     });
   };
 
-  const hasStroke = d.type !== "emoji";
+  const hasStroke = toolType !== "emoji";
   const hasFill = def.fillOpacity !== undefined;
-  const isText = d.type === "text";
+  const isText = toolType === "text";
 
   return (
     <div className="tv-dtb" role="toolbar" aria-label={`${def.label} properties`} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(null); } }}>
-      <span className="tv-dtb-name">{isVirtual ? (d.label || `Auto · ${def.label}`) : def.label}</span>
+      <span className="tv-dtb-name">{d && isVirtual ? (d.label || `Auto · ${def.label}`) : def.label}</span>
       {isVirtual && (
         <span
           style={{
@@ -226,7 +259,7 @@ function DrawingToolbarInner({
           AUTO
         </span>
       )}
-      {hasLearnForSelected && onLearnSelected && (
+      {d && hasLearnForSelected && onLearnSelected && (
         <button
           type="button"
           className="tv-tbtn"
@@ -242,18 +275,18 @@ function DrawingToolbarInner({
 
       <div className="tv-dtb-group">
         <button type="button" className="tv-tbtn" data-tip="Color" aria-label="Color" aria-haspopup="menu" aria-expanded={open === "color"} disabled={locked} onClick={() => setOpen(open === "color" ? null : "color")}>
-          <span className="tv-swatch" style={{ background: d.color }} />
+          <span className="tv-swatch" style={{ background: curColor }} />
         </button>
         {!mobile && open === "color" && (
           <div className="tv-menu tv-pop tv-swatches" role="menu" aria-label="Color">
             {SWATCHES.map((c) => (
-              <button key={c} type="button" role="menuitemradio" aria-checked={d.color.toLowerCase() === c.toLowerCase()} className={`tv-swatch-btn${d.color.toLowerCase() === c.toLowerCase() ? " is-on" : ""}`} style={{ background: c }} onClick={() => patch({ color: c })} aria-label={c} />
+              <button key={c} type="button" role="menuitemradio" aria-checked={curColor.toLowerCase() === c.toLowerCase()} className={`tv-swatch-btn${curColor.toLowerCase() === c.toLowerCase() ? " is-on" : ""}`} style={{ background: c }} onClick={() => patch({ color: c })} aria-label={c} />
             ))}
-            <input type="color" className="tv-color-input" aria-label="Custom color" value={/^#[0-9a-f]{6}$/i.test(d.color) ? d.color : "#2962ff"} onChange={(e) => patch({ color: e.target.value })} />
+            <input type="color" className="tv-color-input" aria-label="Custom color" value={/^#[0-9a-f]{6}$/i.test(curColor) ? curColor : "#2962ff"} onChange={(e) => patch({ color: e.target.value })} />
             {hasFill && (
               <label className="tv-opacity">
                 Fill
-                <input type="range" aria-label="Fill opacity" min={0} max={0.6} step={0.05} value={d.fillOpacity ?? def.fillOpacity ?? 0.15} onChange={(e) => patch({ fillOpacity: Number(e.target.value) })} />
+                <input type="range" aria-label="Fill opacity" min={0} max={0.6} step={0.05} value={curFillOpacity} onChange={(e) => patch({ fillOpacity: Number(e.target.value) })} />
               </label>
             )}
           </div>
@@ -263,15 +296,15 @@ function DrawingToolbarInner({
       {hasStroke && !isText && (
         <>
           <div className="tv-dtb-group">
-            <button type="button" className="tv-tbtn tv-tbtn-wide" data-tip="Line width" aria-label={`Line width ${d.lineWidth}px`} aria-haspopup="menu" aria-expanded={open === "width"} disabled={locked} onClick={() => setOpen(open === "width" ? null : "width")}>
-              <span className="tv-width-preview" style={{ height: Math.min(6, d.lineWidth) }} />
-              <span className="tv-tbtn-num ej-num">{d.lineWidth}px</span>
+            <button type="button" className="tv-tbtn tv-tbtn-wide" data-tip="Line width" aria-label={`Line width ${curLineWidth}px`} aria-haspopup="menu" aria-expanded={open === "width"} disabled={locked} onClick={() => setOpen(open === "width" ? null : "width")}>
+              <span className="tv-width-preview" style={{ height: Math.min(6, curLineWidth) }} />
+              <span className="tv-tbtn-num ej-num">{curLineWidth}px</span>
             </button>
             {!mobile && open === "width" && (
               <div className="tv-menu tv-pop" role="menu" aria-label="Line width">
                 {[1, 2, 3, 4].map((w) => (
-                  <button key={w} type="button" role="menuitemradio" aria-checked={d.lineWidth === w} className={`tv-menu-item${d.lineWidth === w ? " is-active" : ""}`} onClick={() => patch({ lineWidth: w })}>
-                    <span><span className="tv-width-preview" style={{ height: w, width: 48 }} /><span className="ej-num">{w}px</span></span>{d.lineWidth === w && <I name="check" size={16} />}
+                  <button key={w} type="button" role="menuitemradio" aria-checked={curLineWidth === w} className={`tv-menu-item${curLineWidth === w ? " is-active" : ""}`} onClick={() => patch({ lineWidth: w })}>
+                    <span><span className="tv-width-preview" style={{ height: w, width: 48 }} /><span className="ej-num">{w}px</span></span>{curLineWidth === w && <I name="check" size={16} />}
                   </button>
                 ))}
               </div>
@@ -284,8 +317,8 @@ function DrawingToolbarInner({
             {!mobile && open === "style" && (
               <div className="tv-menu tv-pop" role="menu" aria-label="Line style">
                 {(["solid", "dashed", "dotted"] as DrawingLineStyle[]).map((s) => (
-                  <button key={s} type="button" role="menuitemradio" aria-checked={(d.lineStyle ?? "solid") === s} className={`tv-menu-item${(d.lineStyle ?? "solid") === s ? " is-active" : ""}`} onClick={() => patch({ lineStyle: s })}>
-                    <span><span className="tv-style-preview" style={{ borderTopStyle: s }} /><span style={{ textTransform: "capitalize" }}>{s}</span></span>{(d.lineStyle ?? "solid") === s && <I name="check" size={16} />}
+                  <button key={s} type="button" role="menuitemradio" aria-checked={curLineStyle === s} className={`tv-menu-item${curLineStyle === s ? " is-active" : ""}`} onClick={() => patch({ lineStyle: s })}>
+                    <span><span className="tv-style-preview" style={{ borderTopStyle: s }} /><span style={{ textTransform: "capitalize" }}>{s}</span></span>{curLineStyle === s && <I name="check" size={16} />}
                   </button>
                 ))}
               </div>
@@ -308,7 +341,7 @@ function DrawingToolbarInner({
                     key={c}
                     type="button"
                     aria-label={c}
-                    className={`tv-swatch-btn${d.color.toLowerCase() === c.toLowerCase() ? " is-on" : ""}`}
+                    className={`tv-swatch-btn${curColor.toLowerCase() === c.toLowerCase() ? " is-on" : ""}`}
                     style={{ background: c, width: "100%", height: 42 }}
                     onClick={() => patch({ color: c })}
                   />
@@ -316,12 +349,12 @@ function DrawingToolbarInner({
               </div>
               <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 14 }}>
                 <span>Custom color</span>
-                <input type="color" className="tv-color-input" style={{ width: 64, height: 38 }} aria-label="Custom color" value={/^#[0-9a-f]{6}$/i.test(d.color) ? d.color : "#2962ff"} onChange={(e) => patch({ color: e.target.value })} />
+                <input type="color" className="tv-color-input" style={{ width: 64, height: 38 }} aria-label="Custom color" value={/^#[0-9a-f]{6}$/i.test(curColor) ? curColor : "#2962ff"} onChange={(e) => patch({ color: e.target.value })} />
               </label>
               {hasFill && (
                 <label className="tv-opacity" style={{ display: "grid", gap: 6, fontSize: 14 }}>
-                  <span>Fill opacity ({Math.round((d.fillOpacity ?? def.fillOpacity ?? 0.15) * 100)}%)</span>
-                  <input type="range" aria-label="Fill opacity" min={0} max={0.6} step={0.05} value={d.fillOpacity ?? def.fillOpacity ?? 0.15} onChange={(e) => patch({ fillOpacity: Number(e.target.value) })} />
+                  <span>Fill opacity ({Math.round(curFillOpacity * 100)}%)</span>
+                  <input type="range" aria-label="Fill opacity" min={0} max={0.6} step={0.05} value={curFillOpacity} onChange={(e) => patch({ fillOpacity: Number(e.target.value) })} />
                 </label>
               )}
             </div>
@@ -329,9 +362,9 @@ function DrawingToolbarInner({
           {open === "width" && (
             <div role="menu">
               {[1, 2, 3, 4].map((w) => (
-                <button key={w} type="button" role="menuitemradio" aria-checked={d.lineWidth === w} className={`ej-sheet-row${d.lineWidth === w ? " is-on" : ""}`} onClick={() => patch({ lineWidth: w })}>
+                <button key={w} type="button" role="menuitemradio" aria-checked={curLineWidth === w} className={`ej-sheet-row${curLineWidth === w ? " is-on" : ""}`} onClick={() => patch({ lineWidth: w })}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 12, flex: 1 }}><span className="tv-width-preview" style={{ height: w, width: 64, background: "currentColor", display: "inline-block" }} /><span className="ej-num">{w}px</span></span>
-                  {d.lineWidth === w && <I name="check" size={16} />}
+                  {curLineWidth === w && <I name="check" size={16} />}
                 </button>
               ))}
             </div>
@@ -339,9 +372,9 @@ function DrawingToolbarInner({
           {open === "style" && (
             <div role="menu">
               {(["solid", "dashed", "dotted"] as DrawingLineStyle[]).map((s) => (
-                <button key={s} type="button" role="menuitemradio" aria-checked={(d.lineStyle ?? "solid") === s} className={`ej-sheet-row${(d.lineStyle ?? "solid") === s ? " is-on" : ""}`} onClick={() => patch({ lineStyle: s })}>
+                <button key={s} type="button" role="menuitemradio" aria-checked={curLineStyle === s} className={`ej-sheet-row${curLineStyle === s ? " is-on" : ""}`} onClick={() => patch({ lineStyle: s })}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 12, flex: 1 }}><span className="tv-style-preview" style={{ borderTopStyle: s, borderTopColor: "currentColor", width: 64, display: "inline-block" }} /><span style={{ textTransform: "capitalize" }}>{s}</span></span>
-                  {(d.lineStyle ?? "solid") === s && <I name="check" size={16} />}
+                  {curLineStyle === s && <I name="check" size={16} />}
                 </button>
               ))}
             </div>
@@ -351,18 +384,22 @@ function DrawingToolbarInner({
 
       {isText && (
         <div className="tv-dtb-group">
-          <button type="button" className="tv-tbtn" data-tip="Smaller text" aria-label="Smaller text" disabled={locked} onClick={() => patch({ fontSize: Math.max(9, (d.fontSize ?? 14) - 2) })}>A−</button>
-          <button type="button" className="tv-tbtn" data-tip="Larger text" aria-label="Larger text" disabled={locked} onClick={() => patch({ fontSize: Math.min(48, (d.fontSize ?? 14) + 2) })}>A+</button>
+          <button type="button" className="tv-tbtn" data-tip="Smaller text" aria-label="Smaller text" disabled={locked} onClick={() => patch({ fontSize: Math.max(9, curFontSize - 2) })}>A−</button>
+          <button type="button" className="tv-tbtn" data-tip="Larger text" aria-label="Larger text" disabled={locked} onClick={() => patch({ fontSize: Math.min(48, curFontSize + 2) })}>A+</button>
         </div>
       )}
 
-      <i className="tv-dtb-sep" />
-      <button type="button" className="tv-tbtn" data-tip="Clone" aria-label="Clone" onClick={handleClone}><I name="clone" size={20} /></button>
-      <button type="button" className={`tv-tbtn${d.locked ? " is-on" : ""}`} data-tip={d.locked ? "Unlock" : "Lock"} aria-label={d.locked ? "Unlock" : "Lock"} aria-pressed={!!d.locked} onClick={handleToggleLock}>
-        <I name={d.locked ? "lock" : "unlock"} size={20} filled={!!d.locked} />
-      </button>
-      <button type="button" className="tv-tbtn" data-tip="Hide" aria-label="Hide" onClick={handleHide}><I name="eyeOff" size={20} /></button>
-      <button type="button" className="tv-tbtn tv-danger" data-tip="Remove (Del)" aria-label="Remove" disabled={locked} onClick={handleRemove}><I name="trash" size={20} /></button>
+      {d && (
+        <>
+          <i className="tv-dtb-sep" />
+          <button type="button" className="tv-tbtn" data-tip="Clone" aria-label="Clone" onClick={handleClone}><I name="clone" size={20} /></button>
+          <button type="button" className={`tv-tbtn${d.locked ? " is-on" : ""}`} data-tip={d.locked ? "Unlock" : "Lock"} aria-label={d.locked ? "Unlock" : "Lock"} aria-pressed={!!d.locked} onClick={handleToggleLock}>
+            <I name={d.locked ? "lock" : "unlock"} size={20} filled={!!d.locked} />
+          </button>
+          <button type="button" className="tv-tbtn" data-tip="Hide" aria-label="Hide" onClick={handleHide}><I name="eyeOff" size={20} /></button>
+          <button type="button" className="tv-tbtn tv-danger" data-tip="Remove (Del)" aria-label="Remove" disabled={locked} onClick={handleRemove}><I name="trash" size={20} /></button>
+        </>
+      )}
     </div>
   );
 }

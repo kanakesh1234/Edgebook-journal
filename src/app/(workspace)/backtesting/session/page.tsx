@@ -1164,7 +1164,7 @@ function BacktestWorkspaceInner() {
               ))}
             </div>
 
-            {compactDock && favVisible && !panelsHidden && <FavoritesBar />}
+            {(compactDock || panelsHidden) && favVisible && <FavoritesBar />}
             {replayOpen && <ReplayToolbar shifted={!!selectedDrawingId} onClose={() => setReplayOpen(false)} />}
             {ticketOpen && compactDock && <OrderTicket onClose={() => setTicketOpen(false)} />}
             {conceptEnabled && checklistOpen && compactDock && !panelsHidden && (
