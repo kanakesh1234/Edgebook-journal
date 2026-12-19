@@ -9,6 +9,7 @@ import { LogoMark } from "@/components/landing/logo";
 import { BottomTabs, MobileTopBar, Sidebar, TabletRail } from "@/components/shell/nav";
 import { EntryFormModal } from "@/components/journal/entry-form-modal";
 import { useMacroCalendar } from "@/components/journal/use-macro-calendar";
+import { usePropRulesAutoRefresh } from "@/components/lab/use-prop-rules-refresh";
 import { Minato } from "@/components/ai/minato";
 import { AppErrorBoundary } from "@/components/ui/error-boundary";
 
@@ -40,6 +41,7 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
   useBootstrap();
   const status = useApp((s) => s.status);
   useMacroCalendar();
+  usePropRulesAutoRefresh();
   const router = useRouter();
   const pathname = usePathname();
 

@@ -933,29 +933,29 @@ const RAW_PRESETS: RawPreset[] = [
   {"id":"elite-trader-funding-direct-to-funded-funded-50k","f":"elite-trader-funding","fn":"Elite Trader Funding","m":"futures","sc":"futures","pl":"Direct to Funded","ph":"Funded","k":"funded","sz":"$50K","sb":50000,"ml":5000.0,"dm":"dynamic","tb":"eod","ld":100,"md":15},
   {"id":"elite-trader-funding-direct-to-funded-funded-100k","f":"elite-trader-funding","fn":"Elite Trader Funding","m":"futures","sc":"futures","pl":"Direct to Funded","ph":"Funded","k":"funded","sz":"$100K","sb":100000,"ml":5000.0,"dm":"static","md":20},
   {"id":"top-one-futures-elite-daily-evaluation-25k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Evaluation","k":"evaluation","sz":"$25K","sb":25000,"ml":1000.0,"dm":"dynamic","pt":1500.0,"tb":"eod","ld":100,"dl":500.0,"cl":40,"cs":"pass","cb":"total_profit","ce":1},
-  {"id":"top-one-futures-elite-daily-funded-25k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Funded","k":"funded","sz":"$25K","sb":25000,"ml":1000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":500.0,"dlm":"hard"},
+  {"id":"top-one-futures-elite-daily-funded-25k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Funded","k":"funded","sz":"$25K","sb":25000,"ml":1000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":500.0},
   {"id":"top-one-futures-elite-daily-evaluation-50k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Evaluation","k":"evaluation","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","pt":3000.0,"tb":"eod","ld":100,"dl":1000.0,"cl":40,"cs":"pass","cb":"total_profit","ce":1},
-  {"id":"top-one-futures-elite-daily-funded-50k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Funded","k":"funded","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1000.0,"dlm":"hard"},
+  {"id":"top-one-futures-elite-daily-funded-50k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Funded","k":"funded","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1000.0},
   {"id":"top-one-futures-elite-daily-evaluation-100k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Evaluation","k":"evaluation","sz":"$100K","sb":100000,"ml":3000.0,"dm":"dynamic","pt":6000.0,"tb":"eod","ld":100,"dl":1250.0,"cl":40,"cs":"pass","cb":"total_profit","ce":1},
-  {"id":"top-one-futures-elite-daily-funded-100k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Funded","k":"funded","sz":"$100K","sb":100000,"ml":2500.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1250.0,"dlm":"hard"},
+  {"id":"top-one-futures-elite-daily-funded-100k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Funded","k":"funded","sz":"$100K","sb":100000,"ml":2500.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1250.0},
   {"id":"top-one-futures-elite-daily-evaluation-150k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Evaluation","k":"evaluation","sz":"$150K","sb":150000,"ml":4500.0,"dm":"dynamic","pt":9000.0,"tb":"eod","ld":100,"dl":1850.0,"cl":40,"cs":"pass","cb":"total_profit","ce":1},
-  {"id":"top-one-futures-elite-daily-funded-150k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Funded","k":"funded","sz":"$150K","sb":150000,"ml":3500.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1850.0,"dlm":"hard"},
+  {"id":"top-one-futures-elite-daily-funded-150k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Daily","ph":"Funded","k":"funded","sz":"$150K","sb":150000,"ml":3500.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1850.0},
   {"id":"top-one-futures-elite-access-evaluation-25k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Evaluation","k":"evaluation","sz":"$25K","sb":25000,"ml":1000.0,"dm":"dynamic","pt":1500.0,"tb":"eod","ld":100},
-  {"id":"top-one-futures-elite-access-funded-25k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Funded","k":"funded","sz":"$25K","sb":25000,"ml":1000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":500.0,"dlm":"hard","cl":40,"cs":"payout","cb":"since_last_payout","ce":1,"md":5,"mdp":200.0},
+  {"id":"top-one-futures-elite-access-funded-25k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Funded","k":"funded","sz":"$25K","sb":25000,"ml":1000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":500.0,"cl":40,"cs":"payout","cb":"since_last_payout","ce":1,"md":5,"mdp":200.0},
   {"id":"top-one-futures-elite-access-evaluation-50k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Evaluation","k":"evaluation","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","pt":3000.0,"tb":"eod","ld":100},
-  {"id":"top-one-futures-elite-access-funded-50k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Funded","k":"funded","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1000.0,"dlm":"hard","cl":40,"cs":"payout","cb":"since_last_payout","ce":1,"md":5,"mdp":250.0},
+  {"id":"top-one-futures-elite-access-funded-50k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Funded","k":"funded","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1000.0,"cl":40,"cs":"payout","cb":"since_last_payout","ce":1,"md":5,"mdp":250.0},
   {"id":"top-one-futures-elite-access-evaluation-100k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Evaluation","k":"evaluation","sz":"$100K","sb":100000,"ml":3000.0,"dm":"dynamic","pt":6000.0,"tb":"eod","ld":100},
-  {"id":"top-one-futures-elite-access-funded-100k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Funded","k":"funded","sz":"$100K","sb":100000,"ml":3000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1250.0,"dlm":"hard","cl":40,"cs":"payout","cb":"since_last_payout","ce":1,"md":5,"mdp":300.0},
+  {"id":"top-one-futures-elite-access-funded-100k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Funded","k":"funded","sz":"$100K","sb":100000,"ml":3000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1250.0,"cl":40,"cs":"payout","cb":"since_last_payout","ce":1,"md":5,"mdp":300.0},
   {"id":"top-one-futures-elite-access-evaluation-150k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Evaluation","k":"evaluation","sz":"$150K","sb":150000,"ml":4000.0,"dm":"dynamic","pt":9000.0,"tb":"eod","ld":100},
-  {"id":"top-one-futures-elite-access-funded-150k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Funded","k":"funded","sz":"$150K","sb":150000,"ml":3500.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1850.0,"dlm":"hard","cl":40,"cs":"payout","cb":"since_last_payout","ce":1,"md":5,"mdp":350.0},
-  {"id":"top-one-futures-instant-sim-funded-funded-25k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Instant Sim Funded","ph":"Funded","k":"funded","sz":"$25K","sb":25000,"ml":1000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":625.0,"dlm":"hard","cl":20,"cs":"payout","cb":"since_last_payout","ce":1},
-  {"id":"top-one-futures-instant-sim-funded-funded-50k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Instant Sim Funded","ph":"Funded","k":"funded","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1250.0,"dlm":"hard","cl":20,"cs":"payout","cb":"since_last_payout","ce":1},
-  {"id":"top-one-futures-instant-sim-funded-funded-100k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Instant Sim Funded","ph":"Funded","k":"funded","sz":"$100K","sb":100000,"ml":4000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":2500.0,"dlm":"hard","cl":20,"cs":"payout","cb":"since_last_payout","ce":1},
-  {"id":"top-one-futures-instant-sim-funded-funded-150k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Instant Sim Funded","ph":"Funded","k":"funded","sz":"$150K","sb":150000,"ml":5250.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":3000.0,"dlm":"hard","cl":20,"cs":"payout","cb":"since_last_payout","ce":1},
-  {"id":"top-one-futures-ignite-funded-25k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Ignite","ph":"Funded","k":"funded","sz":"$25K","sb":25000,"ml":1000.0,"dm":"dynamic","tb":"eod","dl":500.0,"dlm":"hard","cl":15,"cs":"payout","cb":"since_last_payout","ce":1},
-  {"id":"top-one-futures-ignite-funded-50k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Ignite","ph":"Funded","k":"funded","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","tb":"eod","dl":1000.0,"dlm":"hard","cl":15,"cs":"payout","cb":"since_last_payout","ce":1},
-  {"id":"top-one-futures-ignite-funded-100k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Ignite","ph":"Funded","k":"funded","sz":"$100K","sb":100000,"ml":4000.0,"dm":"dynamic","tb":"eod","dl":2000.0,"dlm":"hard","cl":15,"cs":"payout","cb":"since_last_payout","ce":1},
-  {"id":"top-one-futures-ignite-funded-150k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Ignite","ph":"Funded","k":"funded","sz":"$150K","sb":150000,"ml":6000.0,"dm":"dynamic","tb":"eod","dl":3000.0,"dlm":"hard","cl":15,"cs":"payout","cb":"since_last_payout","ce":1},
+  {"id":"top-one-futures-elite-access-funded-150k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Elite Access","ph":"Funded","k":"funded","sz":"$150K","sb":150000,"ml":3500.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1850.0,"cl":40,"cs":"payout","cb":"since_last_payout","ce":1,"md":5,"mdp":350.0},
+  {"id":"top-one-futures-instant-sim-funded-funded-25k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Instant Sim Funded","ph":"Funded","k":"funded","sz":"$25K","sb":25000,"ml":1000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":625.0,"cl":20,"cs":"payout","cb":"since_last_payout","ce":1},
+  {"id":"top-one-futures-instant-sim-funded-funded-50k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Instant Sim Funded","ph":"Funded","k":"funded","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":1250.0,"cl":20,"cs":"payout","cb":"since_last_payout","ce":1},
+  {"id":"top-one-futures-instant-sim-funded-funded-100k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Instant Sim Funded","ph":"Funded","k":"funded","sz":"$100K","sb":100000,"ml":4000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":2500.0,"cl":20,"cs":"payout","cb":"since_last_payout","ce":1},
+  {"id":"top-one-futures-instant-sim-funded-funded-150k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Instant Sim Funded","ph":"Funded","k":"funded","sz":"$150K","sb":150000,"ml":5250.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1,"dl":3000.0,"cl":20,"cs":"payout","cb":"since_last_payout","ce":1},
+  {"id":"top-one-futures-ignite-funded-25k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Ignite","ph":"Funded","k":"funded","sz":"$25K","sb":25000,"ml":1000.0,"dm":"dynamic","tb":"eod","dl":500.0,"cl":15,"cs":"payout","cb":"since_last_payout","ce":1},
+  {"id":"top-one-futures-ignite-funded-50k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Ignite","ph":"Funded","k":"funded","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","tb":"eod","dl":1000.0,"cl":15,"cs":"payout","cb":"since_last_payout","ce":1},
+  {"id":"top-one-futures-ignite-funded-100k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Ignite","ph":"Funded","k":"funded","sz":"$100K","sb":100000,"ml":4000.0,"dm":"dynamic","tb":"eod","dl":2000.0,"cl":15,"cs":"payout","cb":"since_last_payout","ce":1},
+  {"id":"top-one-futures-ignite-funded-150k","f":"top-one-futures","fn":"Top One Futures","m":"futures","sc":"futures","pl":"Ignite","ph":"Funded","k":"funded","sz":"$150K","sb":150000,"ml":6000.0,"dm":"dynamic","tb":"eod","dl":3000.0,"cl":15,"cs":"payout","cb":"since_last_payout","ce":1},
   {"id":"vest-markets-1-step-evaluation-1k","f":"vest-markets","fn":"Vest Markets","m":"perps","sc":"futures","pl":"1-Step","ph":"Evaluation","k":"evaluation","sz":"$1K","sb":1000,"ml":60,"dm":"static","pt":100},
   {"id":"vest-markets-1-step-evaluation-5k","f":"vest-markets","fn":"Vest Markets","m":"perps","sc":"futures","pl":"1-Step","ph":"Evaluation","k":"evaluation","sz":"$5K","sb":5000,"ml":300,"dm":"static","pt":500},
   {"id":"vest-markets-1-step-evaluation-10k","f":"vest-markets","fn":"Vest Markets","m":"perps","sc":"futures","pl":"1-Step","ph":"Evaluation","k":"evaluation","sz":"$10K","sb":10000,"ml":600,"dm":"static","pt":1000},
@@ -1049,6 +1049,35 @@ export const PROP_PRESETS: PropPreset[] = RAW_PRESETS.map((r) => {
     verifiedAt: extra?.vc ?? details?.verifiedAt ?? "2026-11-02",
   };
 });
+
+export type PropPresetOverride = Partial<Omit<PropPreset, "id">>;
+
+const BASE_PROP_PRESETS: PropPreset[] = PROP_PRESETS.map((p) => ({ ...p }));
+const BASE_PROP_FIRMS: PropFirmMeta[] = PROP_FIRMS.map((f) => ({ ...f }));
+
+/**
+ * Apply daily-refreshed preset & firm overrides in place so all consumers
+ * reading `PROP_PRESETS`, `PROP_FIRMS`, or `presetById()` see the latest rules.
+ */
+export function applyPropRuleOverrides(
+  presetOverrides: Record<string, PropPresetOverride> = {},
+  firmVerifiedAt: Record<string, string> = {},
+): void {
+  const baseById = new Map(BASE_PROP_PRESETS.map((p) => [p.id, p]));
+  for (let i = 0; i < PROP_PRESETS.length; i++) {
+    const base = baseById.get(PROP_PRESETS[i].id);
+    if (!base) continue;
+    const patch = presetOverrides[base.id];
+    Object.assign(PROP_PRESETS[i], base, patch ?? {});
+  }
+  const baseFirmById = new Map(BASE_PROP_FIRMS.map((f) => [f.id, f]));
+  for (let i = 0; i < PROP_FIRMS.length; i++) {
+    const base = baseFirmById.get(PROP_FIRMS[i].id);
+    if (!base) continue;
+    const nextVerified = firmVerifiedAt[base.id];
+    Object.assign(PROP_FIRMS[i], base, nextVerified ? { verifiedAt: nextVerified } : {});
+  }
+}
 
 export function presetById(id: string | null | undefined): PropPreset | undefined {
   if (!id) return undefined;

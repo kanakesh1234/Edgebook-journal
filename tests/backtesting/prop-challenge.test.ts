@@ -1,15 +1,27 @@
 import { strict as assert } from "node:assert";
 import { AccountTracker } from "../../src/lib/backtesting/engine/account-tracker.ts";
 import type { SimTrade } from "../../src/lib/backtesting/engine/order-engine.ts";
-import { PROP_FIRMS, PROP_PRESETS } from "../../src/lib/prop-presets.ts";
+import { applyPropRuleOverrides, challengePatchFromPreset, presetById, PROP_FIRMS, PROP_PRESETS } from "../../src/lib/prop-presets.ts";
 import {
   computeBufferHealth,
+  contractMiniEquivalent,
   firmMatchesInstrumentScope,
+  formatMaxContractsDisplay,
   formatPropRulesSummaryLine,
+  isMicroFuturesSymbol,
   parseMaxContractsCount,
   propMarketForInstruments,
   propRulesFromPreset,
+  resolveEffectiveMaxContracts,
 } from "../../src/lib/backtesting/prop-challenge.ts";
+import {
+  adaptBacktestConfigToPreset,
+  computeNextRefreshAt,
+  isPropRefreshDue,
+  reconcileChallengesWithPresets,
+} from "../../src/lib/prop-refresh.ts";
+import { DEFAULT_DAILY_WINDOW } from "../../src/lib/backtesting/time-window.ts";
+import type { Challenge } from "../../src/lib/types.ts";
 import { sessionToSummary, type PersistedSession } from "../../src/lib/backtesting/persistence.ts";
 import { useBacktest } from "../../src/lib/backtesting/store.ts";
 import { buildFirmFilterOptions, filterSessions } from "../../src/components/lab/lab-model.ts";
@@ -138,6 +150,7 @@ const makeTrade = (id: string, exitTime: number, grossPnl: number): SimTrade => 
     maxDrawdown: 3000,
     drawdownMode: "trailing",
     dailyLossLimit: 1000,
+    dailyLossMode: "hard",
     consistencyRule: null,
   });
   dailyBreach.syncDate("2024-01-01");
@@ -175,6 +188,7 @@ const makeTrade = (id: string, exitTime: number, grossPnl: number): SimTrade => 
   const topstep50k = PROP_PRESETS.find((p) => p.firmId === "topstep" && p.startingBalance === 50000)!;
   const rules = propRulesFromPreset(topstep50k);
   rules.dailyLossLimit = 500;
+  rules.dailyLossMode = "hard";
   rules.maxContracts = 2;
   rules.profitTarget = 1000;
   rules.minTradingDays = 1;
@@ -276,7 +290,7 @@ const makeTrade = (id: string, exitTime: number, grossPnl: number): SimTrade => 
       periodStartUtc: "2024-01-01T00:00:00Z",
       periodEndUtc: "2024-01-10T00:00:00Z",
       timeframe: "5m",
-      currency: "USD",
+      currency: "USD" as const,
       commissionPerContract: 0,
       sessionId: "custom",
     },
@@ -368,6 +382,131 @@ const makeTrade = (id: string, exitTime: number, grossPnl: number): SimTrade => 
   assert.equal(filterSessions([summary, realSummary, passedSummary], "", "recent", "passed", "all", "ftmo").length, 1);
   assert.equal(filterSessions([summary, realSummary, passedSummary], "", "recent", "all", "all", "real").length, 1);
   assert.equal(filterSessions([summary, realSummary, passedSummary], "Max drawdown", "recent", "all", "all", "all")[0]?.id, "sess-1");
+}
+
+// 5) Mini vs Micro max contracts (1 mini = 10 micros)
+{
+  assert.equal(isMicroFuturesSymbol("MNQ"), true);
+  assert.equal(isMicroFuturesSymbol("MES"), true);
+  assert.equal(isMicroFuturesSymbol("NQ"), false);
+  assert.equal(contractMiniEquivalent("MNQ", 20), 2);
+  assert.equal(contractMiniEquivalent("NQ", 2), 2);
+
+  assert.equal(parseMaxContractsCount("2"), 2);
+  assert.equal(parseMaxContractsCount("2", "NQ"), 2);
+  assert.equal(parseMaxContractsCount("2", "MNQ"), 20);
+  assert.equal(parseMaxContractsCount("5/50", "MNQ"), 50);
+  assert.equal(parseMaxContractsCount("5/50", "ES"), 5);
+  assert.equal(formatMaxContractsDisplay("2", true), "2 minis / 20 micros");
+
+  const topstepStatic25k = presetById("topstep-labs-static-combine-evaluation-25k")!;
+  assert.ok(topstepStatic25k, "Topstep Labs Static 25K preset exists");
+  const staticRules = propRulesFromPreset(topstepStatic25k);
+  assert.equal(resolveEffectiveMaxContracts(staticRules, "NQ"), 2);
+  assert.equal(resolveEffectiveMaxContracts(staticRules, "MNQ"), 20);
+}
+
+// 6) Soft vs Hard Daily Loss Limit in AccountTracker
+{
+  // Soft DLL pauses the day and resumes on next session rollover
+  const softTracker = new AccountTracker({
+    accountType: "prop",
+    startingBalance: 50000,
+    maxDrawdown: 2000,
+    drawdownMode: "static",
+    dailyLossLimit: 1000,
+    dailyLossMode: "soft",
+    consistencyRule: null,
+  });
+  softTracker.syncDate("2024-01-01");
+  softTracker.setOpenPnl(-1000, 1704114000, "2024-01-01", true);
+  assert.equal(softTracker.state.dailyLossPaused, true, "soft DLL pauses trading for the day");
+  assert.equal(softTracker.state.breached, false, "soft DLL does not fail the account");
+
+  // Next NY session automatically unpauses
+  softTracker.setOpenPnl(0, 1704200400, "2024-01-02", false);
+  assert.equal(softTracker.state.dailyLossPaused, false, "soft DLL resets on next session");
+  assert.equal(softTracker.state.breached, false);
+
+  // Hard DLL breaches/fails the account permanently
+  const hardTracker = new AccountTracker({
+    accountType: "prop",
+    startingBalance: 50000,
+    maxDrawdown: 2000,
+    drawdownMode: "static",
+    dailyLossLimit: 1000,
+    dailyLossMode: "hard",
+    consistencyRule: null,
+  });
+  hardTracker.syncDate("2024-01-01");
+  hardTracker.setOpenPnl(-1000, 1704114000, "2024-01-01", true);
+  assert.equal(hardTracker.state.breached, true, "hard DLL breaches account");
+  assert.equal(hardTracker.state.breachInfo?.kind, "daily_loss");
+}
+
+// 7) Daily Prop Rules Refresh & Auto-Adapt
+{
+  const nowMs = Date.UTC(2026, 11, 19, 10, 0, 0);
+  const nextAt = computeNextRefreshAt(nowMs);
+  assert.equal(nextAt, "2026-12-20T05:00:00.000Z");
+  assert.equal(isPropRefreshDue({ lastRefreshedAt: "2026-12-19T05:01:00.000Z", nextRefreshAt: nextAt }, nowMs), false);
+  assert.equal(isPropRefreshDue({ lastRefreshedAt: "2026-12-19T05:01:00.000Z", nextRefreshAt: nextAt }, Date.parse(nextAt) + 1), true);
+
+  const basePreset = presetById("topstep-combine-evaluation-50k")!;
+  const patch = challengePatchFromPreset(basePreset);
+  const existingChallenge: Challenge = {
+    id: "ch-1",
+    name: "Topstep 50K",
+    startingBalance: basePreset.startingBalance,
+    maxDrawdown: basePreset.maxLoss,
+    drawdownMode: basePreset.drawdownMode,
+    dailyLossLimit: basePreset.dailyLossLimit,
+    createdAt: 1,
+    ...patch,
+    // User customized dailyLossLimit only
+    overriddenFields: ["dailyLossLimit"],
+  };
+  existingChallenge.dailyLossLimit = 750;
+
+  try {
+    applyPropRuleOverrides({
+      "topstep-combine-evaluation-50k": {
+        maxLoss: 2500,
+        maxContracts: "6",
+        dailyLossLimit: 1200,
+        verifiedAt: "2026-12-19",
+      },
+    });
+    const { challenges, updatedCount } = reconcileChallengesWithPresets([existingChallenge]);
+    assert.equal(updatedCount, 1);
+    assert.equal(challenges[0].maxDrawdown, 2500, "non-overridden field auto-adapts");
+    assert.equal(challenges[0].maxContracts, "6", "maxContracts auto-adapts");
+    assert.equal(challenges[0].dailyLossLimit, 750, "overridden field is preserved");
+
+    const cfg = {
+      sessionName: "Test",
+      strategyId: null,
+      strategyName: null,
+      instruments: ["MNQ"],
+      instrumentSymbol: "MNQ",
+      dailyWindow: DEFAULT_DAILY_WINDOW,
+      accountType: "prop" as const,
+      startingBalance: 50000,
+      currency: "USD" as const,
+      periodStartUtc: "2026-01-01T00:00:00Z",
+      periodEndUtc: "2026-01-31T23:59:59Z",
+      timeframe: "1m" as const,
+      propRules: propRulesFromPreset(basePreset),
+    };
+    // Simulate stale config before refresh
+    cfg.propRules.maxDrawdown = 2000;
+    const adapted = adaptBacktestConfigToPreset(cfg, presetById("topstep-combine-evaluation-50k")!);
+    assert.equal(adapted.changed, true);
+    assert.equal(adapted.config.propRules?.maxDrawdown, 2500);
+    assert.equal(resolveEffectiveMaxContracts(adapted.config.propRules, "MNQ"), 60);
+  } finally {
+    applyPropRuleOverrides({}, {});
+  }
 }
 
 console.log("prop-challenge.test.ts passed");

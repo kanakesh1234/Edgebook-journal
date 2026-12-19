@@ -6,7 +6,7 @@
 /*  daily loss limits, min trading days, consistency checks, and pass. */
 /* ------------------------------------------------------------------ */
 
-import type { TrailingBasis } from '../../types';
+import type { DailyLossMode, TrailingBasis } from '../../types';
 import type { AccountType, DrawdownMode, ConsistencyRule } from '../types';
 import type { SimTrade } from './order-engine';
 
@@ -32,6 +32,9 @@ export interface AccountState {
   drawdownRemaining: number | null;
   floorLocked: boolean;
   dailyLossRemaining: number | null;
+  dailyLossMode: DailyLossMode;
+  dailyLossPaused: boolean;
+  dailyLossPausedDate: string | null;
   consistencyPct: number | null;
   consistencyWarning: string | null;
   tradingDays: number;
@@ -66,6 +69,7 @@ export interface AccountConfig {
   trailingBasis?: TrailingBasis | null;
   lockLevelDelta?: number | null;
   dailyLossLimit: number | null;
+  dailyLossMode?: DailyLossMode;
   profitTarget?: number | null;
   minTradingDays?: number | null;
   consistencyRule: ConsistencyRule | null;
@@ -93,6 +97,8 @@ export class AccountTracker {
   private _tradingDates = new Set<string>();
   private _breached = false;
   private _breachInfo: BreachInfo | null = null;
+  private _dailyLossPaused = false;
+  private _dailyLossPausedDate: string | null = null;
   private _passed = false;
   private _passInfo: PassInfo | null = null;
   private _fundedContinuation: boolean;
@@ -176,6 +182,8 @@ export class AccountTracker {
       this._eodPeak = Math.max(this._eodPeak, prevCloseEquity);
       this._currentDate = dateKey;
       this._dailyPnl = 0;
+      this._dailyLossPaused = false;
+      this._dailyLossPausedDate = null;
     }
   }
 
@@ -252,6 +260,9 @@ export class AccountTracker {
       drawdownRemaining,
       floorLocked,
       dailyLossRemaining,
+      dailyLossMode: this._config.dailyLossMode ?? 'soft',
+      dailyLossPaused: this._dailyLossPaused,
+      dailyLossPausedDate: this._dailyLossPausedDate,
       consistencyPct,
       consistencyWarning,
       tradingDays: this._tradingDates.size,
@@ -331,19 +342,27 @@ export class AccountTracker {
       return;
     }
 
-    // 2) Daily loss limit breach (realized + unrealized open P&L)
+    // 2) Daily loss limit check (realized + unrealized open P&L)
+    //    - 'hard': fails/breaches the account permanently
+    //    - 'soft': pauses trading for the rest of the current session day
     const currentDailyPnl = this._dailyPnl + this._openPnl;
     if (this._config.dailyLossLimit && this._config.dailyLossLimit > 0 && currentDailyPnl < 0) {
       if (Math.abs(currentDailyPnl) >= this._config.dailyLossLimit) {
-        this._breached = true;
-        this._breachInfo = {
-          time,
-          equity,
-          drawdownValue: Math.abs(currentDailyPnl),
-          kind: 'daily_loss',
-          reason: `Daily loss limit hit (−${fmtUsd(Math.abs(currentDailyPnl))} / −${fmtUsd(this._config.dailyLossLimit)})`,
-        };
-        return;
+        const dllMode: DailyLossMode = this._config.dailyLossMode ?? 'soft';
+        if (dllMode === 'hard') {
+          this._breached = true;
+          this._breachInfo = {
+            time,
+            equity,
+            drawdownValue: Math.abs(currentDailyPnl),
+            kind: 'daily_loss',
+            reason: `Daily loss limit hit (−${fmtUsd(Math.abs(currentDailyPnl))} / −${fmtUsd(this._config.dailyLossLimit)})`,
+          };
+          return;
+        } else {
+          this._dailyLossPaused = true;
+          this._dailyLossPausedDate = this._currentDate || null;
+        }
       }
     }
 
@@ -389,6 +408,8 @@ export class AccountTracker {
     this._tradingDates.clear();
     this._breached = false;
     this._breachInfo = null;
+    this._dailyLossPaused = false;
+    this._dailyLossPausedDate = null;
     this._passed = false;
     this._passInfo = null;
     this._fundedContinuation = false;

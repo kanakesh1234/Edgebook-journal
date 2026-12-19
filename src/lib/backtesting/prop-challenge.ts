@@ -69,14 +69,42 @@ export function firmMatchesInstrumentScope(
   return firm.markets.includes(scope);
 }
 
+export const MINI_TO_MICRO_RATIO = 10;
+
+const MICRO_FUTURES_RE = /^(MNQ|MES|MYM|M2K|MGC|MCL|SIL|MHG|MBT|MET|M6E|M6A|M6B|M6J|MCD|MSF|NGM|QG)(\b|\.|!|\d|$)/i;
+
+/**
+ * Return true when `symbol` is a micro futures contract (10 micros = 1 mini).
+ */
+export function isMicroFuturesSymbol(symbol?: string | null): boolean {
+  if (!symbol) return false;
+  return MICRO_FUTURES_RE.test(symbol.trim());
+}
+
+/**
+ * Convert a contract quantity into mini-equivalent units (10 micros = 1 mini).
+ */
+export function contractMiniEquivalent(symbol: string, quantity: number): number {
+  if (!Number.isFinite(quantity) || quantity <= 0) return 0;
+  return isMicroFuturesSymbol(symbol) ? quantity / MINI_TO_MICRO_RATIO : quantity;
+}
+
 /**
  * Parse max contract count from preset raw strings like "5", "5/50", "4 minis", etc.
+ * Official futures prop firm rules treat 1 mini = 10 micros, so when `symbol` is a
+ * micro futures contract (e.g. MNQ) and the cap is a mini count (e.g. "2"), this
+ * returns 20 micros. When `symbol` is omitted, returns the base mini cap.
  */
 export function parseMaxContractsCount(
   raw: string | number | null | undefined,
   symbol?: string,
 ): number | null {
-  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
+  const isMicro = isMicroFuturesSymbol(symbol);
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw <= 0) return null;
+    const base = Math.floor(raw);
+    return isMicro ? base * MINI_TO_MICRO_RATIO : base;
+  }
   if (!raw || typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -86,16 +114,32 @@ export function parseMaxContractsCount(
   if (slashMatch) {
     const mini = Number(slashMatch[1]);
     const micro = Number(slashMatch[2]);
-    const up = (symbol ?? "").toUpperCase();
-    const isMicro = /^(MNQ|MES|MYM|M2K|MGC|MCL)/.test(up);
     const val = isMicro ? micro : mini;
     return Number.isFinite(val) && val > 0 ? val : null;
+  }
+
+  // Handle explicit micro-only cap e.g. "10 micros only"
+  if (/micros?\s+only/i.test(trimmed)) {
+    const microOnly = /(\d+)/.exec(trimmed);
+    if (!microOnly) return null;
+    const val = Number(microOnly[1]);
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }
+
+  // Handle descriptive strings containing both mini and micro counts e.g. "5 contracts (2 minis / 10 micros)"
+  if (isMicro) {
+    const explicitMicro = /(\d+)\s*micros?\b/i.exec(trimmed);
+    if (explicitMicro) {
+      const val = Number(explicitMicro[1]);
+      if (Number.isFinite(val) && val > 0) return val;
+    }
   }
 
   const firstNum = /(\d+)/.exec(trimmed);
   if (!firstNum) return null;
   const parsed = Number(firstNum[1]);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return isMicro ? parsed * MINI_TO_MICRO_RATIO : parsed;
 }
 
 export function resolveEffectiveMaxContracts(
@@ -103,8 +147,11 @@ export function resolveEffectiveMaxContracts(
   symbol?: string,
 ): number | null {
   if (!rules) return null;
+  const isMicro = isMicroFuturesSymbol(symbol);
   if (rules.rulesCustomized) {
-    return rules.maxContracts != null && rules.maxContracts > 0 ? Math.floor(rules.maxContracts) : null;
+    if (rules.maxContracts == null || rules.maxContracts <= 0) return null;
+    const base = Math.floor(rules.maxContracts);
+    return isMicro ? base * MINI_TO_MICRO_RATIO : base;
   }
   const baseFromRaw = parseMaxContractsCount(rules.maxContractsRaw);
   if (
@@ -113,9 +160,26 @@ export function resolveEffectiveMaxContracts(
     baseFromRaw != null &&
     rules.maxContracts !== baseFromRaw
   ) {
-    return Math.floor(rules.maxContracts);
+    const base = Math.floor(rules.maxContracts);
+    return isMicro ? base * MINI_TO_MICRO_RATIO : base;
   }
   return parseMaxContractsCount(rules.maxContractsRaw ?? rules.maxContracts, symbol);
+}
+
+/**
+ * Format max contracts for display, showing both mini & micro limits for futures
+ * (e.g. "2" -> "2 minis / 20 micros").
+ */
+export function formatMaxContractsDisplay(
+  raw: string | number | null | undefined,
+  isFutures = true,
+): string {
+  if (raw == null || raw === "") return "";
+  if (typeof raw === "string" && /\//.test(raw)) return raw;
+  const mini = parseMaxContractsCount(raw);
+  if (mini == null) return String(raw);
+  if (!isFutures) return String(mini);
+  return `${mini} ${mini === 1 ? "mini" : "minis"} / ${mini * MINI_TO_MICRO_RATIO} micros`;
 }
 
 /**

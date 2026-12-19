@@ -43,6 +43,7 @@ import {
 import {
   drawdownTypeLabel,
   firmMatchesInstrumentScope,
+  formatMaxContractsDisplay,
   loadLastPropSelection,
   propMarketForInstruments,
   propRulesFromPreset,
@@ -1594,6 +1595,11 @@ export default function CreateBacktestPage() {
                                         value={formatMoney(
                                           Number(dailyLossLimit || basePresetRules.dailyLossLimit),
                                         )}
+                                        subValue={
+                                          basePresetRules.dailyLossMode === "hard"
+                                            ? "hard · fails account"
+                                            : "soft · pauses day"
+                                        }
                                         edited={editedDailyLoss}
                                       />
                                     )}
@@ -1601,13 +1607,14 @@ export default function CreateBacktestPage() {
                                   {(maxContracts || basePresetRules.maxContractsRaw) && (
                                     <RuleTile
                                       label="Max contracts"
-                                      value={
+                                      value={formatMaxContractsDisplay(
                                         maxContracts &&
-                                        basePresetRules.maxContractsRaw &&
-                                        Number(maxContracts) === basePresetRules.maxContracts
+                                          basePresetRules.maxContractsRaw &&
+                                          Number(maxContracts) === basePresetRules.maxContracts
                                           ? basePresetRules.maxContractsRaw
-                                          : maxContracts || basePresetRules.maxContractsRaw || ""
-                                      }
+                                          : maxContracts || basePresetRules.maxContractsRaw || "",
+                                        selectedPreset?.market === "futures",
+                                      )}
                                       edited={editedMaxContracts}
                                     />
                                   )}

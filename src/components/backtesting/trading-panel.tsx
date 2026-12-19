@@ -211,6 +211,13 @@ export default function TradingPanel() {
               </p>
             </div>
           )}
+          {accountState.dailyLossPaused && !accountState.breached && (
+            <div className="mt-1 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1">
+              <p className="text-[10px] font-semibold text-amber-300">
+                ⏸ Daily loss limit hit (soft) — paused until next session
+              </p>
+            </div>
+          )}
         </div>
       )}
 

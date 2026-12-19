@@ -232,8 +232,12 @@ export default function PaperPanel() {
                 propMeta.rules.dailyLossLimit != null &&
                 propMeta.rules.dailyLossLimit > 0 && (
                   <div className={cn("ej-prop-stat", `is-${dailyHealth.tone}`)}>
-                    <span className="ej-prop-label">Daily buffer</span>
-                    <b className="ej-prop-val">{formatMoney(account.dailyLossRemaining)}</b>
+                    <span className="ej-prop-label">
+                      Daily buffer ({propMeta.rules.dailyLossMode === "hard" ? "hard" : "soft"})
+                    </span>
+                    <b className="ej-prop-val">
+                      {account.dailyLossPaused ? "Paused" : formatMoney(account.dailyLossRemaining)}
+                    </b>
                     <span className="ej-prop-track" aria-hidden>
                       <span className="ej-prop-fill" style={{ width: `${dailyHealth.pct}%` }} />
                     </span>
@@ -251,6 +255,15 @@ export default function PaperPanel() {
                     />
                   </span>
                 </div>
+              )}
+
+              {account.dailyLossPaused && !isFailed && (
+                <span
+                  className="ej-prop-outcome-pill is-warn"
+                  title="Soft daily loss limit hit — trading resumes next session"
+                >
+                  Paused for day · soft DLL
+                </span>
               )}
 
               {account.consistencyWarning && !isFailed && (

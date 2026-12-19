@@ -41,7 +41,11 @@ import { utcToNyDateKey, navigateToNextSession, navigateToPreviousSession, utcTo
 import { uid } from '../utils';
 import { barCovers, timeframeSec } from './journal-replay';
 import { clearAllLiveTicks, getLiveExecutionPrice, snapPriceToTick } from './live-tick';
-import { resolveEffectiveMaxContracts } from './prop-challenge';
+import {
+  contractMiniEquivalent,
+  isMicroFuturesSymbol,
+  resolveEffectiveMaxContracts,
+} from './prop-challenge';
 import {
   DEFAULT_KILL_ZONE,
   findNextKillZoneStartUtc,
@@ -186,6 +190,7 @@ function buildAccountConfig(config: BacktestConfig, fundedContinuation = false):
     trailingBasis: config.propRules?.trailingBasis ?? null,
     lockLevelDelta: config.propRules?.lockLevelDelta ?? null,
     dailyLossLimit: config.propRules?.dailyLossLimit ?? null,
+    dailyLossMode: config.propRules?.dailyLossMode ?? 'soft',
     profitTarget: config.propRules?.profitTarget ?? null,
     minTradingDays: config.propRules?.minTradingDays ?? null,
     consistencyRule: config.propRules?.consistencyRule ?? null,
@@ -540,6 +545,9 @@ const INITIAL_ACCOUNT_STATE: AccountState = {
   drawdownRemaining: null,
   floorLocked: false,
   dailyLossRemaining: null,
+  dailyLossMode: 'soft',
+  dailyLossPaused: false,
+  dailyLossPausedDate: null,
   consistencyPct: null,
   consistencyWarning: null,
   tradingDays: 0,
@@ -1315,9 +1323,20 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     const engine = engineRegistry.orderEngines[symbol];
     if (!engine || quantity <= 0) return;
 
+    if (config?.accountType === 'prop' && engineRegistry.accountTracker?.state.dailyLossPaused) {
+      set({
+        orderViolation: {
+          id: uid('viol'),
+          message: 'Daily loss limit reached (soft) — trading paused until next session',
+        },
+      });
+      return;
+    }
+
     // Enforce Prop max contracts rule on opening/adding orders (reducing opposite side is allowed).
     if (config?.accountType === 'prop' && config.propRules) {
       const cap = resolveEffectiveMaxContracts(config.propRules, symbol);
+      const miniCap = resolveEffectiveMaxContracts(config.propRules);
       if (cap !== null && cap > 0) {
         const sameSideQty = engine.openPositions
           .filter((p) => p.side === side)
@@ -1330,10 +1349,33 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
           set({
             orderViolation: {
               id: uid('viol'),
-              message: `Max contracts exceeded (${projectedQty} > ${cap} allowed)`,
+              message: `Max contracts exceeded (${projectedQty} > ${cap} allowed${isMicroFuturesSymbol(symbol) ? ' micros' : ''})`,
             },
           });
           return;
+        }
+
+        // Also enforce combined mini-equivalent exposure across all futures instruments (10 micros = 1 mini).
+        const spec = resolveInstrumentSpec(symbol);
+        if (spec.assetClass === 'futures' && miniCap !== null && miniCap > 0) {
+          const currentSymbolNet = Math.abs(sameSideQty - oppQty);
+          const otherFuturesMinis = Object.entries(engineRegistry.orderEngines).reduce((sum, [sym, eng]) => {
+            if (sym === symbol) return sum;
+            if (resolveInstrumentSpec(sym).assetClass !== 'futures') return sum;
+            const netSymQty = eng.openPositions.reduce((q, p) => q + p.quantity, 0);
+            return sum + contractMiniEquivalent(sym, netSymQty);
+          }, 0);
+          const projectedTotalMinis =
+            otherFuturesMinis + contractMiniEquivalent(symbol, Math.max(currentSymbolNet, projectedQty));
+          if (projectedTotalMinis > miniCap + 1e-9) {
+            set({
+              orderViolation: {
+                id: uid('viol'),
+                message: `Max contracts exceeded (${projectedTotalMinis.toFixed(1).replace(/\.0$/, '')} > ${miniCap} mini-equivalent allowed)`,
+              },
+            });
+            return;
+          }
         }
       }
     }
@@ -1434,6 +1476,39 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     }
 
     let nextStatusPatch: Partial<BacktestStoreState> = {};
+
+    // Soft daily loss limit: flatten open positions & cancel pending orders for the rest of the day without failing the account.
+    if (accountTracker?.state.dailyLossPaused && !accountTracker.state.breached) {
+      let flattenedAny = false;
+      for (const sym of instruments) {
+        const engine = orderEngines[sym];
+        if (!engine) continue;
+        const spec = resolveInstrumentSpec(sym);
+        const closePx =
+          getLiveExecutionPrice(sym, currentTime, spec.tickSize) ??
+          priceAt(allCandles[sym], currentTime);
+        for (const pos of [...engine.openPositions]) {
+          const trade = engine.closePosition(pos.orderId, closePx ?? pos.entryPrice, currentTime);
+          if (trade) {
+            flattenedAny = true;
+            accountTracker.recordTrade(trade, dateKey || utcToNyDateKey(trade.exitTime ?? trade.entryTime));
+          }
+        }
+        for (const ord of [...engine.pendingOrders]) {
+          flattenedAny = true;
+          engine.cancelOrder(ord.id, currentTime);
+        }
+      }
+      if (flattenedAny) {
+        accountTracker.setOpenPnl(0, currentTime, dateKey, false);
+        nextStatusPatch = {
+          orderViolation: {
+            id: uid('viol'),
+            message: 'Daily loss limit reached (soft) — positions flattened, paused until next session',
+          },
+        };
+      }
+    }
 
     // Prop rule enforcement: Breach immediately liquidates open positions, cancels orders, freezes replay & shows sheet.
     if (accountTracker?.state.breached && st.status !== 'failed' && st.status !== 'breached') {

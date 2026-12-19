@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
-import { resolveEffectiveMaxContracts } from "@/lib/backtesting/prop-challenge";
+import { isMicroFuturesSymbol, resolveEffectiveMaxContracts } from "@/lib/backtesting/prop-challenge";
 import type { OrderType } from "@/lib/backtesting/types";
 import { I } from "./tv-icons";
 import { useCompactDock } from "./mobile-sheet";
@@ -79,7 +79,10 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
       )}
       <label className="tv-field">
         <span>
-          Units{maxContractsCap ? ` (max ${maxContractsCap})` : ""}
+          Units
+          {maxContractsCap
+            ? ` (max ${maxContractsCap}${isMicroFuturesSymbol(symbol) ? " micros" : ""})`
+            : ""}
         </span>
         <div className="tv-qty">
           <button type="button" aria-label="Decrease units" onClick={() => setQty(qty - 1)}>−</button>
