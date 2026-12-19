@@ -3,6 +3,8 @@
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useBacktest, type ActiveTool } from "@/lib/backtesting/store";
+import { SWATCHES, TOOLS } from "@/lib/backtesting/drawings/tools";
+import type { DrawingLineStyle, DrawingObject, DrawingToolType } from "@/lib/backtesting/types";
 import { reorder, resetFavorites, setFavUI, setFavorites, useUiPrefs, type FavUI } from "@/lib/backtesting/ui-prefs";
 import { haptic } from "@/lib/haptics";
 import { I } from "./tv-icons";
@@ -11,6 +13,7 @@ import { toggleFavorite } from "./left-toolbar";
 import { ITEM_BY_TOOL, isCursorTool } from "./tool-catalog";
 import { onMenuKeyDown, focusFirstItem } from "./tv-ui";
 import { DEFAULT_FRAC, avoidObstacles, fracToXY, snapXY, travel, xyToFrac, type Box, type Insets } from "./fav-geometry";
+import type { DrawingToolbarStore } from "./drawing-toolbar";
 
 /** Space the chart reserves for its price scale (right) and time scale (bottom). */
 const INSETS: Insets = { l: 0, t: 0, r: 76, b: 32 };
@@ -28,7 +31,7 @@ function useMounted(on: boolean, ms: number) {
   return { mounted, shown };
 }
 
-type Pop = { kind: "menu" | "item"; x: number; y: number; tool?: string };
+type Pop = { kind: "menu" | "item" | "color" | "width" | "style"; x: number; y: number; tool?: string };
 
 export interface FavoritesBarController {
   visible: boolean;
@@ -50,23 +53,46 @@ export default function FavoritesBar({
   docked = false,
   controller,
   onBrowseTools,
+  symbol,
+  styleStore,
 }: {
   docked?: boolean;
   controller?: FavoritesBarController;
   onBrowseTools?: () => void;
+  symbol?: string;
+  styleStore?: DrawingToolbarStore;
 }) {
   if (controller) {
-    return <FavoritesBarInner docked={docked} ctrl={controller} onBrowseTools={onBrowseTools} />;
+    return (
+      <FavoritesBarInner
+        docked={docked}
+        ctrl={controller}
+        onBrowseTools={onBrowseTools}
+        symbol={symbol}
+        styleStore={styleStore}
+      />
+    );
   }
-  return <ConnectedFavoritesBar docked={docked} onBrowseTools={onBrowseTools} />;
+  return (
+    <ConnectedFavoritesBar
+      docked={docked}
+      onBrowseTools={onBrowseTools}
+      symbol={symbol}
+      styleStore={styleStore}
+    />
+  );
 }
 
 function ConnectedFavoritesBar({
   docked,
   onBrowseTools,
+  symbol,
+  styleStore,
 }: {
   docked: boolean;
   onBrowseTools?: () => void;
+  symbol?: string;
+  styleStore?: DrawingToolbarStore;
 }) {
   const visible = useUiPrefs((p) => p.fav.visible);
   const vertical = useUiPrefs((p) => p.fav.vertical);
@@ -81,6 +107,8 @@ function ConnectedFavoritesBar({
     <FavoritesBarInner
       docked={docked}
       onBrowseTools={onBrowseTools}
+      symbol={symbol}
+      styleStore={styleStore}
       ctrl={{
         visible,
         vertical,
@@ -103,10 +131,14 @@ function FavoritesBarInner({
   docked,
   ctrl,
   onBrowseTools,
+  symbol,
+  styleStore,
 }: {
   docked: boolean;
   ctrl: FavoritesBarController;
   onBrowseTools?: () => void;
+  symbol?: string;
+  styleStore?: DrawingToolbarStore;
 }) {
   const { visible, vertical, compact, autoHide, pos, favTools, tool, setTool } = ctrl;
   const posRef = useRef(pos);
@@ -127,6 +159,63 @@ function FavoritesBarInner({
   const order = dragOrder ?? known;
   const toolActive = !!tool && tool !== "cursor" && !isCursorTool(tool);
   const dim = autoHide && !hover && !focus && !dragging && !toolActive && !pop;
+
+  // Drawing style target (selected drawing, active drawing tool, or last-used drawing tool)
+  const lastDrawingToolRef = useRef<DrawingToolType>("trend-line");
+  const selectedDrawing = styleStore
+    ? (styleStore.drawings || []).find((x) => x.id === styleStore.selectedDrawingId)
+    : undefined;
+  const activeStyleTool =
+    tool && tool in TOOLS ? (tool as DrawingToolType) : null;
+  if (selectedDrawing) {
+    lastDrawingToolRef.current = selectedDrawing.type;
+  } else if (activeStyleTool) {
+    lastDrawingToolRef.current = activeStyleTool;
+  }
+  const styleTargetType: DrawingToolType = selectedDrawing
+    ? selectedDrawing.type
+    : (activeStyleTool ?? lastDrawingToolRef.current);
+  const styleDef = TOOLS[styleTargetType];
+  const savedToolStyle = styleStore?.toolStyles?.[styleTargetType] ?? {};
+  const styleColor = selectedDrawing
+    ? selectedDrawing.color
+    : (savedToolStyle.color ?? styleDef.color);
+  const styleWidth = selectedDrawing
+    ? selectedDrawing.lineWidth
+    : (savedToolStyle.lineWidth ?? styleDef.lineWidth);
+  const styleLine: DrawingLineStyle = selectedDrawing
+    ? (selectedDrawing.lineStyle ?? "solid")
+    : (savedToolStyle.lineStyle ?? "solid");
+  const styleFillOpacity = selectedDrawing
+    ? (selectedDrawing.fillOpacity ?? styleDef.fillOpacity ?? 0.15)
+    : (savedToolStyle.fillOpacity ?? styleDef.fillOpacity ?? 0.15);
+  const styleFontSize = selectedDrawing
+    ? (selectedDrawing.fontSize ?? 14)
+    : (savedToolStyle.fontSize ?? 14);
+  const styleLocked = selectedDrawing
+    ? !!selectedDrawing.locked || !!styleStore?.globalLock
+    : false;
+  const hasStyleStroke = styleTargetType !== "emoji";
+  const hasStyleFill = styleDef.fillOpacity !== undefined;
+  const isStyleText = styleTargetType === "text";
+
+  const applyStyle = (p: Partial<DrawingObject>, closePop = true) => {
+    if (!styleStore) return;
+    if (selectedDrawing && symbol) {
+      styleStore.updateDrawing(symbol, selectedDrawing.id, p, true);
+      styleStore.setToolStyle(selectedDrawing.type, p);
+    } else {
+      styleStore.setToolStyle(styleTargetType, p);
+    }
+    if (closePop) setPop(null);
+  };
+
+  const openStylePop = (kind: "color" | "width" | "style", btn: HTMLElement) => {
+    if (pop?.kind === kind) { setPop(null); return; }
+    const r = btn.getBoundingClientRect();
+    const below = r.top < window.innerHeight / 2;
+    setPop({ kind, x: r.left - 40, y: below ? r.bottom + 8 : r.top - 8 - 170 });
+  };
 
   /* ----------------------------- placement ----------------------------- */
   const metrics = useCallback(() => {
@@ -381,6 +470,82 @@ function FavoritesBarInner({
           {order.length === 0 && <span className="ej-fav-empty">Star tools in any flyout to pin them here</span>}
         </div>
         <i className="ej-fav-sep" />
+        {styleStore && (
+          <>
+            <button
+              type="button"
+              className="ej-fav-btn"
+              aria-label={`Drawing color (${styleDef.label})`}
+              aria-haspopup="menu"
+              aria-expanded={pop?.kind === "color"}
+              data-tip={`Color · ${styleDef.label}`}
+              data-tip-side={docked ? "bottom" : side}
+              disabled={styleLocked}
+              onClick={(e) => openStylePop("color", e.currentTarget)}
+            >
+              <span className="tv-swatch" style={{ background: styleColor, width: docked ? 14 : 16, height: docked ? 14 : 16 }} />
+            </button>
+            {hasStyleStroke && !isStyleText && (
+              <>
+                <button
+                  type="button"
+                  className="ej-fav-btn"
+                  style={{ width: "auto", padding: "0 7px", gap: 4 }}
+                  aria-label={`Line width ${styleWidth}px`}
+                  aria-haspopup="menu"
+                  aria-expanded={pop?.kind === "width"}
+                  data-tip={`Width · ${styleWidth}px`}
+                  data-tip-side={docked ? "bottom" : side}
+                  disabled={styleLocked}
+                  onClick={(e) => openStylePop("width", e.currentTarget)}
+                >
+                  <span className="tv-width-preview" style={{ height: Math.min(5, styleWidth), width: 14 }} />
+                  <span className="ej-num" style={{ fontSize: 11 }}>{styleWidth}px</span>
+                </button>
+                <button
+                  type="button"
+                  className="ej-fav-btn"
+                  aria-label={`Line style (${styleLine})`}
+                  aria-haspopup="menu"
+                  aria-expanded={pop?.kind === "style"}
+                  data-tip={`Style · ${styleLine}`}
+                  data-tip-side={docked ? "bottom" : side}
+                  disabled={styleLocked}
+                  onClick={(e) => openStylePop("style", e.currentTarget)}
+                >
+                  <I name="lineStyle" size={docked ? 15 : 18} />
+                </button>
+              </>
+            )}
+            {isStyleText && (
+              <>
+                <button
+                  type="button"
+                  className="ej-fav-btn"
+                  aria-label="Smaller text"
+                  data-tip="Smaller text"
+                  data-tip-side={docked ? "bottom" : side}
+                  disabled={styleLocked}
+                  onClick={() => applyStyle({ fontSize: Math.max(9, styleFontSize - 2) }, false)}
+                >
+                  <span style={{ fontSize: 11, fontWeight: 600 }}>A−</span>
+                </button>
+                <button
+                  type="button"
+                  className="ej-fav-btn"
+                  aria-label="Larger text"
+                  data-tip="Larger text"
+                  data-tip-side={docked ? "bottom" : side}
+                  disabled={styleLocked}
+                  onClick={() => applyStyle({ fontSize: Math.min(48, styleFontSize + 2) }, false)}
+                >
+                  <span style={{ fontSize: 12, fontWeight: 600 }}>A+</span>
+                </button>
+              </>
+            )}
+            <i className="ej-fav-sep" />
+          </>
+        )}
         <button type="button" className="ej-fav-btn" aria-label="Favorites options" aria-haspopup="menu" aria-expanded={pop?.kind === "menu"} data-tip="Options" data-tip-side={docked ? "bottom" : side}
           onClick={(e) => (pop ? setPop(null) : openMenu(e.currentTarget))}>
           <I name="more" size={docked ? 15 : 20} />
@@ -389,7 +554,77 @@ function FavoritesBarInner({
 
       {pop && barRef.current?.closest(".tv-root") && createPortal(
         <div ref={popRef} className="ej-pop" role="menu" onKeyDown={(e) => onMenuKeyDown(e, popRef.current, () => setPop(null))} onPointerDown={(e) => e.stopPropagation()}>
-          {pop.kind === "item" ? (
+          {pop.kind === "color" ? (
+            <div className="tv-swatches">
+              {SWATCHES.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={styleColor.toLowerCase() === c.toLowerCase()}
+                  className={`tv-swatch-btn${styleColor.toLowerCase() === c.toLowerCase() ? " is-on" : ""}`}
+                  style={{ background: c }}
+                  aria-label={c}
+                  onClick={() => applyStyle({ color: c })}
+                />
+              ))}
+              <input
+                type="color"
+                className="tv-color-input"
+                aria-label="Custom color"
+                value={/^#[0-9a-f]{6}$/i.test(styleColor) ? styleColor : "#2962ff"}
+                onChange={(e) => applyStyle({ color: e.target.value }, false)}
+              />
+              {hasStyleFill && (
+                <label className="tv-opacity">
+                  Fill
+                  <input
+                    type="range"
+                    aria-label="Fill opacity"
+                    min={0}
+                    max={0.6}
+                    step={0.05}
+                    value={styleFillOpacity}
+                    onChange={(e) => applyStyle({ fillOpacity: Number(e.target.value) }, false)}
+                  />
+                </label>
+              )}
+            </div>
+          ) : pop.kind === "width" ? (
+            <>
+              {[1, 2, 3, 4].map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={styleWidth === w}
+                  className={`ej-pop-item${styleWidth === w ? " is-on" : ""}`}
+                  onClick={() => applyStyle({ lineWidth: w })}
+                >
+                  <span className="tv-width-preview" style={{ height: w, width: 42 }} />
+                  <span className="ej-num">{w}px</span>
+                  {styleWidth === w && <I name="check" size={14} className="ej-pop-ck" />}
+                </button>
+              ))}
+            </>
+          ) : pop.kind === "style" ? (
+            <>
+              {(["solid", "dashed", "dotted"] as DrawingLineStyle[]).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={styleLine === s}
+                  className={`ej-pop-item${styleLine === s ? " is-on" : ""}`}
+                  onClick={() => applyStyle({ lineStyle: s })}
+                >
+                  <span className="tv-style-preview" style={{ borderTopStyle: s, width: 42 }} />
+                  <span style={{ textTransform: "capitalize" }}>{s}</span>
+                  {styleLine === s && <I name="check" size={14} className="ej-pop-ck" />}
+                </button>
+              ))}
+            </>
+          ) : pop.kind === "item" ? (
             <>
               <button type="button" role="menuitem" className="ej-pop-item is-danger" onClick={() => { ctrl.toggleFavorite(pop.tool!); setPop(null); }}>
                 <I name="close" size={16} /><span>Remove from favorites</span>
@@ -421,7 +656,7 @@ function FavoritesBarInner({
               <button type="button" role="menuitem" className="ej-pop-item" onClick={() => { setPop(null); const before = [...favTools]; ctrl.resetFavorites(); toast({ kind: "info", text: "Favorites reset to defaults", action: { label: "Undo", run: () => ctrl.setFavorites(before) } }); }}>
                 <I name="reset" size={16} /><span>Reset favorites</span>
               </button>
-              <button type="button" role="menuitem" className="ej-pop-item" onClick={() => { setPop(null); ctrl.setFavUI({ visible: false }); toast({ kind: "info", text: "Favorites bar hidden", action: { label: "Undo", run: () => ctrl.setFavUI({ visible: true }) } }); }}>
+              <button type="button" role="menuitem" className="ej-pop-item" onClick={() => { setPop(null); ctrl.setFavUI({ visible: false }); toast({ kind: "info", text: "Favorites bar hidden — click ★ in the toolbar to show again", action: { label: "Undo", run: () => ctrl.setFavUI({ visible: true }) } }); }}>
                 <I name="close" size={16} /><span>Hide favorites bar</span>
               </button>
             </>

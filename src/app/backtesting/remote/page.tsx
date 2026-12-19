@@ -56,6 +56,7 @@ import { TOOLS, EMOJI_CHOICES } from "@/lib/backtesting/drawings/tools";
 import { snapPriceToTick } from "@/lib/backtesting/live-tick";
 import FavoritesBar, { type FavoritesBarController } from "@/components/backtesting/favorites-bar";
 import DrawingToolbar, { type DrawingToolbarStore } from "@/components/backtesting/drawing-toolbar";
+import LeftToolbar, { type LeftToolbarController } from "@/components/backtesting/left-toolbar";
 import { DEFAULT_FAVORITES, type FavUI } from "@/lib/backtesting/ui-prefs";
 import { GROUPS, ITEM_BY_TOOL, isCursorTool } from "@/components/backtesting/tool-catalog";
 import { QUICK_TF, TF_GROUPS, tfName } from "@/lib/backtesting/timeframes-ui";
@@ -396,6 +397,8 @@ function RemoteChartInner() {
   const [tfSheetOpen, setTfSheetOpen] = useState(false);
   const [symMenuOpen, setSymMenuOpen] = useState(false);
   const [toolsSheetOpen, setToolsSheetOpen] = useState(false);
+  const [railState, setRailState] = useState<"open" | "hidden">("open");
+  const [lastToolMap, setLastToolMap] = useState<Record<string, string>>({});
   const [jumpFilter, setJumpFilter] = useState<ConceptJumpFilter>("all");
   const [jumpTimeInput, setJumpTimeInput] = useState("09:30");
   const [dismissedReviewId, setDismissedReviewId] = useState<string | null>(null);
@@ -2737,9 +2740,56 @@ function RemoteChartInner() {
             docked
             controller={favController}
             onBrowseTools={() => setToolsSheetOpen(true)}
+            symbol={snap.symbol}
+            styleStore={drawingToolbarStore}
           />
         </div>
       )}
+
+      {/* TradingView-style Left Drawing Rail + Full-bleed chart viewport */}
+      <div className="tv-body">
+        {hasInitialSnap && snap.symbol && (
+          <LeftToolbar
+            symbol={snap.symbol}
+            hideMobileDock
+            controller={{
+              tool: activeTool,
+              setTool: setRemoteTool,
+              magnet: effectiveMagnetMode,
+              setMagnet: (m) => setHostDrawingMode({ magnetMode: m }),
+              stay: effectiveStayInDrawing,
+              setStay: (v) => setHostDrawingMode({ stayInDrawing: v }),
+              locked: effectiveDrawingsLocked,
+              setLocked: (v) => setHostDrawingMode({ drawingsLocked: v }),
+              hidden: effectiveDrawingsHidden,
+              setHidden: (v) => setHostDrawingMode({ drawingsHidden: v }),
+              clearDrawings: (sym) => {
+                const commandId = createSyncCommandId();
+                const next = [
+                  ...pendingDrawingOpsRef.current,
+                  { commandId, kind: "clear" as const, symbol: sym, sentAt: Date.now() },
+                ];
+                pendingDrawingOpsRef.current = next;
+                setPendingDrawingOps(next);
+                syncDrawingsNow();
+                sendTrackedControl({ type: "clear-drawings", symbol: sym }, commandId);
+              },
+              undoDrawing: (sym) => sendTrackedControl({ type: "undo-drawing", symbol: sym }),
+              activeEmoji: effectiveActiveEmoji,
+              setEmoji: (e) => setHostDrawingMode({ activeEmoji: e }),
+              count: mergedDrawings.length,
+              rail: railState,
+              setRail: setRailState,
+              lastTool: lastToolMap,
+              setLastTool: (group, toolKey) =>
+                setLastToolMap((prev) => (prev[group] === toolKey ? prev : { ...prev, [group]: toolKey })),
+              favTools: favPrefs.tools,
+              favVisible: favPrefs.visible,
+              setFavVisible: (v) => updateRemoteFavorites({ fav: { visible: v } }),
+              toggleFavorite: toggleRemoteFavoriteTool,
+            }}
+          />
+        )}
 
       {/* Full-bleed edge-to-edge chart viewport */}
       <div
@@ -2802,7 +2852,30 @@ function RemoteChartInner() {
           <FavoritesBar
             controller={favController}
             onBrowseTools={() => setToolsSheetOpen(true)}
+            symbol={snap.symbol}
+            styleStore={drawingToolbarStore}
           />
+        )}
+
+        {hasInitialSnap && isFullscreen && !favPrefs.visible && (
+          <button
+            type="button"
+            data-testid="remote-fullscreen-fav-restore"
+            onClick={() => updateRemoteFavorites({ fav: { visible: true } })}
+            aria-label="Show favorites bar"
+            title="Show favorites bar"
+            style={{
+              top: "calc(env(safe-area-inset-top) + 10px)",
+              right: "calc(env(safe-area-inset-right) + 124px)",
+            }}
+            className={`absolute z-30 flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-xl shadow-md transition active:scale-[0.95] ${
+              pal.darkBg
+                ? "border-white/[0.12] bg-[#141418]/75 text-white/80 hover:bg-[#141418]/95 hover:text-amber-300"
+                : "border-black/[0.12] bg-[#faf7f2]/85 text-[#15130f]/80 hover:bg-[#faf7f2] hover:text-amber-600"
+            }`}
+          >
+            <I name="star" size={15} />
+          </button>
         )}
 
         {hasInitialSnap && isFullscreen && (
@@ -3614,6 +3687,7 @@ function RemoteChartInner() {
             </div>
           </footer>
         )}
+      </div>
       </div>
 
       {/* M4 Order Confirmation Sheet (Press-and-Hold 650ms) */}

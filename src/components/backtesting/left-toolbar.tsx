@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useBacktest } from "@/lib/backtesting/store";
+import { useBacktest, type ActiveTool } from "@/lib/backtesting/store";
 import { EMOJI_CHOICES } from "@/lib/backtesting/drawings/tools";
 import { getUiPrefs, setFavUI, setFavorites, setLastTool, setRail, useUiPrefs } from "@/lib/backtesting/ui-prefs";
 import { haptic } from "@/lib/haptics";
@@ -11,6 +11,32 @@ import { GROUPS, ITEM_BY_TOOL, SECTION_ORDER, SECTION_TITLES, isCursorTool, type
 import MobileSheet, { useCompactDock } from "./mobile-sheet";
 
 type Fly = { id: string; top: number; left: number; oy: number };
+
+export interface LeftToolbarController {
+  tool: ActiveTool;
+  setTool: (t: ActiveTool) => void;
+  magnet: "off" | "weak" | "strong";
+  setMagnet: (m: "off" | "weak" | "strong") => void;
+  stay: boolean;
+  setStay: (v: boolean) => void;
+  locked: boolean;
+  setLocked: (v: boolean) => void;
+  hidden: boolean;
+  setHidden: (v: boolean) => void;
+  clearDrawings: (symbol: string) => void;
+  undoDrawing: (symbol: string) => void;
+  activeEmoji: string;
+  setEmoji: (e: string) => void;
+  count: number;
+  rail: "open" | "hidden";
+  setRail: (r: "open" | "hidden") => void;
+  lastTool: Record<string, string>;
+  setLastTool: (group: string, tool: string) => void;
+  favTools: string[];
+  favVisible: boolean;
+  setFavVisible: (v: boolean) => void;
+  toggleFavorite: (tool: string) => void;
+}
 
 const MAGNET_MODES = [
   { id: "off", label: "Magnet off" },
@@ -35,7 +61,28 @@ export function toggleFavorite(tool: string) {
   }
 }
 
-export default function LeftToolbar({ symbol }: { symbol: string }) {
+export default function LeftToolbar({
+  symbol,
+  controller,
+  hideMobileDock = false,
+}: {
+  symbol: string;
+  controller?: LeftToolbarController;
+  hideMobileDock?: boolean;
+}) {
+  if (controller) {
+    return <LeftToolbarInner symbol={symbol} ctrl={controller} hideMobileDock={hideMobileDock} />;
+  }
+  return <ConnectedLeftToolbar symbol={symbol} hideMobileDock={hideMobileDock} />;
+}
+
+function ConnectedLeftToolbar({
+  symbol,
+  hideMobileDock,
+}: {
+  symbol: string;
+  hideMobileDock: boolean;
+}) {
   const tool = useBacktest((s) => s.activeDrawingTool);
   const setTool = useBacktest((s) => s.setActiveDrawingTool);
   const magnet = useBacktest((s) => s.magnetMode);
@@ -56,6 +103,75 @@ export default function LeftToolbar({ symbol }: { symbol: string }) {
   const lastTool = useUiPrefs((p) => p.lastTool);
   const favTools = useUiPrefs((p) => p.favTools);
   const favVisible = useUiPrefs((p) => p.fav.visible);
+  const setFavVisible = useCallback((v: boolean) => setFavUI({ visible: v }), []);
+
+  return (
+    <LeftToolbarInner
+      symbol={symbol}
+      hideMobileDock={hideMobileDock}
+      ctrl={{
+        tool,
+        setTool,
+        magnet,
+        setMagnet,
+        stay,
+        setStay,
+        locked,
+        setLocked,
+        hidden,
+        setHidden,
+        clearDrawings,
+        undoDrawing,
+        activeEmoji,
+        setEmoji,
+        count,
+        rail,
+        setRail,
+        lastTool,
+        setLastTool,
+        favTools,
+        favVisible,
+        setFavVisible,
+        toggleFavorite,
+      }}
+    />
+  );
+}
+
+function LeftToolbarInner({
+  symbol,
+  ctrl,
+  hideMobileDock,
+}: {
+  symbol: string;
+  ctrl: LeftToolbarController;
+  hideMobileDock: boolean;
+}) {
+  const {
+    tool,
+    setTool,
+    magnet,
+    setMagnet,
+    stay,
+    setStay,
+    locked,
+    setLocked,
+    hidden,
+    setHidden,
+    clearDrawings,
+    undoDrawing,
+    activeEmoji,
+    setEmoji,
+    count,
+    rail,
+    setRail: setRailMode,
+    lastTool,
+    setLastTool: saveLastTool,
+    favTools,
+    favVisible,
+    setFavVisible,
+    toggleFavorite: onToggleFav,
+  } = ctrl;
 
   const [open, setOpen] = useState<Fly | null>(null);
   const flyRef = useRef<HTMLDivElement>(null);
@@ -82,8 +198,8 @@ export default function LeftToolbar({ symbol }: { symbol: string }) {
   // Remember the last-used sub-tool per group — also when it was picked via a shortcut or the favorites bar.
   useEffect(() => {
     const it = tool ? ITEM_BY_TOOL.get(tool) : undefined;
-    if (it) setLastTool(it.group, it.tool);
-  }, [tool]);
+    if (it) saveLastTool(it.group, it.tool);
+  }, [tool, saveLastTool]);
 
   const openFly = (id: string, trigger: HTMLElement) => {
     triggerRef.current = trigger;
@@ -251,13 +367,13 @@ export default function LeftToolbar({ symbol }: { symbol: string }) {
           <div className="ej-lgroup">
             <button
               type="button" className={`ej-lbtn${favVisible ? " is-on" : ""}`} data-tip={favVisible ? "Hide favorites bar" : "Show favorites bar"} data-tip-side="right"
-              aria-label="Favorites bar" aria-pressed={favVisible} onClick={() => { haptic.selection(); setFavUI({ visible: !favVisible }); }}
+              aria-label="Favorites bar" aria-pressed={favVisible} onClick={() => { haptic.selection(); setFavVisible(!favVisible); }}
             >
               <I name="star" size={20} filled={favVisible} />
             </button>
           </div>
           <div className="ej-lgroup">
-            <button type="button" className="ej-lbtn" data-tip="Hide toolbar" data-tip-side="right" aria-label="Hide toolbar" onClick={() => { haptic.selection(); setOpen(null); setRail("hidden"); }}>
+            <button type="button" className="ej-lbtn" data-tip="Hide toolbar" data-tip-side="right" aria-label="Hide toolbar" onClick={() => { haptic.selection(); setOpen(null); setRailMode("hidden"); }}>
               <I name="sidebar" size={20} />
             </button>
           </div>
@@ -267,7 +383,7 @@ export default function LeftToolbar({ symbol }: { symbol: string }) {
       {/* Reveal tab (only when the rail is hidden) */}
       <button
         type="button" className="ej-rail-reveal" tabIndex={rail === "hidden" ? 0 : -1} aria-hidden={rail !== "hidden"}
-        data-tip="Show toolbar" data-tip-side="right" aria-label="Show toolbar" onClick={() => { haptic.selection(); setRail("open"); }}
+        data-tip="Show toolbar" data-tip-side="right" aria-label="Show toolbar" onClick={() => { haptic.selection(); setRailMode("open"); }}
       >
         <I name="chevronRight" size={14} />
       </button>
@@ -319,7 +435,7 @@ export default function LeftToolbar({ symbol }: { symbol: string }) {
                       type="button" className={`ej-fly-star${fav ? " is-on" : ""}`} aria-pressed={fav}
                       aria-label={fav ? `Remove ${it.label} from favorites` : `Add ${it.label} to favorites`}
                       data-tip={fav ? "Remove from favorites" : "Add to favorites"} data-tip-side="right"
-                      onClick={(e) => { e.stopPropagation(); toggleFavorite(it.tool); }}
+                      onClick={(e) => { e.stopPropagation(); onToggleFav(it.tool); }}
                     >
                       <I name="star" size={16} filled={fav} />
                     </button>
@@ -333,7 +449,7 @@ export default function LeftToolbar({ symbol }: { symbol: string }) {
     </div>
 
     {/* Mobile bottom dock — shows on phones (≤480px or pointer:coarse+small) */}
-    {mobile && (
+    {mobile && !hideMobileDock && (
       <div className="ej-mobile-dock" role="toolbar" aria-label="Drawing tools">
         <button type="button" className={`ej-dock-btn${isCursorTool(tool) ? " is-on" : ""}`} aria-label="Cursor" style={{ touchAction: "manipulation" }} onClick={() => { haptic.selection(); setTool("cursor"); }}>
           <I name="arrow" size={22} />
@@ -399,7 +515,7 @@ export default function LeftToolbar({ symbol }: { symbol: string }) {
             <button
               type="button" role="menuitem" className={`ej-sheet-row${favVisible ? " is-on" : ""}`}
               style={{ touchAction: "manipulation" }}
-              onClick={() => { haptic.selection(); setFavUI({ visible: !favVisible }); setDockMoreOpen(false); }}
+              onClick={() => { haptic.selection(); setFavVisible(!favVisible); setDockMoreOpen(false); }}
             >
               <I name="star" size={20} filled={favVisible} />
               <span style={{ flex: 1 }}>{favVisible ? "Hide favorites bar" : "Show favorites bar"}</span>
@@ -443,7 +559,7 @@ export default function LeftToolbar({ symbol }: { symbol: string }) {
                           className={`ej-sheet-star${fav ? " is-on" : ""}`}
                           aria-pressed={fav}
                           aria-label={fav ? `Remove ${it.label} from favorites` : `Add ${it.label} to favorites`}
-                          onClick={() => toggleFavorite(it.tool)}
+                          onClick={() => onToggleFav(it.tool)}
                         >
                           <I name="star" size={18} filled={fav} />
                         </button>
