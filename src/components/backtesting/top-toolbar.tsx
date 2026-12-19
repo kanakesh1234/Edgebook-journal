@@ -5,7 +5,6 @@ import { useBacktest } from "@/lib/backtesting/store";
 import { useApp } from "@/lib/store";
 import { resolveReplayStrategy } from "@/lib/strategies";
 import { formatCompactSizeLabel, resolvePropMetaFromConfig } from "@/lib/backtesting/prop-challenge";
-import { formatTimeWindowFooter, resolveWindowFromConfig } from "@/lib/backtesting/time-window";
 import { FirmLogo } from "@/components/lab/firm-logo";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import { CHART_LAYOUTS, type ChartLayoutId } from "@/lib/backtesting/layouts";
@@ -109,8 +108,6 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
   const setups = useApp((s) => s.settings.playbook ?? []);
   const strategy = resolveReplayStrategy(config?.strategyId, config?.strategyName, setups);
   const propMeta = resolvePropMetaFromConfig(config);
-  const dailyWindow = resolveWindowFromConfig(config);
-  const windowFooterLabel = formatTimeWindowFooter(dailyWindow);
   const instruments = useBacktest((s) => s.instruments);
   const active = useBacktest((s) => s.activeInstrument);
   const switchInstrument = useBacktest((s) => s.switchInstrument);
@@ -483,14 +480,6 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
       )}
       {mobile && <i className="tv-sep" />}
       <span className="tv-session-name" data-tip={config?.sessionName ?? "Session"}>{config?.sessionName ?? "Session"}</span>
-      {windowFooterLabel && (
-        <span
-          className="tv-strategy-tag tabular-nums"
-          title={`Daily replay window: ${windowFooterLabel}`}
-        >
-          <span>{windowFooterLabel}</span>
-        </span>
-      )}
       {strategy && (
         <span className="tv-strategy-tag" title={strategy.name}>
           <span className="tv-strategy-dot" style={{ backgroundColor: strategy.color }} />

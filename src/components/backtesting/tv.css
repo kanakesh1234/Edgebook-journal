@@ -41,10 +41,12 @@
   --tv-shadow: 0 6px 24px rgba(38, 34, 26, 0.16);
   --tv-input: #fffefb;
 }
-.tv-root *, .tv-root *::before, .tv-root *::after { box-sizing: border-box; }
-:where(.tv-root) button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
-:where(.tv-root) button:disabled { opacity: 0.4; cursor: not-allowed; }
-:where(.tv-root) :is(input, textarea) { font: inherit; color: inherit; }
+@layer base {
+  .tv-root *, .tv-root *::before, .tv-root *::after { box-sizing: border-box; }
+  :where(.tv-root) button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+  :where(.tv-root) button:disabled { opacity: 0.4; cursor: not-allowed; }
+  :where(.tv-root) :is(input, textarea) { font: inherit; color: inherit; }
+}
 
 /* ---------- layout ---------- */
 .tv-body { display: flex; flex: 1; min-height: 0; }

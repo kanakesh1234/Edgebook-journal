@@ -823,19 +823,7 @@ export default function CreateBacktestPage() {
     }
   }
 
-  // Hydrate last used firm & size on mount cleanly.
-  const hydratedPropRef = useRef(false);
-  useEffect(() => {
-    if (hydratedPropRef.current) return;
-    hydratedPropRef.current = true;
-    const saved = loadLastPropSelection();
-    if (!saved) return;
-    const firm = firmMetaById(saved.firmId);
-    if (firm && firmMatchesInstrumentScope(firm, propScope)) {
-      handleSelectFirm(saved.firmId, { preferredPresetId: saved.presetId, collapseAfter: true });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // New sessions start fresh without pre-filling previous prop firm, size, or rules.
 
   // Keep selected firm compatible when instruments change (e.g. NQ -> EURUSD hides futures firms).
   useEffect(() => {

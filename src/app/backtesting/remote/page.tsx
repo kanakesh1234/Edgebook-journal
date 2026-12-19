@@ -374,6 +374,8 @@ function RemoteChartInner() {
   const token = searchParams.get("t") ?? "";
 
   const [conn, setConn] = useState<RemoteConnectionState>(token ? "connecting" : "ended");
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const nativeFsEnteredRef = useRef(false);
   const [syncMode, setSyncMode] = useState<SyncTransportMode>("sse");
   const [revokeReason, setRevokeReason] = useState<SyncRevokeReason | null>(token ? null : "not_found");
   const [snap, setSnap] = useState<BacktestSyncSnapshot | null>(null);
@@ -2239,13 +2241,61 @@ function RemoteChartInner() {
     }
   };
 
-  const dockFavoritesAtTop = !compactDock && favPrefs.visible && !favPrefs.vertical && !favPrefs.pos;
+  const dockFavoritesAtTop = false;
   const stageCursor =
     activeTool === "eraser"
       ? "pointer"
       : activeTool !== "cursor" && !isCursorTool(activeTool)
         ? "crosshair"
         : undefined;
+
+  useEffect(() => {
+    const onFsChange = () => {
+      if (document.fullscreenElement) {
+        nativeFsEnteredRef.current = true;
+        setIsFullscreen(true);
+      } else if (nativeFsEnteredRef.current) {
+        nativeFsEnteredRef.current = false;
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      if (next) {
+        setStatusPopoverOpen(false);
+        setReadOnlyTooltipOpen(false);
+        setTfMenuOpen(false);
+        setSymMenuOpen(false);
+        setControlsDrawerOpen(false);
+        setTfSheetOpen(false);
+        setToolsSheetOpen(false);
+        setChecklistDrawerOpen(false);
+        try {
+          const el = document.documentElement;
+          if (el.requestFullscreen && !document.fullscreenElement) {
+            void el.requestFullscreen().catch(() => {});
+          }
+        } catch {
+          // Mobile Safari / restricted environments fall back to chrome-free chart mode
+        }
+      } else {
+        nativeFsEnteredRef.current = false;
+        try {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            void document.exitFullscreen().catch(() => {});
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  }, []);
 
   return (
     <div
@@ -2258,7 +2308,7 @@ function RemoteChartInner() {
       }}
     >
       {/* Dedicated Top Header Bar — keeps controls & TF switcher above chart without overlapping price labels */}
-      {hasInitialSnap && (
+      {hasInitialSnap && !isFullscreen && (
         <header
           data-testid="remote-top-header"
           data-remote-top-popover
@@ -2423,7 +2473,7 @@ function RemoteChartInner() {
             {/* Website-identical Timeframe Switcher */}
             <div ref={tfMenuRef} data-testid="remote-tf-switcher" className="relative flex items-center">
               {/* Desktop quick TF strip + grouped dropdown */}
-              <div className="hidden md:flex items-center gap-0.5 rounded-full border border-black/10 dark:border-white/[0.09] px-1 py-0.5">
+              <div className="hidden md:flex items-center gap-1 rounded-full border border-black/10 dark:border-white/[0.09] px-1.5 py-0.5">
                 {QUICK_TF.map((tf) => (
                   <button
                     key={tf}
@@ -2434,15 +2484,15 @@ function RemoteChartInner() {
                       setTfMenuOpen(false);
                       send({ type: "set-timeframe", timeframe: tf });
                     }}
-                    className={`h-7 rounded-full px-2 text-[11.5px] font-semibold transition ${
+                    className={`ej-num h-7 min-w-[30px] rounded-full px-2.5 text-[12px] font-semibold transition ${
                       snap.timeframe === tf
-                        ? "bg-[#2962ff] text-white"
+                        ? "bg-[#2962ff] text-white shadow-sm"
                         : pal.darkBg
-                          ? "text-white/70 hover:bg-white/[0.08] hover:text-white"
+                          ? "text-white/75 hover:bg-white/[0.08] hover:text-white"
                           : "text-[#15130f]/75 hover:bg-black/[0.06] hover:text-[#15130f]"
                     }`}
                   >
-                    {tf}
+                    {tf.replace("1D", "D")}
                   </button>
                 ))}
                 {!QUICK_TF.includes(snap.timeframe) && (
@@ -2652,6 +2702,22 @@ function RemoteChartInner() {
                 <span className="sr-only">{viewMode === "free" ? "Re-sync" : "Free Pan"}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              data-testid="remote-fullscreen-toggle"
+              onClick={toggleFullscreen}
+              aria-pressed={isFullscreen}
+              aria-label="Enter fullscreen chart mode"
+              title="Fullscreen chart"
+              className={`flex h-8 w-8 items-center justify-center rounded-full border transition active:scale-[0.96] ${
+                pal.darkBg
+                  ? "border-white/[0.1] bg-white/[0.05] text-white/85 hover:bg-white/[0.09]"
+                  : "border-black/[0.1] bg-black/[0.04] text-[#15130f]/85 hover:bg-black/[0.08]"
+              }`}
+            >
+              <I name="fullscreen" size={15} />
+            </button>
           </div>
         </header>
       )}
@@ -2727,15 +2793,36 @@ function RemoteChartInner() {
           </div>
         )}
 
-        {/* Mobile/floating Favorites Bar + Drawing Properties Bar + Inline Editors */}
-        {hasInitialSnap && favPrefs.visible && !dockFavoritesAtTop && (
+        {/* Movable Favorites Bar + Drawing Properties Bar + Inline Editors */}
+        {hasInitialSnap && favPrefs.visible && !dockFavoritesAtTop && !isFullscreen && (
           <FavoritesBar
             controller={favController}
             onBrowseTools={() => setToolsSheetOpen(true)}
           />
         )}
 
-        {hasInitialSnap && snap.symbol && (
+        {hasInitialSnap && isFullscreen && (
+          <button
+            type="button"
+            data-testid="remote-fullscreen-exit"
+            onClick={toggleFullscreen}
+            aria-label="Exit fullscreen chart mode"
+            title="Exit fullscreen"
+            style={{
+              top: "calc(env(safe-area-inset-top) + 10px)",
+              right: "calc(env(safe-area-inset-right) + 84px)",
+            }}
+            className={`absolute z-30 flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-xl shadow-md transition active:scale-[0.95] ${
+              pal.darkBg
+                ? "border-white/[0.12] bg-[#141418]/75 text-white/80 hover:bg-[#141418]/95 hover:text-white"
+                : "border-black/[0.12] bg-[#faf7f2]/85 text-[#15130f]/80 hover:bg-[#faf7f2] hover:text-[#15130f]"
+            }`}
+          >
+            <I name="fullscreenExit" size={15} />
+          </button>
+        )}
+
+        {hasInitialSnap && snap.symbol && !isFullscreen && (
           <DrawingToolbar symbol={snap.symbol} store={drawingToolbarStore} />
         )}
 
@@ -2820,7 +2907,7 @@ function RemoteChartInner() {
         )}
 
         {/* Open position live strip (1:1 with host open position + unrealized P&L + Live Coach R) */}
-        {hasInitialSnap && openPositionQty > 0 && conn !== "ended" && (
+        {hasInitialSnap && !isFullscreen && openPositionQty > 0 && conn !== "ended" && (
           <div
             data-testid="remote-position-strip"
             style={{ top: "10px", left: "12px" }}
@@ -2857,7 +2944,7 @@ function RemoteChartInner() {
         )}
 
         {/* Post-trade review chip when a trade just closed (tap to open full review) */}
-        {hasInitialSnap && openPositionQty === 0 && closedReview && conceptEnabled && conn !== "ended" && !checklistDrawerOpen && (
+        {hasInitialSnap && !isFullscreen && openPositionQty === 0 && closedReview && conceptEnabled && conn !== "ended" && !checklistDrawerOpen && (
           <button
             type="button"
             onClick={() => {
@@ -2879,7 +2966,7 @@ function RemoteChartInner() {
         )}
 
         {/* Single-instrument SMT hint (left-aligned, never overlaps right price scale) */}
-        {showSingleInstrumentSmtHint && openPositionQty === 0 && !closedReview && conn !== "ended" && (
+        {!isFullscreen && showSingleInstrumentSmtHint && openPositionQty === 0 && !closedReview && conn !== "ended" && (
           <div
             data-testid="remote-smt-hint"
             style={{ top: "10px", left: "12px" }}
@@ -2890,7 +2977,7 @@ function RemoteChartInner() {
         )}
 
         {/* Practice Mode floating Reveal & Compare pill */}
-        {isPracticeMode && conn !== "ended" && !selectedConcept && !checklistDrawerOpen && !controlsDrawerOpen && (
+        {!isFullscreen && isPracticeMode && conn !== "ended" && !selectedConcept && !checklistDrawerOpen && !controlsDrawerOpen && (
           <button
             type="button"
             onClick={() => send({ type: "set-practice-reveal", revealed: !conceptOverlay?.practiceRevealed })}
@@ -2946,7 +3033,7 @@ function RemoteChartInner() {
         )}
 
         {/* Compact active SMT feedback profile strip with 1-tap Reset */}
-        {conceptOverlayVisible && conn !== "ended" && !selectedConcept && !checklistDrawerOpen && !controlsDrawerOpen && !orderBanner && !cmdNotice && (
+        {!isFullscreen && conceptOverlayVisible && conn !== "ended" && !selectedConcept && !checklistDrawerOpen && !controlsDrawerOpen && !orderBanner && !cmdNotice && (
           <div
             style={{
               bottom: "calc(env(safe-area-inset-bottom) + 84px)",
@@ -3470,220 +3557,56 @@ function RemoteChartInner() {
             ) : null}
           </section>
         )}
-        {/* Floating Apple Control Dock — centered 16px above safe-area bottom, max 360px wide */}
-        {conn !== "ended" && snap && (
+        {/* Floating Order Strip (only when desktop host enables orders and not in fullscreen) */}
+        {conn !== "ended" && snap && ordersAllowed && !isFullscreen && (
           <footer
             data-testid="remote-bottom-dock"
-            onPointerEnter={() => {
-              dockTouchedRef.current = true;
-              wakeDock();
-            }}
-            onPointerLeave={() => {
-              dockTouchedRef.current = false;
-              cancelLongPress();
-            }}
-            onPointerDown={() => {
-              dockTouchedRef.current = true;
-              wakeDock();
-            }}
-            onPointerUp={() => {
-              dockTouchedRef.current = false;
-              cancelLongPress();
-            }}
-            onPointerCancel={() => {
-              dockTouchedRef.current = false;
-              cancelLongPress();
-            }}
             style={{
               bottom: "calc(env(safe-area-inset-bottom) + 16px)",
-              opacity: dockAutoHidden ? 0.25 : 1,
-              transform: dockAutoHidden && !reducedMotion ? "translateY(8px)" : "translateY(0)",
-              transition: reducedMotion
-                ? "opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1)"
-                : "opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)",
             }}
             className="pointer-events-none fixed inset-x-0 z-20 flex flex-col items-center gap-2 px-4"
           >
-            {dockTooltip && (
-              <div
-                role="tooltip"
-                className="rounded-full border border-white/[0.08] bg-[#141418]/90 px-3 py-1 text-[11px] font-medium text-white/90 backdrop-blur-xl shadow-lg"
+            <div className="pointer-events-auto flex w-full max-w-[360px] items-center justify-center gap-1.5 rounded-full border border-white/[0.08] bg-[#141418]/72 p-1 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.42)]">
+              <button
+                type="button"
+                disabled={!canTradeNow}
+                onClick={() => setOrderSheetAction("buy")}
+                data-testid="remote-btn-buy"
+                className="flex h-11 flex-1 items-center justify-center rounded-full bg-emerald-500/18 text-[12px] font-semibold text-emerald-200 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
               >
-                {dockTooltip}
-              </div>
-            )}
-
-            {ordersAllowed && (
-              <div className="pointer-events-auto flex w-full max-w-[360px] items-center justify-center gap-1.5 rounded-full border border-white/[0.08] bg-[#141418]/72 p-1 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.42)]">
+                {isSendingOrder ? "…" : "Buy"}
+              </button>
+              <button
+                type="button"
+                disabled={!canTradeNow}
+                onClick={() => setOrderSheetAction("sell")}
+                data-testid="remote-btn-sell"
+                className="flex h-11 flex-1 items-center justify-center rounded-full bg-rose-500/18 text-[12px] font-semibold text-rose-200 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
+              >
+                {isSendingOrder ? "…" : "Sell"}
+              </button>
+              {openPositionQty >= 2 && (
                 <button
                   type="button"
                   disabled={!canTradeNow}
-                  onClick={() => setOrderSheetAction("buy")}
-                  data-testid="remote-btn-buy"
-                  className="flex h-11 flex-1 items-center justify-center rounded-full bg-emerald-500/18 text-[12px] font-semibold text-emerald-200 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
+                  onClick={() => setOrderSheetAction("partial_close")}
+                  data-testid="remote-btn-partial"
+                  className="flex h-11 items-center justify-center rounded-full bg-amber-500/15 px-3 text-[11.5px] font-medium text-amber-200 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
                 >
-                  {isSendingOrder ? "…" : "Buy"}
+                  Partial
                 </button>
+              )}
+              {openPositionQty > 0 && (
                 <button
                   type="button"
                   disabled={!canTradeNow}
-                  onClick={() => setOrderSheetAction("sell")}
-                  data-testid="remote-btn-sell"
-                  className="flex h-11 flex-1 items-center justify-center rounded-full bg-rose-500/18 text-[12px] font-semibold text-rose-200 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
+                  onClick={() => setOrderSheetAction("close")}
+                  data-testid="remote-btn-close"
+                  className="flex h-11 items-center justify-center rounded-full bg-white/[0.08] px-3 text-[11.5px] font-medium text-white/90 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
                 >
-                  {isSendingOrder ? "…" : "Sell"}
+                  Close
                 </button>
-                {openPositionQty >= 2 && (
-                  <button
-                    type="button"
-                    disabled={!canTradeNow}
-                    onClick={() => setOrderSheetAction("partial_close")}
-                    data-testid="remote-btn-partial"
-                    className="flex h-11 items-center justify-center rounded-full bg-amber-500/15 px-3 text-[11.5px] font-medium text-amber-200 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
-                  >
-                    Partial
-                  </button>
-                )}
-                {openPositionQty > 0 && (
-                  <button
-                    type="button"
-                    disabled={!canTradeNow}
-                    onClick={() => setOrderSheetAction("close")}
-                    data-testid="remote-btn-close"
-                    className="flex h-11 items-center justify-center rounded-full bg-white/[0.08] px-3 text-[11.5px] font-medium text-white/90 transition-[background-color,transform] duration-[120ms] active:scale-[0.96] disabled:opacity-35"
-                  >
-                    Close
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Main 56px Translucent Dock Pill */}
-            <div className="pointer-events-auto flex h-[56px] w-full max-w-[360px] items-center justify-between rounded-full border border-white/[0.08] bg-[#141418]/72 px-1.5 backdrop-blur-2xl shadow-[0_14px_40px_rgba(0,0,0,0.5)]">
-              <button
-                type="button"
-                onClick={() => send({ type: "jump-concept", direction: "prev", filter: jumpFilter })}
-                onPointerDown={() => startLongPress("Skip back")}
-                onPointerUp={cancelLongPress}
-                onPointerCancel={cancelLongPress}
-                title="Skip back"
-                aria-label="Skip back"
-                data-testid="remote-btn-prev-concept"
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/85 transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:bg-white/[0.08] hover:text-white active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
-              >
-                <ResolveRemoteIcon name="skipBack" size={20} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => send({ type: "step-back" })}
-                onPointerDown={() => startLongPress("Previous bar")}
-                onPointerUp={cancelLongPress}
-                onPointerCancel={cancelLongPress}
-                title="Previous bar"
-                aria-label="Previous bar"
-                data-testid="remote-btn-step-back"
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/85 transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:bg-white/[0.08] hover:text-white active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
-              >
-                <ResolveRemoteIcon name="prevBar" size={20} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => send({ type: "toggle-play" })}
-                onPointerDown={() => startLongPress(snap.playing ? "Pause" : "Play")}
-                onPointerUp={cancelLongPress}
-                onPointerCancel={cancelLongPress}
-                aria-label={snap.playing ? "Pause" : "Play"}
-                title={snap.playing ? "Pause" : "Play"}
-                data-testid="remote-btn-play"
-                className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#EAB308] text-[#0B0B0F] shadow-[0_2px_12px_rgba(234,179,8,0.35)] transition-[transform,filter] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:brightness-105 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
-              >
-                <span
-                  className={`absolute inset-0 flex items-center justify-center transition-all duration-180 ease-[cubic-bezier(0.2,0.8,0.2,1)] ${
-                    snap.playing ? "scale-75 opacity-0" : "scale-100 opacity-100"
-                  }`}
-                >
-                  <ResolveRemoteIcon name="play" size={20} />
-                </span>
-                <span
-                  className={`absolute inset-0 flex items-center justify-center transition-all duration-180 ease-[cubic-bezier(0.2,0.8,0.2,1)] ${
-                    snap.playing ? "scale-100 opacity-100" : "scale-75 opacity-0"
-                  }`}
-                >
-                  <ResolveRemoteIcon name="pause" size={20} />
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => send({ type: "step-fwd" })}
-                onPointerDown={() => startLongPress("Next bar")}
-                onPointerUp={cancelLongPress}
-                onPointerCancel={cancelLongPress}
-                title="Next bar"
-                aria-label="Next bar"
-                data-testid="remote-btn-step-fwd"
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/85 transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:bg-white/[0.08] hover:text-white active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
-              >
-                <ResolveRemoteIcon name="nextBar" size={20} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => send({ type: "jump-concept", direction: "next", filter: jumpFilter })}
-                onPointerDown={() => startLongPress("Skip forward")}
-                onPointerUp={cancelLongPress}
-                onPointerCancel={cancelLongPress}
-                title="Skip forward"
-                aria-label="Skip forward"
-                data-testid="remote-btn-next-concept"
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/85 transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:bg-white/[0.08] hover:text-white active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
-              >
-                <ResolveRemoteIcon name="skipFwd" size={20} />
-              </button>
-
-              <span aria-hidden className="hidden min-[360px]:block h-5 w-px shrink-0 bg-white/[0.08]" />
-
-              <button
-                type="button"
-                onClick={cycleSpeed}
-                onPointerDown={() => startLongPress("Replay speed")}
-                onPointerUp={cancelLongPress}
-                onPointerCancel={cancelLongPress}
-                aria-label="Change replay speed"
-                title="Cycle replay speed"
-                data-testid="remote-btn-speed"
-                className="hidden min-[360px]:inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-full px-1.5 text-[12px] font-medium tabular-nums text-white/55 transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:bg-white/[0.06] hover:text-white/92 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308]"
-              >
-                {snap.speed}×
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setControlsDrawerOpen((o) => !o);
-                  setChecklistDrawerOpen(false);
-                  setTfSheetOpen(false);
-                  setToolsSheetOpen(false);
-                  setTfMenuOpen(false);
-                  setSelectedConceptId(null);
-                }}
-                onPointerDown={() => startLongPress("Controls & settings")}
-                onPointerUp={cancelLongPress}
-                onPointerCancel={cancelLongPress}
-                aria-expanded={controlsDrawerOpen}
-                aria-label="More controls"
-                title="More controls"
-                data-testid="remote-controls-toggle"
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-[background-color,transform,color] duration-[120ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EAB308] ${
-                  controlsDrawerOpen
-                    ? "bg-[#EAB308]/16 text-[#FDE047]"
-                    : "text-white/75 hover:bg-white/[0.08] hover:text-white/92"
-                }`}
-              >
-                <ResolveRemoteIcon name="more" size={20} />
-              </button>
+              )}
             </div>
           </footer>
         )}
