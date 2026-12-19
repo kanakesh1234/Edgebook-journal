@@ -24,6 +24,10 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
+import "@/components/backtesting/tv.css";
+import "@/components/backtesting/ej.css";
+import "@/components/backtesting/ej-tools.css";
+import "@/components/backtesting/ej-responsive.css";
 import {
   backtestSyncTransport,
   createSyncCommandId,
@@ -34,6 +38,7 @@ import {
   type RemoteOrderAction,
   type RemoteOrderRequest,
   type RemoteOrderResult,
+  type SyncFavoritesPrefs,
   type SyncRevokeReason,
   type SyncTransportMode,
 } from "@/lib/backtesting/sync-transport";
@@ -46,6 +51,20 @@ import { CATALOG, compute } from "@/lib/backtesting/indicators";
 import { candleIdxAtOrBefore } from "@/lib/backtesting/engine/candle-aggregator";
 import { DrawingsPrimitive } from "@/components/backtesting/drawings/primitive";
 import { Projector, timeframeSeconds } from "@/components/backtesting/drawings/projector";
+import { DrawingController, type DrawingControllerStore } from "@/components/backtesting/drawings/controller";
+import { TOOLS, EMOJI_CHOICES } from "@/lib/backtesting/drawings/tools";
+import { snapPriceToTick } from "@/lib/backtesting/live-tick";
+import FavoritesBar, { type FavoritesBarController } from "@/components/backtesting/favorites-bar";
+import DrawingToolbar, { type DrawingToolbarStore } from "@/components/backtesting/drawing-toolbar";
+import { DEFAULT_FAVORITES, type FavUI } from "@/lib/backtesting/ui-prefs";
+import { GROUPS, ITEM_BY_TOOL, isCursorTool } from "@/components/backtesting/tool-catalog";
+import { QUICK_TF, TF_GROUPS, tfName } from "@/lib/backtesting/timeframes-ui";
+import MobileSheet, { useCompactDock } from "@/components/backtesting/mobile-sheet";
+import ToastHost, { toast } from "@/components/backtesting/ej-toast";
+import TooltipLayer from "@/components/backtesting/ej-tooltip";
+import { I } from "@/components/backtesting/tv-icons";
+import { useOutside } from "@/components/backtesting/tv-ui";
+import { uid } from "@/lib/utils";
 import { ConceptOverlayPrimitive } from "@/components/backtesting/concept-engine/overlay-primitive";
 import ConceptLearnPopover from "@/components/backtesting/concept-engine/concept-learn-popover";
 import SmtFeedbackControls, { type SmtFeedbackSubmitPayload } from "@/components/backtesting/concept-engine/smt-feedback-controls";
@@ -61,11 +80,76 @@ import {
   candleColorsFor,
   paletteFor,
 } from "@/lib/backtesting/appearance";
-import type { ChartType, Timeframe } from "@/lib/backtesting/types";
+import { TIMEFRAMES, type ChartType, type DrawingObject, type DrawingToolType, type Timeframe } from "@/lib/backtesting/types";
+import type { ActiveTool } from "@/lib/backtesting/store";
 import type { CandleData } from "@/lib/backtesting/data/types";
 
 const SPEEDS: number[] = [1, 2, 5, 10, 20];
-const TIMEFRAMES: Timeframe[] = ["1m", "5m", "15m", "1h", "4h", "1D"];
+const DEFAULT_REMOTE_FAV_UI: FavUI = {
+  visible: true,
+  vertical: false,
+  compact: false,
+  autoHide: false,
+  pos: null,
+};
+
+type PendingDrawingOp =
+  | { commandId: string; kind: "add"; symbol: string; drawing: DrawingObject; sentAt: number }
+  | { commandId: string; kind: "update"; symbol: string; drawingId: string; patch: Partial<DrawingObject>; sentAt: number }
+  | { commandId: string; kind: "remove"; symbol: string; drawingId: string; sentAt: number }
+  | { commandId: string; kind: "clear"; symbol: string; sentAt: number };
+
+type DragDraft = {
+  symbol: string;
+  id: string;
+  drawing: DrawingObject;
+  beganHistory: boolean;
+  lastSentAt: number;
+};
+
+type PendingField<T> = { value: T; commandId: string; expiresAt: number };
+type PendingModes = {
+  magnetMode?: PendingField<"off" | "weak" | "strong">;
+  stayInDrawing?: PendingField<boolean>;
+  activeEmoji?: PendingField<string>;
+  drawingsLocked?: PendingField<boolean>;
+  drawingsHidden?: PendingField<boolean>;
+};
+
+const clampCoord = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+function coordLabelsFor(d: DrawingObject): string[] {
+  if (d.type === "long-position" || d.type === "short-position") {
+    return d.points.map((_, i) => (i === 0 ? "Entry" : i === 1 ? "Profit" : "Stop"));
+  }
+  if (d.points.length <= 1) return ["Price"];
+  return d.points.map((_, i) => `Point ${i + 1}`);
+}
+
+function mergeRemoteDrawings(
+  base: DrawingObject[],
+  symbol: string,
+  ops: PendingDrawingOp[],
+  dragDraft: DragDraft | null,
+): DrawingObject[] {
+  let list = [...base];
+  for (const op of ops) {
+    if (op.symbol !== symbol) continue;
+    if (op.kind === "clear") {
+      list = [];
+    } else if (op.kind === "add") {
+      if (!list.some((x) => x.id === op.drawing.id)) list.push(op.drawing);
+    } else if (op.kind === "update") {
+      list = list.map((x) => (x.id === op.drawingId ? { ...x, ...op.patch } : x));
+    } else if (op.kind === "remove") {
+      list = list.filter((x) => x.id !== op.drawingId);
+    }
+  }
+  if (dragDraft && dragDraft.symbol === symbol) {
+    list = list.map((x) => (x.id === dragDraft.id ? dragDraft.drawing : x));
+  }
+  return list;
+}
 const DENSITY_OPTIONS: { id: DensityMode; label: string }[] = [
   { id: "minimal", label: "Minimal" },
   { id: "normal", label: "Normal" },
@@ -301,11 +385,15 @@ function RemoteChartInner() {
   const [cmdNotice, setCmdNotice] = useState<string | null>(null);
   const [reconnectNonce, setReconnectNonce] = useState(0);
 
-  // M3 + M4 Drawers & Concept Interaction
+  const compactDock = useCompactDock();
   const [selectedConceptId, setSelectedConceptId] = useState<string | null>(null);
   const [seenExampleIds, setSeenExampleIds] = useState<string[]>([]);
   const [checklistDrawerOpen, setChecklistDrawerOpen] = useState(false);
   const [controlsDrawerOpen, setControlsDrawerOpen] = useState(false);
+  const [tfMenuOpen, setTfMenuOpen] = useState(false);
+  const [tfSheetOpen, setTfSheetOpen] = useState(false);
+  const [symMenuOpen, setSymMenuOpen] = useState(false);
+  const [toolsSheetOpen, setToolsSheetOpen] = useState(false);
   const [jumpFilter, setJumpFilter] = useState<ConceptJumpFilter>("all");
   const [jumpTimeInput, setJumpTimeInput] = useState("09:30");
   const [dismissedReviewId, setDismissedReviewId] = useState<string | null>(null);
@@ -314,12 +402,52 @@ function RemoteChartInner() {
   const [dockAutoHidden, setDockAutoHidden] = useState(false);
   const [dockTooltip, setDockTooltip] = useState<string | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const tfMenuRef = useRef<HTMLDivElement>(null);
+  const symMenuRef = useRef<HTMLDivElement>(null);
+  useOutside(tfMenuRef, tfMenuOpen, () => setTfMenuOpen(false));
+  useOutside(symMenuRef, symMenuOpen, () => setSymMenuOpen(false));
   const panActiveRef = useRef(false);
   const panStartRef = useRef<{ x: number; y: number } | null>(null);
   const dockTouchedRef = useRef(false);
   const autoHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dockTooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Interactive drawing + synced favorites bar state
+  const [activeTool, setActiveToolState] = useState<ActiveTool>("cursor");
+  const activeToolRef = useRef<ActiveTool>("cursor");
+  const [selectedDrawingId, setSelectedDrawingIdState] = useState<string | null>(null);
+  const selectedDrawingIdRef = useRef<string | null>(null);
+  const [pendingDrawingOps, setPendingDrawingOps] = useState<PendingDrawingOp[]>([]);
+  const pendingDrawingOpsRef = useRef<PendingDrawingOp[]>([]);
+  const dragDraftRef = useRef<DragDraft | null>(null);
+  const pendingBeginHistoryRef = useRef(false);
+  const [pendingFav, setPendingFav] = useState<{
+    commandId: string;
+    tools?: string[];
+    fav?: Partial<FavUI>;
+    expiresAt: number;
+  } | null>(null);
+  const pendingFavRef = useRef(pendingFav);
+  pendingFavRef.current = pendingFav;
+  const [pendingModes, setPendingModes] = useState<PendingModes>({});
+  const pendingModesRef = useRef<PendingModes>({});
+  pendingModesRef.current = pendingModes;
+  const [pendingToolStyles, setPendingToolStyles] = useState<{
+    commandId: string;
+    expiresAt: number;
+    styles: Partial<Record<DrawingToolType, Partial<DrawingObject>>>;
+  } | null>(null);
+  const [textEdit, setTextEdit] = useState<{ id: string; x: number; y: number; value: string } | null>(null);
+  const textEditOpenedAtRef = useRef(0);
+  const [priceEdit, setPriceEdit] = useState<{
+    id: string;
+    title: string;
+    x: number;
+    y: number;
+    labels: string[];
+    values: string[];
+  } | null>(null);
 
   // M4 Safe Order Execution state
   const [orderSheetAction, setOrderSheetAction] = useState<RemoteOrderAction | null>(null);
@@ -341,6 +469,9 @@ function RemoteChartInner() {
   const seriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
   const seriesTypeRef = useRef<ChartType | null>(null);
   const primitiveRef = useRef<DrawingsPrimitive | null>(null);
+  const projRef = useRef<Projector | null>(null);
+  const controllerRef = useRef<DrawingController | null>(null);
+  const detachControllerRef = useRef<(() => void) | null>(null);
   const conceptPrimitiveRef = useRef<ConceptOverlayPrimitive | null>(null);
   const markersRef = useRef<{ setMarkers: (m: SeriesMarker<Time>[]) => void } | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
@@ -350,6 +481,13 @@ function RemoteChartInner() {
   const clientIdRef = useRef<string>("");
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const orderBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const symbolRef = useRef<string>("");
+  symbolRef.current = snap?.symbol ?? "";
+  const drawingControllerStoreRef = useRef<DrawingControllerStore | null>(null);
+  const flushDragDraftRef = useRef<((symbol: string, drawingId: string) => void) | null>(null);
+  const editTextCbRef = useRef<((id: string) => void) | null>(null);
+  const editDrawingCbRef = useRef<((id: string) => void) | null>(null);
+  const syncDrawingsNowRef = useRef<(() => void) | null>(null);
 
   // Authoritative merged state & incremental update metadata
   const stateRef = useRef<BacktestSyncSnapshot | null>(null);
@@ -558,8 +696,8 @@ function RemoteChartInner() {
         return;
       }
       if (res.status === "not_found") {
-        if (attempt < 2) {
-          retryTimer = setTimeout(() => { void connectWithRetry(attempt + 1); }, 600 * (attempt + 1));
+        if (attempt < 6) {
+          retryTimer = setTimeout(() => { void connectWithRetry(attempt + 1); }, 400 * (attempt + 1));
           return;
         }
         setRevokeReason("not_found");
@@ -715,7 +853,7 @@ function RemoteChartInner() {
         vertLine: { color: initPal.crosshair, width: 1, style: LineStyle.Dashed, labelBackgroundColor: initPal.crosshairLabel },
         horzLine: { color: initPal.crosshair, width: 1, style: LineStyle.Dashed, labelBackgroundColor: initPal.crosshairLabel },
       },
-      rightPriceScale: { borderColor: initPal.border, scaleMargins: { top: 0.14, bottom: 0.1 }, minimumWidth: 68 },
+      rightPriceScale: { borderColor: initPal.border, scaleMargins: { top: 0.14, bottom: 0.1 }, minimumWidth: 76, entireTextOnly: true },
       localization: { timeFormatter: (t: Time) => fmtTick.full.format(toDate(t)) },
       timeScale: {
         tickMarkFormatter: nyTickMark,
@@ -739,13 +877,26 @@ function RemoteChartInner() {
     const enterFreePan = () => {
       if (viewModeRef.current === "sync") setViewMode("free");
     };
+    const isDrawingBusy = () =>
+      activeToolRef.current !== "cursor" ||
+      Boolean(controllerRef.current?.isCreating) ||
+      Boolean(controllerRef.current?.isDragging);
     const onPointerDown = (e: PointerEvent) => {
+      if (isDrawingBusy()) {
+        dragging = false;
+        moved = false;
+        return;
+      }
       dragging = true;
       moved = false;
       startX = e.clientX;
       startY = e.clientY;
     };
     const onPointerMove = (e: PointerEvent) => {
+      if (isDrawingBusy()) {
+        dragging = false;
+        return;
+      }
       if (!dragging) return;
       if (Math.hypot(e.clientX - startX, e.clientY - startY) > 6) {
         moved = true;
@@ -755,11 +906,12 @@ function RemoteChartInner() {
     const onPointerUp = (e: PointerEvent) => {
       const wasTap = dragging && !moved;
       dragging = false;
-      if (!wasTap) return;
+      if (!wasTap || isDrawingBusy()) return;
       const rect = el.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
       if (x < 0 || y < 0 || x > rect.width || y > rect.height) return;
+      if (controllerRef.current?.hitAt({ x, y })) return;
       const hit = conceptPrimitiveRef.current?.hitTestConcept(x, y) ?? null;
       if (hit) {
         setSelectedConceptId(hit.id);
@@ -791,6 +943,10 @@ function RemoteChartInner() {
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
       el.removeEventListener("wheel", onWheel);
+      detachControllerRef.current?.();
+      detachControllerRef.current = null;
+      controllerRef.current = null;
+      projRef.current = null;
       ro.disconnect();
       chart.remove();
       chartRef.current = null;
@@ -861,6 +1017,10 @@ function RemoteChartInner() {
     let recreatedSeries = false;
     if (!seriesRef.current || seriesTypeRef.current !== snap.chartType) {
       recreatedSeries = true;
+      detachControllerRef.current?.();
+      detachControllerRef.current = null;
+      controllerRef.current = null;
+      projRef.current = null;
       if (seriesRef.current) {
         try { chart.removeSeries(seriesRef.current); } catch { /* ignore */ }
       }
@@ -933,9 +1093,57 @@ function RemoteChartInner() {
       });
       series.attachPrimitive(conceptPrimitive);
 
+      const containerEl = containerRef.current;
+      if (containerEl) {
+        const controller = new DrawingController({
+          container: containerEl,
+          chart,
+          series,
+          proj,
+          primitive,
+          getSymbol: () => symbolRef.current,
+          getTick: () => tickRef.current,
+          getStore: () =>
+            drawingControllerStoreRef.current ?? {
+              drawings: {},
+              activeDrawingTool: "cursor",
+              selectedDrawingId: null,
+              toolStyles: {},
+              magnetMode: "off",
+              stayInDrawing: false,
+              activeEmoji: EMOJI_CHOICES[0] ?? "🎯",
+              drawingsLocked: false,
+              drawingsHidden: false,
+              selectingBar: false,
+              addDrawing: () => {},
+              updateDrawing: () => {},
+              beginDrawingEdit: () => {},
+              removeDrawing: () => {},
+              removeTempDrawings: () => {},
+              undoDrawing: () => {},
+              redoDrawing: () => {},
+              selectDrawing: () => {},
+              setActiveDrawingTool: () => {},
+              setSelectingBar: () => {},
+              setScale: () => {},
+            },
+          onFinishDrag: (sym, drawingId) => flushDragDraftRef.current?.(sym, drawingId),
+          getEnv: () => {
+            const { w, h } = proj.paneSize();
+            return { proj, w, h, tick: tickRef.current, pointValue: pointValueRef.current, dark: darkBgRef.current };
+          },
+          editText: (id) => editTextCbRef.current?.(id),
+          editDrawing: (id) => editDrawingCbRef.current?.(id),
+          pickBar: () => {},
+        });
+        detachControllerRef.current = controller.attach();
+        controllerRef.current = controller;
+      }
+
       seriesRef.current = series;
       seriesTypeRef.current = snap.chartType;
       primitiveRef.current = primitive;
+      projRef.current = proj;
       conceptPrimitiveRef.current = conceptPrimitive;
       markersRef.current = null;
       priceLinesRef.current = [];
@@ -1032,12 +1240,7 @@ function RemoteChartInner() {
       }
     }
 
-    primitiveRef.current?.set({
-      drawings: snap.drawings ?? [],
-      selectedId: null,
-      hidden: Boolean(snap.drawingsHidden),
-    });
-    primitiveRef.current?.repaint();
+    syncDrawingsNowRef.current?.();
 
     // M3 Concept Engine overlay
     const overlay = snap.conceptOverlay ?? null;
@@ -1377,6 +1580,525 @@ function RemoteChartInner() {
     [token, conn, flashNotice],
   );
 
+  const sendTrackedControl = useCallback(
+    (control: Parameters<typeof backtestSyncTransport.sendControl>[1], explicitCommandId?: string) => {
+      if (!token || conn === "ended") return "";
+      const commandId = explicitCommandId ?? createSyncCommandId();
+      void backtestSyncTransport
+        .sendControl(token, control, {
+          clientId: clientIdRef.current || undefined,
+          commandId,
+          mode: syncModeRef.current,
+        })
+        .then((res) => {
+          if (!res.ok && res.message) flashNotice(res.message);
+        });
+      return commandId;
+    },
+    [token, conn, flashNotice],
+  );
+
+  // Reconcile optimistic drawing / favorite / mode commands once host acknowledges them
+  useEffect(() => {
+    if (!snap) return;
+    const acked = new Set(snap.appliedCommandIds ?? []);
+    const now = Date.now();
+    if (pendingDrawingOpsRef.current.length > 0) {
+      const nextOps = pendingDrawingOpsRef.current.filter(
+        (op) => !acked.has(op.commandId) && now - op.sentAt < 6000,
+      );
+      if (nextOps.length !== pendingDrawingOpsRef.current.length) {
+        pendingDrawingOpsRef.current = nextOps;
+        setPendingDrawingOps(nextOps);
+      }
+    }
+    if (pendingFavRef.current && (acked.has(pendingFavRef.current.commandId) || now > pendingFavRef.current.expiresAt)) {
+      pendingFavRef.current = null;
+      setPendingFav(null);
+    }
+    setPendingToolStyles((cur) => (cur && (acked.has(cur.commandId) || now > cur.expiresAt) ? null : cur));
+    setPendingModes((prev) => {
+      let changed = false;
+      const next: PendingModes = { ...prev };
+      if (prev.magnetMode && (acked.has(prev.magnetMode.commandId) || now > prev.magnetMode.expiresAt)) {
+        delete next.magnetMode;
+        changed = true;
+      }
+      if (prev.stayInDrawing && (acked.has(prev.stayInDrawing.commandId) || now > prev.stayInDrawing.expiresAt)) {
+        delete next.stayInDrawing;
+        changed = true;
+      }
+      if (prev.activeEmoji && (acked.has(prev.activeEmoji.commandId) || now > prev.activeEmoji.expiresAt)) {
+        delete next.activeEmoji;
+        changed = true;
+      }
+      if (prev.drawingsLocked && (acked.has(prev.drawingsLocked.commandId) || now > prev.drawingsLocked.expiresAt)) {
+        delete next.drawingsLocked;
+        changed = true;
+      }
+      if (prev.drawingsHidden && (acked.has(prev.drawingsHidden.commandId) || now > prev.drawingsHidden.expiresAt)) {
+        delete next.drawingsHidden;
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [snap]);
+
+  const effectiveMagnetMode = pendingModes.magnetMode?.value ?? snap?.magnetMode ?? "off";
+  const effectiveStayInDrawing = pendingModes.stayInDrawing?.value ?? snap?.stayInDrawing ?? false;
+  const effectiveActiveEmoji = pendingModes.activeEmoji?.value ?? snap?.activeEmoji ?? (EMOJI_CHOICES[0] ?? "🎯");
+  const effectiveDrawingsLocked = pendingModes.drawingsLocked?.value ?? Boolean(snap?.drawingsLocked);
+  const effectiveDrawingsHidden = pendingModes.drawingsHidden?.value ?? Boolean(snap?.drawingsHidden);
+  const effectiveDrawingsHiddenRef = useRef(effectiveDrawingsHidden);
+  effectiveDrawingsHiddenRef.current = effectiveDrawingsHidden;
+
+  const effectiveToolStyles = useMemo(
+    () => ({
+      ...(snap?.toolStyles ?? {}),
+      ...(pendingToolStyles?.styles ?? {}),
+    }),
+    [snap?.toolStyles, pendingToolStyles],
+  );
+
+  const favPrefs = useMemo<SyncFavoritesPrefs>(() => {
+    const base = snap?.favorites;
+    return {
+      tools: pendingFav?.tools ?? (base?.tools?.length ? base.tools : [...DEFAULT_FAVORITES]),
+      visible: pendingFav?.fav?.visible ?? base?.visible ?? DEFAULT_REMOTE_FAV_UI.visible,
+      vertical: pendingFav?.fav?.vertical ?? base?.vertical ?? DEFAULT_REMOTE_FAV_UI.vertical,
+      compact: pendingFav?.fav?.compact ?? base?.compact ?? DEFAULT_REMOTE_FAV_UI.compact,
+      autoHide: pendingFav?.fav?.autoHide ?? base?.autoHide ?? DEFAULT_REMOTE_FAV_UI.autoHide,
+      pos: pendingFav?.fav && "pos" in pendingFav.fav ? (pendingFav.fav.pos ?? null) : (base?.pos ?? DEFAULT_REMOTE_FAV_UI.pos),
+    };
+  }, [snap?.favorites, pendingFav]);
+
+  const mergedDrawings = useMemo(
+    () => mergeRemoteDrawings(snap?.drawings ?? [], snap?.symbol ?? "", pendingDrawingOps, dragDraftRef.current),
+    [snap?.drawings, snap?.symbol, pendingDrawingOps],
+  );
+
+  const syncDrawingsNow = useCallback(() => {
+    const sym = symbolRef.current;
+    const base = stateRef.current?.symbol === sym ? (stateRef.current?.drawings ?? []) : [];
+    const merged = mergeRemoteDrawings(base, sym, pendingDrawingOpsRef.current, dragDraftRef.current);
+    primitiveRef.current?.set({
+      drawings: merged,
+      selectedId: selectedDrawingIdRef.current,
+      hidden: effectiveDrawingsHiddenRef.current,
+    });
+    primitiveRef.current?.repaint();
+  }, []);
+  syncDrawingsNowRef.current = syncDrawingsNow;
+
+  useEffect(() => {
+    syncDrawingsNow();
+  }, [syncDrawingsNow, mergedDrawings, selectedDrawingId, effectiveDrawingsHidden]);
+
+  const setRemoteTool = useCallback((t: ActiveTool) => {
+    activeToolRef.current = t;
+    setActiveToolState(t);
+    controllerRef.current?.cancel(t);
+  }, []);
+
+  const selectRemoteDrawing = useCallback(
+    (id: string | null) => {
+      selectedDrawingIdRef.current = id;
+      setSelectedDrawingIdState(id);
+      syncDrawingsNow();
+    },
+    [syncDrawingsNow],
+  );
+
+  const addRemoteDrawing = useCallback(
+    (targetSym: string, drawing: DrawingObject) => {
+      const commandId = createSyncCommandId();
+      const next = [...pendingDrawingOpsRef.current, { commandId, kind: "add" as const, symbol: targetSym, drawing, sentAt: Date.now() }];
+      pendingDrawingOpsRef.current = next;
+      setPendingDrawingOps(next);
+      syncDrawingsNow();
+      sendTrackedControl({ type: "add-drawing", symbol: targetSym, drawing }, commandId);
+    },
+    [sendTrackedControl, syncDrawingsNow],
+  );
+
+  const updateRemoteDrawing = useCallback(
+    (targetSym: string, id: string, patch: Partial<DrawingObject>, record = false) => {
+      if (!record) {
+        const base =
+          dragDraftRef.current?.id === id && dragDraftRef.current?.symbol === targetSym
+            ? dragDraftRef.current.drawing
+            : mergeRemoteDrawings(
+                stateRef.current?.symbol === targetSym ? (stateRef.current?.drawings ?? []) : [],
+                targetSym,
+                pendingDrawingOpsRef.current,
+                dragDraftRef.current,
+              ).find((x) => x.id === id);
+        if (!base) return;
+        const updated: DrawingObject = { ...base, ...patch };
+        const now = Date.now();
+        const beganHistory =
+          dragDraftRef.current?.id === id ? dragDraftRef.current.beganHistory : pendingBeginHistoryRef.current;
+        pendingBeginHistoryRef.current = false;
+        const prevSentAt = dragDraftRef.current?.id === id ? dragDraftRef.current.lastSentAt : 0;
+        const shouldSend = now - prevSentAt >= 220;
+        dragDraftRef.current = {
+          symbol: targetSym,
+          id,
+          drawing: updated,
+          beganHistory: shouldSend ? false : beganHistory,
+          lastSentAt: shouldSend ? now : prevSentAt,
+        };
+        syncDrawingsNow();
+        if (shouldSend) {
+          sendTrackedControl({
+            type: "update-drawing",
+            symbol: targetSym,
+            id,
+            patch,
+            record: false,
+            beginHistory: beganHistory,
+          });
+        }
+        return;
+      }
+      const commandId = createSyncCommandId();
+      const beganHistory = pendingBeginHistoryRef.current;
+      pendingBeginHistoryRef.current = false;
+      const next = [
+        ...pendingDrawingOpsRef.current,
+        { commandId, kind: "update" as const, symbol: targetSym, drawingId: id, patch, sentAt: Date.now() },
+      ];
+      pendingDrawingOpsRef.current = next;
+      setPendingDrawingOps(next);
+      syncDrawingsNow();
+      sendTrackedControl(
+        {
+          type: "update-drawing",
+          symbol: targetSym,
+          id,
+          patch,
+          record: true,
+          beginHistory: beganHistory,
+        },
+        commandId,
+      );
+    },
+    [sendTrackedControl, syncDrawingsNow],
+  );
+
+  const flushDragDraft = useCallback(
+    (targetSym: string, id: string) => {
+      const draft = dragDraftRef.current;
+      if (!draft || draft.symbol !== targetSym || draft.id !== id) return;
+      dragDraftRef.current = null;
+      const commandId = createSyncCommandId();
+      const finalPatch: Partial<DrawingObject> = { points: draft.drawing.points };
+      const next = [
+        ...pendingDrawingOpsRef.current,
+        { commandId, kind: "update" as const, symbol: targetSym, drawingId: id, patch: finalPatch, sentAt: Date.now() },
+      ];
+      pendingDrawingOpsRef.current = next;
+      setPendingDrawingOps(next);
+      syncDrawingsNow();
+      sendTrackedControl(
+        {
+          type: "update-drawing",
+          symbol: targetSym,
+          id,
+          patch: finalPatch,
+          record: true,
+          beginHistory: draft.beganHistory,
+        },
+        commandId,
+      );
+    },
+    [sendTrackedControl, syncDrawingsNow],
+  );
+  flushDragDraftRef.current = flushDragDraft;
+
+  const removeRemoteDrawing = useCallback(
+    (targetSym: string, id: string) => {
+      if (selectedDrawingIdRef.current === id) {
+        selectedDrawingIdRef.current = null;
+        setSelectedDrawingIdState(null);
+      }
+      if (dragDraftRef.current?.id === id) dragDraftRef.current = null;
+      const commandId = createSyncCommandId();
+      const next = [
+        ...pendingDrawingOpsRef.current,
+        { commandId, kind: "remove" as const, symbol: targetSym, drawingId: id, sentAt: Date.now() },
+      ];
+      pendingDrawingOpsRef.current = next;
+      setPendingDrawingOps(next);
+      syncDrawingsNow();
+      sendTrackedControl({ type: "remove-drawing", symbol: targetSym, drawingId: id }, commandId);
+    },
+    [sendTrackedControl, syncDrawingsNow],
+  );
+
+  const removeRemoteTempDrawings = useCallback(
+    (targetSym: string) => {
+      const base = stateRef.current?.symbol === targetSym ? (stateRef.current?.drawings ?? []) : [];
+      const merged = mergeRemoteDrawings(base, targetSym, pendingDrawingOpsRef.current, dragDraftRef.current);
+      const temps = merged.filter((d) => d.temp);
+      if (temps.length === 0) return;
+      const tempIds = new Set(temps.map((t) => t.id));
+      const nextOps = pendingDrawingOpsRef.current.filter(
+        (op) => !(op.kind === "add" && op.symbol === targetSym && tempIds.has(op.drawing.id)),
+      );
+      for (const t of temps) {
+        const commandId = createSyncCommandId();
+        nextOps.push({ commandId, kind: "remove", symbol: targetSym, drawingId: t.id, sentAt: Date.now() });
+        sendTrackedControl({ type: "remove-drawing", symbol: targetSym, drawingId: t.id }, commandId);
+      }
+      pendingDrawingOpsRef.current = nextOps;
+      setPendingDrawingOps([...nextOps]);
+      syncDrawingsNow();
+    },
+    [sendTrackedControl, syncDrawingsNow],
+  );
+
+  drawingControllerStoreRef.current = {
+    drawings: snap?.symbol ? { [snap.symbol]: mergedDrawings } : {},
+    activeDrawingTool: activeTool,
+    selectedDrawingId,
+    toolStyles: effectiveToolStyles,
+    magnetMode: effectiveMagnetMode,
+    stayInDrawing: effectiveStayInDrawing,
+    activeEmoji: effectiveActiveEmoji,
+    drawingsLocked: effectiveDrawingsLocked,
+    drawingsHidden: effectiveDrawingsHidden,
+    selectingBar: false,
+    addDrawing: addRemoteDrawing,
+    updateDrawing: updateRemoteDrawing,
+    beginDrawingEdit: (targetSym) => {
+      if (dragDraftRef.current && dragDraftRef.current.symbol === targetSym) {
+        dragDraftRef.current.beganHistory = true;
+      } else {
+        pendingBeginHistoryRef.current = true;
+      }
+    },
+    removeDrawing: removeRemoteDrawing,
+    removeTempDrawings: removeRemoteTempDrawings,
+    undoDrawing: (targetSym) => {
+      sendTrackedControl({ type: "undo-drawing", symbol: targetSym });
+    },
+    redoDrawing: (targetSym) => {
+      sendTrackedControl({ type: "redo-drawing", symbol: targetSym });
+    },
+    selectDrawing: selectRemoteDrawing,
+    setActiveDrawingTool: setRemoteTool,
+    setSelectingBar: () => {},
+    setScale: () => {
+      if (viewModeRef.current === "sync") setViewMode("free");
+    },
+  };
+
+  editTextCbRef.current = (id: string) => {
+    const proj = projRef.current;
+    const sym = symbolRef.current;
+    if (!proj || !sym) return;
+    const base = stateRef.current?.symbol === sym ? (stateRef.current?.drawings ?? []) : [];
+    const d = mergeRemoteDrawings(base, sym, pendingDrawingOpsRef.current, dragDraftRef.current).find((x) => x.id === id);
+    const p = d && d.points[0] ? proj.toPt(d.points[0].time, d.points[0].price) : null;
+    if (d && p) {
+      const { w, h } = proj.paneSize();
+      textEditOpenedAtRef.current = performance.now();
+      setTextEdit({
+        id,
+        x: clampCoord(p.x, 8, Math.max(8, w - 160)),
+        y: clampCoord(p.y, 16, Math.max(16, h - 48)),
+        value: d.text ?? "",
+      });
+    }
+  };
+
+  editDrawingCbRef.current = (id: string) => {
+    const proj = projRef.current;
+    const sym = symbolRef.current;
+    if (!proj || !sym) return;
+    const base = stateRef.current?.symbol === sym ? (stateRef.current?.drawings ?? []) : [];
+    const d = mergeRemoteDrawings(base, sym, pendingDrawingOpsRef.current, dragDraftRef.current).find((x) => x.id === id);
+    if (!d || d.points.length === 0) return;
+    const p = proj.toPt(d.points[0].time, d.points[0].price);
+    const { w, h } = proj.paneSize();
+    const x = clampCoord(p ? p.x : w * 0.5, 12, Math.max(12, w - 260));
+    const y = clampCoord(p ? p.y : h * 0.4, 12, Math.max(12, h - 220));
+    const dot = String(tickRef.current || 0.25).indexOf(".");
+    const dec = dot >= 0 ? Math.min(6, String(tickRef.current).length - dot - 1) : 2;
+    setPriceEdit({
+      id,
+      title: d.label || (TOOLS[d.type]?.label ?? "Drawing"),
+      x,
+      y,
+      labels: coordLabelsFor(d),
+      values: d.points.map((pt) => pt.price.toFixed(Math.max(2, dec))),
+    });
+  };
+
+  const commitRemoteText = (value: string) => {
+    if (!textEdit || !snap?.symbol) return;
+    const v = value.trim();
+    if (!v) removeRemoteDrawing(snap.symbol, textEdit.id);
+    else updateRemoteDrawing(snap.symbol, textEdit.id, { text: v }, true);
+    setTextEdit(null);
+  };
+
+  const commitRemotePriceEdit = () => {
+    if (!priceEdit || !snap?.symbol) return;
+    const d = mergedDrawings.find((x) => x.id === priceEdit.id);
+    if (!d) {
+      setPriceEdit(null);
+      return;
+    }
+    const nextPoints = d.points.map((pt, i) => {
+      const parsed = parseFloat(priceEdit.values[i] ?? "");
+      return Number.isFinite(parsed) ? { ...pt, price: snapPriceToTick(parsed, tickRef.current) } : pt;
+    });
+    updateRemoteDrawing(snap.symbol, priceEdit.id, { points: nextPoints }, true);
+    setPriceEdit(null);
+  };
+
+  const updateRemoteFavorites = useCallback(
+    (patch: { tools?: string[]; fav?: Partial<FavUI> }) => {
+      const commandId = createSyncCommandId();
+      const prev = pendingFavRef.current;
+      const mergedTools = patch.tools ?? prev?.tools;
+      const mergedFav = patch.fav ? { ...(prev?.fav ?? {}), ...patch.fav } : prev?.fav;
+      const next = {
+        commandId,
+        tools: mergedTools,
+        fav: mergedFav,
+        expiresAt: Date.now() + 4_000,
+      };
+      pendingFavRef.current = next;
+      setPendingFav(next);
+      sendTrackedControl({ type: "set-favorites-prefs", tools: patch.tools, ui: patch.fav }, commandId);
+    },
+    [sendTrackedControl],
+  );
+
+  const toggleRemoteFavoriteTool = useCallback(
+    (toolKey: string) => {
+      if (!ITEM_BY_TOOL.has(toolKey)) return;
+      const has = favPrefs.tools.includes(toolKey);
+      const nextTools = has
+        ? favPrefs.tools.filter((x) => x !== toolKey)
+        : [...favPrefs.tools, toolKey];
+      updateRemoteFavorites({ tools: nextTools });
+    },
+    [favPrefs.tools, updateRemoteFavorites],
+  );
+
+  const favController: FavoritesBarController = useMemo(
+    () => ({
+      visible: favPrefs.visible,
+      vertical: favPrefs.vertical,
+      compact: favPrefs.compact,
+      autoHide: favPrefs.autoHide,
+      pos: favPrefs.pos,
+      favTools: favPrefs.tools,
+      tool: activeTool,
+      setTool: setRemoteTool,
+      setFavUI: (patch) => updateRemoteFavorites({ fav: patch }),
+      setFavorites: (tools) => updateRemoteFavorites({ tools }),
+      resetFavorites: () => updateRemoteFavorites({ tools: [...DEFAULT_FAVORITES] }),
+      toggleFavorite: toggleRemoteFavoriteTool,
+    }),
+    [favPrefs, activeTool, setRemoteTool, updateRemoteFavorites, toggleRemoteFavoriteTool],
+  );
+
+  const drawingToolbarStore: DrawingToolbarStore = useMemo(
+    () => ({
+      selectedDrawingId,
+      drawings: mergedDrawings,
+      globalLock: effectiveDrawingsLocked,
+      updateDrawing: updateRemoteDrawing,
+      removeDrawing: removeRemoteDrawing,
+      cloneDrawing: (sym, id) => {
+        const d = mergedDrawings.find((x) => x.id === id);
+        if (!d) return;
+        const barSec = barSecRef.current || 300;
+        const copy: DrawingObject = {
+          ...d,
+          id: uid("drw"),
+          locked: false,
+          points: d.points.map((pt) => ({ time: pt.time + barSec * 3, price: pt.price })),
+        };
+        addRemoteDrawing(sym, copy);
+        selectRemoteDrawing(copy.id);
+      },
+      addDrawing: addRemoteDrawing,
+      selectDrawing: selectRemoteDrawing,
+      setToolStyle: (tool, patch) => {
+        const commandId = createSyncCommandId();
+        setPendingToolStyles((cur) => ({
+          commandId,
+          expiresAt: Date.now() + 4_000,
+          styles: {
+            ...(cur?.styles ?? {}),
+            [tool]: { ...(cur?.styles?.[tool] ?? {}), ...patch },
+          },
+        }));
+        sendTrackedControl({ type: "set-tool-style", tool, patch }, commandId);
+      },
+      undoDrawing: (sym) => sendTrackedControl({ type: "undo-drawing", symbol: sym }),
+    }),
+    [
+      selectedDrawingId,
+      mergedDrawings,
+      effectiveDrawingsLocked,
+      updateRemoteDrawing,
+      removeRemoteDrawing,
+      addRemoteDrawing,
+      selectRemoteDrawing,
+      sendTrackedControl,
+    ],
+  );
+
+  const setHostDrawingMode = useCallback(
+    (patch: {
+      magnetMode?: "off" | "weak" | "strong";
+      stayInDrawing?: boolean;
+      activeEmoji?: string;
+      drawingsLocked?: boolean;
+      drawingsHidden?: boolean;
+    }) => {
+      const expiresAt = Date.now() + 4_000;
+      if (patch.magnetMode !== undefined) {
+        const val = patch.magnetMode;
+        const commandId = createSyncCommandId();
+        setPendingModes((prev) => ({ ...prev, magnetMode: { value: val, commandId, expiresAt } }));
+        sendTrackedControl({ type: "set-magnet-mode", mode: val }, commandId);
+      }
+      if (patch.stayInDrawing !== undefined) {
+        const val = patch.stayInDrawing;
+        const commandId = createSyncCommandId();
+        setPendingModes((prev) => ({ ...prev, stayInDrawing: { value: val, commandId, expiresAt } }));
+        sendTrackedControl({ type: "set-stay-in-drawing", stay: val }, commandId);
+      }
+      if (patch.activeEmoji !== undefined) {
+        const val = patch.activeEmoji;
+        const commandId = createSyncCommandId();
+        setPendingModes((prev) => ({ ...prev, activeEmoji: { value: val, commandId, expiresAt } }));
+        sendTrackedControl({ type: "set-active-emoji", emoji: val }, commandId);
+      }
+      if (patch.drawingsLocked !== undefined) {
+        const val = patch.drawingsLocked;
+        const commandId = createSyncCommandId();
+        setPendingModes((prev) => ({ ...prev, drawingsLocked: { value: val, commandId, expiresAt } }));
+        sendTrackedControl({ type: "set-drawings-locked", locked: val }, commandId);
+      }
+      if (patch.drawingsHidden !== undefined) {
+        const val = patch.drawingsHidden;
+        const commandId = createSyncCommandId();
+        setPendingModes((prev) => ({ ...prev, drawingsHidden: { value: val, commandId, expiresAt } }));
+        sendTrackedControl({ type: "set-drawings-hidden", hidden: val }, commandId);
+      }
+    },
+    [sendTrackedControl],
+  );
+
   const handleRemoteSmtFeedback = useCallback(
     (payload: SmtFeedbackSubmitPayload) => {
       send({
@@ -1517,84 +2239,48 @@ function RemoteChartInner() {
     }
   };
 
+  const dockFavoritesAtTop = !compactDock && favPrefs.visible && !favPrefs.vertical && !favPrefs.pos;
+  const stageCursor =
+    activeTool === "eraser"
+      ? "pointer"
+      : activeTool !== "cursor" && !isCursorTool(activeTool)
+        ? "crosshair"
+        : undefined;
+
   return (
     <div
-      className="relative flex h-[100dvh] w-screen flex-col overflow-hidden select-none transition-colors duration-200"
+      className="tv-root bt-remote-root relative flex h-[100dvh] w-screen flex-col overflow-hidden select-none transition-colors duration-200"
+      data-tv-theme={resolvedTheme}
       style={{
         backgroundColor: surfaceBg,
         color: pal.darkBg ? "#ffffff" : "#15130f",
         fontFamily: '-apple-system, "SF Pro Text", "SF Pro Display", Inter, system-ui, sans-serif',
       }}
     >
-      {/* Full-bleed edge-to-edge chart viewport */}
-      <div
-        className="relative flex-1 min-h-0 w-full overflow-hidden"
-        onPointerDownCapture={(e) => {
-          panActiveRef.current = true;
-          panStartRef.current = { x: e.clientX, y: e.clientY };
-          wakeDock();
-          if (!(e.target as HTMLElement | null)?.closest("[data-remote-top-popover]")) {
-            setStatusPopoverOpen(false);
-            setReadOnlyTooltipOpen(false);
-          }
-        }}
-        onPointerMoveCapture={(e) => {
-          if (!panActiveRef.current || !panStartRef.current) return;
-          if (Math.hypot(e.clientX - panStartRef.current.x, e.clientY - panStartRef.current.y) > 8) {
-            scheduleDockHideAfterPan();
-          }
-        }}
-        onPointerUpCapture={() => {
-          panActiveRef.current = false;
-          panStartRef.current = null;
-        }}
-        onPointerCancelCapture={() => {
-          panActiveRef.current = false;
-          panStartRef.current = null;
-        }}
-        onWheelCapture={() => {
-          scheduleDockHideAfterPan();
-        }}
-      >
-        {hasInitialSnap ? (
-          <div ref={containerRef} className="h-full w-full" />
-        ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-6 text-center">
-            <div className="flex items-end gap-1.5 h-24 opacity-40" aria-hidden="true">
-              {[36, 52, 44, 68, 58, 76, 62, 84, 70, 64, 78, 54].map((h, i) => (
-                <span
-                  key={i}
-                  className="w-1.5 rounded-full bg-white/25 animate-pulse"
-                  style={{ height: `${h}%`, animationDelay: `${i * 65}ms` }}
-                />
-              ))}
-            </div>
-            <div
-              data-sync-status={conn}
-              className="flex items-center gap-2.5 rounded-full border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-[13px] font-medium text-white/85 backdrop-blur-2xl"
-            >
-              <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: statusColor }} />
-              <span>{conn === "ended" ? endedMessage : statusLabel}</span>
-            </div>
-          </div>
-        )}
-
-        {/* Merged Top-left Status Pill + quiet Read-only Lock Chip (respects safe-area-inset-*) */}
-        {hasInitialSnap && (
-          <div
-            data-remote-top-popover
-            className="absolute z-20 flex max-w-[calc(100%-76px)] items-center gap-1.5"
-            style={{
-              top: "calc(env(safe-area-inset-top) + 10px)",
-              left: "calc(env(safe-area-inset-left) + 12px)",
-            }}
-          >
+      {/* Dedicated Top Header Bar — keeps controls & TF switcher above chart without overlapping price labels */}
+      {hasInitialSnap && (
+        <header
+          data-testid="remote-top-header"
+          data-remote-top-popover
+          className={`relative z-30 flex flex-none items-center justify-between gap-1.5 border-b px-2.5 pb-1.5 backdrop-blur-xl sm:px-3 ${
+            pal.darkBg
+              ? "border-white/[0.08] bg-[#0B0B0F]/90 text-white"
+              : "border-black/[0.08] bg-[#faf7f2]/92 text-[#15130f]"
+          }`}
+          style={{
+            paddingTop: "calc(env(safe-area-inset-top) + 6px)",
+          }}
+        >
+          {/* Left: Connection/Symbol status + desktop symbol dropdown */}
+          <div className="flex min-w-0 items-center gap-1.5">
             <div className="relative min-w-0">
               <button
                 type="button"
                 onClick={() => {
                   setStatusPopoverOpen((o) => !o);
                   setReadOnlyTooltipOpen(false);
+                  setTfMenuOpen(false);
+                  setSymMenuOpen(false);
                 }}
                 aria-expanded={statusPopoverOpen}
                 data-testid="remote-status-pill"
@@ -1621,7 +2307,11 @@ function RemoteChartInner() {
                 data-sync-open-qty={openPositionQty}
                 data-sync-last-order-rtt-ms={lastOrderRttMs ?? ""}
                 data-sync-smt-feedback-events={smtFeedbackProfile?.events.length ?? 0}
-                className="flex h-8 max-w-full items-center gap-2 rounded-full border border-white/[0.08] bg-[#141418]/72 px-3 text-[12px] font-medium text-white/92 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition-[background-color,transform] duration-[150ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97]"
+                className={`flex h-8 max-w-[168px] sm:max-w-none items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition active:scale-[0.97] ${
+                  pal.darkBg
+                    ? "border-white/[0.1] bg-white/[0.06] text-white/95"
+                    : "border-black/[0.1] bg-black/[0.04] text-[#15130f]"
+                }`}
               >
                 <span
                   className={`h-2 w-2 rounded-full shrink-0 ${conn === "reconnecting" ? "animate-pulse" : ""}`}
@@ -1630,14 +2320,15 @@ function RemoteChartInner() {
                       conn === "connected" ? "#30D158" : conn === "reconnecting" ? "#F59E0B" : "#F87171",
                   }}
                 />
-                <span className="truncate whitespace-nowrap font-semibold tracking-[-0.01em] text-white/92">
-                  {snap.symbol} · {snap.timeframe}
+                <span className="truncate whitespace-nowrap font-semibold tracking-[-0.01em]">
+                  {snap.symbol}
+                  <span className="hidden sm:inline font-medium opacity-75"> · {snap.timeframe}</span>
                   {lastCandle ? (
-                    <span className="font-medium tabular-nums text-white/70"> · {lastPriceStr}</span>
+                    <span className="font-medium tabular-nums opacity-70"> · {lastPriceStr}</span>
                   ) : null}
                 </span>
                 {conn === "disconnected" && (
-                  <span className="shrink-0 text-[11px] font-normal text-white/55">Reconnecting…</span>
+                  <span className="hidden sm:inline shrink-0 text-[11px] font-normal opacity-60">Reconnecting…</span>
                 )}
                 {syncMode === "poll" && (
                   <span
@@ -1652,7 +2343,7 @@ function RemoteChartInner() {
                 <div
                   role="dialog"
                   aria-label="Host connection status"
-                  className="absolute left-0 top-[calc(100%+8px)] w-[240px] rounded-[16px] border border-white/[0.08] bg-[#141418]/92 px-3.5 py-3 text-[12px] text-white/92 shadow-[0_16px_42px_rgba(0,0,0,0.55)] backdrop-blur-2xl"
+                  className="absolute left-0 top-[calc(100%+8px)] z-50 w-[240px] rounded-[16px] border border-white/[0.08] bg-[#141418]/95 px-3.5 py-3 text-[12px] text-white/92 shadow-[0_16px_42px_rgba(0,0,0,0.55)] backdrop-blur-2xl"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-white/92">
@@ -1686,6 +2377,231 @@ function RemoteChartInner() {
               )}
             </div>
 
+            {pairedSymbols.length > 1 && (
+              <div ref={symMenuRef} className="relative hidden sm:block">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSymMenuOpen((o) => !o);
+                    setTfMenuOpen(false);
+                    setStatusPopoverOpen(false);
+                  }}
+                  aria-expanded={symMenuOpen}
+                  aria-label="Switch instrument"
+                  className={`flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold transition active:scale-[0.97] ${
+                    pal.darkBg
+                      ? "border-white/[0.1] bg-white/[0.05] text-white/85 hover:bg-white/[0.09]"
+                      : "border-black/[0.1] bg-black/[0.04] text-[#15130f]/85 hover:bg-black/[0.08]"
+                  }`}
+                >
+                  <span>Switch</span>
+                  <I name="chevDown" size={11} />
+                </button>
+                {symMenuOpen && (
+                  <div className="tv-menu" role="menu" style={{ left: 0, top: "calc(100% + 6px)", minWidth: 140 }}>
+                    {pairedSymbols.map((sym) => (
+                      <button
+                        key={sym}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={snap.symbol === sym}
+                        className={`tv-menu-item${snap.symbol === sym ? " is-active" : ""}`}
+                        onClick={() => {
+                          setSymMenuOpen(false);
+                          send({ type: "switch-instrument", symbol: sym });
+                        }}
+                      >
+                        <span>{sym}</span>
+                        {snap.symbol === sym && <I name="check" size={14} />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Website-identical Timeframe Switcher */}
+            <div ref={tfMenuRef} data-testid="remote-tf-switcher" className="relative flex items-center">
+              {/* Desktop quick TF strip + grouped dropdown */}
+              <div className="hidden md:flex items-center gap-0.5 rounded-full border border-black/10 dark:border-white/[0.09] px-1 py-0.5">
+                {QUICK_TF.map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    data-testid={`remote-tf-quick-${tf}`}
+                    aria-pressed={snap.timeframe === tf}
+                    onClick={() => {
+                      setTfMenuOpen(false);
+                      send({ type: "set-timeframe", timeframe: tf });
+                    }}
+                    className={`h-7 rounded-full px-2 text-[11.5px] font-semibold transition ${
+                      snap.timeframe === tf
+                        ? "bg-[#2962ff] text-white"
+                        : pal.darkBg
+                          ? "text-white/70 hover:bg-white/[0.08] hover:text-white"
+                          : "text-[#15130f]/75 hover:bg-black/[0.06] hover:text-[#15130f]"
+                    }`}
+                  >
+                    {tf}
+                  </button>
+                ))}
+                {!QUICK_TF.includes(snap.timeframe) && (
+                  <span className="h-7 inline-flex items-center rounded-full bg-[#2962ff] px-2 text-[11.5px] font-semibold text-white">
+                    {snap.timeframe}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  data-testid="remote-tf-dropdown-trigger"
+                  aria-label="All timeframes"
+                  aria-expanded={tfMenuOpen}
+                  onClick={() => {
+                    setTfMenuOpen((o) => !o);
+                    setControlsDrawerOpen(false);
+                    setTfSheetOpen(false);
+                    setStatusPopoverOpen(false);
+                  }}
+                  className={`flex h-7 w-7 items-center justify-center rounded-full transition ${
+                    tfMenuOpen
+                      ? "bg-[#2962ff]/20 text-[#2962ff]"
+                      : pal.darkBg
+                        ? "text-white/70 hover:bg-white/[0.08] hover:text-white"
+                        : "text-[#15130f]/70 hover:bg-black/[0.06] hover:text-[#15130f]"
+                  }`}
+                >
+                  <I name="chevDown" size={12} />
+                </button>
+              </div>
+
+              {tfMenuOpen && (
+                <div
+                  className="tv-menu"
+                  role="menu"
+                  aria-label="Intervals"
+                  style={{ left: 0, top: "calc(100% + 6px)", minWidth: 185, maxHeight: "70vh", overflowY: "auto" }}
+                >
+                  {TF_GROUPS.map((g, gi) => (
+                    <div key={g.title}>
+                      {gi > 0 && <div className="tv-sep-h" />}
+                      <div className="tv-menu-h">{g.title}</div>
+                      {g.items.map((tf) => (
+                        <button
+                          key={tf}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={snap.timeframe === tf}
+                          data-testid={`remote-tf-${tf}`}
+                          className={`tv-menu-item${snap.timeframe === tf ? " is-active" : ""}`}
+                          onClick={() => {
+                            setTfMenuOpen(false);
+                            send({ type: "set-timeframe", timeframe: tf });
+                          }}
+                        >
+                          <span>{tfName(tf)}</span>
+                          <span className="text-[11px] opacity-60">{tf}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Compact/Mobile interval trigger */}
+              <button
+                type="button"
+                data-testid="remote-tf-trigger"
+                aria-label={`Interval ${snap.timeframe}`}
+                aria-expanded={tfSheetOpen}
+                onClick={() => {
+                  setTfSheetOpen(true);
+                  setControlsDrawerOpen(false);
+                  setToolsSheetOpen(false);
+                  setStatusPopoverOpen(false);
+                }}
+                className={`flex md:hidden h-8 items-center gap-1 rounded-full border px-2.5 text-[12px] font-semibold transition active:scale-[0.96] ${
+                  tfSheetOpen
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-300"
+                    : pal.darkBg
+                      ? "border-white/[0.1] bg-white/[0.06] text-white/92"
+                      : "border-black/[0.1] bg-black/[0.05] text-[#15130f]"
+                }`}
+              >
+                <span>{snap.timeframe}</span>
+                <I name="chevDown" size={11} />
+              </button>
+            </div>
+          </div>
+
+          {/* Right: Drawing tools, Favorites toggle, Undo/Redo, Read-only badge, Free Pan */}
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-testid="remote-fav-toggle"
+              aria-pressed={favPrefs.visible}
+              aria-label={favPrefs.visible ? "Hide favorites bar" : "Show favorites bar"}
+              title={favPrefs.visible ? "Hide favorites bar" : "Show favorites bar"}
+              onClick={() => updateRemoteFavorites({ fav: { visible: !favPrefs.visible } })}
+              className={`flex h-8 w-8 items-center justify-center rounded-full border transition active:scale-[0.96] ${
+                favPrefs.visible
+                  ? "border-amber-400/45 bg-amber-400/18 text-amber-300"
+                  : pal.darkBg
+                    ? "border-white/[0.1] bg-white/[0.05] text-white/70"
+                    : "border-black/[0.1] bg-black/[0.04] text-[#15130f]/70"
+              }`}
+            >
+              <I name="star" size={15} filled={favPrefs.visible} />
+            </button>
+
+            <button
+              type="button"
+              data-testid="remote-tools-toggle"
+              aria-expanded={toolsSheetOpen}
+              aria-label="Drawing tools & favorites settings"
+              title="Drawing tools & settings"
+              onClick={() => {
+                setToolsSheetOpen((o) => !o);
+                setControlsDrawerOpen(false);
+                setTfSheetOpen(false);
+                setChecklistDrawerOpen(false);
+              }}
+              className={`flex h-8 w-8 items-center justify-center rounded-full border transition active:scale-[0.96] ${
+                toolsSheetOpen || (activeTool !== "cursor" && !isCursorTool(activeTool))
+                  ? "border-[#2962ff]/55 bg-[#2962ff]/20 text-sky-300"
+                  : pal.darkBg
+                    ? "border-white/[0.1] bg-white/[0.05] text-white/80"
+                    : "border-black/[0.1] bg-black/[0.04] text-[#15130f]/80"
+              }`}
+            >
+              <I name={ITEM_BY_TOOL.get(activeTool ?? "cursor")?.icon ?? "trend"} size={15} />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Undo drawing"
+              title="Undo drawing"
+              onClick={() => snap.symbol && sendTrackedControl({ type: "undo-drawing", symbol: snap.symbol })}
+              className={`hidden sm:flex h-8 w-8 items-center justify-center rounded-full border transition active:scale-[0.96] ${
+                pal.darkBg
+                  ? "border-white/[0.1] bg-white/[0.05] text-white/80 hover:bg-white/[0.09]"
+                  : "border-black/[0.1] bg-black/[0.04] text-[#15130f]/80 hover:bg-black/[0.08]"
+              }`}
+            >
+              <I name="undo" size={15} />
+            </button>
+            <button
+              type="button"
+              aria-label="Redo drawing"
+              title="Redo drawing"
+              onClick={() => snap.symbol && sendTrackedControl({ type: "redo-drawing", symbol: snap.symbol })}
+              className={`hidden sm:flex h-8 w-8 items-center justify-center rounded-full border transition active:scale-[0.96] ${
+                pal.darkBg
+                  ? "border-white/[0.1] bg-white/[0.05] text-white/80 hover:bg-white/[0.09]"
+                  : "border-black/[0.1] bg-black/[0.04] text-[#15130f]/80 hover:bg-black/[0.08]"
+              }`}
+            >
+              <I name="redo" size={15} />
+            </button>
+
             {!ordersAllowed && (
               <div className="relative shrink-0">
                 <button
@@ -1695,57 +2611,219 @@ function RemoteChartInner() {
                     setReadOnlyTooltipOpen((o) => !o);
                     setStatusPopoverOpen(false);
                   }}
-                  aria-label="Read-only: orders are disabled by the host"
-                  className="flex h-8 items-center gap-1 px-2 text-[11px] font-medium text-white/35 transition-colors hover:text-white/60 active:scale-[0.96]"
+                  aria-label="View & draw sync: order placement is on desktop"
+                  className={`flex h-8 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition active:scale-[0.96] ${
+                    pal.darkBg
+                      ? "border-white/[0.08] bg-white/[0.03] text-white/55 hover:text-white/80"
+                      : "border-black/[0.08] bg-black/[0.03] text-[#15130f]/60 hover:text-[#15130f]"
+                  }`}
                 >
-                  <ResolveRemoteIcon name="lock" size={13} />
-                  <span className="hidden min-[380px]:inline">Read-only</span>
+                  <ResolveRemoteIcon name="lock" size={12} />
+                  <span className="hidden lg:inline">Read-only</span>
                 </button>
                 {readOnlyTooltipOpen && (
                   <div
                     role="tooltip"
-                    className="absolute left-0 top-[calc(100%+8px)] w-max max-w-[220px] rounded-[12px] border border-white/[0.08] bg-[#141418]/92 px-3 py-2 text-[11.5px] font-medium text-white/85 shadow-[0_12px_32px_rgba(0,0,0,0.5)] backdrop-blur-2xl"
+                    className="absolute right-0 top-[calc(100%+8px)] z-50 w-max max-w-[220px] rounded-[12px] border border-white/[0.08] bg-[#141418]/95 px-3 py-2 text-[11.5px] font-medium text-white/85 shadow-[0_12px_32px_rgba(0,0,0,0.5)] backdrop-blur-2xl"
                   >
-                    Orders are disabled by the host
+                    Order placement stays on desktop host
                   </div>
                 )}
               </div>
             )}
+
+            {conn !== "ended" && (
+              <button
+                type="button"
+                onClick={handleToggleViewMode}
+                aria-pressed={viewMode === "free"}
+                aria-label={viewMode === "free" ? "Re-sync view" : "Free pan"}
+                title={viewMode === "free" ? "Re-sync view" : "Free pan"}
+                data-testid="remote-view-toggle"
+                className={`flex h-8 min-w-[32px] items-center justify-center rounded-full border px-2.5 transition active:scale-[0.96] ${
+                  viewMode === "free"
+                    ? "border-[#EAB308]/55 bg-[#EAB308]/20 text-[#FDE047]"
+                    : pal.darkBg
+                      ? "border-white/[0.1] bg-white/[0.06] text-white/85 hover:bg-white/[0.1]"
+                      : "border-black/[0.1] bg-black/[0.05] text-[#15130f]/85 hover:bg-black/[0.09]"
+                }`}
+              >
+                <ResolveRemoteIcon name="hand" size={15} />
+                <span className="sr-only">{viewMode === "free" ? "Re-sync" : "Free Pan"}</span>
+              </button>
+            )}
+          </div>
+        </header>
+      )}
+
+      {/* Desktop Favorites Bar docked right above chart stage — 1:1 with host prefs */}
+      {hasInitialSnap && dockFavoritesAtTop && (
+        <div
+          className={`flex-none border-b px-2 py-0.5 ${
+            pal.darkBg ? "border-white/[0.08] bg-[#0B0B0F]" : "border-black/[0.08] bg-[#faf7f2]"
+          }`}
+        >
+          <FavoritesBar
+            docked
+            controller={favController}
+            onBrowseTools={() => setToolsSheetOpen(true)}
+          />
+        </div>
+      )}
+
+      {/* Full-bleed edge-to-edge chart viewport */}
+      <div
+        className="tv-chart-wrap relative flex-1 min-h-0 w-full overflow-hidden"
+        style={stageCursor ? { cursor: stageCursor } : undefined}
+        onPointerDownCapture={(e) => {
+          panActiveRef.current = true;
+          panStartRef.current = { x: e.clientX, y: e.clientY };
+          wakeDock();
+          if (!(e.target as HTMLElement | null)?.closest("[data-remote-top-popover]")) {
+            setStatusPopoverOpen(false);
+            setReadOnlyTooltipOpen(false);
+            setTfMenuOpen(false);
+            setSymMenuOpen(false);
+          }
+        }}
+        onPointerMoveCapture={(e) => {
+          if (!panActiveRef.current || !panStartRef.current) return;
+          if (Math.hypot(e.clientX - panStartRef.current.x, e.clientY - panStartRef.current.y) > 8) {
+            scheduleDockHideAfterPan();
+          }
+        }}
+        onPointerUpCapture={() => {
+          panActiveRef.current = false;
+          panStartRef.current = null;
+        }}
+        onPointerCancelCapture={() => {
+          panActiveRef.current = false;
+          panStartRef.current = null;
+        }}
+        onWheelCapture={() => {
+          scheduleDockHideAfterPan();
+        }}
+      >
+        {hasInitialSnap ? (
+          <div ref={containerRef} className="tv-chart-canvas h-full w-full" />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-6 text-center">
+            <div className="flex items-end gap-1.5 h-24 opacity-40" aria-hidden="true">
+              {[36, 52, 44, 68, 58, 76, 62, 84, 70, 64, 78, 54].map((h, i) => (
+                <span
+                  key={i}
+                  className="w-1.5 rounded-full bg-white/25 animate-pulse"
+                  style={{ height: `${h}%`, animationDelay: `${i * 65}ms` }}
+                />
+              ))}
+            </div>
+            <div
+              data-sync-status={conn}
+              className="flex items-center gap-2.5 rounded-full border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-[13px] font-medium text-white/85 backdrop-blur-2xl"
+            >
+              <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: statusColor }} />
+              <span>{conn === "ended" ? endedMessage : statusLabel}</span>
+            </div>
           </div>
         )}
 
-        {/* Top-right Free Pan / Re-sync icon pill (32px, safe-area inset) */}
-        {hasInitialSnap && conn !== "ended" && (
-          <button
-            type="button"
-            onClick={handleToggleViewMode}
-            aria-pressed={viewMode === "free"}
-            aria-label={viewMode === "free" ? "Re-sync view" : "Free pan"}
-            title="Free pan"
-            data-testid="remote-view-toggle"
-            style={{
-              top: "calc(env(safe-area-inset-top) + 10px)",
-              right: "calc(env(safe-area-inset-right) + 12px)",
+        {/* Mobile/floating Favorites Bar + Drawing Properties Bar + Inline Editors */}
+        {hasInitialSnap && favPrefs.visible && !dockFavoritesAtTop && (
+          <FavoritesBar
+            controller={favController}
+            onBrowseTools={() => setToolsSheetOpen(true)}
+          />
+        )}
+
+        {hasInitialSnap && snap.symbol && (
+          <DrawingToolbar symbol={snap.symbol} store={drawingToolbarStore} />
+        )}
+
+        {textEdit && (
+          <textarea
+            autoFocus
+            wrap="soft"
+            className="tv-text-edit overflow-x-hidden whitespace-pre-wrap break-words"
+            style={{ left: textEdit.x, top: textEdit.y - 12 }}
+            defaultValue={textEdit.value}
+            placeholder="Add text"
+            onPointerDown={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.stopPropagation()}
+            onBlur={(e) => {
+              if (performance.now() - textEditOpenedAtRef.current < 140) {
+                const target = e.currentTarget;
+                requestAnimationFrame(() => target.focus());
+                return;
+              }
+              commitRemoteText(e.target.value);
             }}
-            className={`absolute z-20 flex h-8 min-w-[32px] items-center justify-center rounded-full border px-2.5 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition-[background-color,border-color,color,transform] duration-[150ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.96] ${
-              viewMode === "free"
-                ? "border-[#EAB308]/45 bg-[#EAB308]/16 text-[#FDE047]"
-                : "border-white/[0.08] bg-[#141418]/72 text-white/85"
-            }`}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setTextEdit(null);
+                if (!textEdit.value && snap?.symbol) removeRemoteDrawing(snap.symbol, textEdit.id);
+              } else if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                commitRemoteText((e.target as HTMLTextAreaElement).value);
+              }
+            }}
+          />
+        )}
+
+        {priceEdit && (
+          <div
+            className="ej-coord-pop"
+            style={{ left: priceEdit.x, top: priceEdit.y }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Escape") setPriceEdit(null);
+              else if (e.key === "Enter") {
+                e.preventDefault();
+                commitRemotePriceEdit();
+              }
+            }}
           >
-            <ResolveRemoteIcon name="hand" size={16} />
-            <span className="sr-only">{viewMode === "free" ? "Re-sync" : "Free Pan"}</span>
-          </button>
+            <div className="ej-coord-head">
+              <span>{priceEdit.title} · Coordinates</span>
+              <button type="button" onClick={() => setPriceEdit(null)} aria-label="Close">
+                <I name="close" size={14} />
+              </button>
+            </div>
+            {priceEdit.labels.map((lbl, idx) => (
+              <div key={idx} className="ej-coord-row">
+                <label>{lbl}</label>
+                <input
+                  autoFocus={idx === 0}
+                  type="number"
+                  step={tickRef.current || 0.25}
+                  value={priceEdit.values[idx] ?? ""}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setPriceEdit((prev) =>
+                      prev ? { ...prev, values: prev.values.map((old, j) => (j === idx ? v : old)) } : null,
+                    );
+                  }}
+                />
+              </div>
+            ))}
+            <div className="ej-coord-actions">
+              <button type="button" className="tv-btn" style={{ padding: "0 10px", height: 28 }} onClick={() => setPriceEdit(null)}>
+                Cancel
+              </button>
+              <button type="button" className="tv-btn primary" style={{ padding: "0 12px", height: 28 }} onClick={commitRemotePriceEdit}>
+                Apply
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Open position live strip (1:1 with host open position + unrealized P&L + Live Coach R) */}
         {hasInitialSnap && openPositionQty > 0 && conn !== "ended" && (
           <div
             data-testid="remote-position-strip"
-            style={{
-              top: "calc(env(safe-area-inset-top) + 50px)",
-              left: "calc(env(safe-area-inset-left) + 12px)",
-            }}
+            style={{ top: "10px", left: "12px" }}
             className={`absolute z-20 flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-semibold backdrop-blur-xl shadow-md ${
               openPositionSide === "buy"
                 ? "border-emerald-400/35 bg-emerald-950/80 text-emerald-100"
@@ -1787,10 +2865,7 @@ function RemoteChartInner() {
               setControlsDrawerOpen(false);
             }}
             data-testid="remote-post-trade-pill"
-            style={{
-              top: "calc(env(safe-area-inset-top) + 50px)",
-              left: "calc(env(safe-area-inset-left) + 12px)",
-            }}
+            style={{ top: "10px", left: "12px" }}
             className="absolute z-20 flex items-center gap-1.5 rounded-full border border-violet-400/40 bg-violet-950/85 px-2.5 py-1 text-[11px] font-semibold text-violet-100 backdrop-blur-xl shadow-md"
           >
             <span>Post-Trade Review · {closedReview.planFollowed}</span>
@@ -1803,15 +2878,12 @@ function RemoteChartInner() {
           </button>
         )}
 
-        {/* Single-instrument SMT hint */}
+        {/* Single-instrument SMT hint (left-aligned, never overlaps right price scale) */}
         {showSingleInstrumentSmtHint && openPositionQty === 0 && !closedReview && conn !== "ended" && (
           <div
             data-testid="remote-smt-hint"
-            style={{
-              top: "calc(env(safe-area-inset-top) + 50px)",
-              left: "calc(env(safe-area-inset-left) + 12px)",
-            }}
-            className={`absolute z-20 rounded-full border px-2.5 py-1 text-[10.5px] font-medium backdrop-blur-xl ${pillGlass}`}
+            style={{ top: "10px", left: "12px" }}
+            className={`pointer-events-none absolute z-20 rounded-full border px-2.5 py-1 text-[10.5px] font-medium backdrop-blur-xl ${pillGlass}`}
           >
             Load a second instrument to see SMT
           </div>
@@ -1994,10 +3066,10 @@ function RemoteChartInner() {
               </div>
             )}
 
-            {/* Timeframe Switch */}
+            {/* Timeframe Switch — all 16 intervals matching website */}
             <div className="mt-3">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Timeframe</div>
-              <div className="mt-1.5 grid grid-cols-6 gap-1">
+              <div className="mt-1.5 grid grid-cols-4 gap-1.5 sm:grid-cols-6">
                 {TIMEFRAMES.map((tf) => {
                   const active = snap.timeframe === tf;
                   return (
@@ -2006,7 +3078,7 @@ function RemoteChartInner() {
                       type="button"
                       data-testid={`remote-tf-${tf}`}
                       onClick={() => send({ type: "set-timeframe", timeframe: tf })}
-                      className={`h-10 rounded-xl border text-[11.5px] font-semibold transition active:scale-[0.97] ${
+                      className={`h-9 rounded-xl border text-[11.5px] font-semibold transition active:scale-[0.97] ${
                         active
                           ? "border-sky-400/55 bg-sky-500/25 text-sky-100"
                           : "border-white/10 bg-white/[0.04] text-slate-300"
@@ -2592,6 +3664,9 @@ function RemoteChartInner() {
                 onClick={() => {
                   setControlsDrawerOpen((o) => !o);
                   setChecklistDrawerOpen(false);
+                  setTfSheetOpen(false);
+                  setToolsSheetOpen(false);
+                  setTfMenuOpen(false);
                   setSelectedConceptId(null);
                 }}
                 onPointerDown={() => startLongPress("Controls & settings")}
@@ -2638,6 +3713,236 @@ function RemoteChartInner() {
         />
       )}
 
+      {/* Compact Interval MobileSheet (mirrors website TopToolbar groups) */}
+      {hasInitialSnap && (
+        <MobileSheet open={tfSheetOpen} onClose={() => setTfSheetOpen(false)} title="Interval">
+          {TF_GROUPS.map((g) => (
+            <div key={g.title}>
+              <div className="ej-sheet-h">{g.title}</div>
+              {g.items.map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={snap.timeframe === tf}
+                  data-testid={`remote-tf-${tf}`}
+                  className={`ej-sheet-row${snap.timeframe === tf ? " is-on" : ""}`}
+                  onClick={() => {
+                    setTfSheetOpen(false);
+                    send({ type: "set-timeframe", timeframe: tf });
+                  }}
+                >
+                  <span>{tfName(tf)}</span>
+                  {snap.timeframe === tf && <I name="check" size={16} />}
+                </button>
+              ))}
+            </div>
+          ))}
+        </MobileSheet>
+      )}
+
+      {/* Drawing Tools & Favorites Manager Sheet (mirrors LeftToolbar + Favorites Settings) */}
+      {hasInitialSnap && (
+        <MobileSheet
+          open={toolsSheetOpen}
+          onClose={() => setToolsSheetOpen(false)}
+          title="Drawing Tools"
+        >
+          <div style={{ padding: "8px 16px 24px", display: "grid", gap: 14 }}>
+            {/* Quick Mode & Drawing Actions */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
+              <button
+                type="button"
+                className={`ej-sheet-row${effectiveMagnetMode !== "off" ? " is-on" : ""}`}
+                style={{ justifyContent: "center", flexDirection: "column", height: 54, borderRadius: 12, border: "1px solid var(--tv-hair)", padding: 4, gap: 3, fontSize: 11 }}
+                onClick={() => {
+                  const next = effectiveMagnetMode === "off" ? "weak" : effectiveMagnetMode === "weak" ? "strong" : "off";
+                  setHostDrawingMode({ magnetMode: next });
+                }}
+              >
+                <I name="magnet" size={16} filled={effectiveMagnetMode === "strong"} />
+                <span>Mag: {effectiveMagnetMode}</span>
+              </button>
+              <button
+                type="button"
+                className={`ej-sheet-row${effectiveStayInDrawing ? " is-on" : ""}`}
+                style={{ justifyContent: "center", flexDirection: "column", height: 54, borderRadius: 12, border: "1px solid var(--tv-hair)", padding: 4, gap: 3, fontSize: 11 }}
+                onClick={() => setHostDrawingMode({ stayInDrawing: !effectiveStayInDrawing })}
+              >
+                <I name="pin" size={16} filled={effectiveStayInDrawing} />
+                <span>Keep tool</span>
+              </button>
+              <button
+                type="button"
+                className={`ej-sheet-row${effectiveDrawingsLocked ? " is-on" : ""}`}
+                style={{ justifyContent: "center", flexDirection: "column", height: 54, borderRadius: 12, border: "1px solid var(--tv-hair)", padding: 4, gap: 3, fontSize: 11 }}
+                onClick={() => setHostDrawingMode({ drawingsLocked: !effectiveDrawingsLocked })}
+              >
+                <I name={effectiveDrawingsLocked ? "lock" : "unlock"} size={16} filled={effectiveDrawingsLocked} />
+                <span>{effectiveDrawingsLocked ? "Locked" : "Lock"}</span>
+              </button>
+              <button
+                type="button"
+                className={`ej-sheet-row${effectiveDrawingsHidden ? " is-on" : ""}`}
+                style={{ justifyContent: "center", flexDirection: "column", height: 54, borderRadius: 12, border: "1px solid var(--tv-hair)", padding: 4, gap: 3, fontSize: 11 }}
+                onClick={() => setHostDrawingMode({ drawingsHidden: !effectiveDrawingsHidden })}
+              >
+                <I name={effectiveDrawingsHidden ? "eyeOff" : "eye"} size={16} filled={effectiveDrawingsHidden} />
+                <span>{effectiveDrawingsHidden ? "Hidden" : "Hide"}</span>
+              </button>
+            </div>
+
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                type="button"
+                className="tv-btn"
+                style={{ flex: 1, height: 38 }}
+                onClick={() => snap.symbol && sendTrackedControl({ type: "undo-drawing", symbol: snap.symbol })}
+              >
+                <I name="undo" size={15} /> Undo
+              </button>
+              <button
+                type="button"
+                className="tv-btn"
+                style={{ flex: 1, height: 38 }}
+                onClick={() => snap.symbol && sendTrackedControl({ type: "redo-drawing", symbol: snap.symbol })}
+              >
+                <I name="redo" size={15} /> Redo
+              </button>
+              <button
+                type="button"
+                className="tv-btn"
+                style={{ flex: 1, height: 38, color: "var(--tv-dn)" }}
+                onClick={() => {
+                  const sym = snap.symbol;
+                  if (!sym) return;
+                  const commandId = createSyncCommandId();
+                  const next = [
+                    ...pendingDrawingOpsRef.current,
+                    { commandId, kind: "clear" as const, symbol: sym, sentAt: Date.now() },
+                  ];
+                  pendingDrawingOpsRef.current = next;
+                  setPendingDrawingOps(next);
+                  syncDrawingsNow();
+                  sendTrackedControl({ type: "clear-drawings", symbol: sym }, commandId);
+                  setToolsSheetOpen(false);
+                  toast({ kind: "info", text: "Drawings cleared" });
+                }}
+              >
+                <I name="trash" size={15} /> Clear
+              </button>
+            </div>
+
+            {/* Favorites Bar settings synced with host */}
+            <div style={{ borderTop: "1px solid var(--tv-hair)", paddingTop: 10 }}>
+              <div className="ej-sheet-h" style={{ paddingLeft: 0 }}>Favorites bar</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+                <button
+                  type="button"
+                  className={`tv-btn${favPrefs.visible ? " primary" : ""}`}
+                  onClick={() => updateRemoteFavorites({ fav: { visible: !favPrefs.visible } })}
+                >
+                  {favPrefs.visible ? "Visible" : "Hidden"}
+                </button>
+                <button
+                  type="button"
+                  className={`tv-btn${!favPrefs.compact ? " primary" : ""}`}
+                  onClick={() => updateRemoteFavorites({ fav: { compact: !favPrefs.compact } })}
+                >
+                  Labels {!favPrefs.compact ? "On" : "Off"}
+                </button>
+                <button
+                  type="button"
+                  className={`tv-btn${favPrefs.vertical ? " primary" : ""}`}
+                  onClick={() => updateRemoteFavorites({ fav: { vertical: !favPrefs.vertical } })}
+                >
+                  {favPrefs.vertical ? "Vertical" : "Horizontal"}
+                </button>
+                <button
+                  type="button"
+                  className={`tv-btn${favPrefs.autoHide ? " primary" : ""}`}
+                  onClick={() => updateRemoteFavorites({ fav: { autoHide: !favPrefs.autoHide } })}
+                >
+                  Auto-hide {favPrefs.autoHide ? "On" : "Off"}
+                </button>
+              </div>
+            </div>
+
+            {/* Emoji stamp picker synced with host */}
+            <div style={{ borderTop: "1px solid var(--tv-hair)", paddingTop: 10 }}>
+              <div className="ej-sheet-h" style={{ paddingLeft: 0 }}>Emoji stamp</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                {EMOJI_CHOICES.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    aria-label={`Emoji ${em}`}
+                    aria-pressed={effectiveActiveEmoji === em}
+                    onClick={() => {
+                      setHostDrawingMode({ activeEmoji: em });
+                      setRemoteTool("emoji");
+                      setToolsSheetOpen(false);
+                    }}
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: 10,
+                      border: effectiveActiveEmoji === em ? "1.5px solid var(--tv-active)" : "1px solid var(--tv-hair)",
+                      background: effectiveActiveEmoji === em ? "rgba(41,98,255,0.16)" : "transparent",
+                      fontSize: 18,
+                    }}
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Full Tool Catalog with Star buttons */}
+            {GROUPS.map((g) => (
+              <div key={g.id} style={{ borderTop: "1px solid var(--tv-hair)", paddingTop: 10 }}>
+                <div className="ej-sheet-h" style={{ paddingLeft: 0 }}>{g.title}</div>
+                <div style={{ display: "grid", gap: 4 }}>
+                  {g.items.map((it) => {
+                    const isActive = activeTool === it.tool || (it.tool === "crosshair" && activeTool === "cursor");
+                    const isFav = favPrefs.tools.includes(it.tool);
+                    return (
+                      <div key={it.tool} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <button
+                          type="button"
+                          className={`ej-sheet-row${isActive ? " is-on" : ""}`}
+                          style={{ flex: 1, borderRadius: 10 }}
+                          onClick={() => {
+                            setRemoteTool(it.tool);
+                            setToolsSheetOpen(false);
+                          }}
+                        >
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+                            <I name={it.icon} size={18} filled={isActive} />
+                            <span>{it.label}</span>
+                          </span>
+                          {isActive && <I name="check" size={16} />}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={isFav ? `Unpin ${it.label}` : `Pin ${it.label}`}
+                          aria-pressed={isFav}
+                          className="tv-tbtn"
+                          style={{ width: 40, height: 40, color: isFav ? "#F59E0B" : undefined }}
+                          onClick={() => toggleRemoteFavoriteTool(it.tool)}
+                        >
+                          <I name="star" size={16} filled={isFav} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </MobileSheet>
+      )}
+
       {/* Session ended overlay */}
       {hasInitialSnap && conn === "ended" && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B0B0F]/76 px-6 backdrop-blur-md">
@@ -2650,6 +3955,9 @@ function RemoteChartInner() {
           </div>
         </div>
       )}
+
+      <ToastHost />
+      <TooltipLayer />
     </div>
   );
 }

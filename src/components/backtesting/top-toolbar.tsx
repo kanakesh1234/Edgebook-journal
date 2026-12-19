@@ -12,6 +12,7 @@ import { CHART_LAYOUTS, type ChartLayoutId } from "@/lib/backtesting/layouts";
 import { setThemeChoice, useTheme } from "@/lib/theme";
 import { formatMoney } from "@/lib/format";
 import type { ChartType, Timeframe } from "@/lib/backtesting/types";
+import { QUICK_TF, TF_GROUPS, tfName } from "@/lib/backtesting/timeframes-ui";
 import { emitChartCommand } from "./chart-bus";
 import { fmtPrice } from "./drawings/render";
 import { I } from "./tv-icons";
@@ -23,16 +24,6 @@ import ConceptsMenu from "./concept-engine/concepts-menu";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
 import EJMark from "./ej-mark";
 import MobileSheet, { useCompactDock, useMobileUI } from "./mobile-sheet";
-
-const QUICK_TF: Timeframe[] = ["30s", "1m", "3m", "5m", "15m", "1h", "4h"];
-const TF_GROUPS: Array<{ title: string; items: Timeframe[] }> = [
-  { title: "Seconds", items: ["1s", "5s", "10s", "15s", "30s"] },
-  { title: "Minutes", items: ["1m", "2m", "3m", "5m", "10m", "15m", "30m"] },
-  { title: "Hours", items: ["1h", "2h", "4h"] },
-  { title: "Days", items: ["1D"] },
-];
-const tfName = (tf: string) => ({ "1h": "1 hour", "2h": "2 hours", "4h": "4 hours", "1D": "1 day" } as Record<string, string>)[tf]
-  ?? tf.replace(/^(\d+)s$/, "$1 second").replace(/^(\d+)m$/, "$1 minute");
 
 const CHART_TYPES: Array<{ id: ChartType; label: string; icon: string }> = [
   { id: "bar", label: "Bars", icon: "bars" },

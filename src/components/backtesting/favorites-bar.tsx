@@ -2,8 +2,8 @@
 
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useBacktest } from "@/lib/backtesting/store";
-import { getUiPrefs, reorder, resetFavorites, setFavUI, setFavorites, useUiPrefs } from "@/lib/backtesting/ui-prefs";
+import { useBacktest, type ActiveTool } from "@/lib/backtesting/store";
+import { reorder, resetFavorites, setFavUI, setFavorites, useUiPrefs, type FavUI } from "@/lib/backtesting/ui-prefs";
 import { haptic } from "@/lib/haptics";
 import { I } from "./tv-icons";
 import { toast } from "./ej-toast";
@@ -30,11 +30,43 @@ function useMounted(on: boolean, ms: number) {
 
 type Pop = { kind: "menu" | "item"; x: number; y: number; tool?: string };
 
+export interface FavoritesBarController {
+  visible: boolean;
+  vertical: boolean;
+  compact: boolean;
+  autoHide: boolean;
+  pos: { x: number; y: number } | null;
+  favTools: string[];
+  tool: ActiveTool;
+  setTool: (t: ActiveTool) => void;
+  setFavUI: (patch: Partial<FavUI>) => void;
+  setFavorites: (tools: string[]) => void;
+  resetFavorites: () => void;
+  toggleFavorite: (tool: string) => void;
+}
+
 /** Favorites toolbar: compact slim strip outside the chart space on Desktop; floating sheet on mobile. */
 export default function FavoritesBar({
   docked = false,
+  controller,
+  onBrowseTools,
 }: {
   docked?: boolean;
+  controller?: FavoritesBarController;
+  onBrowseTools?: () => void;
+}) {
+  if (controller) {
+    return <FavoritesBarInner docked={docked} ctrl={controller} onBrowseTools={onBrowseTools} />;
+  }
+  return <ConnectedFavoritesBar docked={docked} onBrowseTools={onBrowseTools} />;
+}
+
+function ConnectedFavoritesBar({
+  docked,
+  onBrowseTools,
+}: {
+  docked: boolean;
+  onBrowseTools?: () => void;
 }) {
   const visible = useUiPrefs((p) => p.fav.visible);
   const vertical = useUiPrefs((p) => p.fav.vertical);
@@ -44,6 +76,41 @@ export default function FavoritesBar({
   const favTools = useUiPrefs((p) => p.favTools);
   const tool = useBacktest((s) => s.activeDrawingTool);
   const setTool = useBacktest((s) => s.setActiveDrawingTool);
+
+  return (
+    <FavoritesBarInner
+      docked={docked}
+      onBrowseTools={onBrowseTools}
+      ctrl={{
+        visible,
+        vertical,
+        compact,
+        autoHide,
+        pos,
+        favTools,
+        tool,
+        setTool,
+        setFavUI,
+        setFavorites,
+        resetFavorites,
+        toggleFavorite,
+      }}
+    />
+  );
+}
+
+function FavoritesBarInner({
+  docked,
+  ctrl,
+  onBrowseTools,
+}: {
+  docked: boolean;
+  ctrl: FavoritesBarController;
+  onBrowseTools?: () => void;
+}) {
+  const { visible, vertical, compact, autoHide, pos, favTools, tool, setTool } = ctrl;
+  const posRef = useRef(pos);
+  posRef.current = pos;
 
   const { mounted, shown } = useMounted(visible, 200);
   const barRef = useRef<HTMLDivElement>(null);
@@ -85,7 +152,7 @@ export default function FavoritesBar({
   const place = useCallback(() => {
     const m = metrics();
     if (!m) return;
-    const p = fracToXY(getUiPrefs().fav.pos ?? DEFAULT_FRAC, m.tr);
+    const p = fracToXY(posRef.current ?? DEFAULT_FRAC, m.tr);
     const a = avoidObstacles({ x: p.x, y: p.y, w: m.w, h: m.h }, obstacles(m.stage), m.tr);
     apply(a.x, a.y);
   }, [apply, metrics, obstacles]);
@@ -110,7 +177,7 @@ export default function FavoritesBar({
     if (!m) return;
     const a = avoidObstacles({ x: cur.current.x, y: cur.current.y, w: m.w, h: m.h }, obstacles(m.stage), m.tr);
     apply(a.x, a.y);
-    if (persist) setFavUI({ pos: xyToFrac(a.x, a.y, m.tr) });
+    if (persist) ctrl.setFavUI({ pos: xyToFrac(a.x, a.y, m.tr) });
     window.setTimeout(() => barRef.current?.classList.remove("is-settle"), 300);
   };
 
@@ -133,19 +200,19 @@ export default function FavoritesBar({
     },
     onPointerUp: () => { if (move.current) finishMove(true); },
     onPointerCancel: () => { if (move.current) finishMove(true); },
-    onDoubleClick: () => { haptic.selection(); setFavUI({ pos: null }); },
+    onDoubleClick: () => { haptic.selection(); ctrl.setFavUI({ pos: null }); },
     onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
       const step = e.shiftKey ? 32 : 8;
       const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
       const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
-      if (e.key === "Home") { e.preventDefault(); e.stopPropagation(); setFavUI({ pos: null }); return; }
+      if (e.key === "Home") { e.preventDefault(); e.stopPropagation(); ctrl.setFavUI({ pos: null }); return; }
       if (!dx && !dy) return;
       e.preventDefault(); e.stopPropagation(); // never step the replay
       const m = metrics();
       if (!m) return;
       const s = snapXY(cur.current.x + dx, cur.current.y + dy, m.tr, 4);
       apply(s.x, s.y);
-      setFavUI({ pos: xyToFrac(s.x, s.y, m.tr) });
+      ctrl.setFavUI({ pos: xyToFrac(s.x, s.y, m.tr) });
     },
   };
 
@@ -232,7 +299,7 @@ export default function FavoritesBar({
     if (d.started) {
       list?.classList.remove("is-reordering");
       list?.querySelectorAll<HTMLElement>("[data-fav]").forEach((s) => { s.classList.remove("is-lifted"); s.style.transform = ""; });
-      if (dragOrder) setFavorites(dragOrder);
+      if (dragOrder) ctrl.setFavorites(dragOrder);
       setDragOrder(null);
       window.setTimeout(() => { suppress.current = false; }, 0);
     }
@@ -305,7 +372,7 @@ export default function FavoritesBar({
                   <I name={it.icon} size={docked ? 15 : 20} filled={on} />
                   {!docked && !compact && <span className="ej-fav-lb">{it.label}</span>}
                 </button>
-                <button type="button" className="ej-fav-x" aria-label={`Remove ${it.label} from favorites`} data-tip="Remove" data-tip-side={docked ? "bottom" : side} onClick={() => toggleFavorite(t)}>
+                <button type="button" className="ej-fav-x" aria-label={`Remove ${it.label} from favorites`} data-tip="Remove" data-tip-side={docked ? "bottom" : side} onClick={() => ctrl.toggleFavorite(t)}>
                   <I name="close" size={9} />
                 </button>
               </div>
@@ -324,29 +391,37 @@ export default function FavoritesBar({
         <div ref={popRef} className="ej-pop" role="menu" onKeyDown={(e) => onMenuKeyDown(e, popRef.current, () => setPop(null))} onPointerDown={(e) => e.stopPropagation()}>
           {pop.kind === "item" ? (
             <>
-              <button type="button" role="menuitem" className="ej-pop-item is-danger" onClick={() => { toggleFavorite(pop.tool!); setPop(null); }}>
+              <button type="button" role="menuitem" className="ej-pop-item is-danger" onClick={() => { ctrl.toggleFavorite(pop.tool!); setPop(null); }}>
                 <I name="close" size={16} /><span>Remove from favorites</span>
               </button>
-              <button type="button" role="menuitem" className="ej-pop-item" onClick={() => { setPop(null); const before = getUiPrefs().favTools; resetFavorites(); toast({ kind: "info", text: "Favorites reset to defaults", action: { label: "Undo", run: () => setFavorites(before) } }); }}>
+              <button type="button" role="menuitem" className="ej-pop-item" onClick={() => { setPop(null); const before = [...favTools]; ctrl.resetFavorites(); toast({ kind: "info", text: "Favorites reset to defaults", action: { label: "Undo", run: () => ctrl.setFavorites(before) } }); }}>
                 <I name="reset" size={16} /><span>Reset to defaults</span>
               </button>
             </>
           ) : (
             <>
-              <button type="button" role="menuitemcheckbox" aria-checked={!compact} className="ej-pop-item" onClick={() => { haptic.selection(); setFavUI({ compact: !compact }); }}>
+              {onBrowseTools && (
+                <>
+                  <button type="button" role="menuitem" className="ej-pop-item" onClick={() => { setPop(null); onBrowseTools(); }}>
+                    <I name="grid" size={16} /><span>Browse all tools…</span>
+                  </button>
+                  <i className="ej-pop-sep" />
+                </>
+              )}
+              <button type="button" role="menuitemcheckbox" aria-checked={!compact} className="ej-pop-item" onClick={() => { haptic.selection(); ctrl.setFavUI({ compact: !compact }); }}>
                 <I name={compact ? "grid" : "list"} size={16} /><span>Show labels</span>{!compact && <I name="check" size={14} className="ej-pop-ck" />}
               </button>
-              <button type="button" role="menuitemcheckbox" aria-checked={vertical} className="ej-pop-item" onClick={() => { haptic.selection(); setFavUI({ vertical: !vertical }); }}>
+              <button type="button" role="menuitemcheckbox" aria-checked={vertical} className="ej-pop-item" onClick={() => { haptic.selection(); ctrl.setFavUI({ vertical: !vertical }); }}>
                 <I name={vertical ? "layoutV" : "layoutH"} size={16} /><span>Vertical layout</span>{vertical && <I name="check" size={14} className="ej-pop-ck" />}
               </button>
-              <button type="button" role="menuitemcheckbox" aria-checked={autoHide} className="ej-pop-item" onClick={() => { haptic.selection(); setFavUI({ autoHide: !autoHide }); }}>
+              <button type="button" role="menuitemcheckbox" aria-checked={autoHide} className="ej-pop-item" onClick={() => { haptic.selection(); ctrl.setFavUI({ autoHide: !autoHide }); }}>
                 <I name="eye" size={16} /><span>Auto-hide when idle</span>{autoHide && <I name="check" size={14} className="ej-pop-ck" />}
               </button>
               <i className="ej-pop-sep" />
-              <button type="button" role="menuitem" className="ej-pop-item" onClick={() => { setPop(null); const before = getUiPrefs().favTools; resetFavorites(); toast({ kind: "info", text: "Favorites reset to defaults", action: { label: "Undo", run: () => setFavorites(before) } }); }}>
+              <button type="button" role="menuitem" className="ej-pop-item" onClick={() => { setPop(null); const before = [...favTools]; ctrl.resetFavorites(); toast({ kind: "info", text: "Favorites reset to defaults", action: { label: "Undo", run: () => ctrl.setFavorites(before) } }); }}>
                 <I name="reset" size={16} /><span>Reset favorites</span>
               </button>
-              <button type="button" role="menuitem" className="ej-pop-item" onClick={() => { setPop(null); setFavUI({ visible: false }); toast({ kind: "info", text: "Favorites bar hidden", action: { label: "Undo", run: () => setFavUI({ visible: true }) } }); }}>
+              <button type="button" role="menuitem" className="ej-pop-item" onClick={() => { setPop(null); ctrl.setFavUI({ visible: false }); toast({ kind: "info", text: "Favorites bar hidden", action: { label: "Undo", run: () => ctrl.setFavUI({ visible: true }) } }); }}>
                 <I name="close" size={16} /><span>Hide favorites bar</span>
               </button>
             </>

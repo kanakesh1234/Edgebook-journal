@@ -98,6 +98,9 @@ function subscribe(cb: () => void) { subs.add(cb); return () => { subs.delete(cb
 function get(): UiPrefs { load(); return snap; }
 
 /** Subscribe to a slice. The selector must return a referentially stable value for an unchanged slice. */
+export function subscribeUiPrefs(cb: () => void): () => void {
+  return subscribe(cb);
+}
 export function useUiPrefs<T>(sel: (p: UiPrefs) => T): T {
   return useSyncExternalStore(subscribe, () => sel(get()), () => sel(DEFAULTS));
 }

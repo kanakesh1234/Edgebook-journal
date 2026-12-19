@@ -491,7 +491,7 @@ export default function BacktestChart({
         vertLine: { color: pal.crosshair, width: 1, style: LineStyle.Dashed, labelBackgroundColor: pal.crosshairLabel },
         horzLine: { color: pal.crosshair, width: 1, style: LineStyle.Dashed, labelBackgroundColor: pal.crosshairLabel },
       },
-      rightPriceScale: { borderColor: pal.border, scaleMargins: { top: 0.12, bottom: 0.1 }, minimumWidth: 76 },
+      rightPriceScale: { borderColor: pal.border, scaleMargins: { top: 0.12, bottom: 0.1 }, minimumWidth: 76, entireTextOnly: true },
       localization: { timeFormatter: (t: Time) => fmtTick.full.format(toDate(t)) },
       timeScale: {
         tickMarkFormatter: nyTickMark,

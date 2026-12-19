@@ -33,6 +33,8 @@ import {
 import { buildConceptOverlayForSync, filterConceptsForDisplay, findAdjacentConceptTime, type SyncConceptUiPrefs } from "@/lib/backtesting/sync-concepts";
 import { OrderEngine } from "@/lib/backtesting/engine/order-engine";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
+import { TIMEFRAMES } from "@/lib/backtesting/types";
+import { generateSyncToken } from "@/lib/backtesting/sync-transport";
 import type { ConceptObject, ReactionEvent } from "@/lib/concept-engine/types";
 import {
   getPaneVisibleRange,
@@ -1515,4 +1517,173 @@ test("M4.1: AutoPauseConfirmTracker pauses on confirm open, resumes exact prior 
   );
   assert.equal(stale.ok, false);
   if (!stale.ok) assert.equal(stale.reasonCode, "stale_replay_time");
+});
+
+test("Timeframe allowlist matches all website TIMEFRAMES and rejects unknown intervals", () => {
+  for (const tf of TIMEFRAMES) {
+    assert.equal(
+      isAllowedBacktestControl({ type: "set-timeframe", timeframe: tf }),
+      true,
+      `Expected ${tf} to be allowed`,
+    );
+  }
+  assert.equal(isAllowedBacktestControl({ type: "set-timeframe", timeframe: "2D" }), false);
+  assert.equal(isAllowedBacktestControl({ type: "set-timeframe", timeframe: "45m" }), false);
+  assert.equal(isAllowedBacktestControl({ type: "set-timeframe", timeframe: "" }), false);
+});
+
+test("Drawing and Favorites Bar sync controls validate strictly and round-trip across incremental sync", () => {
+  const validDrawing = {
+    id: "drw_test_1",
+    type: "trend-line",
+    points: [
+      { time: 1_760_000_000, price: 21450.25 },
+      { time: 1_760_000_600, price: 21480.5 },
+    ],
+    color: "#2962FF",
+    lineWidth: 2,
+    lineStyle: "solid",
+  };
+  assert.equal(isAllowedBacktestControl({ type: "add-drawing", symbol: "MNQ", drawing: validDrawing }), true);
+  assert.equal(
+    isAllowedBacktestControl({
+      type: "add-drawing",
+      symbol: "MNQ",
+      drawing: { ...validDrawing, points: [{ time: 100, price: NaN }] },
+    }),
+    false,
+  );
+  assert.equal(
+    isAllowedBacktestControl({
+      type: "add-drawing",
+      symbol: "BAD SYMBOL!",
+      drawing: validDrawing,
+    }),
+    false,
+  );
+  assert.equal(
+    isAllowedBacktestControl({
+      type: "update-drawing",
+      symbol: "MNQ",
+      id: "drw_test_1",
+      patch: { color: "#F59E0B", lineWidth: 3, lineStyle: "dashed", locked: true },
+      record: true,
+      beginHistory: true,
+    }),
+    true,
+  );
+  assert.equal(
+    isAllowedBacktestControl({
+      type: "update-drawing",
+      symbol: "MNQ",
+      id: "drw_test_1",
+      patch: { lineWidth: 99 },
+    }),
+    false,
+  );
+  assert.equal(isAllowedBacktestControl({ type: "remove-drawing", symbol: "MNQ", drawingId: "drw_test_1" }), true);
+  assert.equal(isAllowedBacktestControl({ type: "clear-drawings", symbol: "MNQ" }), true);
+  assert.equal(isAllowedBacktestControl({ type: "undo-drawing", symbol: "MNQ" }), true);
+  assert.equal(isAllowedBacktestControl({ type: "redo-drawing", symbol: "MNQ" }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-drawings-hidden", hidden: true }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-drawings-locked", locked: true }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-magnet-mode", mode: "strong" }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-magnet-mode", mode: "turbo" }), false);
+  assert.equal(isAllowedBacktestControl({ type: "set-stay-in-drawing", stay: true }), true);
+  assert.equal(isAllowedBacktestControl({ type: "set-active-emoji", emoji: "🔥" }), true);
+  assert.equal(
+    isAllowedBacktestControl({ type: "set-tool-style", tool: "trend-line", patch: { color: "#10B981", lineWidth: 2 } }),
+    true,
+  );
+  assert.equal(
+    isAllowedBacktestControl({ type: "set-tool-style", tool: "not-a-tool", patch: { color: "#10B981" } }),
+    false,
+  );
+  assert.equal(
+    isAllowedBacktestControl({
+      type: "set-favorites-prefs",
+      tools: ["crosshair", "trend-line", "rectangle"],
+      ui: { visible: true, vertical: false, compact: true, autoHide: false, pos: { x: 0.25, y: 0.5 } },
+    }),
+    true,
+  );
+  assert.equal(
+    isAllowedBacktestControl({
+      type: "set-favorites-prefs",
+      ui: { pos: { x: 2.5, y: 0.5 } },
+    }),
+    false,
+  );
+
+  // Client sync token format matches server expectation
+  const tok = generateSyncToken();
+  assert.equal(isValidSyncToken(tok), true);
+
+  // Incremental delta sync carries forward favorites, drawing settings, and appliedCommandIds
+  const fullSnap: BacktestSyncSnapshot = {
+    ...mkSnap({ seq: 1 }),
+    paneId: "pane-1",
+    playing: false,
+    speed: 1,
+    status: "paused",
+    tickSize: 0.25,
+    pointValue: 20,
+    drawings: [],
+    drawingsHidden: false,
+    indicators: [],
+    positions: [],
+    trades: [],
+    updatedAt: 1_700_000_120_000,
+    drawingsLocked: true,
+    magnetMode: "strong",
+    stayInDrawing: true,
+    activeEmoji: "🚀",
+    toolStyles: { "trend-line": { color: "#2962FF", lineWidth: 2 } },
+    favorites: {
+      tools: ["crosshair", "trend-line", "fib-retracement"],
+      visible: true,
+      vertical: false,
+      compact: true,
+      autoHide: false,
+      pos: null,
+    },
+    appliedCommandIds: ["cmd_draw_1"],
+  };
+  const builtFull = buildIncrementalSyncPayload(null, fullSnap, true);
+  const resFull = applySyncPayload(null, builtFull.payload);
+  assert.equal(resFull.status, "applied");
+  assert.equal(resFull.updateMode, "full");
+  assert.equal(resFull.state?.magnetMode, "strong");
+  assert.equal(resFull.state?.favorites?.compact, true);
+  assert.deepEqual(resFull.state?.appliedCommandIds, ["cmd_draw_1"]);
+
+  // Next tick delta carries forward unchanged favorites & drawing mode fields
+  const tickSnap: BacktestSyncSnapshot = {
+    ...fullSnap,
+    seq: 2,
+    candles: [...fullSnap.candles, { time: fullSnap.currentTime + 60, open: 101, high: 102, low: 100, close: 101.5, volume: 50 }],
+    currentTime: fullSnap.currentTime + 60,
+    candleIndex: fullSnap.candles.length,
+  };
+  const builtDelta = buildIncrementalSyncPayload(builtFull.meta, tickSnap, false);
+  const resDelta = applySyncPayload(resFull.state ?? null, builtDelta.payload);
+  assert.equal(resDelta.status, "applied");
+  assert.equal(resDelta.updateMode, "delta");
+  assert.equal(resDelta.state?.favorites?.compact, true);
+  assert.equal(resDelta.state?.drawingsLocked, true);
+  assert.equal(resDelta.state?.activeEmoji, "🚀");
+});
+
+test("QR simplification & chart price-scale anti-clipping invariants hold in components", () => {
+  const popoverSrc = fs.readFileSync(path.join(process.cwd(), "src/components/backtesting/qr-sync-popover.tsx"), "utf8");
+  assert.equal(popoverSrc.includes("host-allow-remote-orders-toggle"), false);
+  assert.equal(popoverSrc.includes("host-auto-pause-confirm-toggle"), false);
+  assert.equal(popoverSrc.includes("Allow orders from remote"), false);
+  assert.equal(popoverSrc.includes("Auto-pause while confirming"), false);
+
+  const chartSrc = fs.readFileSync(path.join(process.cwd(), "src/components/backtesting/chart.tsx"), "utf8");
+  assert.equal(chartSrc.includes("entireTextOnly: true"), true);
+
+  const remoteSrc = fs.readFileSync(path.join(process.cwd(), "src/app/backtesting/remote/page.tsx"), "utf8");
+  assert.equal(remoteSrc.includes("entireTextOnly: true"), true);
 });

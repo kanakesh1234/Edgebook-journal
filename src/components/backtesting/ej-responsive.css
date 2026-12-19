@@ -243,7 +243,7 @@
   .tv-stage:has(.tv-replay) :is(.tv-banner, .tv-rtbanner) {
     bottom: 66px !important;
   }
-  .ej-fav {
+  .ej-fav:not(.is-docked) {
     bottom: calc(114px + max(0px, var(--safe-bottom))) !important;
   }
 
@@ -357,6 +357,21 @@
 @media (max-width: 1180px) {
   .tv-top .tv-tf-quick {
     display: none !important;
+  }
+}
+
+/* Remote QR view: keep floating bars clear of the remote bottom dock on phones & compact screens */
+@media (max-width: 820px), (pointer: coarse) and (max-width: 820px) {
+  .bt-remote-root .ej-fav:not(.is-docked) {
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .bt-remote-root .tv-dtb {
+    top: auto !important;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
+    z-index: 64 !important;
+  }
+  .bt-remote-root:has(.ej-fav:not(.is-docked)) .tv-dtb {
+    bottom: calc(138px + env(safe-area-inset-bottom, 0px)) !important;
   }
 }
 

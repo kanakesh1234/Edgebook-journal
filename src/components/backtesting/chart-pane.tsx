@@ -631,7 +631,7 @@ export default function ChartPane({
 
       {overlayVisible && isActive && conceptCategories.smt && !peerSymbol && (
         <div
-          className="pointer-events-none absolute right-14 top-10 z-10 rounded-full border border-white/10 bg-[#0f131c]/85 px-2.5 py-1 text-[10.5px] font-medium text-slate-300 backdrop-blur-md"
+          className="pointer-events-none absolute right-[84px] top-10 z-10 rounded-full border border-white/10 bg-[#0f131c]/85 px-2.5 py-1 text-[10.5px] font-medium text-slate-300 backdrop-blur-md"
           role="status"
         >
           Load a second instrument to see SMT

@@ -246,6 +246,12 @@ async function readPersistedSession(
 }
 
 export async function GET(request: NextRequest) {
+  if (request.nextUrl.searchParams.get("lan") === "1") {
+    return NextResponse.json(
+      { lanIp: detectLanIpv4() },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    );
+  }
   const token = request.nextUrl.searchParams.get("token") ?? "";
   const initOnly = request.nextUrl.searchParams.get("init") === "1";
   const poll = request.nextUrl.searchParams.get("poll") === "1";
@@ -619,7 +625,14 @@ export async function POST(request: NextRequest) {
     }
     const paneId = String(body.paneId ?? "pane-1");
     const initialSnapshot = (body.snapshot as BacktestSyncSnapshot | undefined) ?? null;
-    const token = crypto.randomBytes(16).toString("base64url");
+    const requestedToken = body.token;
+    const token =
+      isValidSyncToken(requestedToken) &&
+      !isTokenRevoked(requestedToken) &&
+      !sessions.has(requestedToken)
+        ? requestedToken
+        : crypto.randomBytes(16).toString("base64url");
+    const skipQrSvg = body.skipQrSvg === true;
     const now = Date.now();
     const expiresAt = now + SYNC_SESSION_TTL_MS;
 
@@ -630,25 +643,6 @@ export async function POST(request: NextRequest) {
       supabase = tryMintChannelAuth(token, "host", expiresAt);
       if (!supabase) {
         effectiveMode = isAdminDriveConfigured() ? "poll" : "sse";
-      }
-    }
-
-    if (shouldPersistToDrive(effectiveMode)) {
-      const persisted: PersistedSyncRecord = {
-        token,
-        paneId,
-        createdAt: now,
-        expiresAt,
-        rev: initialSnapshot ? 1 : 0,
-        latestSnapshot: initialSnapshot,
-        peers: {},
-        recentCommandIds: [],
-        pendingControls: [],
-      };
-      try {
-        await writeMetaJson(metaFileName(token), persisted);
-      } catch {
-        if (effectiveMode === "poll") effectiveMode = "sse";
       }
     }
 
@@ -670,12 +664,32 @@ export async function POST(request: NextRequest) {
     }
 
     const { lanIp, lanUrl } = resolvePhoneUrl(request, token);
-    const qrSvg = await QRCode.toString(lanUrl, {
-      type: "svg",
-      margin: 1,
-      errorCorrectionLevel: "M",
-      color: { dark: "#0B0B0D", light: "#FFFFFF" },
-    });
+    const qrPromise = skipQrSvg
+      ? Promise.resolve("")
+      : QRCode.toString(lanUrl, {
+          type: "svg",
+          margin: 1,
+          errorCorrectionLevel: "M",
+          color: { dark: "#0B0B0D", light: "#FFFFFF" },
+        });
+
+    const drivePromise = shouldPersistToDrive(effectiveMode)
+      ? writeMetaJson(metaFileName(token), {
+          token,
+          paneId,
+          createdAt: now,
+          expiresAt,
+          rev: initialSnapshot ? 1 : 0,
+          latestSnapshot: initialSnapshot,
+          peers: {},
+          recentCommandIds: [],
+          pendingControls: [],
+        } satisfies PersistedSyncRecord).catch(() => {
+          if (effectiveMode === "poll") effectiveMode = "sse";
+        })
+      : Promise.resolve();
+
+    const [qrSvg] = await Promise.all([qrPromise, drivePromise]);
 
     return NextResponse.json({
       token,

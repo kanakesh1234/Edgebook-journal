@@ -4,8 +4,11 @@
 /*  client share identical rules and unit tests can verify them.      */
 /* ------------------------------------------------------------------ */
 
-import type { Timeframe, ChartType } from "./types";
+import type { Timeframe, ChartType, DrawingObject, DrawingToolType } from "./types";
 import type { CandleData } from "./data/types";
+import { TIMEFRAMES } from "./types";
+import { isDrawingTool } from "./drawings/tools";
+import type { FavUI } from "./ui-prefs";
 import type { DensityMode } from "@/lib/concept-engine/config";
 import type { TeachingMode } from "@/lib/concept-engine/ui-store";
 import type { ConceptCategory, ConceptObject, ConceptTimeframe, ReactionEvent } from "@/lib/concept-engine/types";
@@ -186,7 +189,20 @@ export type BacktestSyncControl =
       recencyScore?: number;
       proximityScore?: number;
     }
-  | { type: "smt-feedback-reset" };
+  | { type: "smt-feedback-reset" }
+  | { type: "add-drawing"; symbol: string; drawing: DrawingObject }
+  | { type: "update-drawing"; symbol: string; id: string; patch: Partial<DrawingObject>; record?: boolean; beginHistory?: boolean }
+  | { type: "remove-drawing"; symbol: string; drawingId: string }
+  | { type: "clear-drawings"; symbol: string }
+  | { type: "undo-drawing"; symbol: string }
+  | { type: "redo-drawing"; symbol: string }
+  | { type: "set-drawings-hidden"; hidden: boolean }
+  | { type: "set-drawings-locked"; locked: boolean }
+  | { type: "set-magnet-mode"; mode: "off" | "weak" | "strong" }
+  | { type: "set-stay-in-drawing"; stay: boolean }
+  | { type: "set-active-emoji"; emoji: string }
+  | { type: "set-tool-style"; tool: DrawingToolType; patch: Partial<DrawingObject> }
+  | { type: "set-favorites-prefs"; tools?: string[]; ui?: Partial<FavUI> };
 
 export interface SyncCommandEnvelope {
   commandId: string;
@@ -221,7 +237,9 @@ const ID_RE = /^[A-Za-z0-9_-]{6,80}$/;
 const SYMBOL_RE = /^[A-Za-z0-9!._-]{1,16}$/;
 
 const ALLOWED_SPEEDS = new Set([0.25, 0.5, 1, 2, 3, 5, 10, 20, 50]);
-const ALLOWED_TIMEFRAMES = new Set<string>(["1m", "2m", "3m", "5m", "15m", "30m", "1h", "4h", "1D"]);
+const ALLOWED_TIMEFRAMES = new Set<string>(TIMEFRAMES);
+const ALLOWED_MAGNET_MODES = new Set<string>(["off", "weak", "strong"]);
+const ALLOWED_LINE_STYLES = new Set<string>(["solid", "dashed", "dotted"]);
 const ALLOWED_DENSITIES = new Set<string>(["minimal", "normal", "full"]);
 const ALLOWED_TEACHING_MODES = new Set<string>(["learn", "practice"]);
 const ALLOWED_CATEGORIES = new Set<string>(["liquidity", "fvg", "blocks", "structure", "smt", "sessions"]);
@@ -245,6 +263,108 @@ export function isSessionExpired(expiresAt: number, now = Date.now()): boolean {
 
 function isValidOptionalPrice(v: unknown): boolean {
   return v === undefined || v === null || (typeof v === "number" && Number.isFinite(v) && v > 0);
+}
+
+function isValidDrawingPoint(pt: unknown): boolean {
+  if (!pt || typeof pt !== "object") return false;
+  const p = pt as Record<string, unknown>;
+  return (
+    typeof p.time === "number" &&
+    Number.isFinite(p.time) &&
+    typeof p.price === "number" &&
+    Number.isFinite(p.price)
+  );
+}
+
+function isValidDrawingPatch(patch: unknown): boolean {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return false;
+  const p = patch as Record<string, unknown>;
+  const keys = Object.keys(p);
+  if (keys.length === 0 || keys.length > 12) return false;
+  const allowedKeys = new Set([
+    "points",
+    "color",
+    "lineWidth",
+    "lineStyle",
+    "fillOpacity",
+    "fontSize",
+    "text",
+    "emoji",
+    "locked",
+    "hidden",
+    "label",
+  ]);
+  for (const k of keys) {
+    if (!allowedKeys.has(k)) return false;
+  }
+  if (p.points !== undefined) {
+    if (!Array.isArray(p.points) || p.points.length === 0 || p.points.length > 5000 || !p.points.every(isValidDrawingPoint)) {
+      return false;
+    }
+  }
+  if (p.color !== undefined && (typeof p.color !== "string" || p.color.length === 0 || p.color.length > 32)) return false;
+  if (p.lineWidth !== undefined && (typeof p.lineWidth !== "number" || !Number.isFinite(p.lineWidth) || p.lineWidth <= 0 || p.lineWidth > 12)) return false;
+  if (p.lineStyle !== undefined && (typeof p.lineStyle !== "string" || !ALLOWED_LINE_STYLES.has(p.lineStyle))) return false;
+  if (p.fillOpacity !== undefined && (typeof p.fillOpacity !== "number" || !Number.isFinite(p.fillOpacity) || p.fillOpacity < 0 || p.fillOpacity > 1)) return false;
+  if (p.fontSize !== undefined && (typeof p.fontSize !== "number" || !Number.isFinite(p.fontSize) || p.fontSize < 6 || p.fontSize > 72)) return false;
+  if (p.text !== undefined && (typeof p.text !== "string" || p.text.length > 500)) return false;
+  if (p.emoji !== undefined && (typeof p.emoji !== "string" || p.emoji.length === 0 || p.emoji.length > 16)) return false;
+  if (p.locked !== undefined && typeof p.locked !== "boolean") return false;
+  if (p.hidden !== undefined && typeof p.hidden !== "boolean") return false;
+  if (p.label !== undefined && (typeof p.label !== "string" || p.label.length > 80)) return false;
+  return true;
+}
+
+function isValidDrawingObject(drawing: unknown): boolean {
+  if (!drawing || typeof drawing !== "object" || Array.isArray(drawing)) return false;
+  const d = drawing as Record<string, unknown>;
+  if (typeof d.id !== "string" || d.id.length === 0 || d.id.length > 80) return false;
+  if (typeof d.type !== "string" || !isDrawingTool(d.type)) return false;
+  if (!Array.isArray(d.points) || d.points.length === 0 || d.points.length > 5000 || !d.points.every(isValidDrawingPoint)) {
+    return false;
+  }
+  if (typeof d.color !== "string" || d.color.length === 0 || d.color.length > 32) return false;
+  if (typeof d.lineWidth !== "number" || !Number.isFinite(d.lineWidth) || d.lineWidth <= 0 || d.lineWidth > 12) return false;
+  if (d.lineStyle !== undefined && (typeof d.lineStyle !== "string" || !ALLOWED_LINE_STYLES.has(d.lineStyle))) return false;
+  if (d.fillOpacity !== undefined && (typeof d.fillOpacity !== "number" || !Number.isFinite(d.fillOpacity) || d.fillOpacity < 0 || d.fillOpacity > 1)) return false;
+  if (d.fontSize !== undefined && (typeof d.fontSize !== "number" || !Number.isFinite(d.fontSize) || d.fontSize < 6 || d.fontSize > 72)) return false;
+  if (d.text !== undefined && (typeof d.text !== "string" || d.text.length > 500)) return false;
+  if (d.emoji !== undefined && (typeof d.emoji !== "string" || d.emoji.length === 0 || d.emoji.length > 16)) return false;
+  if (d.locked !== undefined && typeof d.locked !== "boolean") return false;
+  if (d.hidden !== undefined && typeof d.hidden !== "boolean") return false;
+  if (d.temp !== undefined && typeof d.temp !== "boolean") return false;
+  if (d.label !== undefined && (typeof d.label !== "string" || d.label.length > 80)) return false;
+  return true;
+}
+
+function isValidFavUiPatch(ui: unknown): boolean {
+  if (!ui || typeof ui !== "object" || Array.isArray(ui)) return false;
+  const u = ui as Record<string, unknown>;
+  const allowedKeys = new Set(["visible", "autoHide", "compact", "vertical", "pos"]);
+  for (const k of Object.keys(u)) {
+    if (!allowedKeys.has(k)) return false;
+  }
+  if (u.visible !== undefined && typeof u.visible !== "boolean") return false;
+  if (u.autoHide !== undefined && typeof u.autoHide !== "boolean") return false;
+  if (u.compact !== undefined && typeof u.compact !== "boolean") return false;
+  if (u.vertical !== undefined && typeof u.vertical !== "boolean") return false;
+  if (u.pos !== undefined && u.pos !== null) {
+    if (typeof u.pos !== "object" || Array.isArray(u.pos)) return false;
+    const pos = u.pos as Record<string, unknown>;
+    if (
+      typeof pos.x !== "number" ||
+      typeof pos.y !== "number" ||
+      !Number.isFinite(pos.x) ||
+      !Number.isFinite(pos.y) ||
+      pos.x < 0 ||
+      pos.x > 1 ||
+      pos.y < 0 ||
+      pos.y > 1
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -341,6 +461,56 @@ export function isAllowedBacktestControl(control: unknown): control is BacktestS
     }
     case "smt-feedback-reset":
       return true;
+    case "add-drawing":
+      return typeof c.symbol === "string" && SYMBOL_RE.test(c.symbol) && isValidDrawingObject(c.drawing);
+    case "update-drawing":
+      return (
+        typeof c.symbol === "string" &&
+        SYMBOL_RE.test(c.symbol) &&
+        typeof c.id === "string" &&
+        c.id.length > 0 &&
+        c.id.length <= 80 &&
+        isValidDrawingPatch(c.patch) &&
+        (c.record === undefined || typeof c.record === "boolean") &&
+        (c.beginHistory === undefined || typeof c.beginHistory === "boolean")
+      );
+    case "remove-drawing":
+      return (
+        typeof c.symbol === "string" &&
+        SYMBOL_RE.test(c.symbol) &&
+        typeof c.drawingId === "string" &&
+        c.drawingId.length > 0 &&
+        c.drawingId.length <= 80
+      );
+    case "clear-drawings":
+    case "undo-drawing":
+    case "redo-drawing":
+      return typeof c.symbol === "string" && SYMBOL_RE.test(c.symbol);
+    case "set-drawings-hidden":
+      return typeof c.hidden === "boolean";
+    case "set-drawings-locked":
+      return typeof c.locked === "boolean";
+    case "set-magnet-mode":
+      return typeof c.mode === "string" && ALLOWED_MAGNET_MODES.has(c.mode);
+    case "set-stay-in-drawing":
+      return typeof c.stay === "boolean";
+    case "set-active-emoji":
+      return typeof c.emoji === "string" && c.emoji.length > 0 && c.emoji.length <= 16;
+    case "set-tool-style":
+      return (
+        typeof c.tool === "string" &&
+        isDrawingTool(c.tool) &&
+        isValidDrawingPatch(c.patch)
+      );
+    case "set-favorites-prefs": {
+      const toolsOk =
+        c.tools === undefined ||
+        (Array.isArray(c.tools) &&
+          c.tools.length <= 40 &&
+          c.tools.every((t) => typeof t === "string" && t.length > 0 && t.length <= 40));
+      const uiOk = c.ui === undefined || isValidFavUiPatch(c.ui);
+      return toolsOk && uiOk && (c.tools !== undefined || c.ui !== undefined);
+    }
     default:
       return false;
   }

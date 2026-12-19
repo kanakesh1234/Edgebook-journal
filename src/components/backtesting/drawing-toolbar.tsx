@@ -3,15 +3,29 @@
 import { useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
 import { SWATCHES, TOOLS } from "@/lib/backtesting/drawings/tools";
-import type { DrawingLineStyle, DrawingObject } from "@/lib/backtesting/types";
+import type { DrawingLineStyle, DrawingObject, DrawingToolType } from "@/lib/backtesting/types";
 import { isVirtualAutoDrawingId } from "@/lib/concept-engine/auto-mark";
 import { uid } from "@/lib/utils";
 import { I } from "./tv-icons";
 import { toast } from "./ej-toast";
 import MobileSheet, { useMobileUI } from "./mobile-sheet";
 
+export interface DrawingToolbarStore {
+  selectedDrawingId: string | null;
+  drawings: DrawingObject[] | undefined;
+  globalLock: boolean;
+  updateDrawing: (symbol: string, id: string, patch: Partial<DrawingObject>, record?: boolean) => void;
+  removeDrawing: (symbol: string, id: string) => void;
+  cloneDrawing: (symbol: string, id: string) => void;
+  addDrawing: (symbol: string, d: DrawingObject) => void;
+  selectDrawing: (id: string | null) => void;
+  setToolStyle: (tool: DrawingToolType, patch: Partial<DrawingObject>) => void;
+  undoDrawing: (symbol: string) => void;
+}
+
 interface DrawingToolbarProps {
   symbol: string;
+  store?: DrawingToolbarStore;
   virtualDrawings?: DrawingObject[];
   onAdoptVirtual?: (d: DrawingObject, patch?: Partial<DrawingObject>) => DrawingObject | null;
   onDeleteVirtual?: (virtualId: string) => void;
@@ -23,6 +37,7 @@ interface DrawingToolbarProps {
 /** Floating properties bar shown when a drawing is selected (colour, width, style, lock, clone, delete). */
 export default function DrawingToolbar({
   symbol,
+  store,
   virtualDrawings = [],
   onAdoptVirtual,
   onDeleteVirtual,
@@ -30,7 +45,36 @@ export default function DrawingToolbar({
   onLearnSelected,
   hasLearnForSelected = false,
 }: DrawingToolbarProps) {
-  const selectedId = useBacktest((s) => s.selectedDrawingId);
+  if (store) {
+    return (
+      <DrawingToolbarInner
+        symbol={symbol}
+        store={store}
+        virtualDrawings={virtualDrawings}
+        onAdoptVirtual={onAdoptVirtual}
+        onDeleteVirtual={onDeleteVirtual}
+        onDeleteUserDrawing={onDeleteUserDrawing}
+        onLearnSelected={onLearnSelected}
+        hasLearnForSelected={hasLearnForSelected}
+      />
+    );
+  }
+  return (
+    <ConnectedDrawingToolbar
+      symbol={symbol}
+      virtualDrawings={virtualDrawings}
+      onAdoptVirtual={onAdoptVirtual}
+      onDeleteVirtual={onDeleteVirtual}
+      onDeleteUserDrawing={onDeleteUserDrawing}
+      onLearnSelected={onLearnSelected}
+      hasLearnForSelected={hasLearnForSelected}
+    />
+  );
+}
+
+function ConnectedDrawingToolbar(props: Omit<DrawingToolbarProps, "store">) {
+  const { symbol } = props;
+  const selectedDrawingId = useBacktest((s) => s.selectedDrawingId);
   const drawings = useBacktest((s) => s.drawings[symbol]);
   const updateDrawing = useBacktest((s) => s.updateDrawing);
   const removeDrawing = useBacktest((s) => s.removeDrawing);
@@ -39,6 +83,49 @@ export default function DrawingToolbar({
   const selectDrawing = useBacktest((s) => s.selectDrawing);
   const setToolStyle = useBacktest((s) => s.setToolStyle);
   const globalLock = useBacktest((s) => s.drawingsLocked);
+  const undoDrawing = useBacktest((s) => s.undoDrawing);
+
+  return (
+    <DrawingToolbarInner
+      {...props}
+      store={{
+        selectedDrawingId,
+        drawings,
+        globalLock,
+        updateDrawing,
+        removeDrawing,
+        cloneDrawing,
+        addDrawing,
+        selectDrawing,
+        setToolStyle,
+        undoDrawing,
+      }}
+    />
+  );
+}
+
+function DrawingToolbarInner({
+  symbol,
+  store,
+  virtualDrawings = [],
+  onAdoptVirtual,
+  onDeleteVirtual,
+  onDeleteUserDrawing,
+  onLearnSelected,
+  hasLearnForSelected = false,
+}: Omit<DrawingToolbarProps, "store"> & { store: DrawingToolbarStore }) {
+  const {
+    selectedDrawingId: selectedId,
+    drawings,
+    updateDrawing,
+    removeDrawing,
+    cloneDrawing,
+    addDrawing,
+    selectDrawing,
+    setToolStyle,
+    globalLock,
+    undoDrawing,
+  } = store;
   const [open, setOpen] = useState<null | "color" | "width" | "style">(null);
   const mobile = useMobileUI();
 
@@ -50,7 +137,7 @@ export default function DrawingToolbar({
   const def = TOOLS[d.type];
   const locked = !!d.locked || globalLock;
 
-  const patch = (p: Parameters<typeof updateDrawing>[2]) => {
+  const patch = (p: Partial<DrawingObject>) => {
     if (isVirtual) {
       onAdoptVirtual?.(d, p);
       setOpen(null);
@@ -113,7 +200,7 @@ export default function DrawingToolbar({
     toast({
       kind: "info",
       text: `${def.label} removed`,
-      action: { label: "Undo", run: () => useBacktest.getState().undoDrawing(symbol) },
+      action: { label: "Undo", run: () => undoDrawing(symbol) },
     });
   };
 

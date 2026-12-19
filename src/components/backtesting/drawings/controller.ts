@@ -9,7 +9,7 @@
 /* ------------------------------------------------------------------ */
 
 import type { IChartApi, ISeriesApi, SeriesType } from "lightweight-charts";
-import { useBacktest } from "@/lib/backtesting/store";
+import { useBacktest, type ActiveTool } from "@/lib/backtesting/store";
 import type { DrawingObject, DrawingToolType } from "@/lib/backtesting/types";
 import { TOOLS, isDrawingTool } from "@/lib/backtesting/drawings/tools";
 import { constrainAxis, dist, type Pt } from "@/lib/backtesting/drawings/geometry";
@@ -18,6 +18,30 @@ import { uid } from "@/lib/utils";
 import { hitTest, isComplete, type Hit, type RenderEnv, resolve } from "./render";
 import type { DrawingsPrimitive } from "./primitive";
 import type { Projector } from "./projector";
+
+export interface DrawingControllerStore {
+  drawings: Record<string, DrawingObject[]>;
+  activeDrawingTool: ActiveTool;
+  selectedDrawingId: string | null;
+  toolStyles: Partial<Record<DrawingToolType, Partial<DrawingObject>>>;
+  magnetMode: "off" | "weak" | "strong";
+  stayInDrawing: boolean;
+  activeEmoji: string;
+  drawingsLocked: boolean;
+  drawingsHidden: boolean;
+  selectingBar: boolean;
+  addDrawing: (symbol: string, d: DrawingObject) => void;
+  updateDrawing: (symbol: string, id: string, patch: Partial<DrawingObject>, record?: boolean) => void;
+  beginDrawingEdit: (symbol: string) => void;
+  removeDrawing: (symbol: string, id: string) => void;
+  removeTempDrawings: (symbol: string) => void;
+  undoDrawing: (symbol: string) => void;
+  redoDrawing: (symbol: string) => void;
+  selectDrawing: (id: string | null) => void;
+  setActiveDrawingTool: (t: ActiveTool) => void;
+  setSelectingBar: (on: boolean) => void;
+  setScale: (patch: { auto?: boolean }) => void;
+}
 
 export interface ControllerDeps {
   container: HTMLElement;
@@ -28,6 +52,8 @@ export interface ControllerDeps {
   getSymbol: () => string;
   getTick: () => number;
   getEnv: () => RenderEnv | null;
+  getStore?: () => DrawingControllerStore;
+  onFinishDrag?: (symbol: string, drawingId: string) => void;
   isActive?: () => boolean;
   /** Ask the UI to open the inline text editor for a text drawing. */
   editText: (id: string) => void;
@@ -106,7 +132,7 @@ export class DrawingController {
 
   /* ---------------- helpers ---------------- */
 
-  private st() { return useBacktest.getState(); }
+  private st(): DrawingControllerStore { return this.d.getStore?.() ?? useBacktest.getState(); }
   private sym() { return this.d.getSymbol(); }
   private list(): DrawingObject[] {
     const user = this.st().drawings[this.sym()] || [];
@@ -530,7 +556,9 @@ export class DrawingController {
     }
 
     if (this.dragging) {
+      const dr = this.dragging;
       this.dragging = null;
+      this.d.onFinishDrag?.(this.sym(), dr.id);
       this.release(e);
       return;
     }
@@ -547,7 +575,7 @@ export class DrawingController {
     this.d.chart.timeScale().setVisibleLogicalRange({ from: l0, to: l1 });
     this.d.series.priceScale().setAutoScale(false);
     this.d.series.priceScale().setVisibleRange({ from: pLo, to: pHi });
-    useBacktest.getState().setScale({ auto: false });
+    this.st().setScale({ auto: false });
   }
 
   /* ---------------- double click / keys ---------------- */
@@ -652,6 +680,9 @@ export class DrawingController {
 
   /** True while a drawing is mid-creation (UI can show a hint). */
   get isCreating(): boolean { return !!this.creating; }
+
+  /** True while dragging an existing drawing or handle. */
+  get isDragging(): boolean { return !!this.dragging; }
 
   /** Used by the UI to know where a context-menu click landed. */
   hitAt(p: Pt) { return this.pick(p); }

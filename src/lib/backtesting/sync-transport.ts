@@ -5,11 +5,12 @@
 /* ------------------------------------------------------------------ */
 
 import type { CandleData } from "./data/types";
-import type { ChartType, DrawingObject, Timeframe } from "./types";
+import type { ChartType, DrawingObject, DrawingToolType, Timeframe } from "./types";
 import type { SimPosition, SimTrade } from "./engine/order-engine";
 import type { IndicatorInst } from "./indicators";
 import type { ChartAppearance } from "./appearance";
 import type { ChartScaleState } from "./layouts";
+import type { FavUI } from "./ui-prefs";
 import {
   SYNC_STALE_WATCHDOG_MS,
   computeReconnectDelayMs,
@@ -53,6 +54,10 @@ export type {
   SyncViewportRange,
 };
 
+export interface SyncFavoritesPrefs extends FavUI {
+  tools: string[];
+}
+
 export interface BacktestSyncSnapshot {
   kind?: SyncPayloadKind;
   seq?: number;
@@ -86,6 +91,14 @@ export interface BacktestSyncSnapshot {
   candleDelta?: CandleData[];
   drawings: DrawingObject[];
   drawingsHidden: boolean;
+  drawingsLocked?: boolean;
+  magnetMode?: "off" | "weak" | "strong";
+  stayInDrawing?: boolean;
+  activeEmoji?: string;
+  toolStyles?: Partial<Record<DrawingToolType, Partial<DrawingObject>>>;
+  favorites?: SyncFavoritesPrefs;
+  /** Recent commandIds applied by host so optimistic remote edits reconcile without flicker. */
+  appliedCommandIds?: string[];
   indicators: IndicatorInst[];
   positions: SimPosition[];
   trades: SimTrade[];
@@ -253,6 +266,27 @@ export function createSyncCommandId(): string {
   return randomId("cmd");
 }
 
+/** Generate a 22-char base64url sync session token client-side so Show QR opens instantaneously. */
+export function generateSyncToken(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+  } catch {
+    // fallback below
+  }
+  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export interface CreateSyncSessionOptions {
+  token?: string;
+  skipQrSvg?: boolean;
+}
+
 export interface CreatedSyncSession {
   token: string;
   lanUrl: string;
@@ -280,7 +314,11 @@ export interface ClientSyncHandlers {
 }
 
 export interface BacktestSyncTransport {
-  createSession(paneId: string, initialSnapshot?: BacktestSyncSnapshot | null): Promise<CreatedSyncSession>;
+  createSession(
+    paneId: string,
+    initialSnapshot?: BacktestSyncSnapshot | null,
+    opts?: CreateSyncSessionOptions,
+  ): Promise<CreatedSyncSession>;
   fetchInitialSnapshot(token: string, clientId?: string): Promise<InitialSnapshotResult>;
   publishSnapshot(token: string, snapshot: BacktestSyncSnapshot, mode?: SyncTransportMode): Promise<PublishSnapshotResult>;
   subscribeHost(token: string, handlers: HostSyncHandlers, mode?: SyncTransportMode): () => void;
@@ -308,11 +346,18 @@ export class LanSseSyncTransport implements BacktestSyncTransport {
   async createSession(
     paneId: string,
     initialSnapshot?: BacktestSyncSnapshot | null,
+    opts?: CreateSyncSessionOptions,
   ): Promise<CreatedSyncSession> {
     const res = await fetch("/api/backtesting/sync", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "create", paneId, snapshot: initialSnapshot ?? undefined }),
+      body: JSON.stringify({
+        action: "create",
+        paneId,
+        token: opts?.token,
+        skipQrSvg: opts?.skipQrSvg,
+        snapshot: initialSnapshot ?? undefined,
+      }),
     });
     if (!res.ok) throw new Error("Failed to create sync session");
     return (await res.json()) as CreatedSyncSession;
@@ -945,8 +990,9 @@ export class HybridSyncTransport implements BacktestSyncTransport {
   async createSession(
     paneId: string,
     initialSnapshot?: BacktestSyncSnapshot | null,
+    opts?: CreateSyncSessionOptions,
   ): Promise<CreatedSyncSession> {
-    const created = await this.lan.createSession(paneId, initialSnapshot);
+    const created = await this.lan.createSession(paneId, initialSnapshot, opts);
     if (created.supabase) {
       this.authByToken.set(created.token, created.supabase);
     }

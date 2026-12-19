@@ -36,11 +36,6 @@ interface QrSyncPopoverProps {
   peerCount: number;
   slowConnection?: boolean;
   regenerating?: boolean;
-  allowRemoteOrders?: boolean;
-  onToggleAllowRemoteOrders?: (allow: boolean) => void;
-  autoPauseWhileConfirming?: boolean;
-  onToggleAutoPauseWhileConfirming?: (enabled: boolean) => void;
-  pausedForConfirm?: boolean;
   onClose: () => void;
   onRegenerate: () => void;
   onDisconnect: () => void;
@@ -58,11 +53,6 @@ export function QrSyncPopover({
   peerCount,
   slowConnection = false,
   regenerating = false,
-  allowRemoteOrders = false,
-  onToggleAllowRemoteOrders,
-  autoPauseWhileConfirming = true,
-  onToggleAutoPauseWhileConfirming,
-  pausedForConfirm = false,
   onClose,
   onRegenerate,
   onDisconnect,
@@ -106,7 +96,7 @@ export function QrSyncPopover({
   const pos = useMemo(() => {
     if (typeof window === "undefined") return { left: x, top: y };
     const w = 268;
-    const h = 430;
+    const h = 326;
     const pad = 12;
     const left = Math.max(pad, Math.min(x, window.innerWidth - w - pad));
     const top = Math.max(pad, Math.min(y, window.innerHeight - h - pad));
@@ -139,7 +129,6 @@ export function QrSyncPopover({
           data-host-sync-status={hostStatus}
           data-host-peer-count={peerCount}
           data-slow-connection={slowConnection ? "true" : "false"}
-          data-paused-for-confirm={pausedForConfirm ? "true" : "false"}
           initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.9, y: -6 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: -4 }}
@@ -188,10 +177,14 @@ export function QrSyncPopover({
 
           {/* Crisp vector QR code on pure white glass inset */}
           <div className="relative mx-auto flex aspect-square w-[224px] items-center justify-center overflow-hidden rounded-[16px] bg-white p-2.5 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.06)]">
-            <div
-              className={`h-full w-full transition-opacity ${regenerating || isExpired ? "opacity-30" : "opacity-100"}`}
-              dangerouslySetInnerHTML={{ __html: qrSvg }}
-            />
+            {qrSvg ? (
+              <div
+                className={`h-full w-full transition-opacity ${regenerating || isExpired ? "opacity-30" : "opacity-100"}`}
+                dangerouslySetInnerHTML={{ __html: qrSvg }}
+              />
+            ) : (
+              <div className="h-full w-full animate-pulse rounded-xl bg-black/[0.06]" aria-label="Generating QR" />
+            )}
             {isExpired && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/65 px-4 text-center backdrop-blur-sm">
                 <span className="text-[12px] font-semibold text-white">QR expired</span>
@@ -215,14 +208,6 @@ export function QrSyncPopover({
               {isExpired ? "Expired" : `Expires ${countdown}`}
             </span>
           </div>
-          {pausedForConfirm && (
-            <div
-              data-testid="host-popover-paused-for-confirm"
-              className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-[#FF9F0A]/35 bg-[#FF9F0A]/14 px-2.5 py-1 text-[11px] font-semibold text-[#FFD60A]"
-            >
-              <span>Replay paused while confirming</span>
-            </div>
-          )}
           {slowConnection && (
             <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-[#FF9F0A]/30 bg-[#FF9F0A]/12 px-2.5 py-1 text-[11px] text-[#FFD60A]">
               <span data-testid="host-slow-connection" className="font-semibold">
@@ -230,78 +215,6 @@ export function QrSyncPopover({
               </span>
               <span className="text-[10px] text-[#FFD60A]/80">Drive fallback active</span>
             </div>
-          )}
-
-          {/* Host-side switch: Allow orders from remote (default OFF for new pairings) */}
-          {onToggleAllowRemoteOrders && (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={allowRemoteOrders}
-              data-testid="host-allow-remote-orders-toggle"
-              onClick={() => onToggleAllowRemoteOrders(!allowRemoteOrders)}
-              className={`mt-2.5 flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition active:scale-[0.98] ${
-                allowRemoteOrders
-                  ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-100"
-                  : "border-white/[0.10] bg-white/[0.04] text-white/80 hover:bg-white/[0.08]"
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="text-[11.5px] font-semibold leading-tight">
-                  Allow orders from remote
-                </div>
-                <div className="mt-0.5 text-[10px] text-white/55">
-                  {allowRemoteOrders ? "Remote can submit validated orders" : "Off by default for new pairings"}
-                </div>
-              </div>
-              <span
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                  allowRemoteOrders ? "bg-emerald-500" : "bg-white/20"
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                    allowRemoteOrders ? "translate-x-[18px]" : "translate-x-[3px]"
-                  }`}
-                />
-              </span>
-            </button>
-          )}
-
-          {/* Host-side switch: Auto-pause replay while remote confirm sheet is open (default ON) */}
-          {onToggleAutoPauseWhileConfirming && (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoPauseWhileConfirming}
-              data-testid="host-auto-pause-confirm-toggle"
-              onClick={() => onToggleAutoPauseWhileConfirming(!autoPauseWhileConfirming)}
-              className={`mt-1.5 flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition active:scale-[0.98] ${
-                autoPauseWhileConfirming
-                  ? "border-amber-400/35 bg-amber-500/12 text-amber-100"
-                  : "border-white/[0.10] bg-white/[0.04] text-white/75 hover:bg-white/[0.08]"
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="text-[11.5px] font-semibold leading-tight">
-                  Auto-pause while confirming
-                </div>
-                <div className="mt-0.5 text-[10px] text-white/55">
-                  {autoPauseWhileConfirming ? "Pauses replay while order sheet is open" : "Stale-candle guard still protects fills"}
-                </div>
-              </div>
-              <span
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                  autoPauseWhileConfirming ? "bg-amber-400" : "bg-white/20"
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                    autoPauseWhileConfirming ? "translate-x-[18px]" : "translate-x-[3px]"
-                  }`}
-                />
-              </span>
-            </button>
           )}
 
           {/* Action row: Regenerate QR, Copy link, Disconnect device */}
@@ -328,9 +241,10 @@ export function QrSyncPopover({
             <button
               type="button"
               onClick={copyLink}
+              disabled={!lanUrl}
               aria-label="Copy phone link"
               title="Copy sync link"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.10] bg-white/[0.07] text-white/85 transition hover:bg-white/[0.14] active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.10] bg-white/[0.07] text-white/85 transition hover:bg-white/[0.14] active:scale-[0.95] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
             >
               {copied ? (
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -357,8 +271,6 @@ interface PhoneSyncPillProps {
   hostStatus: HostConnectionState;
   peerCount: number;
   slowConnection?: boolean;
-  allowRemoteOrders?: boolean;
-  pausedForConfirm?: boolean;
   onShowQr: () => void;
   onDisconnect: () => void;
 }
@@ -369,8 +281,6 @@ export function PhoneSyncPill({
   hostStatus,
   peerCount,
   slowConnection = false,
-  allowRemoteOrders = false,
-  pausedForConfirm = false,
   onShowQr,
   onDisconnect,
 }: PhoneSyncPillProps) {
@@ -383,8 +293,6 @@ export function PhoneSyncPill({
           data-host-sync-status={hostStatus}
           data-host-peer-count={peerCount}
           data-slow-connection={slowConnection ? "true" : "false"}
-          data-allow-remote-orders={allowRemoteOrders ? "true" : "false"}
-          data-paused-for-confirm={pausedForConfirm ? "true" : "false"}
           initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.94 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={reduced ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.94 }}
@@ -404,22 +312,6 @@ export function PhoneSyncPill({
             <span>{title}</span>
             <span className="text-white/50">·</span>
             <span style={{ color: meta.color }}>{meta.label}</span>
-            {pausedForConfirm && (
-              <span
-                data-testid="host-pill-paused-for-confirm"
-                className="ml-0.5 rounded-full border border-amber-400/45 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200"
-              >
-                Replay paused while confirming
-              </span>
-            )}
-            {allowRemoteOrders && (
-              <span
-                data-testid="host-pill-orders-on"
-                className="ml-0.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"
-              >
-                Orders ON
-              </span>
-            )}
             {slowConnection && (
               <span
                 data-testid="host-slow-connection"
