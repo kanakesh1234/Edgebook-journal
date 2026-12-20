@@ -38,9 +38,9 @@ export const Heading = ({ children }: { children: React.ReactNode }) => (
 
 /** The navigator: Library · Dates (Year ▸ Month) · Setups. Selection mirrors the Folder view's path. */
 export function SidebarContent({
-  total, review, replayCount = 0, tree, path, lens, setups, lessons = [], mistakes = [], onLens, onPath,
+  total, review, tree, path, lens, setups, lessons = [], mistakes = [], onLens, onPath,
 }: {
-  total: number; review: number; replayCount?: number; tree: YearNode[]; path: string; lens: Lens; setups: SidebarSetup[]; lessons?: SidebarLesson[]; mistakes?: SidebarMistake[];
+  total: number; review: number; tree: YearNode[]; path: string; lens: Lens; setups: SidebarSetup[]; lessons?: SidebarLesson[]; mistakes?: SidebarMistake[];
   onLens: (l: Lens) => void; onPath: (p: string) => void;
 }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set(tree[0] ? [tree[0].key] : []));
@@ -57,9 +57,6 @@ export function SidebarContent({
       {lens.kind === "ids" && <Row icon="filter" label={lens.label} count={lens.ids.length} selected onClick={() => undefined} />}
       <Row icon="tray" label="All trades" count={total} selected={lens.kind === "all" && !path} onClick={() => { onLens({ kind: "all" }); onPath(""); }} />
       <Row icon="circleHalf" label="Needs review" count={review} selected={lens.kind === "review" && !path} onClick={() => { onLens({ kind: "review" }); onPath(""); }} />
-      {replayCount > 0 && (
-        <Row icon="play" label="Replays" count={replayCount} selected={lens.kind === "replays" && !path} onClick={() => { onLens({ kind: "replays" }); onPath(""); }} />
-      )}
 
       {tree.length > 0 && <Heading>Dates</Heading>}
       {tree.map((y) => {

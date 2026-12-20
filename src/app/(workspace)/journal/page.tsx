@@ -1,13 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { useApp, persistFailedSince } from "@/lib/store";
-import { useBacktest } from "@/lib/backtesting/store";
-import { resolveReplayStrategy, strategyColor } from "@/lib/strategies";
-import { buildFirmFilterOptions, buildWindowFilterOptions, filterSessions, fmtDay, type BtFilter } from "@/components/lab/lab-model";
-import { ReplaySessionPills } from "@/components/backtesting/replay-session-pills";
+import { strategyColor } from "@/lib/strategies";
+import { buildFirmFilterOptions } from "@/components/lab/lab-model";
 import { useUi } from "@/lib/ui-store";
 import type { JournalEntry } from "@/lib/types";
 import { tradesForSetup } from "@/lib/setup-stats";
@@ -51,16 +48,10 @@ const VIEW_KEY = "edgebook.journal.view";
  * All data comes from the existing store; this file only owns view state.
  */
 export default function JournalPage() {
-  const router = useRouter();
   const allEntries = useApp((s) => s.entries);
   const rawSettings = useApp((s) => s.settings);
   const { entries, settings } = useMemo(() => scopeToPrimary(rawSettings, allEntries), [rawSettings, allEntries]);
   const playbook = useMemo(() => settings.playbook ?? [], [settings]);
-  const replaySessions = useBacktest((s) => s.sessions);
-  const loadSessionList = useBacktest((s) => s.loadSessionList);
-  useEffect(() => {
-    void loadSessionList();
-  }, [loadSessionList]);
   const hideBalances = useUi((s) => s.hideBalances);
   const money: Money = useCallback(
     (n) => formatSignedMoney(n, settings.currency, { masked: hideBalances }),
@@ -76,8 +67,6 @@ export default function JournalPage() {
   const [instrument, setInstrument] = useState("all");
   const [strategyFilter, setStrategyFilter] = useState("all");
   const [firmFilter, setFirmFilter] = useState("all");
-  const [windowFilter, setWindowFilter] = useState("all");
-  const [replayStatusFilter, setReplayStatusFilter] = useState<BtFilter>("all");
   const [mistake, setMistake] = useState<MistakeFilter>("all");
   const [sort, setSort] = useState<SortKey>("newest");
   const dirRef = useRef(1);
@@ -165,7 +154,6 @@ export default function JournalPage() {
   const inReview = isReviewLens(effLens);
 
   const base = useMemo(() => {
-    if (effLens.kind === "replays") return [];
     if (effLens.kind === "review") return entries.filter(needsReview);
     if (effLens.kind === "mistake") { const key = effLens.key; return entries.filter((e) => hasMistake(e, key)); }
     if (effLens.kind === "ids") { const ids = new Set(effLens.ids); return entries.filter((e) => ids.has(e.id)); }
@@ -177,7 +165,6 @@ export default function JournalPage() {
   const tree = useMemo(() => buildTree(base), [base]);
   const scoped = useMemo(() => (path ? base.filter((e) => e.date.startsWith(path)) : base), [base, path]);
   const filtered = useMemo(() => {
-    if (replayStatusFilter !== "all" || windowFilter !== "all") return [];
     const selectedSetupName = strategyFilter !== "all" && strategyFilter !== "none"
       ? playbook.find((s) => s.id === strategyFilter)?.name
       : undefined;
@@ -211,45 +198,22 @@ export default function JournalPage() {
               return Boolean(ch && (ch.firmId === firmFilter || ch.firmName === firmFilter));
             });
     return sortEntries(filterEntries(byFirm, { outcome, instrument, query }), sort);
-  }, [scoped, playbook, effLens.kind, strategyFilter, firmFilter, windowFilter, replayStatusFilter, settings.challenges, mistake, outcome, instrument, query, sort]);
+  }, [scoped, playbook, effLens.kind, strategyFilter, firmFilter, settings.challenges, mistake, outcome, instrument, query, sort]);
 
   const strategyOptions = useMemo(() => {
-    const seen = new Map<string, { id: string; name: string; color: string }>();
-    for (const st of playbook) {
-      seen.set(st.id, { id: st.id, name: st.name, color: strategyColor(st) });
-    }
-    for (const sess of replaySessions) {
-      const resolved = resolveReplayStrategy(sess.strategyId, sess.strategyName, playbook);
-      if (resolved && !seen.has(resolved.id)) seen.set(resolved.id, resolved);
-    }
-    return [...seen.values()];
-  }, [playbook, replaySessions]);
+    return playbook.map((st) => ({ id: st.id, name: st.name, color: strategyColor(st) }));
+  }, [playbook]);
 
   const firmOptions = useMemo(
-    () => buildFirmFilterOptions([...replaySessions, ...(settings.challenges ?? [])]),
-    [replaySessions, settings.challenges],
+    () => buildFirmFilterOptions(settings.challenges ?? []),
+    [settings.challenges],
   );
-  const windowOptions = useMemo(() => buildWindowFilterOptions(replaySessions), [replaySessions]);
-
-  const effectiveStrategy = effLens.kind === "setup" ? effLens.id : strategyFilter;
-  const filteredReplays = useMemo(() => {
-    if (effLens.kind !== "all" && effLens.kind !== "setup" && effLens.kind !== "replays") return [];
-    let list = filterSessions(replaySessions, query, "recent", replayStatusFilter, effectiveStrategy, firmFilter, windowFilter);
-    if (instrument !== "all") list = list.filter((s) => s.instruments.includes(instrument));
-    if (outcome === "win") list = list.filter((s) => s.netPnl > 0);
-    else if (outcome === "loss") list = list.filter((s) => s.netPnl < 0);
-    else if (outcome === "flat") list = list.filter((s) => s.netPnl === 0);
-    if (path) list = list.filter((s) => s.dateRange.start.slice(0, 10).startsWith(path));
-    return list;
-  }, [replaySessions, effLens.kind, query, replayStatusFilter, effectiveStrategy, firmFilter, windowFilter, instrument, outcome, path]);
 
   const folderNodes = useMemo(() => childrenOf(buildTree(filtered, sort === "oldest"), path), [filtered, sort, path]);
   const summary = useMemo(() => summarize(filtered), [filtered]);
   const instruments = useMemo(() => {
-    const set = new Set(entries.map((e) => e.instrument));
-    for (const s of replaySessions) for (const sym of s.instruments) set.add(sym);
-    return [...set].filter((i) => i !== "—").sort();
-  }, [entries, replaySessions]);
+    return [...new Set(entries.map((e) => e.instrument))].filter((i) => i !== "—").sort();
+  }, [entries]);
   const reviewCount = useMemo(() => entries.filter(needsReview).length, [entries]);
 
   // If the folder you're in empties out (deleted trades), step back up.
@@ -257,15 +221,13 @@ export default function JournalPage() {
 
   const searching = query.trim().length > 0;
   const chronological = sort === "newest" || sort === "oldest";
-  const rootTitle = effLens.kind === "replays" ? "Replays" : effLens.kind === "review" ? "Needs review" : effLens.kind === "setup" ? activeSetup?.setup.name ?? "Journal" : effLens.kind === "lesson" ? (activeLessonId && lessonById.get(activeLessonId)?.title) || "Lesson" : effLens.kind === "mistake" ? activeMistake?.label ?? MISTAKE_BY_KEY.get(effLens.key)?.label ?? "Mistake" : effLens.kind === "ids" ? effLens.label : "Journal";
+  const rootTitle = effLens.kind === "review" ? "Needs review" : effLens.kind === "setup" ? activeSetup?.setup.name ?? "Journal" : effLens.kind === "lesson" ? (activeLessonId && lessonById.get(activeLessonId)?.title) || "Lesson" : effLens.kind === "mistake" ? activeMistake?.label ?? MISTAKE_BY_KEY.get(effLens.key)?.label ?? "Mistake" : effLens.kind === "ids" ? effLens.label : "Journal";
   const title = path ? pathLabel(path) : rootTitle;
   const filtersActive =
     outcome !== "all" ||
     instrument !== "all" ||
     strategyFilter !== "all" ||
     firmFilter !== "all" ||
-    windowFilter !== "all" ||
-    replayStatusFilter !== "all" ||
     mistake !== "all" ||
     searching;
 
@@ -333,8 +295,6 @@ export default function JournalPage() {
     setInstrument("all");
     setStrategyFilter("all");
     setFirmFilter("all");
-    setWindowFilter("all");
-    setReplayStatusFilter("all");
     setMistake("all");
   };
   const jumpToDate = (date: string) => {
@@ -403,7 +363,7 @@ export default function JournalPage() {
   effLensKindRef.current = effLens.kind;
   const sidebar = (
     <SidebarContent
-      total={entries.length} review={reviewCount} replayCount={replaySessions.length} tree={tree} path={path} lens={effLens}
+      total={entries.length} review={reviewCount} tree={tree} path={path} lens={effLens}
       setups={setupInfos.map((i) => ({ id: i.setup.id, name: i.setup.name, count: i.trades.length, color: strategyColor(i.setup) }))}
       lessons={lessonInfos.list}
       mistakes={mistakeGroups.map((g) => ({ key: g.key, label: g.label, count: g.count }))}
@@ -412,78 +372,13 @@ export default function JournalPage() {
   );
 
   // ── content ───────────────────────────────────────────────────
-  const empty = entries.length === 0 && filteredReplays.length === 0;
-  const showFolders = view === "folders" && !searching && path.length < 10 && effLens.kind !== "replays";
-  const replaySection = filteredReplays.length > 0 ? (
-    <section className={cn(filtered.length > 0 && "mt-8 border-t border-line-soft pt-6")}>
-      {effLens.kind !== "replays" && (
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <h2 className="text-[12.5px] font-semibold uppercase tracking-[0.06em] text-faint">
-            Backtest replays · {filteredReplays.length}
-          </h2>
-          <Link href="/backtesting" className="text-[12.5px] font-medium text-gold hover:opacity-80">
-            View all
-          </Link>
-        </div>
-      )}
-      <div className="grid gap-2.5 sm:grid-cols-2">
-        {filteredReplays.map((sess) => {
-          const st = resolveReplayStrategy(sess.strategyId, sess.strategyName, playbook);
-          return (
-            <button
-              key={sess.id}
-              type="button"
-              onClick={() => router.push(`/backtesting/session?id=${sess.id}`)}
-              className="group flex flex-col justify-between gap-3 rounded-[14px] border border-line bg-surface p-4 text-left transition-colors hover:border-line-strong hover:bg-raised"
-            >
-              <div className="flex w-full items-start justify-between gap-2.5">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[15px] font-semibold tracking-[-0.01em] text-ink">
-                    {sess.sessionName}
-                  </p>
-                  <p className="mt-0.5 text-[12px] text-muted">
-                    {sess.instruments.join(" + ")} · {sess.timeframe} · {fmtDay(sess.dateRange.start)}
-                    {sess.failureReason ? ` · ${sess.failureReason}` : ""}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-end gap-1.5">
-                  <ReplaySessionPills session={sess} />
-                  {st && (
-                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-well px-2.5 py-0.5 text-[11.5px] font-medium text-ink">
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: st.color }} />
-                      <span className="max-w-[110px] truncate">{st.name}</span>
-                    </span>
-                  )}
-                </div>
-              </div>
-              <div className="flex w-full items-baseline justify-between gap-2 text-[12.5px]">
-                <span className="text-muted tabular-nums">
-                  {sess.totalTrades} {sess.totalTrades === 1 ? "trade" : "trades"} · {Math.round(sess.winRate)}% win
-                </span>
-                <span className={cn("font-semibold tabular-nums", sess.netPnl > 0 ? "text-profit" : sess.netPnl < 0 ? "text-loss" : "text-ink")}>
-                  {money(sess.netPnl)}
-                </span>
-              </div>
-            </button>
-          );
-        })}
-      </div>
-    </section>
-  ) : null;
+  const empty = entries.length === 0;
+  const showFolders = view === "folders" && !searching && path.length < 10;
 
   let content: React.ReactNode;
   if (empty) {
     content = <EmptyState icon={<Sym name="book" className="h-7 w-7" />} title="Your journal awaits its first page" body="Log today's session — result, R multiple, screenshots — and the analytics start building themselves." />;
-  } else if (effLens.kind === "replays") {
-    content = filteredReplays.length > 0 ? replaySection : (
-      <EmptyState
-        icon={<Sym name="search" className="h-6 w-6" />}
-        title="No matching replays"
-        body="Try another search or clear the active strategy filter."
-        action={filtersActive ? <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button> : undefined}
-      />
-    );
-  } else if (filtered.length === 0 && filteredReplays.length === 0) {
+  } else if (filtered.length === 0) {
     content = (
       <EmptyState
         icon={<Sym name="search" className="h-6 w-6" />}
@@ -495,12 +390,7 @@ export default function JournalPage() {
   } else if (showFolders) {
     content = <FolderList nodes={folderNodes} money={money} onOpen={(k) => { haptic.selection(); setPath(k); }} />;
   } else {
-    content = (
-      <>
-        {filtered.length > 0 && <Timeline entries={filtered} layout={view === "grid" ? "grid" : "list"} grouped={chronological && !searching} p={rowProps} />}
-        {replaySection}
-      </>
-    );
+    content = <Timeline entries={filtered} layout={view === "grid" ? "grid" : "list"} grouped={chronological && !searching} p={rowProps} />;
   }
 
   return (
@@ -548,11 +438,9 @@ export default function JournalPage() {
             outcome={outcome} onOutcome={setOutcome} instrument={instrument} instruments={instruments} onInstrument={setInstrument}
             strategy={strategyFilter} strategies={strategyOptions} onStrategy={setStrategyFilter}
             firm={firmFilter} firms={firmOptions} onFirm={setFirmFilter}
-            replayWindow={windowFilter} replayWindows={windowOptions} onReplayWindow={setWindowFilter}
-            replayStatus={replayStatusFilter} onReplayStatus={replaySessions.length > 0 ? setReplayStatusFilter : undefined}
             mistake={mistake} mistakes={mistakeGroups.map((g) => ({ key: g.key, label: g.label, count: g.count }))} onMistake={setMistake}
             sort={sort} onSort={setSort} onJump={jumpToDate}
-            selectMode={selectMode} onSelectMode={() => (selectMode ? exitSelect() : setSelectMode(true))} canSelect={entries.length > 0 && !showFolders && effLens.kind !== "replays"}
+            selectMode={selectMode} onSelectMode={() => (selectMode ? exitSelect() : setSelectMode(true))} canSelect={entries.length > 0 && !showFolders}
           />}
         </div>
 
@@ -587,15 +475,7 @@ export default function JournalPage() {
               )}
             </div>
             <p className="mt-1 text-[14.5px] text-muted">
-              {effLens.kind === "replays" ? (
-                filteredReplays.length === 0
-                  ? "No replays"
-                  : `${filteredReplays.length} ${filteredReplays.length === 1 ? "replay" : "replays"}`
-              ) : summary.count === 0 ? (
-                filteredReplays.length > 0
-                  ? `No logged trades · ${filteredReplays.length} ${filteredReplays.length === 1 ? "replay" : "replays"}`
-                  : "No trades"
-              ) : (
+              {summary.count === 0 ? "No trades" : (
                 <>
                   <span className={cn("font-semibold tabular-nums", summary.net > 0 ? "text-profit" : summary.net < 0 ? "text-loss" : "text-ink")}>{money(summary.net)}</span>
                   {` across ${summary.count} ${summary.count === 1 ? "trade" : "trades"}. ${pct(summary.wins, summary.count)} won${summary.avgR != null ? `, ${summary.avgR > 0 ? "+" : ""}${summary.avgR.toFixed(2)}R on average` : ""}.`}
