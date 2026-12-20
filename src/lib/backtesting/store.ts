@@ -8,6 +8,22 @@
 /*  in the backtesting workspace derive their state from this store.  */
 /* ------------------------------------------------------------------ */
 
+/** Non-persisted flag so chart view/scale state is preserved across ArrowUp/ArrowDown symbol cycling. */
+let _cycleSwitchPending: { paneId: string; symbol: string; at: number } | null = null;
+export function consumeCycleSwitch(paneId: string, symbol: string): boolean {
+  if (!_cycleSwitchPending) return false;
+  const fresh = Date.now() - _cycleSwitchPending.at < 15000;
+  if (!fresh) {
+    _cycleSwitchPending = null;
+    return false;
+  }
+  if (_cycleSwitchPending.paneId === paneId && _cycleSwitchPending.symbol === symbol) {
+    _cycleSwitchPending = null;
+    return true;
+  }
+  return false;
+}
+
 import { create } from 'zustand';
 import type {
   BacktestConfig,
@@ -917,13 +933,16 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     if (watchlist.length === 0) return;
     if (watchlist.length === 1) {
       if (st.activeInstrument !== watchlist[0]) {
+        _cycleSwitchPending = { paneId: st.activePaneId, symbol: watchlist[0], at: Date.now() };
         st.updatePane(st.activePaneId, { symbol: watchlist[0] });
       }
       return;
     }
     const idx = watchlist.indexOf(st.activeInstrument);
     const next = idx < 0 ? 0 : (idx + dir + watchlist.length) % watchlist.length;
-    st.updatePane(st.activePaneId, { symbol: watchlist[next] });
+    const nextSym = watchlist[next];
+    _cycleSwitchPending = { paneId: st.activePaneId, symbol: nextSym, at: Date.now() };
+    st.updatePane(st.activePaneId, { symbol: nextSym });
   },
 
   setLayout: (layout) => {

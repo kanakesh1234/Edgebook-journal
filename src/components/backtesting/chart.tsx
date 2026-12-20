@@ -27,7 +27,7 @@ import type { CandleData } from "@/lib/backtesting/data/types";
 import type { ChartType, DrawingObject, Timeframe } from "@/lib/backtesting/types";
 import type { ChartScaleState } from "@/lib/backtesting/layouts";
 import { candleIdxAtOrBefore } from "@/lib/backtesting/engine/candle-aggregator";
-import { useBacktest } from "@/lib/backtesting/store";
+import { consumeCycleSwitch, useBacktest } from "@/lib/backtesting/store";
 import { useFormationMode } from "@/lib/backtesting/playback-fx";
 import { clearLiveTick, getLiveExecutionPrice, publishLiveTick, setLiveTickPaused, snapPriceToTick } from "@/lib/backtesting/live-tick";
 import { haptic } from "@/lib/haptics";
@@ -420,6 +420,11 @@ export default function BacktestChart({
   const savedRangeRef = useRef<{ from: number; to: number } | null>(null);
   const dataKeyRef = useRef("");
   const lastSetRef = useRef<{ len: number; first: number; last: number; type: ChartType; symbol: string; timeframe: Timeframe } | null>(null);
+  const lastTipIdxRef = useRef(-1);
+  const lastLogicalViewRef = useRef<{ span: number; rightOffset: number } | null>(null);
+  const symbolViewRef = useRef<
+    Map<string, { logical: { span: number; rightOffset: number } | null; auto: boolean; priceRange: { from: number; to: number } | null }>
+  >(new Map());
   const selectLineRef = useRef<HTMLDivElement>(null);
   const animRef = useRef<CandleAnimator | null>(null);
   const sellPxRef = useRef<HTMLElement>(null);
@@ -800,6 +805,30 @@ export default function BacktestChart({
     const addedBars = prependedHistory && prev ? n - prev.len : 0;
     const willReframe = !dataLoading && key !== dataKeyRef.current;
 
+    // Snapshot the outgoing symbol's zoom/pan & manual price scale BEFORE touching gridSeries/series data.
+    const switchingRealSymbol = Boolean(prev && prev.symbol !== symbol && !dataLoading && n > 0);
+    if (switchingRealSymbol && prev) {
+      const liveLogical = ts.getVisibleLogicalRange();
+      const prevTip = lastTipIdxRef.current;
+      const logicalView =
+        liveLogical && prevTip >= 0 && liveLogical.to > liveLogical.from
+          ? { span: liveLogical.to - liveLogical.from, rightOffset: liveLogical.to - prevTip }
+          : null;
+      if (logicalView) lastLogicalViewRef.current = logicalView;
+      try {
+        const ps = chart.priceScale("right");
+        const liveAuto = ps.options().autoScale;
+        const livePriceRange = !liveAuto ? ps.getVisibleRange() : null;
+        symbolViewRef.current.set(prev.symbol, {
+          logical: logicalView,
+          auto: liveAuto,
+          priceRange: livePriceRange ? { from: livePriceRange.from, to: livePriceRange.to } : null,
+        });
+      } catch { /* price scale unavailable */ }
+    }
+    const keepCycleView = !dataLoading && n > 0 && (symbolChanged || willReframe) ? consumeCycleSwitch(paneIdRef.current, symbol) : false;
+    const savedNextView = keepCycleView ? symbolViewRef.current.get(symbol) : undefined;
+
     // Sync forward timeline whitespace points BEFORE any logical-range math so
     // future market timestamps show on the time axis without revealing future prices.
     if (gridSeries && allTimes !== lastTimeGridRef.current) {
@@ -899,14 +928,24 @@ export default function BacktestChart({
         }
         series.setData(candles.map((c) => toPoint(chartType, c)) as never);
         if (symbolChanged) {
-          chart.priceScale("right").applyOptions({ autoScale: true });
-          if (!scaleRef.current.auto) {
-            useBacktest.getState().updatePane(paneIdRef.current, { scale: { ...scaleRef.current, auto: true } });
+          const ps = chart.priceScale("right");
+          if (savedNextView && !savedNextView.auto && savedNextView.priceRange) {
+            ps.applyOptions({ autoScale: false });
+            ps.setVisibleRange(savedNextView.priceRange);
+            if (scaleRef.current.auto) {
+              useBacktest.getState().updatePane(paneIdRef.current, { scale: { ...scaleRef.current, auto: false } });
+            }
+          } else {
+            ps.applyOptions({ autoScale: true });
+            if (!scaleRef.current.auto) {
+              useBacktest.getState().updatePane(paneIdRef.current, { scale: { ...scaleRef.current, auto: true } });
+            }
           }
         }
       }
     }
     lastSetRef.current = { len: n, first: candles[0].time, last: candles[n - 1].time, type: chartType, symbol, timeframe };
+    lastTipIdxRef.current = curTipIdx;
 
     // Frame the view: on a new replay window / timeframe / symbol; preserve scroll offset when older history prepends.
     if (willReframe) {
@@ -915,7 +954,13 @@ export default function BacktestChart({
       const idx = curTipIdx;
       const width = chart.paneSize().width || 900;
       const bars = Math.max(30, Math.floor(width / 8));
-      if (keepRange && savedRangeRef.current) {
+      const cycleLogical = keepCycleView ? (savedNextView?.logical ?? lastLogicalViewRef.current) : null;
+      if (cycleLogical && cycleLogical.span > 0) {
+        ts.setVisibleLogicalRange({
+          from: idx + cycleLogical.rightOffset - cycleLogical.span,
+          to: idx + cycleLogical.rightOffset,
+        });
+      } else if (keepRange && savedRangeRef.current) {
         ts.setVisibleLogicalRange(savedRangeRef.current);
       } else {
         ts.setVisibleLogicalRange({ from: idx - bars * 0.72, to: idx + bars * 0.28 });
