@@ -24,7 +24,7 @@ import {
   XIcon,
 } from "@/components/ui/icons";
 
-const POPOVER_SPRING = { type: "spring", stiffness: 450, damping: 34, mass: 0.8 } as const;
+const POPOVER_SPRING = { type: "spring", stiffness: 420, damping: 36, mass: 0.75 } as const;
 const HOVER_SPRING = { type: "spring", stiffness: 520, damping: 38, mass: 0.68 } as const;
 const CHECK_SPRING = { type: "spring", stiffness: 560, damping: 32 } as const;
 const APPLE_EASE = [0.32, 0.72, 0, 1] as const;
@@ -153,13 +153,18 @@ function AccountBadge({
   className,
 }: {
   ev: AccountEvaluation | null;
-  size?: "xs" | "sm";
+  size?: "xs" | "sm" | "md";
   showStatusDot?: boolean;
   ringClass?: string;
   className?: string;
 }) {
   const firm = ev ? firmMetaById(ev.challenge.firmId) : undefined;
-  const dim = size === "xs" ? "h-5 w-5 rounded-[6px]" : "h-[30px] w-[30px] rounded-[8px]";
+  const dim =
+    size === "xs"
+      ? "h-5 w-5 rounded-[6px]"
+      : size === "md"
+        ? "h-9 w-9 rounded-[10px]"
+        : "h-[30px] w-[30px] rounded-[8px]";
 
   if (!ev) {
     return (
@@ -170,7 +175,7 @@ function AccountBadge({
           className,
         )}
       >
-        <AllAccountsGlyph className={size === "xs" ? "h-3 w-3" : "h-3.5 w-3.5"} />
+        <AllAccountsGlyph className={size === "xs" ? "h-3 w-3" : size === "md" ? "h-4 w-4" : "h-3.5 w-3.5"} />
       </span>
     );
   }
@@ -180,11 +185,12 @@ function AccountBadge({
       {firm ? (
         <FirmLogo
           firm={firm}
-          size={size === "xs" ? "xs" : "sm"}
+          size={size === "xs" ? "xs" : size === "md" ? "md" : "sm"}
           eager
           className={cn(
             "ring-1 ring-inset ring-black/10 transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] dark:ring-white/12",
             size === "sm" && "h-[30px] w-[30px] rounded-[8px]",
+            size === "md" && "h-9 w-9 rounded-[10px]",
           )}
         />
       ) : (
@@ -672,7 +678,7 @@ export function AccountSwitcher({
       ref={containerRef}
       className={cn(
         "relative",
-        variant === "sidebar" && (collapsed ? "px-2" : "px-3.5"),
+        variant === "sidebar" && (collapsed ? "px-2" : "px-3"),
         variant === "rail" && (expanded ? "w-full px-1" : "flex justify-center"),
       )}
     >
@@ -699,7 +705,6 @@ export function AccountSwitcher({
             ev={activeEval}
             size="sm"
             ringClass="ring-surface"
-            className="transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.06]"
           />
         </button>
       ) : variant === "mobile-pill" || variant === "dock-pill" ? (
@@ -741,6 +746,11 @@ export function AccountSwitcher({
         <button
           ref={triggerRef}
           type="button"
+          onPointerMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            e.currentTarget.style.setProperty("--spot-x", `${e.clientX - rect.left}px`);
+            e.currentTarget.style.setProperty("--spot-y", `${e.clientY - rect.top}px`);
+          }}
           onClick={() => {
             haptic.selection();
             setOpen((v) => !v);
@@ -748,71 +758,94 @@ export function AccountSwitcher({
           aria-haspopup="dialog"
           aria-expanded={open}
           className={cn(
-            "group relative w-full overflow-hidden rounded-[13px] px-2.5 py-2.5 text-left ring-1 ring-inset transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.985]",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/55",
+            "group relative w-full overflow-hidden rounded-[15px] border px-3.5 py-3 text-left",
+            "transition-[background-color,border-color,box-shadow,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
+            "hover:-translate-y-[2px] active:translate-y-0 active:scale-[0.985] active:duration-200",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50",
             open
-              ? "bg-raised ring-line-strong shadow-xs dark:shadow-[inset_0_0.5px_0_rgb(255_255_255/0.09)]"
+              ? "border-gold/45 bg-raised shadow-[var(--shadow-lift),inset_0_1px_0_var(--edge-top,rgba(255,255,255,0.12))]"
               : activeEval?.health === "breached"
-                ? "bg-loss/[0.05] ring-loss/30 hover:bg-loss/[0.08]"
+                ? "border-loss/25 bg-loss/[0.05] shadow-[var(--shadow-rest)] hover:border-loss/45 hover:shadow-[var(--shadow-lift)]"
                 : activeEval?.health === "at_risk"
-                  ? "bg-gold/[0.05] ring-gold/30 hover:bg-gold/[0.08]"
-                  : "bg-raised/60 ring-line/75 hover:bg-raised hover:ring-line-strong dark:shadow-[inset_0_0.5px_0_rgb(255_255_255/0.05)]",
+                  ? "border-gold/25 bg-gold/[0.05] shadow-[var(--shadow-rest)] hover:border-gold/45 hover:shadow-[var(--shadow-lift)]"
+                  : "border-[color-mix(in_srgb,var(--line-strong)_72%,var(--line))] bg-surface shadow-[var(--shadow-rest),inset_0_1px_0_var(--edge-top,rgba(255,255,255,0.06))] hover:border-[color-mix(in_srgb,var(--gold)_40%,var(--line-strong))] hover:shadow-[var(--shadow-lift),inset_0_1px_0_var(--edge-top,rgba(255,255,255,0.1))]",
           )}
         >
+          {/* Cursor-following Apple Liquid Glass sheen (GPU-only CSS vars, zero re-renders) */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100"
+            style={{
+              background:
+                "radial-gradient(150px circle at var(--spot-x, 50%) var(--spot-y, 50%), rgba(216,179,106,0.14), transparent 72%)",
+            }}
+          />
+          {/* Cursor-following luminous border ring (masked to 1px perimeter only) */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-[15px] p-[1px] opacity-0 transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100"
+            style={{
+              background:
+                "radial-gradient(110px circle at var(--spot-x, 50%) var(--spot-y, 50%), rgba(232,201,134,0.95), rgba(216,179,106,0.28) 45%, transparent 78%)",
+              WebkitMask:
+                "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+              WebkitMaskComposite: "xor",
+              mask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+              maskComposite: "exclude",
+            }}
+          />
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={primaryId ?? "__all__"}
-              initial={reduce ? false : { opacity: 0, y: 3 }}
+              initial={reduce ? false : { opacity: 0, y: 2 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={reduce ? undefined : { opacity: 0, y: -3 }}
+              exit={reduce ? undefined : { opacity: 0, y: -2 }}
               transition={{ duration: 0.16, ease: APPLE_EASE }}
-              className="flex items-center gap-2.5"
+              className="relative z-10 flex items-center gap-3"
             >
               <AccountBadge
                 ev={activeEval}
-                size="sm"
+                size="md"
                 ringClass="ring-surface"
-                className="transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.05]"
               />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[12.5px] font-semibold leading-[1.25] tracking-[-0.014em] text-ink">
-                  {label}
-                </div>
-                <div className="mt-[2px] flex items-center gap-1.5 text-[11px] leading-[1.2]">
-                  <span
-                    className={cn(
-                      "num truncate font-medium",
-                      activeEval?.health === "breached"
-                        ? "text-loss"
-                        : activeEval?.health === "at_risk"
-                          ? "text-gold"
-                          : "text-muted",
-                    )}
-                  >
-                    {sub}
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-[13.5px] font-semibold leading-[1.25] tracking-[-0.015em] text-ink">
+                    {label}
                   </span>
                   {activeEval && (
-                    <>
-                      <span className="text-faint/55">·</span>
-                      <span className="shrink-0 text-faint">{accountKindShort(activeEval)}</span>
-                    </>
+                    <span className="shrink-0 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-gold/90">
+                      {accountKindShort(activeEval)}
+                    </span>
                   )}
+                </div>
+                <div
+                  className={cn(
+                    "num mt-0.5 truncate text-[12px] font-medium leading-[1.25]",
+                    activeEval?.health === "breached"
+                      ? "text-loss"
+                      : activeEval?.health === "at_risk"
+                        ? "text-gold"
+                        : "text-muted",
+                  )}
+                >
+                  {sub}
                 </div>
               </div>
               <SelectorChevrons
                 className={cn(
-                  "shrink-0 text-faint transition-colors duration-150 group-hover:text-muted",
-                  open && "text-ink",
+                  "h-4 w-4 shrink-0 text-faint opacity-60 transition-opacity duration-200 group-hover:opacity-100",
+                  open && "text-gold opacity-100",
                 )}
               />
             </motion.div>
           </AnimatePresence>
 
           {showTriggerProgress && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-ink/[0.06] dark:bg-white/[0.06]">
+            <div className="pointer-events-none absolute inset-x-3.5 bottom-0 h-[2.5px] overflow-hidden rounded-full bg-white/[0.06] in-[data-theme='light']:bg-black/[0.07]">
               <div
                 className={cn(
-                  "h-full transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]",
+                  "h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.25,1,0.5,1)]",
                   prog.tone,
                 )}
                 style={{ width: `${Math.min(100, prog.pct)}%` }}
