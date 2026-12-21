@@ -74,6 +74,77 @@ export interface ConsistencyRule {
   maxDailyProfitPct: number;
 }
 
+export type PropStage = "evaluation" | "funded";
+
+export interface PropPayoutPolicy {
+  /** Trader profit share percentage (0-100), e.g. 90 for 90/10. */
+  profitSplitPct: number;
+  /** Optional tiered 100% split cap on initial net profits (e.g. Bulenox first $10,000), then reverts to profitSplitPct. */
+  first100SplitCapUsd?: number | null;
+  /** Optional cumulative profit threshold after which profit split steps up (e.g. TradeDay $4,000 -> 80%). */
+  tieredSplitThresholdUsd?: number | null;
+  /** Profit split % below `tieredSplitThresholdUsd` (e.g. TradeDay 50% below $4,000). */
+  tieredSplitBelowPct?: number | null;
+  /** Required profit buffer above starting balance before any withdrawal is eligible. 0 when none. */
+  bufferUsd: number;
+  /** Whether the buffer must stay untouched in the account after withdrawal (withdrawable = profit - bufferUsd). */
+  keepBufferOnWithdrawal: boolean;
+  /** Minimum gross payout request amount in USD. */
+  minPayoutUsd: number;
+  /** Optional maximum gross dollar cap per payout request. */
+  maxPayoutUsd?: number | null;
+  /** Optional maximum percentage of available/total cycle profit per request (e.g. 50 for 50%). */
+  maxPayoutPctOfProfit?: number | null;
+  /** Mandatory qualifying trading days in the current payout cycle. */
+  minQualifyingDays: number;
+  /** Minimum net profit required on a day for it to count as a qualifying day (0 = any traded/positive day >= 0; >0 = $X min). */
+  minDayProfitUsd: number;
+  /** Mandatory calendar days waiting period after first funded trade (or last payout) before withdrawing. */
+  minCalendarDaysBetweenPayouts: number;
+  /** Mandatory consistency limit % during funded/payout cycle since last payout (null if none). */
+  payoutConsistencyPct?: number | null;
+  /** Whether exact equality to payoutConsistencyPct counts as violation. */
+  payoutConsistencyExactIsOver?: boolean;
+  /** True if first payout locks trailing drawdown floor at startingBalance + lockLevelDeltaUsd. */
+  payoutLocksFloor: boolean;
+  /** Offset above startingBalance where floor locks on payout (e.g. 0 or 100). */
+  lockLevelDeltaUsd: number;
+  /** True when payouts reduce the drawdown tracking balance (standard unless firm uses static/other mechanics). */
+  payoutsLowerDrawdownBalance?: boolean;
+  /** Optional maximum simulated payouts before live account transition. */
+  maxSimPayouts?: number | null;
+  /** Official short summary note. */
+  summary?: string;
+}
+
+export interface BacktestPayout {
+  id: string;
+  /** Replay clock epoch seconds when withdrawal was requested. */
+  requestedAt: number;
+  /** Wall-clock ms timestamp. */
+  createdAt: number;
+  grossAmount: number;
+  profitSplitPct: number;
+  netPayout: number;
+  firmShare: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  drawdownFloorAfter: number | null;
+  floorLockedAfter: boolean;
+  cycleTradingDays: number;
+  cycleProfitBefore: number;
+}
+
+export interface PersistedFundedState {
+  promoted: boolean;
+  promotedAt: number | null;
+  /** Index into `trades` array where the funded stage begins (prior trades stay as evaluation history). */
+  promotedTradeIndex: number;
+  /** Preset ID of the chosen funded track if selected explicitly (e.g. XFA vs XFA Consistency). */
+  fundedPresetId?: string | null;
+  payouts: BacktestPayout[];
+}
+
 export interface PropAccountRules {
   maxDrawdown: number;
   drawdownMode: DrawdownMode;
@@ -89,6 +160,8 @@ export interface PropAccountRules {
   profitTarget?: number | null;
   trailingBasis?: TrailingBasis | null;
   lockLevelDelta?: number | null;
+  payoutLocksFloor?: boolean;
+  payoutsLowerDrawdownBalance?: boolean;
   dailyLossMode?: 'soft' | 'hard';
   dailyLossPctOfDayStart?: number | null;
   maxContractsRaw?: string | null;
@@ -100,6 +173,7 @@ export interface PropAccountRules {
   sessionClock?: AccountSessionClock;
   newsRestriction?: string | null;
   holdingRestriction?: string | null;
+  payoutPolicy?: PropPayoutPolicy;
   rulesCustomized?: boolean;
 }
 
@@ -287,6 +361,9 @@ export interface BacktestSessionSummary {
   maxDailyLoss: number;
   accountType: AccountType;
   status: BacktestStatus;
+  stage?: PropStage;
+  payoutCount?: number;
+  totalWithdrawnNet?: number;
   timeframe: Timeframe;
   lastModified: number;
   createdAt: number;

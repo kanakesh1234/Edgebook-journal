@@ -17,6 +17,7 @@ import type {
 import { computeNextRefreshAt } from "../prop-refresh";
 import { getOpenRouterConfig } from "../services/ai";
 import type { ConsistencyBasis, DrawdownMode, TrailingBasis } from "../types";
+import type { PropPayoutPolicy } from "../backtesting/types";
 
 const FETCH_TIMEOUT_MS = 6_500;
 const AI_TIMEOUT_MS = 14_000;
@@ -394,6 +395,11 @@ interface RawAiFirmExtraction {
     resetFee?: number | null;
     evidence?: string;
   }>;
+  payoutUpdates?: Array<{
+    targetKey: string;
+    changes: Partial<PropPayoutPolicy>;
+    evidence?: string;
+  }>;
   firmNotes?: string[];
 }
 
@@ -683,12 +689,13 @@ async function extractFirmRulesWithAI(
     "You audit official prop trading firm documentation and return STRICT JSON.",
     "Only report facts explicitly present in the provided official website text.",
     "Never invent or guess numbers. Only emit presetUpdates when the official text explicitly states a different rule/number than the existing preset.",
-    "Pay special attention to consistency rules in BOTH the evaluation stage AND the funded/payout stage.",
+    "Pay special attention to consistency rules in BOTH evaluation AND funded stages, plus funded payout rules (profitSplitPct, bufferUsd, minPayoutUsd, maxPayoutUsd, maxPayoutPctOfProfit, minQualifyingDays, minDayProfitUsd, minCalendarDaysBetweenPayouts, payoutConsistencyPct).",
     "Return JSON matching this schema:",
     "{",
     '  "evaluationConsistency": { "hasConsistency": boolean, "limitPct": number|null, "basis": "total_profit"|"profit_target"|"since_last_payout"|null, "exactIsOver": boolean, "notes": string },',
     '  "fundedConsistency": { "hasConsistency": boolean, "limitPct": number|null, "basis": "total_profit"|"profit_target"|"since_last_payout"|null, "exactIsOver": boolean, "notes": string },',
     '  "presetUpdates": [{ "presetId": string, "changes": object, "evidence": string }],',
+    '  "payoutUpdates": [{ "targetKey": string, "changes": { "profitSplitPct"?: number, "bufferUsd"?: number, "minPayoutUsd"?: number, "maxPayoutUsd"?: number|null, "maxPayoutPctOfProfit"?: number|null, "minQualifyingDays"?: number, "minDayProfitUsd"?: number, "minCalendarDaysBetweenPayouts"?: number, "payoutConsistencyPct"?: number|null }, "evidence": string }],',
     '  "newPlans": [{ "planName": string, "accountKind": "evaluation"|"funded", "sizeLabel": string, "startingBalance": number, "profitTarget": number|null, "maxLoss": number, "drawdownMode": "static"|"dynamic", "trailingBasis": "eod"|"live"|null, "dailyLossLimit": number|null, "dailyLossMode": "soft"|"hard", "consistencyLimitPct": number|null, "minTradingDays": number|null, "maxContracts": string|null, "evidence": string }],',
     '  "firmNotes": [string]',
     "}",
@@ -749,6 +756,38 @@ async function extractFirmRulesWithAI(
   return null;
 }
 
+function validatePayoutChanges(
+  raw: Partial<PropPayoutPolicy> | undefined,
+  corpus: string,
+): Partial<PropPayoutPolicy> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const patch: Partial<PropPayoutPolicy> = {};
+  let count = 0;
+  const numKeys = [
+    "profitSplitPct",
+    "bufferUsd",
+    "minPayoutUsd",
+    "maxPayoutUsd",
+    "maxPayoutPctOfProfit",
+    "minQualifyingDays",
+    "minDayProfitUsd",
+    "minCalendarDaysBetweenPayouts",
+    "payoutConsistencyPct",
+  ] as const;
+  for (const k of numKeys) {
+    const val = raw[k];
+    if (typeof val === "number" && Number.isFinite(val) && val >= 0 && numberMentionedInText(corpus, val)) {
+      if ((k === "profitSplitPct" || k === "maxPayoutPctOfProfit" || k === "payoutConsistencyPct") && val > 100) continue;
+      (patch as Record<string, unknown>)[k] = val;
+      count++;
+    } else if (val === null && (k === "maxPayoutUsd" || k === "maxPayoutPctOfProfit" || k === "payoutConsistencyPct")) {
+      (patch as Record<string, unknown>)[k] = null;
+      count++;
+    }
+  }
+  return count > 0 ? patch : null;
+}
+
 async function syncSingleFirm(
   firm: PropFirmMeta,
   todayYmd: string,
@@ -757,6 +796,7 @@ async function syncSingleFirm(
 ): Promise<{
   firmInfo: FirmLiveSyncInfo;
   presetOverrides: Record<string, PropPresetOverride>;
+  payoutOverrides: Record<string, Partial<PropPayoutPolicy>>;
   addedPresets: PropPreset[];
   firmNotes: string[] | null;
 }> {
@@ -806,6 +846,14 @@ async function syncSingleFirm(
       prevFirmOverrides[p.id] = prevState.presetOverrides[p.id];
     }
   }
+  const prevFirmPayoutOverrides: Record<string, Partial<PropPayoutPolicy>> = {};
+  if (prevState?.payoutOverrides) {
+    for (const [k, v] of Object.entries(prevState.payoutOverrides)) {
+      if (k === firm.id || k.startsWith(`${firm.id}:`) || k.startsWith(`${firm.id}-`)) {
+        prevFirmPayoutOverrides[k] = v;
+      }
+    }
+  }
   const prevFirmAdded = (prevState?.addedPresets ?? []).filter((p) => p.firmId === firm.id);
 
   // If official site couldn't be read (network error or anti-bot gate), preserve prior verified rules without overwriting.
@@ -823,6 +871,7 @@ async function syncSingleFirm(
         notes: prevInfo?.notes,
       },
       presetOverrides: prevFirmOverrides,
+      payoutOverrides: prevFirmPayoutOverrides,
       addedPresets: prevFirmAdded,
       firmNotes: prevState?.firmNotes?.[firm.id] ?? null,
     };
@@ -841,6 +890,7 @@ async function syncSingleFirm(
         blockedUrls: blockedUrls.length > 0 ? blockedUrls : undefined,
       },
       presetOverrides: prevFirmOverrides,
+      payoutOverrides: prevFirmPayoutOverrides,
       addedPresets: prevFirmAdded,
       firmNotes: prevState?.firmNotes?.[firm.id] ?? null,
     };
@@ -871,6 +921,19 @@ async function syncSingleFirm(
           verifiedAt: todayYmd,
         };
         changeSummary.push(`${target.planName} ${target.sizeLabel}: ${validated.summary.join(", ")}`);
+      }
+    }
+  }
+
+  const nextPayoutOverrides: Record<string, Partial<PropPayoutPolicy>> = { ...prevFirmPayoutOverrides };
+  if (Array.isArray(aiResult?.payoutUpdates)) {
+    for (const pu of aiResult.payoutUpdates) {
+      if (!pu?.targetKey || !pu.changes) continue;
+      const validated = validatePayoutChanges(pu.changes, corpus);
+      if (validated) {
+        const scopedKey = pu.targetKey.startsWith(firm.id) ? pu.targetKey : `${firm.id}:${pu.targetKey}`;
+        nextPayoutOverrides[scopedKey] = { ...(nextPayoutOverrides[scopedKey] ?? {}), ...validated };
+        changeSummary.push(`Payout (${scopedKey}): updated rules`);
       }
     }
   }
@@ -910,6 +973,7 @@ async function syncSingleFirm(
       lastChangeSummary: changeSummary.length > 0 ? changeSummary : undefined,
     },
     presetOverrides: nextOverrides,
+    payoutOverrides: nextPayoutOverrides,
     addedPresets: nextAdded,
     firmNotes,
   };
@@ -936,6 +1000,7 @@ export async function runLivePropRulesSync(opts?: {
   const results: Array<{
     firmInfo: FirmLiveSyncInfo;
     presetOverrides: Record<string, PropPresetOverride>;
+    payoutOverrides: Record<string, Partial<PropPayoutPolicy>>;
     addedPresets: PropPreset[];
     firmNotes: string[] | null;
   }> = [];
@@ -950,6 +1015,9 @@ export async function runLivePropRulesSync(opts?: {
 
   const presetOverrides: Record<string, PropPresetOverride> = {
     ...(opts?.firmId ? prevState?.presetOverrides ?? {} : {}),
+  };
+  const payoutOverrides: Record<string, Partial<PropPayoutPolicy>> = {
+    ...(opts?.firmId ? prevState?.payoutOverrides ?? {} : {}),
   };
   const addedPresets: PropPreset[] = opts?.firmId
     ? (prevState?.addedPresets ?? []).filter((p) => p.firmId !== opts.firmId)
@@ -972,6 +1040,7 @@ export async function runLivePropRulesSync(opts?: {
       firmVerifiedAt[r.firmInfo.firmId] = todayYmd;
     }
     Object.assign(presetOverrides, r.presetOverrides);
+    Object.assign(payoutOverrides, r.payoutOverrides);
     for (const p of r.addedPresets) {
       addedPresets.push(p);
     }
@@ -984,6 +1053,7 @@ export async function runLivePropRulesSync(opts?: {
     lastRefreshedAt: now.toISOString(),
     nextRefreshAt: computeNextRefreshAt(now.getTime()),
     presetOverrides,
+    payoutOverrides,
     addedPresets,
     firmVerifiedAt,
     firmNotes,

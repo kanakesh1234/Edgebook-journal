@@ -19,7 +19,7 @@
 /* ------------------------------------------------------------------ */
 
 import type { ChartLayoutId, ChartPaneConfig } from './layouts';
-import type { BacktestSessionSummary, BacktestConfig, BacktestStatus, ChartSettings, DrawingLineStyle, DrawingObject, DrawingToolType, PriceAlert } from './types';
+import type { BacktestSessionSummary, BacktestConfig, BacktestStatus, ChartSettings, DrawingLineStyle, DrawingObject, DrawingToolType, PersistedFundedState, PriceAlert } from './types';
 import { shortZoneCode } from './time-window';
 import type { SimOrder, SimPosition, SimTrade } from './engine/order-engine';
 import type { AccountState } from './engine/account-tracker';
@@ -39,6 +39,8 @@ export interface PersistedSession {
   openPositions?: SimPosition[];
   pendingOrders?: SimOrder[];
   accountState: AccountState;
+  /** Funded stage progression & withdrawal ledger (optional — older sessions omit this). */
+  fundedStage?: PersistedFundedState;
   chartSettings: ChartSettings;
   drawings: Record<string, DrawingObject[]>; // per instrument
   toolStyles?: DrawingToolStyles;
@@ -427,6 +429,9 @@ export function sessionToSummary(session: PersistedSession): BacktestSessionSumm
     maxDailyLoss: 0, // TODO: compute from daily records
     accountType: session.config.accountType,
     status: session.status,
+    stage: session.fundedStage?.promoted || acc.stage === 'funded' ? 'funded' : 'evaluation',
+    payoutCount: session.fundedStage?.payouts?.length ?? acc.payouts?.length ?? 0,
+    totalWithdrawnNet: acc.totalWithdrawnNet ?? (session.fundedStage?.payouts?.reduce((s, p) => s + p.netPayout, 0) ?? 0),
     timeframe: session.config.timeframe,
     lastModified: session.updatedAt,
     createdAt: session.createdAt,

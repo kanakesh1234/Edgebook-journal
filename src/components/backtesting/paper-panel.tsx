@@ -17,8 +17,9 @@ import { I } from "./tv-icons";
 import AnimatedNumber from "./ej-number";
 import EJMark from "./ej-mark";
 import { useCompactDock } from "./mobile-sheet";
+import { FundedPayoutPanel } from "./funded-payout-panel";
 
-type Tab = "summary" | "positions" | "orders" | "history";
+type Tab = "summary" | "positions" | "orders" | "history" | "payouts";
 
 const nyStamp = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York",
@@ -34,6 +35,7 @@ export const signed = (v: number) =>
 
 /** Bottom Account Bar: "Paper Trading" for Real replays, Prop Firm Bar & live rule tracking for Prop replays. */
 export default function PaperPanel() {
+  const sessionId = useBacktest((s) => s.sessionId);
   const open = useBacktest((s) => s.tradePanelOpen);
   const setOpen = useBacktest((s) => s.setTradePanelOpen);
   const setShowResults = useBacktest((s) => s.setShowResults);
@@ -150,7 +152,7 @@ export default function PaperPanel() {
               <FirmLogo firm={propMeta.firm} fallbackMonogram="PF" size="xs" />
               <span className="tv-prop-firm-name">{propMeta.firmName ?? "Prop Firm"}</span>
               <span className="tv-prop-firm-plan">
-                · {[propMeta.planName, cleanSizeBadge].filter(Boolean).join(" · ")}
+                · {[propMeta.planName, cleanSizeBadge, account?.stage === "funded" ? "Funded" : null].filter(Boolean).join(" · ")}
               </span>
               <I
                 name="chevronDown"
@@ -322,6 +324,9 @@ export default function PaperPanel() {
                   ["positions", "Positions", positions.length],
                   ["orders", "Orders", orders.length],
                   ["history", "Order History", trades.length],
+                  ...(propMeta
+                    ? ([["payouts", "Funded & Payouts", account?.payouts?.length ?? 0]] as Array<[Tab, string, number | null]>)
+                    : []),
                 ] as Array<[Tab, string, number | null]>
               ).map(([id, label, n]) => (
                 <button
@@ -599,6 +604,12 @@ export default function PaperPanel() {
                     </tbody>
                   </table>
                 ))}
+
+              {tab === "payouts" && propMeta && sessionId && (
+                <div className="p-4">
+                  <FundedPayoutPanel sessionId={sessionId} compact />
+                </div>
+              )}
             </div>
           </div>
         </div>

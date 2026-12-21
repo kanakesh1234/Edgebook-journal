@@ -94,8 +94,10 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
   const status = useBacktest((s) => s.status);
   const gid = useId().replace(/:/g, "");
 
+  const sessionId = useBacktest((s) => s.sessionId);
   const visible = showResults && !!config && !!accountState;
   const continueFundedSimulation = useBacktest((s) => s.continueFundedSimulation);
+  const promoteToFunded = useBacktest((s) => s.promoteToFunded);
   const restartSession = useBacktest((s) => s.restartSession);
   const setTradePanelOpen = useBacktest((s) => s.setTradePanelOpen);
   const currentTime = useBacktest((s) => s.currentTime);
@@ -491,14 +493,25 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
             </>
           ) : isPropChallenge && isPassed ? (
             <>
-              <button
-                type="button"
-                onClick={continueFundedSimulation}
-                className="inline-flex min-h-[44px] items-center rounded-full bg-white/[0.08] px-4 text-[13.5px] font-medium text-white/92 transition hover:bg-white/[0.13]"
+              <QuietButton
+                onClick={async () => {
+                  await promoteToFunded();
+                }}
               >
-                Keep trading (funded simulation)
-              </button>
-              <PrimaryButton onClick={onReturnToSessions}>Finish</PrimaryButton>
+                Promote &amp; trade Funded
+              </QuietButton>
+              <PrimaryButton
+                onClick={() => {
+                  if (sessionId) {
+                    setShowResults(false);
+                    onReturnToSessions();
+                  } else {
+                    continueFundedSimulation();
+                  }
+                }}
+              >
+                Open Funded Hub
+              </PrimaryButton>
             </>
           ) : (
             <>

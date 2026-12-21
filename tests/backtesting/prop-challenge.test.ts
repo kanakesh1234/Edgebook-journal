@@ -1,6 +1,11 @@
 import { strict as assert } from "node:assert";
 import { AccountTracker } from "../../src/lib/backtesting/engine/account-tracker.ts";
 import type { SimTrade } from "../../src/lib/backtesting/engine/order-engine.ts";
+import {
+  applyPayoutPolicyOverrides,
+  buildFundedAccountRulesFromEval,
+  resolveFundedCandidates,
+} from "../../src/lib/prop-payout-policies.ts";
 import { applyPropRuleOverrides, challengePatchFromPreset, presetById, PROP_FIRMS, PROP_PRESETS } from "../../src/lib/prop-presets.ts";
 import {
   buildBacktestPlans,
@@ -773,6 +778,489 @@ const makeTrade = (id: string, exitTime: number, grossPnl: number): SimTrade => 
 
   const tradeifyPerpsPlans = buildBacktestPlans("tradeify-perps");
   assert.deepEqual(tradeifyPerpsPlans.map((p) => p.label), ["Limitless"]);
+}
+
+// 11) Funded promotion & official mandatory payout engine
+{
+  // A) MyFundedFutures Rapid 50K: EOD in evaluation -> Intraday trailing in funded + $2,100 buffer + $500 min + 90/10 + 24h cadence
+  const rapidEval = presetById("myfundedfutures-rapid-evaluation-50k")!;
+  const rapidEvalRules = propRulesFromPreset(rapidEval);
+  assert.equal(rapidEvalRules.trailingBasis, "eod");
+
+  const rapidFundedResolved = buildFundedAccountRulesFromEval(rapidEvalRules, 50000);
+  assert.equal(rapidFundedResolved.fundedPreset?.id, "myfundedfutures-rapid-funded-50k");
+  assert.equal(rapidFundedResolved.rules.trailingBasis, "live", "Rapid switches from EOD eval to Intraday funded");
+  assert.equal(rapidFundedResolved.payoutPolicy.bufferUsd, 2100);
+  assert.equal(rapidFundedResolved.payoutPolicy.keepBufferOnWithdrawal, true);
+  assert.equal(rapidFundedResolved.payoutPolicy.minPayoutUsd, 500);
+  assert.equal(rapidFundedResolved.payoutPolicy.profitSplitPct, 90);
+
+  const tracker = new AccountTracker({
+    startingBalance: 50000,
+    accountType: "prop",
+    maxDrawdown: rapidEvalRules.maxDrawdown,
+    drawdownMode: rapidEvalRules.drawdownMode,
+    trailingBasis: rapidEvalRules.trailingBasis,
+    lockLevelDelta: rapidEvalRules.lockLevelDelta,
+    dailyLossLimit: rapidEvalRules.dailyLossLimit,
+    dailyLossMode: rapidEvalRules.dailyLossMode,
+    profitTarget: rapidEvalRules.profitTarget,
+    minTradingDays: rapidEvalRules.minTradingDays,
+    consistencyRule: rapidEvalRules.consistencyRule ?? null,
+    consistencyScope: rapidEvalRules.consistencyScope,
+    consistencyBasis: rapidEvalRules.consistencyBasis,
+    sessionClock: rapidEvalRules.sessionClock,
+  });
+
+  // Pass Rapid eval across 2 days ($1,500 + $1,500)
+  const day1 = Date.UTC(2025, 0, 6, 15, 0, 0) / 1000;
+  const day2 = Date.UTC(2025, 0, 7, 15, 0, 0) / 1000;
+  tracker.recordTrade(makeTrade("ev1", day1, 1500), "2025-01-06");
+  tracker.recordTrade(makeTrade("ev2", day2, 1500), "2025-01-07");
+  assert.equal(tracker.state.passed, true);
+  assert.equal(tracker.state.stage, "evaluation");
+
+  // Promote to Funded Stage -> fresh $50,000 funded ledger + Intraday rules
+  tracker.promoteToFunded(
+    {
+      maxDrawdown: rapidFundedResolved.rules.maxDrawdown,
+      drawdownMode: rapidFundedResolved.rules.drawdownMode,
+      trailingBasis: rapidFundedResolved.rules.trailingBasis,
+      lockLevelDelta: rapidFundedResolved.rules.lockLevelDelta,
+      payoutLocksFloor: rapidFundedResolved.rules.payoutLocksFloor,
+      dailyLossLimit: rapidFundedResolved.rules.dailyLossLimit,
+      profitTarget: null,
+      consistencyRule: null,
+      payoutPolicy: rapidFundedResolved.payoutPolicy,
+    },
+    day2 + 60,
+  );
+  assert.equal(tracker.state.stage, "funded");
+  assert.equal(tracker.state.balance, 50000);
+  assert.equal(tracker.state.netPnl, 0);
+
+  // Day 1 funded trade: +$2,200 (clears $2,100 buffer, only $100 above buffer -> below $500 min payout & 24h wait unmet)
+  const f1 = Date.UTC(2025, 0, 8, 15, 0, 0) / 1000;
+  tracker.recordTrade(makeTrade("f1", f1, 2200), "2025-01-08");
+  let elig = tracker.evaluatePayoutEligibility(f1 + 3600, false)!;
+  assert.equal(elig.eligible, false);
+  assert.ok(elig.blockingReasons.some((r) => /24|window|Minimum withdrawal/i.test(r)));
+  const blockedEarly = tracker.requestPayout(500, f1 + 3600, false);
+  assert.equal(blockedEarly.ok, false);
+
+  // Day 2 funded (>24h later): +$500 more ($2,700 profit = $600 above $2,100 buffer), open position blocks payout!
+  const f2 = f1 + 86400 + 60;
+  tracker.recordTrade(makeTrade("f2", f2, 500), "2025-01-09");
+  elig = tracker.evaluatePayoutEligibility(f2 + 60, true)!;
+  assert.equal(elig.eligible, false);
+  assert.ok(elig.blockingReasons.includes("All open positions closed"));
+
+  // Once flat & >24h elapsed, $600 is withdrawable above $2,100 buffer at 90/10 split
+  elig = tracker.evaluatePayoutEligibility(f2 + 60, false)!;
+  assert.equal(elig.eligible, true);
+  assert.equal(elig.withdrawableGrossMax, 600);
+  assert.equal(elig.profitSplitPct, 90);
+
+  // Requesting more than $600 or less than $500 fails
+  assert.equal(tracker.requestPayout(499, f2 + 60, false).ok, false);
+  assert.equal(tracker.requestPayout(601, f2 + 60, false).ok, false);
+
+  const po = tracker.requestPayout(600, f2 + 60, false);
+  assert.equal(po.ok, true);
+  if (po.ok) {
+    assert.equal(po.payout.grossAmount, 600);
+    assert.equal(po.payout.netPayout, 540);
+    assert.equal(po.payout.firmShare, 60);
+    assert.equal(tracker.state.balance, 52100);
+    assert.equal(tracker.state.totalWithdrawnNet, 540);
+    assert.equal(tracker.state.floorLocked, true);
+    assert.equal(tracker.state.drawdownThreshold, 50100);
+  }
+
+  // B) Topstep Combine -> XFA Standard & XFA Consistency track selection + 50% cap + $0 floor lock + 40% consistency
+  const tsEval = presetById("topstep-combine-evaluation-50k")!;
+  const tsCandidates = resolveFundedCandidates(propRulesFromPreset(tsEval), 50000);
+  assert.equal(tsCandidates.length, 2, "Topstep offers Standard XFA and XFA Consistency");
+  const tsConsResolved = buildFundedAccountRulesFromEval(
+    propRulesFromPreset(tsEval),
+    50000,
+    "topstep-xfa-consistency-funded-50k",
+  );
+  assert.equal(tsConsResolved.payoutPolicy.payoutConsistencyPct, 40);
+  assert.equal(tsConsResolved.payoutPolicy.maxPayoutPctOfProfit, 50);
+  assert.equal(tsConsResolved.payoutPolicy.lockLevelDeltaUsd, 0);
+
+  const tsTracker = new AccountTracker({
+    startingBalance: 50000,
+    accountType: "prop",
+    stage: "funded",
+    fundedContinuation: true,
+    maxDrawdown: tsConsResolved.rules.maxDrawdown,
+    drawdownMode: tsConsResolved.rules.drawdownMode,
+    trailingBasis: tsConsResolved.rules.trailingBasis,
+    lockLevelDelta: tsConsResolved.rules.lockLevelDelta,
+    payoutLocksFloor: tsConsResolved.rules.payoutLocksFloor,
+    dailyLossLimit: tsConsResolved.rules.dailyLossLimit,
+    consistencyRule: tsConsResolved.rules.consistencyRule ?? null,
+    consistencyScope: tsConsResolved.rules.consistencyScope,
+    consistencyBasis: tsConsResolved.rules.consistencyBasis,
+    payoutPolicy: tsConsResolved.payoutPolicy,
+  });
+  const d1 = Date.UTC(2025, 1, 3, 15, 0, 0) / 1000;
+  tsTracker.recordTrade(makeTrade("t1", d1, 2000), "2025-02-03");
+  tsTracker.recordTrade(makeTrade("t2", d1 + 86400, 1000), "2025-02-04");
+  tsTracker.recordTrade(makeTrade("t3", d1 + 2 * 86400, 1000), "2025-02-05");
+  // Best day 2000 / 4000 = 50% > 40% limit -> blocked despite 3 days!
+  let tsElig = tsTracker.evaluatePayoutEligibility(d1 + 2 * 86400 + 60, false)!;
+  assert.equal(tsElig.eligible, false);
+  assert.ok(tsElig.blockingReasons.some((r) => /consistency/i.test(r)));
+
+  // Day 4 adds $1,000 -> total $5,000, best day 2000 / 5000 = 40% <= 40% -> eligible up to 50% = $2,500
+  tsTracker.recordTrade(makeTrade("t4", d1 + 3 * 86400, 1000), "2025-02-06");
+  tsElig = tsTracker.evaluatePayoutEligibility(d1 + 3 * 86400 + 60, false)!;
+  assert.equal(tsElig.eligible, true);
+  assert.equal(tsElig.withdrawableGrossMax, 2500);
+  const tsPo = tsTracker.requestPayout(2500, d1 + 3 * 86400 + 60, false);
+  assert.equal(tsPo.ok, true);
+  if (tsPo.ok) {
+    assert.equal(tsPo.payout.netPayout, 2250);
+    assert.equal(tsTracker.state.drawdownThreshold, 50000, "Topstep locks floor at $0 ($50,000) on 1st payout");
+  }
+
+  // Live payout override support
+  try {
+    applyPayoutPolicyOverrides({ "myfundedfutures:rapid": { minPayoutUsd: 750 } });
+    const overridden = buildFundedAccountRulesFromEval(rapidEvalRules, 50000);
+    assert.equal(overridden.payoutPolicy.minPayoutUsd, 750);
+  } finally {
+    applyPayoutPolicyOverrides({});
+  }
+}
+
+// 12) Store promoteToFunded + requestPayout + sessionToSummary funded metadata
+{
+  const S = () => useBacktest.getState();
+  const baseTime = Date.UTC(2025, 2, 3, 14, 30, 0) / 1000;
+  const rapidEval = propRulesFromPreset(presetById("myfundedfutures-rapid-evaluation-50k")!);
+  S().initSession({
+    sessionName: "Rapid E2E Funded",
+    accountType: "prop",
+    startingBalance: 50000,
+    currency: "USD",
+    instrumentSymbol: "NQ",
+    instruments: ["NQ"],
+    timeframe: "1m",
+    periodStartUtc: new Date((baseTime - 3600) * 1000).toISOString(),
+    periodEndUtc: new Date((baseTime + 3 * 86400) * 1000).toISOString(),
+    propRules: rapidEval,
+  });
+  S().setCandleData("NQ", [
+    { time: baseTime, open: 20000, high: 20010, low: 19995, close: 20000, volume: 10 },
+    { time: baseTime + 86400, open: 20000, high: 20090, low: 19995, close: 20080, volume: 10 },
+    { time: baseTime + 2 * 86400, open: 20080, high: 20170, low: 20070, close: 20160, volume: 10 },
+    { time: baseTime + 3 * 86400, open: 20160, high: 20320, low: 20150, close: 20300, volume: 10 },
+    { time: baseTime + 4 * 86400, open: 20300, high: 20320, low: 20290, close: 20300, volume: 10 },
+  ]);
+  S().setCurrentTime(baseTime);
+  S().setStatus("paused");
+  S().placeOrder("buy", 1);
+  S().advanceClock(); // Day 2 (+$1596 closed)
+  S().closePositionForSymbol("NQ");
+  S().placeOrder("buy", 1);
+  S().advanceClock(); // Day 3 (+$1596 closed -> $3192 total, 50.0% <= 50% consistency, target $3000 passed!)
+  S().closePositionForSymbol("NQ");
+  assert.equal(S().status, "passed");
+
+  await S().promoteToFunded();
+  assert.equal(S().fundedStage?.promoted, true);
+  assert.equal(S().accountState?.stage, "funded");
+  assert.equal(S().accountState?.balance, 50000);
+  assert.equal(S().config?.propRules?.trailingBasis, "live");
+
+  // Trade +$2,800 on Day 4 (+140 pts @ $20) then advance >24h for payout
+  S().placeOrder("buy", 1);
+  S().advanceClock();
+  S().closePositionForSymbol("NQ");
+  S().advanceClock(); // Day 5 (>24h after first funded trade)
+  const res = await S().requestPayout(600);
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.payout.netPayout, 540);
+    assert.equal(S().fundedStage?.payouts.length, 1);
+    assert.equal(S().accountState?.totalWithdrawnNet, 540);
+  }
+}
+
+// 13) Regression suite: hydration preserves closedTrades, legacy recovery, and LucidFlex consistency -> funded -> payout
+{
+  const prevLS = (globalThis as Record<string, unknown>).localStorage;
+  const prevIDB = (globalThis as Record<string, unknown>).indexedDB;
+  const idbMap = new Map<string, unknown>();
+  const lsMap = new Map<string, string>();
+
+  (globalThis as Record<string, unknown>).localStorage = {
+    getItem: (k: string) => lsMap.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      lsMap.set(k, v);
+    },
+    removeItem: (k: string) => {
+      lsMap.delete(k);
+    },
+  };
+  (globalThis as Record<string, unknown>).indexedDB = {
+    open: () => {
+      const req: Record<string, unknown> = {
+        result: {
+          objectStoreNames: { contains: () => true },
+          createObjectStore: () => ({}),
+          transaction: () => ({
+            objectStore: () => ({
+              put: (v: { id: string }) => {
+                idbMap.set(v.id, JSON.parse(JSON.stringify(v)));
+                const r: Record<string, unknown> = {};
+                queueMicrotask(() => (r.onsuccess as (() => void) | undefined)?.());
+                return r;
+              },
+              get: (id: string) => {
+                const r: Record<string, unknown> = { result: idbMap.get(id) };
+                queueMicrotask(() => (r.onsuccess as (() => void) | undefined)?.());
+                return r;
+              },
+              getAll: () => {
+                const r: Record<string, unknown> = { result: [...idbMap.values()] };
+                queueMicrotask(() => (r.onsuccess as (() => void) | undefined)?.());
+                return r;
+              },
+              delete: (id: string) => {
+                idbMap.delete(id);
+                const r: Record<string, unknown> = {};
+                queueMicrotask(() => (r.onsuccess as (() => void) | undefined)?.());
+                return r;
+              },
+            }),
+          }),
+        },
+      };
+      queueMicrotask(() => (req.onsuccess as (() => void) | undefined)?.());
+      return req;
+    },
+  };
+
+  try {
+    const S = () => useBacktest.getState();
+
+    // 13a) loadSession + syncEngineState NEVER wipes closedTrades (OrderEngine.hydrateState restores _closedTrades)
+    const tBase = Date.UTC(2025, 3, 7, 14, 30, 0) / 1000;
+    const rapidEval = propRulesFromPreset(presetById("myfundedfutures-rapid-evaluation-50k")!);
+    S().initSession({
+      sessionName: "Hydration Guard Test",
+      accountType: "prop",
+      startingBalance: 50000,
+      currency: "USD",
+      instrumentSymbol: "NQ",
+      instruments: ["NQ"],
+      timeframe: "1m",
+      periodStartUtc: new Date((tBase - 3600) * 1000).toISOString(),
+      periodEndUtc: new Date((tBase + 86400) * 1000).toISOString(),
+      propRules: rapidEval,
+    });
+    S().setCandleData("NQ", [
+      { time: tBase, open: 20000, high: 20010, low: 19995, close: 20000, volume: 10 },
+      { time: tBase + 60, open: 20000, high: 20090, low: 19995, close: 20080, volume: 10 },
+    ]);
+    S().setCurrentTime(tBase);
+    S().setStatus("paused");
+    S().placeOrder("buy", 1);
+    S().advanceClock();
+    S().closePositionForSymbol("NQ");
+    const savedNetPnl = S().accountState?.netPnl ?? 0;
+    assert.ok(savedNetPnl > 1500, "trade profit recorded before save");
+    const hydrateId = S().sessionId!;
+    await S().saveSession();
+
+    // Simulate opening /backtesting/detail with a clean store and no candles loaded yet
+    S().reset();
+    await S().loadSession(hydrateId);
+    assert.equal(S().sessionId, hydrateId, "loadSession restores active sessionId");
+    assert.equal(S().closedTrades.length, 1, "loadSession preserves closedTrades in store");
+    assert.equal(S().accountState?.totalTrades, 1);
+    assert.equal(S().accountState?.netPnl, savedNetPnl);
+
+    // Calling syncEngineState again without candles must still keep closedTrades & P&L intact
+    S().syncEngineState();
+    assert.equal(S().closedTrades.length, 1, "syncEngineState must never wipe closedTrades");
+    assert.equal(S().accountState?.netPnl, savedNetPnl);
+
+    // 13b) Legacy recovery: session with trades: [] and populated accountState (+$2,806.68, 1 trade)
+    const lucidPreset =
+      presetById("lucid-trading-lucidflex-evaluation-25k") ??
+      PROP_PRESETS.find((p) => p.firmId === "lucid-trading" && /lucidflex/i.test(p.planName) && p.startingBalance === 25000)!;
+    assert.ok(lucidPreset, "LucidFlex 25K preset exists");
+    const lucidRules = propRulesFromPreset(lucidPreset);
+    lucidRules.profitTarget = 1250;
+    lucidRules.consistencyRule = { enabled: true, maxDailyProfitPct: 40 };
+    lucidRules.consistencyScope = "pass";
+    lucidRules.consistencyBasis = "total_profit";
+    lucidRules.minTradingDays = 1;
+
+    const legacyTime = Date.UTC(2025, 4, 5, 15, 0, 0) / 1000;
+    const legacyId = "legacy-lucidflex-2806";
+    const legacyPersisted = {
+      id: legacyId,
+      version: 2,
+      config: {
+        sessionName: "LucidFlex 25K Legacy",
+        accountType: "prop",
+        startingBalance: 25000,
+        currency: "USD",
+        instrumentSymbol: "NQ",
+        instruments: ["NQ"],
+        timeframe: "1m",
+        periodStartUtc: new Date((legacyTime - 3600) * 1000).toISOString(),
+        periodEndUtc: new Date((legacyTime + 5 * 86400) * 1000).toISOString(),
+        propRules: lucidRules,
+      },
+      status: "paused",
+      currentTime: legacyTime,
+      timeframe: "1m",
+      activeInstrument: "NQ",
+      speed: 1,
+      trades: [], // Wiped by the old bug
+      openPositions: [],
+      pendingOrders: [],
+      accountState: {
+        startingBalance: 25000,
+        balance: 27806.68,
+        equity: 27806.68,
+        openPnl: 0,
+        dailyPnl: 2806.68,
+        netPnl: 2806.68,
+        totalTrades: 1,
+        winCount: 1,
+        lossCount: 0,
+        winRate: 100,
+        profitFactor: Infinity,
+        maxDrawdown: 0,
+        currentDrawdown: 0,
+        largestWin: 2806.68,
+        largestLoss: 0,
+        peakEquity: 27806.68,
+        drawdownThreshold: 24000,
+        drawdownRemaining: 3806.68,
+        floorLocked: false,
+        dailyLossRemaining: null,
+        dailyLossPaused: false,
+        consistencyPct: 100,
+        consistencyViolated: true,
+        consistencyMoreProfitNeeded: 4210.02,
+        consistencyWarning: "Best day is 100% (max 40%)",
+        tradingDays: 1,
+        targetProgressPct: 100,
+        breached: false,
+        breachInfo: null,
+        passed: false,
+        passInfo: null,
+        stage: "evaluation",
+        payouts: [],
+        totalWithdrawnGross: 0,
+        totalWithdrawnNet: 0,
+      },
+      drawings: {},
+      indicators: [],
+      alerts: [],
+      chartType: "candlestick",
+      createdAt: 1000,
+      lastModified: 2000,
+    } as unknown as PersistedSession;
+    idbMap.set(legacyId, JSON.parse(JSON.stringify(legacyPersisted)));
+
+    S().reset();
+    await S().loadSession(legacyId);
+    assert.equal(S().sessionId, legacyId);
+    assert.equal(S().closedTrades.length, 1, "legacy recovery synthesizes missing trade record");
+    assert.equal(S().accountState?.totalTrades, 1, "legacy trade count preserved (not zeroed)");
+    assert.ok(Math.abs((S().accountState?.balance ?? 0) - 27806.68) < 0.01, "legacy balance preserved (not reset to $25,000)");
+    assert.ok(Math.abs((S().accountState?.netPnl ?? 0) - 2806.68) < 0.01, "legacy net P&L preserved (not reset to $0)");
+    assert.equal(S().status, "paused", "still active because 40% consistency blocks pass");
+    assert.equal(S().accountState?.consistencyViolated, true);
+    assert.ok(
+      Math.abs((S().accountState?.consistencyMoreProfitNeeded ?? 0) - 4210.02) < 0.02,
+      `expected consistencyMoreProfitNeeded ≈ 4210.02, got ${S().accountState?.consistencyMoreProfitNeeded}`,
+    );
+
+    // Wait a microtask for async re-save of healed session
+    await new Promise((r) => setTimeout(r, 10));
+    const healedRecord = idbMap.get(legacyId) as PersistedSession | undefined;
+    assert.equal(healedRecord?.trades.length, 1, "healed session re-saved with recovered trade");
+
+    // 13c) Diluting consistency -> pass -> promoteToFunded -> blocked payout -> clear rules -> requestPayout
+    const d1 = legacyTime; // Mon May 5, 2025
+    const d2 = d1 + 86400; // Tue May 6
+    const d3 = d1 + 2 * 86400; // Wed May 7
+    const d4 = d1 + 3 * 86400; // Thu May 8 (Funded Day 1)
+    const d5 = d1 + 4 * 86400; // Fri May 9 (Funded Day 2)
+    const d6 = d1 + 7 * 86400; // Mon May 12 (Funded Day 3)
+    const d7 = d1 + 8 * 86400; // Tue May 13 (Funded Day 4)
+    const d8 = d1 + 9 * 86400; // Wed May 14 (Funded Day 5)
+    const d9 = d1 + 10 * 86400; // Thu May 15
+
+    // Load bars onto the healed session and dilute +$2,806.68 across Day 2 (+$2,200) and Day 3 (+$2,200)
+    // Total profit ≈ $7,200 -> best day $2,806.68 / $7,200 = 38.98% <= 40% -> PASSES!
+    S().setCandleData("NQ", [
+      { time: d1, open: 20000, high: 20005, low: 19995, close: 20000, volume: 10 },
+      { time: d2, open: 20000, high: 20115, low: 19995, close: 20111, volume: 10 }, // +111 pts = +$2,220 gross
+      { time: d3, open: 20111, high: 20230, low: 20105, close: 20222, volume: 10 }, // +111 pts = +$2,220 gross
+      { time: d4, open: 20222, high: 20250, low: 20215, close: 20245, volume: 10 }, // +23 pts = +$460
+      { time: d5, open: 20245, high: 20275, low: 20240, close: 20270, volume: 10 }, // +25 pts = +$500
+      { time: d6, open: 20270, high: 20300, low: 20265, close: 20295, volume: 10 }, // +25 pts = +$500
+      { time: d7, open: 20295, high: 20325, low: 20290, close: 20320, volume: 10 }, // +25 pts = +$500
+      { time: d8, open: 20320, high: 20350, low: 20315, close: 20345, volume: 10 }, // +25 pts = +$500
+      { time: d9, open: 20345, high: 20355, low: 20340, close: 20350, volume: 10 },
+    ]);
+    S().setCurrentTime(d1);
+    S().placeOrder("buy", 1);
+    S().advanceClock(); // d2 (+$2,216 net) -> total ~$5,022, best day 55.9% > 40%
+    S().closePositionForSymbol("NQ");
+    assert.notEqual(S().status, "passed", "still blocked at 55.9% > 40% consistency");
+
+    S().placeOrder("buy", 1);
+    S().advanceClock(); // d3 (+$2,216 net) -> total ~$7,238, best day 38.8% <= 40%
+    S().closePositionForSymbol("NQ");
+    assert.equal(S().status, "passed", "diluting consistency to <= 40% passes evaluation");
+    assert.equal(S().accountState?.passed, true);
+
+    await S().promoteToFunded();
+    assert.equal(S().fundedStage?.promoted, true);
+    assert.equal(S().accountState?.stage, "funded");
+    assert.equal(S().accountState?.balance, 25000);
+
+    // Attempt payout immediately before clearing funded rules -> blocked
+    const blockedPayout = await S().requestPayout(500);
+    assert.equal(blockedPayout.ok, false, "payout blocked before clearing funded buffer and winning days");
+
+    // Trade 5 winning days in funded stage (+$460 + $500 + $500 + $500 + $500 ≈ +$2,440 net, clearing buffer & min days)
+    for (let i = 0; i < 5; i++) {
+      S().placeOrder("buy", 1);
+      S().advanceClock();
+      S().closePositionForSymbol("NQ");
+    }
+    S().advanceClock(); // d9
+    const eligAfter = S().accountState?.payoutEligibility;
+    assert.ok(eligAfter, "funded payout eligibility computed");
+    assert.equal(eligAfter.eligible, true, `expected eligible after 5 winning days; blockers: ${eligAfter.blockingReasons.join(", ")}`);
+    const reqAmt = Math.min(eligAfter.withdrawableGrossMax, Math.max(eligAfter.minPayoutUsd, 500));
+    const payoutRes = await S().requestPayout(reqAmt);
+    assert.equal(payoutRes.ok, true, "payout succeeds once all mandatory rules are cleared");
+    if (payoutRes.ok) {
+      assert.equal(S().fundedStage?.payouts.length, 1);
+      assert.ok((S().accountState?.totalWithdrawnNet ?? 0) > 0);
+    }
+  } finally {
+    if (prevLS === undefined) delete (globalThis as Record<string, unknown>).localStorage;
+    else (globalThis as Record<string, unknown>).localStorage = prevLS;
+    if (prevIDB === undefined) delete (globalThis as Record<string, unknown>).indexedDB;
+    else (globalThis as Record<string, unknown>).indexedDB = prevIDB;
+  }
 }
 
 console.log("prop-challenge.test.ts passed");

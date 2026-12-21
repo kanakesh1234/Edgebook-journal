@@ -302,6 +302,16 @@ function SessionCard({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <StatusPill tone={st.tone}>{st.label}</StatusPill>
+              {s.stage === "funded" && (
+                <span className="inline-flex items-center rounded-full border border-gold/30 bg-gold/[0.10] px-2.5 py-0.5 text-[11px] font-semibold text-gold">
+                  Funded
+                </span>
+              )}
+              {typeof s.totalWithdrawnNet === "number" && s.totalWithdrawnNet > 0 && (
+                <span className="inline-flex items-center rounded-full border border-line bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-semibold text-ink tabular-nums in-[data-theme='light']:bg-black/[0.05]">
+                  {formatMoney(s.totalWithdrawnNet)} withdrawn
+                </span>
+              )}
               <ReplaySessionPills session={s} showResultPill={false} />
               {(() => {
                 const strategyTag = resolveReplayStrategy(s.strategyId, s.strategyName, setups);

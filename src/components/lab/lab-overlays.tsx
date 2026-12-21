@@ -123,7 +123,7 @@ export function LabProvider({
       },
       deleteChallenge: (c) => setDeletingChallenge(c),
       makePrimary,
-      openSession: (id) => router.push(`/backtesting/session?id=${id}`),
+      openSession: (id) => router.push(`/backtesting/detail?id=${id}`),
       newSession: () => router.push("/backtesting/create"),
       deleteSession: (s) => setDeletingSession(s),
       deleteSessions: (list) => { if (list.length > 0) setDeletingSessions(list); },

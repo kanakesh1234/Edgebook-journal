@@ -1,5 +1,6 @@
 import type { PropPreset, PropFirmMeta } from "../prop-presets";
 import { firmMetaById, presetById, presetsForFirm } from "../prop-presets";
+import { resolveBasePayoutPolicy } from "../prop-payout-policies";
 import { resolveInstrumentSpec } from "./instruments";
 import type { BacktestConfig, BacktestStatus, PropAccountRules } from "./types";
 import { formatMoney } from "../format";
@@ -234,6 +235,8 @@ export function propRulesFromPreset(preset: PropPreset): PropAccountRules {
     drawdownMode,
     trailingBasis: drawdownMode === "trailing" ? (preset.trailingBasis ?? "eod") : null,
     lockLevelDelta: preset.lockLevelDelta,
+    payoutLocksFloor: preset.payoutLocksFloor,
+    payoutsLowerDrawdownBalance: preset.payoutsLowerDrawdownBalance,
     dailyLossLimit,
     dailyLossMode: preset.dailyLossMode,
     dailyLossPctOfDayStart: preset.dailyLossPctOfDayStart,
@@ -251,6 +254,24 @@ export function propRulesFromPreset(preset: PropPreset): PropAccountRules {
     sessionClock: preset.sessionClock,
     newsRestriction: policy.newsRestriction,
     holdingRestriction: policy.holdingRestriction,
+    payoutPolicy:
+      preset.accountKind === "funded"
+        ? resolveBasePayoutPolicy({
+            presetId: preset.id,
+            firmId: preset.firmId,
+            planName: preset.planName,
+            startingBalance: preset.startingBalance,
+            maxDrawdown: preset.maxLoss,
+            lockLevelDelta: preset.lockLevelDelta,
+            payoutLocksFloor: preset.payoutLocksFloor,
+            payoutsLowerDrawdownBalance: preset.payoutsLowerDrawdownBalance,
+            minTradingDays: preset.minTradingDays,
+            minDayProfit: preset.minDayProfit,
+            consistencyLimitPct: preset.consistencyLimitPct,
+            consistencyScope: preset.consistencyScope,
+            consistencyExactIsOver: preset.consistencyExactIsOver,
+          })
+        : undefined,
     rulesCustomized: false,
   };
 }

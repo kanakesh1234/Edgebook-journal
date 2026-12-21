@@ -13,8 +13,46 @@ import type {
   DailyLossMode,
   TrailingBasis,
 } from '../../types';
-import type { AccountType, DrawdownMode, ConsistencyRule } from '../types';
+import { resolveEffectiveSplitPct } from '../../prop-payout-policies';
+import type {
+  AccountType,
+  BacktestPayout,
+  ConsistencyRule,
+  DrawdownMode,
+  PropPayoutPolicy,
+  PropStage,
+} from '../types';
 import type { SimTrade } from './order-engine';
+
+export interface PayoutRuleCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  required: string;
+  current: string;
+}
+
+export interface PayoutEligibility {
+  eligible: boolean;
+  policy: PropPayoutPolicy | null;
+  profitSplitPct: number;
+  fundedProfit: number;
+  cycleProfit: number;
+  bufferUsd: number;
+  bufferRemainingUsd: number;
+  qualifyingDaysMet: number;
+  qualifyingDaysRequired: number;
+  consistencyPct: number | null;
+  consistencyLimitPct: number | null;
+  waitDaysElapsed: number;
+  waitDaysRequired: number;
+  minPayoutUsd: number;
+  withdrawableGrossMax: number;
+  estimatedNetAtMax: number;
+  estimatedFirmShareAtMax: number;
+  blockingReasons: string[];
+  checks: PayoutRuleCheck[];
+}
 
 export interface AccountState {
   startingBalance: number;
@@ -34,6 +72,12 @@ export interface AccountState {
   largestLoss: number;
   peakEquity: number;
   /** Prop account fields */
+  stage: PropStage;
+  payouts: BacktestPayout[];
+  totalWithdrawnGross: number;
+  totalWithdrawnNet: number;
+  totalFirmSplitPaid: number;
+  payoutEligibility: PayoutEligibility | null;
   drawdownThreshold: number | null;
   drawdownRemaining: number | null;
   floorLocked: boolean;
@@ -76,6 +120,8 @@ export interface AccountConfig {
   drawdownMode: DrawdownMode;
   trailingBasis?: TrailingBasis | null;
   lockLevelDelta?: number | null;
+  payoutLocksFloor?: boolean;
+  payoutsLowerDrawdownBalance?: boolean;
   dailyLossLimit: number | null;
   dailyLossMode?: DailyLossMode;
   profitTarget?: number | null;
@@ -85,7 +131,11 @@ export interface AccountConfig {
   consistencyBasis?: ConsistencyBasis | null;
   consistencyExactIsOver?: boolean;
   sessionClock?: AccountSessionClock;
-  /** When true, user chose "Keep trading (funded simulation)" after passing, so pass won't re-trigger. */
+  /** Current prop stage ('evaluation' or 'funded'). */
+  stage?: PropStage;
+  /** Official payout rules applied once in funded stage. */
+  payoutPolicy?: PropPayoutPolicy | null;
+  /** When true, user promoted / continued into funded stage, so pass won't re-trigger. */
   fundedContinuation?: boolean;
 }
 
@@ -114,6 +164,18 @@ export class AccountTracker {
   private _passed = false;
   private _passInfo: PassInfo | null = null;
   private _fundedContinuation: boolean;
+  private _stage: PropStage;
+  private _payouts: BacktestPayout[] = [];
+  private _totalWithdrawnGross = 0;
+  private _totalWithdrawnNet = 0;
+  private _totalFirmSplitPaid = 0;
+  private _cycleDailyPnlByDate = new Map<string, number>();
+  private _cycleTradingDates = new Set<string>();
+  private _firstFundedTradeTime: number | null = null;
+  private _lastPayoutTime: number | null = null;
+  private _lastKnownTime = 0;
+  private _floorForcedLocked = false;
+  private _hasOpenPositions = false;
   private _grossWins = 0;
   private _grossLosses = 0;
   private _largestWin = 0;
@@ -125,6 +187,7 @@ export class AccountTracker {
     this._peakEquity = config.startingBalance;
     this._eodPeak = config.startingBalance;
     this._fundedContinuation = Boolean(config.fundedContinuation);
+    this._stage = config.stage ?? (config.fundedContinuation ? 'funded' : 'evaluation');
   }
 
   private getDrawdownAnchor(): number {
@@ -140,10 +203,21 @@ export class AccountTracker {
     if (this._config.drawdownMode === 'static') {
       return { threshold: this._config.startingBalance - maxDD, floorLocked: false };
     }
+    if (this._floorForcedLocked) {
+      const delta = this._config.payoutPolicy?.lockLevelDeltaUsd ?? this._config.lockLevelDelta ?? 0;
+      return { threshold: this._config.startingBalance + delta, floorLocked: true };
+    }
     const anchor = this.getDrawdownAnchor();
     let threshold = anchor - maxDD;
     let floorLocked = false;
-    if (this._config.lockLevelDelta != null) {
+    if (this._config.lockLevelDelta != null && !this._config.payoutLocksFloor) {
+      const lockLevel = this._config.startingBalance + this._config.lockLevelDelta;
+      if (threshold >= lockLevel - 1e-9) {
+        threshold = lockLevel;
+        floorLocked = true;
+      }
+    } else if (this._config.lockLevelDelta != null && this._config.payoutLocksFloor) {
+      // Natural lockLevelDelta still caps upward trailing until payout triggers lock
       const lockLevel = this._config.startingBalance + this._config.lockLevelDelta;
       if (threshold >= lockLevel - 1e-9) {
         threshold = lockLevel;
@@ -165,9 +239,18 @@ export class AccountTracker {
       return { pct: null, isOver: false, violated: false, moreProfitNeeded: null, warning: null };
     }
 
-    const totalProfit = equity - this._config.startingBalance;
+    const basis: ConsistencyBasis = this._config.consistencyBasis ?? 'total_profit';
+    const scope: ConsistencyScope = this._config.consistencyScope ?? 'pass';
+    const useCycle = this._stage === 'funded' && basis === 'since_last_payout';
+
+    const dailyMap = useCycle ? this._cycleDailyPnlByDate : this._dailyPnlByDate;
+    const baseProfit = useCycle
+      ? [...this._cycleDailyPnlByDate.values()].reduce((sum, v) => sum + v, 0) + this._openPnl
+      : equity - this._config.startingBalance;
+
+    const totalProfit = baseProfit;
     // Include open unrealized P&L on current active day if present
-    const dailyTotals = new Map<string, number>(this._dailyPnlByDate);
+    const dailyTotals = new Map<string, number>(dailyMap);
     if (this._openPnl !== 0) {
       const key = this._currentDate || '__current__';
       dailyTotals.set(key, (dailyTotals.get(key) ?? 0) + this._openPnl);
@@ -175,8 +258,6 @@ export class AccountTracker {
     const bestDayProfit = Math.max(0, ...dailyTotals.values());
     const limit = rule.maxDailyProfitPct;
     const exactIsOver = Boolean(this._config.consistencyExactIsOver);
-    const basis: ConsistencyBasis = this._config.consistencyBasis ?? 'total_profit';
-    const scope: ConsistencyScope = this._config.consistencyScope ?? 'pass';
     const target = this._config.profitTarget ?? null;
 
     if (bestDayProfit <= 0) {
@@ -255,12 +336,384 @@ export class AccountTracker {
   }
 
   markDayActive(dateKey: string): void {
-    if (dateKey) this._tradingDates.add(dateKey);
+    if (dateKey) {
+      this._tradingDates.add(dateKey);
+      this._cycleTradingDates.add(dateKey);
+    }
   }
 
   enableFundedContinuation(): void {
     this._fundedContinuation = true;
+    this._stage = 'funded';
     this._passed = false;
+  }
+
+  /** Restore saved high-water peaks (for legacy session recovery) and re-evaluate pass/breach rules. */
+  hydratePeaksAndReevaluate(peakEquity: number, eodPeak: number, time: number): void {
+    if (Number.isFinite(peakEquity) && peakEquity > this._peakEquity) {
+      this._peakEquity = peakEquity;
+    }
+    if (Number.isFinite(eodPeak) && eodPeak > this._eodPeak) {
+      this._eodPeak = eodPeak;
+    }
+    if (time > 0) {
+      this._lastKnownTime = Math.max(this._lastKnownTime, time);
+    }
+    this.evaluateRules(time || this._lastKnownTime);
+  }
+
+  /** Update the evaluation consistency rule in place and re-evaluate pass eligibility cleanly. */
+  updateConsistencyRule(rule: ConsistencyRule | null, time?: number): void {
+    this._config = {
+      ...this._config,
+      consistencyRule: rule,
+    };
+    if (!this._breached && !this._fundedContinuation && this._stage !== 'funded') {
+      this._passed = false;
+      this._passInfo = null;
+      this.evaluateRules(time && time > 0 ? time : this._lastKnownTime);
+    }
+  }
+
+  /**
+   * Officially promote a passed evaluation into a Funded account stage:
+   * resets funded balance to startingBalance ($0 net profit), switches to
+   * funded rules + payoutPolicy, and starts fresh payout/buffer/cycle tracking.
+   */
+  promoteToFunded(fundedConfig?: Partial<AccountConfig>, promotedAt?: number): void {
+    if (fundedConfig) {
+      this._config = {
+        ...this._config,
+        ...fundedConfig,
+        profitTarget: null,
+        stage: 'funded',
+        fundedContinuation: true,
+      };
+    } else {
+      this._config = {
+        ...this._config,
+        profitTarget: null,
+        stage: 'funded',
+        fundedContinuation: true,
+      };
+    }
+    this._stage = 'funded';
+    this._fundedContinuation = true;
+    this._balance = this._config.startingBalance;
+    this._peakEquity = this._config.startingBalance;
+    this._eodPeak = this._config.startingBalance;
+    this._openPnl = 0;
+    this._trades = [];
+    this._dailyPnl = 0;
+    this._currentDate = '';
+    this._dailyPnlByDate.clear();
+    this._tradingDates.clear();
+    this._cycleDailyPnlByDate.clear();
+    this._cycleTradingDates.clear();
+    this._breached = false;
+    this._breachInfo = null;
+    this._dailyLossPaused = false;
+    this._dailyLossPausedDate = null;
+    this._passed = false;
+    this._passInfo = null;
+    this._payouts = [];
+    this._totalWithdrawnGross = 0;
+    this._totalWithdrawnNet = 0;
+    this._totalFirmSplitPaid = 0;
+    this._firstFundedTradeTime = null;
+    this._lastPayoutTime = null;
+    if (promotedAt && promotedAt > 0) this._lastKnownTime = Math.max(this._lastKnownTime, promotedAt);
+    this._floorForcedLocked = false;
+    this._grossWins = 0;
+    this._grossLosses = 0;
+    this._largestWin = 0;
+    this._largestLoss = 0;
+  }
+
+  /**
+   * Evaluate every mandatory payout rule for the current funded account state.
+   * Returns null when not in funded prop mode or no payout policy exists.
+   */
+  evaluatePayoutEligibility(nowSec?: number, hasOpenPositions?: boolean): PayoutEligibility | null {
+    if (this._config.accountType !== 'prop' || this._stage !== 'funded') return null;
+    const policy = this._config.payoutPolicy;
+    if (!policy) return null;
+
+    const effectiveNow = nowSec && nowSec > 0 ? nowSec : this._lastKnownTime;
+    const openPos = hasOpenPositions ?? (this._hasOpenPositions || this._openPnl !== 0);
+    const equity = this._balance + this._openPnl;
+    const fundedRealizedProfit = this._balance - this._config.startingBalance;
+    const cycleProfit = [...this._cycleDailyPnlByDate.values()].reduce((s, v) => s + v, 0);
+    const totalCycleProfitWithOpen = cycleProfit + this._openPnl;
+
+    // 1. Qualifying days in current cycle
+    const qualifyingDaysRequired = policy.minQualifyingDays ?? 0;
+    const minDayUsd = policy.minDayProfitUsd ?? 0;
+    let qualifyingDaysMet = 0;
+    if (minDayUsd > 0) {
+      for (const dayPnl of this._cycleDailyPnlByDate.values()) {
+        if (dayPnl >= minDayUsd - 1e-6) qualifyingDaysMet += 1;
+      }
+    } else {
+      qualifyingDaysMet = this._cycleTradingDates.size;
+    }
+
+    // 2. Buffer / safety net check
+    const bufferUsd = Math.max(0, policy.bufferUsd ?? 0);
+    const bufferRemainingUsd = Math.max(0, bufferUsd - Math.max(0, fundedRealizedProfit));
+    const bufferCleared = bufferUsd <= 0 || fundedRealizedProfit >= bufferUsd - 1e-6;
+
+    // 3. Payout consistency check
+    const consistencyLimitPct =
+      policy.payoutConsistencyPct != null && policy.payoutConsistencyPct > 0
+        ? policy.payoutConsistencyPct
+        : null;
+    let consistencyPct: number | null = null;
+    let consistencyOk = true;
+    if (consistencyLimitPct !== null) {
+      const basis = this._config.consistencyBasis ?? 'since_last_payout';
+      const sourceMap = basis === 'total_profit' ? this._dailyPnlByDate : this._cycleDailyPnlByDate;
+      const denom = basis === 'total_profit' ? fundedRealizedProfit : cycleProfit;
+      const bestDay = Math.max(0, ...sourceMap.values());
+      if (bestDay <= 0) {
+        consistencyPct = 0;
+        consistencyOk = true;
+      } else if (denom <= 0) {
+        consistencyPct = 100;
+        consistencyOk = false;
+      } else {
+        consistencyPct = (bestDay / denom) * 100;
+        consistencyOk = policy.payoutConsistencyExactIsOver
+          ? consistencyPct < consistencyLimitPct - 1e-6
+          : consistencyPct <= consistencyLimitPct + 1e-6;
+      }
+    }
+
+    // 4. Waiting / cadence check
+    const waitDaysRequired = Math.max(0, policy.minCalendarDaysBetweenPayouts ?? 0);
+    const waitAnchor = this._lastPayoutTime ?? this._firstFundedTradeTime;
+    const waitDaysElapsed =
+      waitAnchor != null && effectiveNow >= waitAnchor
+        ? Math.floor((effectiveNow - waitAnchor) / 86400)
+        : 0;
+    const waitExactDays =
+      waitAnchor != null && effectiveNow >= waitAnchor
+        ? (effectiveNow - waitAnchor) / 86400
+        : 0;
+    const waitOk = waitDaysRequired <= 0 || (waitAnchor != null && waitExactDays >= waitDaysRequired - 1e-6);
+
+    // 5. Available profit & max caps
+    const postPayoutFloor = policy.payoutLocksFloor
+      ? this._config.startingBalance + (policy.lockLevelDeltaUsd ?? 0)
+      : (this.computeDrawdownThreshold().threshold ?? this._config.startingBalance - (this._config.maxDrawdown ?? 0));
+
+    const poolAboveReserve = policy.keepBufferOnWithdrawal
+      ? Math.max(0, fundedRealizedProfit - bufferUsd)
+      : Math.max(0, fundedRealizedProfit);
+
+    let rawMax = poolAboveReserve;
+    if (policy.maxPayoutPctOfProfit != null && policy.maxPayoutPctOfProfit > 0) {
+      rawMax = Math.min(rawMax, poolAboveReserve * (policy.maxPayoutPctOfProfit / 100));
+    }
+    if (policy.maxPayoutUsd != null && policy.maxPayoutUsd > 0) {
+      rawMax = Math.min(rawMax, policy.maxPayoutUsd);
+    }
+    const maxSafeAboveFloor = Math.max(0, this._balance - postPayoutFloor);
+    rawMax = Math.min(rawMax, maxSafeAboveFloor);
+    // Keep at least cycle positive profit when cycleProfit > 0 required after payouts
+    if (this._payouts.length > 0 && cycleProfit > 0 && policy.maxPayoutPctOfProfit != null && !policy.keepBufferOnWithdrawal) {
+      rawMax = Math.min(rawMax, fundedRealizedProfit * (policy.maxPayoutPctOfProfit / 100));
+    }
+    const withdrawableGrossMax = Math.max(0, Math.floor(rawMax * 100) / 100);
+
+    const minPayoutUsd = Math.max(1, policy.minPayoutUsd ?? 1);
+    const minThresholdOk = withdrawableGrossMax >= minPayoutUsd - 1e-6;
+    const cyclePositiveOk = cycleProfit > 0 && fundedRealizedProfit > 0;
+    const simCapOk = policy.maxSimPayouts == null || this._payouts.length < policy.maxSimPayouts;
+    const splitPct = resolveEffectiveSplitPct(policy, this._totalWithdrawnGross, fundedRealizedProfit);
+
+    const checks: PayoutRuleCheck[] = [
+      {
+        id: 'account_active',
+        label: 'Account active & unbreached',
+        passed: !this._breached,
+        required: 'Not breached',
+        current: this._breached ? 'Breached' : 'Active',
+      },
+      {
+        id: 'flat_positions',
+        label: 'All open positions closed',
+        passed: !openPos,
+        required: 'Flat (0 open)',
+        current: openPos ? 'Open position active' : 'Flat',
+      },
+    ];
+
+    if (bufferUsd > 0) {
+      checks.push({
+        id: 'buffer',
+        label: policy.keepBufferOnWithdrawal ? 'Safety buffer cleared & kept' : 'Profit buffer cleared',
+        passed: bufferCleared,
+        required: fmtUsd(bufferUsd),
+        current: `${fmtUsd(Math.max(0, fundedRealizedProfit))} net`,
+      });
+    }
+
+    checks.push({
+      id: 'cycle_profit',
+      label: 'Positive net profit in cycle',
+      passed: cyclePositiveOk,
+      required: '> $0',
+      current: `${cycleProfit >= 0 ? '+' : '−'}${fmtUsd(Math.abs(cycleProfit))}`,
+    });
+
+    if (qualifyingDaysRequired > 0) {
+      const dayRuleLabel =
+        minDayUsd > 0
+          ? `${qualifyingDaysRequired} qualifying days (≥ ${fmtUsd(minDayUsd)}/day)`
+          : `${qualifyingDaysRequired} trading days`;
+      checks.push({
+        id: 'qualifying_days',
+        label: dayRuleLabel,
+        passed: qualifyingDaysMet >= qualifyingDaysRequired,
+        required: `${qualifyingDaysRequired}d`,
+        current: `${qualifyingDaysMet}d`,
+      });
+    }
+
+    if (consistencyLimitPct !== null) {
+      checks.push({
+        id: 'payout_consistency',
+        label: `Payout consistency (${policy.payoutConsistencyExactIsOver ? '<' : '≤'} ${consistencyLimitPct}%)`,
+        passed: consistencyOk,
+        required: `${policy.payoutConsistencyExactIsOver ? '<' : '≤'} ${consistencyLimitPct}%`,
+        current: consistencyPct != null ? `${consistencyPct.toFixed(1)}%` : '0%',
+      });
+    }
+
+    if (waitDaysRequired > 0) {
+      checks.push({
+        id: 'wait_cadence',
+        label: `Minimum ${waitDaysRequired}-day payout window`,
+        passed: waitOk,
+        required: `${waitDaysRequired}d`,
+        current: `${waitDaysElapsed}d`,
+      });
+    }
+
+    if (policy.maxSimPayouts != null) {
+      checks.push({
+        id: 'max_sim_payouts',
+        label: `Max simulated payouts (${policy.maxSimPayouts})`,
+        passed: simCapOk,
+        required: `< ${policy.maxSimPayouts}`,
+        current: `${this._payouts.length} taken`,
+      });
+    }
+
+    checks.push({
+      id: 'min_threshold',
+      label: `Minimum withdrawal (${fmtUsd(minPayoutUsd)})`,
+      passed: minThresholdOk,
+      required: fmtUsd(minPayoutUsd),
+      current: `${fmtUsd(withdrawableGrossMax)} available`,
+    });
+
+    const blockingReasons = checks.filter((c) => !c.passed).map((c) => c.label);
+    const eligible = blockingReasons.length === 0;
+    const estimatedNetAtMax = Math.round(withdrawableGrossMax * (splitPct / 100) * 100) / 100;
+    const estimatedFirmShareAtMax = Math.round((withdrawableGrossMax - estimatedNetAtMax) * 100) / 100;
+
+    return {
+      eligible,
+      policy,
+      profitSplitPct: splitPct,
+      fundedProfit: equity - this._config.startingBalance,
+      cycleProfit: totalCycleProfitWithOpen,
+      bufferUsd,
+      bufferRemainingUsd,
+      qualifyingDaysMet,
+      qualifyingDaysRequired,
+      consistencyPct,
+      consistencyLimitPct,
+      waitDaysElapsed,
+      waitDaysRequired,
+      minPayoutUsd,
+      withdrawableGrossMax,
+      estimatedNetAtMax,
+      estimatedFirmShareAtMax,
+      blockingReasons,
+      checks,
+    };
+  }
+
+  /**
+   * Execute a mandatory-validated payout withdrawal from the funded account.
+   * Deducts gross amount from funded balance, calculates trader vs firm split,
+   * enforces drawdown floor lock when required by firm rules, and starts the next cycle.
+   */
+  requestPayout(
+    grossAmount: number,
+    nowSec?: number,
+    hasOpenPositions?: boolean,
+  ): { ok: true; payout: BacktestPayout } | { ok: false; error: string } {
+    const elig = this.evaluatePayoutEligibility(nowSec, hasOpenPositions);
+    if (!elig || !elig.policy) {
+      return { ok: false, error: 'Account must be promoted to Funded stage before requesting a payout.' };
+    }
+    if (!elig.eligible) {
+      return { ok: false, error: `Payout blocked: ${elig.blockingReasons[0] ?? 'Mandatory requirements not met'}.` };
+    }
+    const cleanGross = Math.round(grossAmount * 100) / 100;
+    if (!Number.isFinite(cleanGross) || cleanGross < elig.minPayoutUsd - 1e-6) {
+      return { ok: false, error: `Minimum withdrawal is ${fmtUsd(elig.minPayoutUsd)}.` };
+    }
+    if (cleanGross > elig.withdrawableGrossMax + 1e-6) {
+      return {
+        ok: false,
+        error: `Requested ${fmtUsd(cleanGross)} exceeds maximum withdrawable ${fmtUsd(elig.withdrawableGrossMax)}.`,
+      };
+    }
+
+    const effectiveNow = nowSec && nowSec > 0 ? nowSec : this._lastKnownTime || Math.floor(Date.now() / 1000);
+    const balanceBefore = this._balance;
+    const netPayout = Math.round(cleanGross * (elig.profitSplitPct / 100) * 100) / 100;
+    const firmShare = Math.round((cleanGross - netPayout) * 100) / 100;
+    const cycleTradingDays = this._cycleTradingDates.size;
+    const cycleProfitBefore = [...this._cycleDailyPnlByDate.values()].reduce((s, v) => s + v, 0);
+
+    this._balance = Math.round((this._balance - cleanGross) * 100) / 100;
+    this._totalWithdrawnGross = Math.round((this._totalWithdrawnGross + cleanGross) * 100) / 100;
+    this._totalWithdrawnNet = Math.round((this._totalWithdrawnNet + netPayout) * 100) / 100;
+    this._totalFirmSplitPaid = Math.round((this._totalFirmSplitPaid + firmShare) * 100) / 100;
+
+    if (elig.policy.payoutLocksFloor) {
+      this._floorForcedLocked = true;
+    }
+
+    const { threshold, floorLocked } = this.computeDrawdownThreshold();
+    const payout: BacktestPayout = {
+      id: `po_${effectiveNow}_${this._payouts.length + 1}`,
+      requestedAt: effectiveNow,
+      createdAt: Date.now(),
+      grossAmount: cleanGross,
+      profitSplitPct: elig.profitSplitPct,
+      netPayout,
+      firmShare,
+      balanceBefore,
+      balanceAfter: this._balance,
+      drawdownFloorAfter: threshold,
+      floorLockedAfter: floorLocked,
+      cycleTradingDays,
+      cycleProfitBefore,
+    };
+
+    this._payouts.push(payout);
+    this._lastPayoutTime = effectiveNow;
+    this._cycleDailyPnlByDate.clear();
+    this._cycleTradingDates.clear();
+
+    return { ok: true, payout };
   }
 
   get state(): AccountState {
@@ -328,6 +781,12 @@ export class AccountTracker {
       largestWin: this._largestWin,
       largestLoss: this._largestLoss,
       peakEquity: this._peakEquity,
+      stage: this._stage,
+      payouts: this._payouts,
+      totalWithdrawnGross: this._totalWithdrawnGross,
+      totalWithdrawnNet: this._totalWithdrawnNet,
+      totalFirmSplitPaid: this._totalFirmSplitPaid,
+      payoutEligibility: this.evaluatePayoutEligibility(),
       drawdownThreshold: threshold,
       drawdownRemaining,
       floorLocked,
@@ -350,13 +809,25 @@ export class AccountTracker {
 
   /** Record a closed trade. */
   recordTrade(trade: SimTrade, dateKey: string): void {
+    const tradeTime = trade.exitTime ?? trade.entryTime;
+    if (tradeTime > 0) {
+      this._lastKnownTime = Math.max(this._lastKnownTime, tradeTime);
+      if (this._stage === 'funded' && this._firstFundedTradeTime == null) {
+        this._firstFundedTradeTime = trade.entryTime > 0 ? trade.entryTime : tradeTime;
+      }
+    }
     this.syncDate(dateKey);
     this._tradingDates.add(dateKey);
+    this._cycleTradingDates.add(dateKey);
     this._trades.push(trade);
     this._balance += trade.netPnl;
 
     this._dailyPnl += trade.netPnl;
     this._dailyPnlByDate.set(dateKey, (this._dailyPnlByDate.get(dateKey) ?? 0) + trade.netPnl);
+    this._cycleDailyPnlByDate.set(
+      dateKey,
+      (this._cycleDailyPnlByDate.get(dateKey) ?? 0) + trade.netPnl,
+    );
 
     if (trade.netPnl > 0) {
       this._grossWins += trade.grossPnl;
@@ -371,14 +842,24 @@ export class AccountTracker {
       this._peakEquity = Math.max(this._peakEquity, equity);
     }
 
-    this.evaluateRules(trade.exitTime ?? trade.entryTime);
+    this.evaluateRules(tradeTime);
   }
 
   /** Update unrealized P&L from open positions (called on every bar and equity update). */
   setOpenPnl(pnl: number, time: number, dateKey?: string, hasOpenPositions = pnl !== 0): void {
+    if (time > 0) {
+      this._lastKnownTime = Math.max(this._lastKnownTime, time);
+      if (this._stage === 'funded' && hasOpenPositions && this._firstFundedTradeTime == null) {
+        this._firstFundedTradeTime = time;
+      }
+    }
+    this._hasOpenPositions = hasOpenPositions;
     if (dateKey) {
       this.syncDate(dateKey);
-      if (hasOpenPositions) this._tradingDates.add(dateKey);
+      if (hasOpenPositions) {
+        this._tradingDates.add(dateKey);
+        this._cycleTradingDates.add(dateKey);
+      }
     }
     this._openPnl = pnl;
     const equity = this._balance + pnl;
@@ -479,18 +960,30 @@ export class AccountTracker {
     this._peakEquity = this._config.startingBalance;
     this._eodPeak = this._config.startingBalance;
     this._openPnl = 0;
+    this._hasOpenPositions = false;
     this._trades = [];
     this._dailyPnl = 0;
     this._currentDate = '';
     this._dailyPnlByDate.clear();
     this._tradingDates.clear();
+    this._cycleDailyPnlByDate.clear();
+    this._cycleTradingDates.clear();
     this._breached = false;
     this._breachInfo = null;
     this._dailyLossPaused = false;
     this._dailyLossPausedDate = null;
     this._passed = false;
     this._passInfo = null;
-    this._fundedContinuation = false;
+    this._fundedContinuation = Boolean(this._config.fundedContinuation);
+    this._stage = this._config.stage ?? (this._fundedContinuation ? 'funded' : 'evaluation');
+    this._payouts = [];
+    this._totalWithdrawnGross = 0;
+    this._totalWithdrawnNet = 0;
+    this._totalFirmSplitPaid = 0;
+    this._firstFundedTradeTime = null;
+    this._lastPayoutTime = null;
+    this._lastKnownTime = 0;
+    this._floorForcedLocked = false;
     this._grossWins = 0;
     this._grossLosses = 0;
     this._largestWin = 0;

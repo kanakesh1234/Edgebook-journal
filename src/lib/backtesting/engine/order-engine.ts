@@ -119,10 +119,17 @@ export class OrderEngine {
   get openPositions(): SimPosition[] { return this._openPositions.map(p => ({ ...p })); }
   get closedTrades(): SimTrade[] { return [...this._closedTrades]; }
 
-  /** Restore open positions and pending orders when re-opening a persisted session. */
-  hydrateState(state: { openPositions?: SimPosition[]; pendingOrders?: SimOrder[] }): void {
+  /** Restore open positions, pending orders, and closed trades when re-opening a persisted session. */
+  hydrateState(state: {
+    openPositions?: SimPosition[];
+    pendingOrders?: SimOrder[];
+    closedTrades?: SimTrade[];
+  }): void {
     this._openPositions = (state.openPositions ?? []).map(p => ({ ...p }));
     this._pendingOrders = (state.pendingOrders ?? []).map(o => ({ ...o }));
+    if (state.closedTrades !== undefined) {
+      this._closedTrades = state.closedTrades.map(t => ({ ...t }));
+    }
   }
 
   /** Submit a new order. Market orders fill on the next candle. */

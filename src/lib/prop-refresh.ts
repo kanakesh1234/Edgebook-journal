@@ -7,7 +7,8 @@ import {
   type PropPresetOverride,
 } from "./prop-presets";
 import { propRulesFromPreset } from "./backtesting/prop-challenge";
-import type { BacktestConfig } from "./backtesting/types";
+import { applyPayoutPolicyOverrides } from "./prop-payout-policies";
+import type { BacktestConfig, PropPayoutPolicy } from "./backtesting/types";
 import type { Challenge, ConsistencyBasis } from "./types";
 
 export const PROP_REFRESH_STORAGE_KEY = "edgebook.propRules.refreshState";
@@ -40,6 +41,7 @@ export interface PropRefreshState {
   lastRefreshedAt: string | null;
   nextRefreshAt: string;
   presetOverrides: Record<string, PropPresetOverride>;
+  payoutOverrides?: Record<string, Partial<PropPayoutPolicy>>;
   addedPresets?: PropPreset[];
   firmVerifiedAt: Record<string, string>;
   firmNotes?: Record<string, string[]>;
@@ -85,6 +87,7 @@ export function loadPropRefreshState(): PropRefreshState | null {
       lastRefreshedAt: typeof parsed.lastRefreshedAt === "string" ? parsed.lastRefreshedAt : null,
       nextRefreshAt: parsed.nextRefreshAt,
       presetOverrides: parsed.presetOverrides ?? {},
+      payoutOverrides: parsed.payoutOverrides ?? {},
       addedPresets: Array.isArray(parsed.addedPresets) ? parsed.addedPresets : [],
       firmVerifiedAt: parsed.firmVerifiedAt ?? {},
       firmNotes: parsed.firmNotes ?? {},
@@ -251,6 +254,7 @@ export function applyPropRefreshState(state: PropRefreshState): void {
     state.addedPresets ?? [],
     state.firmNotes ?? {},
   );
+  applyPayoutPolicyOverrides(state.payoutOverrides);
   savePropRefreshState(state);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(PROP_REFRESH_EVENT, { detail: state }));

@@ -27,7 +27,9 @@ export function consumeCycleSwitch(paneId: string, symbol: string): boolean {
 import { create } from 'zustand';
 import type {
   BacktestConfig,
+  BacktestPayout,
   BacktestStatus,
+  ConsistencyRule,
   Timeframe,
   ChartSettings,
   ChartType,
@@ -35,11 +37,14 @@ import type {
   DrawingToolType,
   BacktestSessionSummary,
   DailyTimeWindow,
+  PersistedFundedState,
   PriceAlert,
 } from './types';
 import type { CandleData } from './data/types';
 import { OrderEngine, type SimTrade, type SimOrder, type SimPosition } from './engine/order-engine';
 import { AccountTracker, type AccountState, type AccountConfig } from './engine/account-tracker';
+import { presetById } from '../prop-presets';
+import { buildFundedAccountRulesFromEval, resolveBasePayoutPolicy } from '../prop-payout-policies';
 import type { OrderSide, OrderType } from './types';
 import type { PlaybackSpeed } from './engine/clock';
 import type { PersistedSession } from './persistence';
@@ -213,24 +218,185 @@ const engineRegistry: {
 };
 
 function buildAccountConfig(config: BacktestConfig, fundedContinuation = false): AccountConfig {
+  const pr = config.propRules;
+  const preset = presetById(pr?.presetId);
+  const isFunded =
+    config.accountType === 'prop' &&
+    (fundedContinuation ||
+      preset?.accountKind === 'funded' ||
+      Boolean(pr?.payoutPolicy));
+
+  const payoutPolicy =
+    config.accountType === 'prop' && pr
+      ? pr.payoutPolicy ??
+        (isFunded
+          ? resolveBasePayoutPolicy({
+              presetId: pr.presetId,
+              firmId: pr.firmId,
+              planName: pr.planName,
+              startingBalance: config.startingBalance,
+              maxDrawdown: pr.maxDrawdown,
+              lockLevelDelta: pr.lockLevelDelta,
+              payoutLocksFloor: pr.payoutLocksFloor,
+              payoutsLowerDrawdownBalance: pr.payoutsLowerDrawdownBalance,
+              minTradingDays: pr.minTradingDays,
+              minDayProfit: pr.minDayProfit,
+              consistencyLimitPct: pr.consistencyRule?.enabled ? pr.consistencyRule.maxDailyProfitPct : null,
+              consistencyScope: pr.consistencyScope,
+              consistencyExactIsOver: pr.consistencyExactIsOver,
+            })
+          : null)
+      : null;
+
   return {
     startingBalance: config.startingBalance,
     accountType: config.accountType,
-    maxDrawdown: config.propRules?.maxDrawdown ?? null,
-    drawdownMode: config.propRules?.drawdownMode ?? 'static',
-    trailingBasis: config.propRules?.trailingBasis ?? null,
-    lockLevelDelta: config.propRules?.lockLevelDelta ?? null,
-    dailyLossLimit: config.propRules?.dailyLossLimit ?? null,
-    dailyLossMode: config.propRules?.dailyLossMode ?? 'soft',
-    profitTarget: config.propRules?.profitTarget ?? null,
-    minTradingDays: config.propRules?.minTradingDays ?? null,
-    consistencyRule: config.propRules?.consistencyRule ?? null,
-    consistencyScope: config.propRules?.consistencyScope ?? null,
-    consistencyBasis: config.propRules?.consistencyBasis ?? null,
-    consistencyExactIsOver: config.propRules?.consistencyExactIsOver,
-    sessionClock: config.propRules?.sessionClock,
-    fundedContinuation,
+    maxDrawdown: pr?.maxDrawdown ?? null,
+    drawdownMode: pr?.drawdownMode ?? 'static',
+    trailingBasis: pr?.trailingBasis ?? null,
+    lockLevelDelta: pr?.lockLevelDelta ?? null,
+    payoutLocksFloor: pr?.payoutLocksFloor ?? payoutPolicy?.payoutLocksFloor ?? false,
+    payoutsLowerDrawdownBalance:
+      pr?.payoutsLowerDrawdownBalance ?? payoutPolicy?.payoutsLowerDrawdownBalance ?? true,
+    dailyLossLimit: pr?.dailyLossLimit ?? null,
+    dailyLossMode: pr?.dailyLossMode ?? 'soft',
+    profitTarget: isFunded ? null : (pr?.profitTarget ?? null),
+    minTradingDays: pr?.minTradingDays ?? null,
+    consistencyRule: pr?.consistencyRule ?? null,
+    consistencyScope: pr?.consistencyScope ?? null,
+    consistencyBasis: pr?.consistencyBasis ?? null,
+    consistencyExactIsOver: pr?.consistencyExactIsOver,
+    sessionClock: pr?.sessionClock,
+    stage: isFunded ? 'funded' : 'evaluation',
+    payoutPolicy,
+    fundedContinuation: isFunded,
   };
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * Backwards-compatible recovery for sessions previously affected by the
+ * `syncEngineState()` bug where `trades` was wiped to `[]` while `accountState`
+ * still held real balance / net P&L / trade counts. Re-synthesizes fallback
+ * summary trades matching exact balance, win/loss count, largest win/loss,
+ * and trading days so AccountTracker and OrderEngine stay healed on re-save.
+ */
+function synthesizeLegacyRecoveredTrades(
+  saved: AccountState,
+  symbol: string,
+  anchorTimeSec: number,
+): SimTrade[] {
+  const count = Math.max(0, Math.floor(saved.totalTrades || 0));
+  if (count <= 0) return [];
+
+  const realizedPnl = round2(saved.balance - saved.startingBalance);
+  const spec = resolveInstrumentSpec(symbol);
+  const pointValue = spec.pointValue || 1;
+  const tickSize = spec.tickSize || 0.25;
+  const baseTime = anchorTimeSec > 0 ? anchorTimeSec : Math.floor(Date.now() / 1000);
+
+  let wins = Math.max(0, Math.min(count, Math.floor(saved.winCount || 0)));
+  let losses = Math.max(0, Math.min(count - wins, Math.floor(saved.lossCount || 0)));
+  if (wins + losses < count) {
+    if (realizedPnl > 0) wins += count - wins - losses;
+    else losses += count - wins - losses;
+  }
+
+  const pnls: number[] = [];
+  if (count === 1) {
+    pnls.push(realizedPnl);
+  } else if (wins > 0 && losses === 0) {
+    const lw = saved.largestWin > 0 && saved.largestWin < realizedPnl ? round2(saved.largestWin) : null;
+    if (lw != null && wins > 1) {
+      pnls.push(lw);
+      const rem = round2(realizedPnl - lw);
+      const each = round2(rem / (wins - 1));
+      for (let i = 1; i < wins; i++) pnls.push(each);
+    } else {
+      const each = round2(realizedPnl / wins);
+      for (let i = 0; i < wins; i++) pnls.push(each);
+    }
+  } else if (losses > 0 && wins === 0) {
+    const ll = saved.largestLoss < 0 && saved.largestLoss > realizedPnl ? round2(saved.largestLoss) : null;
+    if (ll != null && losses > 1) {
+      pnls.push(ll);
+      const rem = round2(realizedPnl - ll);
+      const each = round2(rem / (losses - 1));
+      for (let i = 1; i < losses; i++) pnls.push(each);
+    } else {
+      const each = round2(realizedPnl / losses);
+      for (let i = 0; i < losses; i++) pnls.push(each);
+    }
+  } else {
+    const minWinSum = Math.max(saved.largestWin > 0 ? saved.largestWin : 0, wins);
+    const maxLossSum = Math.min(saved.largestLoss < 0 ? saved.largestLoss : 0, -losses);
+    let winSum: number;
+    let lossSum: number;
+    if (minWinSum + maxLossSum <= realizedPnl) {
+      lossSum = round2(maxLossSum);
+      winSum = round2(realizedPnl - lossSum);
+    } else {
+      winSum = round2(minWinSum);
+      lossSum = round2(realizedPnl - winSum);
+    }
+    if (wins === 1) {
+      pnls.push(winSum);
+    } else {
+      const lw = saved.largestWin > 0 && saved.largestWin < winSum ? round2(saved.largestWin) : round2(winSum / wins);
+      pnls.push(lw);
+      const rem = round2(winSum - lw);
+      const each = round2(rem / (wins - 1));
+      for (let i = 1; i < wins; i++) pnls.push(each);
+    }
+    if (losses === 1) {
+      pnls.push(lossSum);
+    } else {
+      const ll = saved.largestLoss < 0 && saved.largestLoss > lossSum ? round2(saved.largestLoss) : round2(lossSum / losses);
+      pnls.push(ll);
+      const rem = round2(lossSum - ll);
+      const each = round2(rem / (losses - 1));
+      for (let i = 1; i < losses; i++) pnls.push(each);
+    }
+  }
+
+  const currentSum = round2(pnls.reduce((s, v) => s + v, 0));
+  const diff = round2(realizedPnl - currentSum);
+  if (Math.abs(diff) > 0 && pnls.length > 0) {
+    pnls[pnls.length - 1] = round2(pnls[pnls.length - 1] + diff);
+  }
+
+  const days = Math.max(1, Math.min(count, Math.floor(saved.tradingDays || 1)));
+  return pnls.map((netPnl, idx) => {
+    const dayOffset = days - 1 - (idx % days);
+    const exitTime = baseTime - dayOffset * 86400 - (count - 1 - idx) * 60;
+    const points = netPnl / pointValue;
+    const ticks = Math.round(points / tickSize);
+    return {
+      id: `recovered-${idx + 1}-${baseTime}`,
+      orderId: `recovered-ord-${idx + 1}`,
+      symbol,
+      side: netPnl >= 0 ? 'buy' : 'sell',
+      quantity: 1,
+      entryPrice: 0,
+      entryTime: exitTime - 60,
+      exitPrice: 0,
+      exitTime,
+      stopLoss: null,
+      takeProfit: null,
+      grossPnl: netPnl,
+      commission: 0,
+      fees: 0,
+      netPnl,
+      ticks,
+      points,
+      durationSeconds: 60,
+      mae: Math.min(0, netPnl),
+      mfe: Math.max(0, netPnl),
+    };
+  });
 }
 
 function createEnginesForInstruments(instruments: string[], config: BacktestConfig, fundedContinuation = false): void {
@@ -337,6 +503,7 @@ export interface BacktestStoreState {
   /* --- Results --- */
   showResults: boolean;
   fundedContinuation: boolean;
+  fundedStage: PersistedFundedState | null;
   orderViolation: { id: string; message: string } | null;
 
   /* --- Session list --- */
@@ -480,6 +647,9 @@ export interface BacktestStoreState {
   endSession: () => void;
   setShowResults: (show: boolean) => void;
   continueFundedSimulation: () => void;
+  promoteToFunded: (fundedPresetId?: string | null) => Promise<void>;
+  requestPayout: (grossAmount: number) => Promise<{ ok: true; payout: BacktestPayout } | { ok: false; error: string }>;
+  updateConsistencyRule: (rule: ConsistencyRule | null) => Promise<void>;
   restartSession: () => void;
   clearOrderViolation: () => void;
 
@@ -576,6 +746,12 @@ const INITIAL_ACCOUNT_STATE: AccountState = {
   largestWin: 0,
   largestLoss: 0,
   peakEquity: 0,
+  stage: 'evaluation',
+  payouts: [],
+  totalWithdrawnGross: 0,
+  totalWithdrawnNet: 0,
+  totalFirmSplitPaid: 0,
+  payoutEligibility: null,
   drawdownThreshold: null,
   drawdownRemaining: null,
   floorLocked: false,
@@ -686,6 +862,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   // Results & Challenge outcome
   showResults: false,
   fundedContinuation: false,
+  fundedStage: null,
   orderViolation: null,
 
   // Sessions
@@ -696,7 +873,20 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
   initSession: (config) => {
     const instruments = config.instruments?.length ? config.instruments : [config.instrumentSymbol];
-    createEnginesForInstruments(instruments, config);
+    const preset = presetById(config.propRules?.presetId);
+    const startsFunded =
+      config.accountType === 'prop' &&
+      (preset?.accountKind === 'funded' || Boolean(config.propRules?.payoutPolicy));
+    const initialFundedStage: PersistedFundedState | null = startsFunded
+      ? {
+          promoted: true,
+          promotedAt: null,
+          promotedTradeIndex: 0,
+          fundedPresetId: config.propRules?.presetId ?? null,
+          payouts: [],
+        }
+      : null;
+    createEnginesForInstruments(instruments, config, startsFunded);
     scriptPositionId = null;
     set({
       sessionId: uid('bt'),
@@ -735,7 +925,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       pendingOrders: [],
       openPositions: [],
       closedTrades: [],
-      fundedContinuation: false,
+      fundedContinuation: startsFunded,
+      fundedStage: initialFundedStage,
       orderViolation: null,
       drawings: Object.fromEntries(instruments.map(s => [s, []])),
       selectedDrawingId: null,
@@ -748,7 +939,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       dailyWindow: resolveWindowFromConfig(config),
       skippedWindowNoticeShown: false,
       killZoneTransition: null,
-      accountState: {
+      accountState: engineRegistry.accountTracker?.state ?? {
         ...INITIAL_ACCOUNT_STATE,
         startingBalance: config.startingBalance,
         balance: config.startingBalance,
@@ -783,26 +974,87 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
           chartType: fallbackChartType,
           scale: { ...DEFAULT_PANE_SCALE },
         }];
-    const instruments = Array.from(new Set([...baseInstruments, ...restoredPanes.map((p) => p.symbol)]));
     const activePaneId = restoredPanes.some((p) => p.id === session.activePaneId)
       ? (session.activePaneId as string)
       : restoredPanes[0].id;
     const activePane = restoredPanes.find((p) => p.id === activePaneId) ?? restoredPanes[0];
-    // Rebuild engines and replay closed trades so balance/drawdown/win-rate
-    // reflect history exactly (open positions/pending orders aren't
-    // persisted yet, so they start flat on reopen).
-    const hydratedFunded = session.status === 'passed' || session.status === 'completed';
+
+    // Backwards-compatible recovery: if an earlier save wiped `trades: []` while `accountState`
+    // still holds real balance/P&L/trade count, reconstruct fallback summary trades instead of zeroing.
+    const rawTrades = Array.isArray(session.trades) ? session.trades : [];
+    const savedAccount = session.accountState;
+    const anchorTimeSec =
+      session.clockPosition > 0
+        ? session.clockPosition
+        : Math.floor((session.updatedAt || session.createdAt || Date.now()) / 1000);
+    const needsLegacyRecovery =
+      rawTrades.length === 0 && (savedAccount?.totalTrades ?? 0) > 0;
+    const effectiveTrades: SimTrade[] = needsLegacyRecovery && savedAccount
+      ? synthesizeLegacyRecoveredTrades(savedAccount, activePane.symbol, anchorTimeSec)
+      : rawTrades;
+
+    const instruments = Array.from(
+      new Set([
+        ...baseInstruments,
+        ...restoredPanes.map((p) => p.symbol),
+        ...effectiveTrades.map((t) => t.symbol).filter(Boolean),
+      ]),
+    );
+
+    const fundedStage = session.fundedStage?.promoted ? session.fundedStage : null;
+    const legacyContinuation = !fundedStage && session.status === 'passed';
+    const hydratedFunded = Boolean(fundedStage?.promoted);
+
     createEnginesForInstruments(instruments, session.config, hydratedFunded);
     scriptPositionId = null;
+
     if (engineRegistry.accountTracker) {
-      for (const trade of session.trades) {
-        engineRegistry.accountTracker.recordTrade(
-          trade,
-          sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, session.config),
+      if (fundedStage?.promoted) {
+        engineRegistry.accountTracker.promoteToFunded(
+          buildAccountConfig(session.config, true),
+          fundedStage.promotedAt ?? undefined,
         );
+        const startIdx = needsLegacyRecovery
+          ? 0
+          : Math.max(0, Math.min(effectiveTrades.length, fundedStage.promotedTradeIndex ?? 0));
+        const fundedTrades = effectiveTrades.slice(startIdx);
+        const payouts = [...(fundedStage.payouts ?? [])].sort((a, b) => a.requestedAt - b.requestedAt);
+        let pIdx = 0;
+        for (const trade of fundedTrades) {
+          const tradeTime = trade.exitTime ?? trade.entryTime;
+          while (pIdx < payouts.length && payouts[pIdx].requestedAt < tradeTime) {
+            const po = payouts[pIdx++];
+            engineRegistry.accountTracker.requestPayout(po.grossAmount, po.requestedAt, false);
+          }
+          engineRegistry.accountTracker.recordTrade(
+            trade,
+            sessionDateKeyForConfig(tradeTime, session.config),
+          );
+        }
+        while (pIdx < payouts.length) {
+          const po = payouts[pIdx++];
+          engineRegistry.accountTracker.requestPayout(po.grossAmount, po.requestedAt, false);
+        }
+      } else {
+        for (const trade of effectiveTrades) {
+          engineRegistry.accountTracker.recordTrade(
+            trade,
+            sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, session.config),
+          );
+        }
+        if (needsLegacyRecovery && savedAccount) {
+          engineRegistry.accountTracker.hydratePeaksAndReevaluate(
+            savedAccount.peakEquity,
+            savedAccount.peakEquity,
+            anchorTimeSec,
+          );
+        }
+        if (legacyContinuation && !engineRegistry.accountTracker.state.passed) {
+          engineRegistry.accountTracker.enableFundedContinuation();
+        }
       }
-      if (hydratedFunded) engineRegistry.accountTracker.enableFundedContinuation();
     }
+
     const savedPositions = session.openPositions ?? [];
     const savedOrders = session.pendingOrders ?? [];
     for (const sym of instruments) {
@@ -811,23 +1063,31 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       eng.hydrateState({
         openPositions: savedPositions.filter((p) => p.symbol === sym),
         pendingOrders: savedOrders.filter((o) => o.symbol === sym),
+        closedTrades: effectiveTrades.filter((t) => t.symbol === sym),
       });
     }
     const sanitizedDrawings: Record<string, DrawingObject[]> = {};
     for (const [sym, list] of Object.entries(session.drawings || {})) {
       if (Array.isArray(list)) sanitizedDrawings[sym] = list.filter((d) => d && !d.temp);
     }
+
+    const trackerState = engineRegistry.accountTracker?.state ?? session.accountState;
+    const evaluatedStatus: BacktestStatus =
+      !hydratedFunded && trackerState && !trackerState.breached && trackerState.passed && session.status !== 'passed'
+        ? 'passed'
+        : session.status;
+
     set({
       sessionId: session.id,
       config: session.config,
-      status: session.status,
+      status: evaluatedStatus,
       instruments,
       activeInstrument: activePane.symbol,
       currentTime: session.clockPosition,
       openPositions: savedPositions,
       pendingOrders: savedOrders,
-      closedTrades: session.trades,
-      accountState: engineRegistry.accountTracker?.state ?? session.accountState,
+      closedTrades: effectiveTrades,
+      accountState: trackerState,
       chartSettings: session.chartSettings || DEFAULT_CHART_SETTINGS,
       drawings: sanitizedDrawings,
       toolStyles: (session.toolStyles as BacktestStoreState['toolStyles']) || {},
@@ -835,11 +1095,12 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       drawHistory: { past: {}, future: {} },
       alerts: session.alerts || [],
       fundedContinuation: hydratedFunded,
+      fundedStage,
       orderViolation: null,
       dailyWindow: resolveWindowFromConfig(session.config),
       skippedWindowNoticeShown: false,
       killZoneTransition: null,
-      tradeScript: resumeTradeScript(session.config, session.trades.length, session.clockPosition, activePane.timeframe),
+      tradeScript: resumeTradeScript(session.config, effectiveTrades.length, session.clockPosition, activePane.timeframe),
       tradePanelOpen: readSessionTradePanelOpen(session.id),
       historyCandles: {},
       hourlyHistoryCandles: {},
@@ -859,6 +1120,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       playing: false,
     });
     get().syncEngineState();
+    if (needsLegacyRecovery || evaluatedStatus !== session.status) {
+      void get().saveSession();
+    }
   },
 
   saveSession: async () => {
@@ -875,6 +1139,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       openPositions: state.openPositions,
       pendingOrders: state.pendingOrders,
       accountState: state.accountState || INITIAL_ACCOUNT_STATE,
+      fundedStage: state.fundedStage ?? undefined,
       chartSettings: state.chartSettings,
       drawings: sanitizeDrawingsForSave(state.drawings),
       toolStyles: state.toolStyles,
@@ -1508,8 +1773,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     const st = get();
     const { allCandles, currentTime, config, instruments, fundedContinuation } = st;
     const dateKey = sessionDateKeyForConfig(currentTime, config);
+    const hasLoadedCandles = Object.values(allCandles).some((c) => c && c.length > 0);
 
-    // Mark every open position to current price so equity and prop rule checks stay exact.
+    // Mark every open position to current price when candles are loaded; otherwise preserve persisted unrealizedPnl.
     {
       let totalOpenPnl = 0;
       let anyOpen = false;
@@ -1522,13 +1788,15 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         if (engine.openPositions.length > 0) anyOpen = true;
         totalOpenPnl += engine.openPnl;
       }
-      accountTracker?.setOpenPnl(totalOpenPnl, currentTime, dateKey, anyOpen);
+      if (hasLoadedCandles || anyOpen || (accountTracker?.state.openPnl ?? 0) !== totalOpenPnl) {
+        accountTracker?.setOpenPnl(totalOpenPnl, currentTime, dateKey, anyOpen);
+      }
     }
 
     let nextStatusPatch: Partial<BacktestStoreState> = {};
 
     // Soft daily loss limit: flatten open positions & cancel pending orders for the rest of the day without failing the account.
-    if (accountTracker?.state.dailyLossPaused && !accountTracker.state.breached) {
+    if (hasLoadedCandles && accountTracker?.state.dailyLossPaused && !accountTracker.state.breached) {
       let flattenedAny = false;
       for (const sym of instruments) {
         const engine = orderEngines[sym];
@@ -1565,27 +1833,29 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
     // Prop rule enforcement: Breach immediately liquidates open positions, cancels orders, freezes replay & shows sheet.
     if (accountTracker?.state.breached && st.status !== 'failed' && st.status !== 'breached') {
-      for (const sym of instruments) {
-        const engine = orderEngines[sym];
-        if (!engine) continue;
-        const spec = resolveInstrumentSpec(sym);
-        const closePx =
-          getLiveExecutionPrice(sym, currentTime, spec.tickSize) ??
-          priceAt(allCandles[sym], currentTime);
-        for (const pos of [...engine.openPositions]) {
-          const trade = engine.closePosition(pos.orderId, closePx ?? pos.entryPrice, currentTime);
-          if (trade) {
-            accountTracker.recordTrade(
-              trade,
-              dateKey || sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
-            );
+      if (hasLoadedCandles) {
+        for (const sym of instruments) {
+          const engine = orderEngines[sym];
+          if (!engine) continue;
+          const spec = resolveInstrumentSpec(sym);
+          const closePx =
+            getLiveExecutionPrice(sym, currentTime, spec.tickSize) ??
+            priceAt(allCandles[sym], currentTime);
+          for (const pos of [...engine.openPositions]) {
+            const trade = engine.closePosition(pos.orderId, closePx ?? pos.entryPrice, currentTime);
+            if (trade) {
+              accountTracker.recordTrade(
+                trade,
+                dateKey || sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
+              );
+            }
+          }
+          for (const ord of [...engine.pendingOrders]) {
+            engine.cancelOrder(ord.id, currentTime);
           }
         }
-        for (const ord of [...engine.pendingOrders]) {
-          engine.cancelOrder(ord.id, currentTime);
-        }
+        accountTracker.setOpenPnl(0, currentTime, dateKey, false);
       }
-      accountTracker.setOpenPnl(0, currentTime, dateKey, false);
       clearAllLiveTicks();
       nextStatusPatch = {
         playing: false,
@@ -1595,14 +1865,13 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     } else if (
       accountTracker?.state.passed &&
       !fundedContinuation &&
-      st.status !== 'passed' &&
-      st.status !== 'completed'
+      st.status !== 'passed'
     ) {
       clearAllLiveTicks();
       nextStatusPatch = {
         playing: false,
         status: 'passed',
-        showResults: true,
+        showResults: hasLoadedCandles,
       };
     }
 
@@ -2199,6 +2468,129 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     });
   },
 
+  updateConsistencyRule: async (rule) => {
+    const st = get();
+    if (!st.config || st.config.accountType !== 'prop' || !st.config.propRules) return;
+    const nextConfig: BacktestConfig = {
+      ...st.config,
+      propRules: {
+        ...st.config.propRules,
+        consistencyRule: rule ?? undefined,
+      },
+    };
+    engineRegistry.accountTracker?.updateConsistencyRule(rule, st.currentTime);
+    const nextAccount = engineRegistry.accountTracker?.state ?? st.accountState;
+    const nextStatus: BacktestStatus =
+      nextAccount && !nextAccount.breached && !st.fundedContinuation && nextAccount.passed
+        ? 'passed'
+        : st.status === 'passed' && nextAccount && !nextAccount.passed && !st.fundedContinuation
+          ? 'paused'
+          : st.status;
+    set({
+      config: nextConfig,
+      accountState: nextAccount,
+      status: nextStatus,
+    });
+    await get().saveSession();
+  },
+
+  promoteToFunded: async (fundedPresetId) => {
+    const st = get();
+    if (!st.config || st.config.accountType !== 'prop' || !st.config.propRules) return;
+    if (st.accountState?.breached) return;
+    clearAllLiveTicks();
+
+    // Close any lingering evaluation positions cleanly before promoting
+    if (st.openPositions.length > 0 && st.currentTime > 0) {
+      flattenOpenPositionsAtTime(st.instruments, st.allCandles, st.currentTime, st.config);
+    }
+    for (const sym of st.instruments) {
+      const eng = engineRegistry.orderEngines[sym];
+      if (eng) eng.hydrateState({ openPositions: [], pendingOrders: [] });
+    }
+
+    const { rules: fundedRules, fundedPreset } = buildFundedAccountRulesFromEval(
+      st.config.propRules,
+      st.config.startingBalance,
+      fundedPresetId,
+    );
+    const nextConfig: BacktestConfig = {
+      ...st.config,
+      propRules: fundedRules,
+    };
+
+    const nextFundedStage: PersistedFundedState = {
+      promoted: true,
+      promotedAt: st.currentTime || Math.floor(Date.now() / 1000),
+      promotedTradeIndex: st.closedTrades.length,
+      fundedPresetId: fundedPreset?.id ?? fundedRules.presetId ?? null,
+      payouts: [],
+    };
+
+    engineRegistry.accountTracker?.promoteToFunded(
+      buildAccountConfig(nextConfig, true),
+      nextFundedStage.promotedAt ?? undefined,
+    );
+
+    const allClosed: SimTrade[] = [...st.closedTrades];
+    for (const sym of st.instruments) {
+      const engTrades = engineRegistry.orderEngines[sym]?.closedTrades ?? [];
+      for (const t of engTrades) {
+        if (!allClosed.some((c) => c.id === t.id)) allClosed.push(t);
+      }
+    }
+    nextFundedStage.promotedTradeIndex = allClosed.length;
+
+    set({
+      config: nextConfig,
+      closedTrades: allClosed,
+      openPositions: [],
+      pendingOrders: [],
+      fundedContinuation: true,
+      fundedStage: nextFundedStage,
+      status: 'paused',
+      playing: false,
+      showResults: false,
+      accountState: engineRegistry.accountTracker?.state ?? st.accountState,
+    });
+    await get().saveSession();
+  },
+
+  requestPayout: async (grossAmount) => {
+    const st = get();
+    const tracker = engineRegistry.accountTracker;
+    if (!tracker) {
+      return { ok: false, error: 'Session account tracker is not initialized.' };
+    }
+    const res = tracker.requestPayout(
+      grossAmount,
+      st.currentTime || Math.floor(Date.now() / 1000),
+      st.openPositions.length > 0,
+    );
+    if (!res.ok) return res;
+
+    const currentStage: PersistedFundedState = st.fundedStage ?? {
+      promoted: true,
+      promotedAt: null,
+      promotedTradeIndex: 0,
+      fundedPresetId: st.config?.propRules?.presetId ?? null,
+      payouts: [],
+    };
+    const nextStage: PersistedFundedState = {
+      ...currentStage,
+      promoted: true,
+      payouts: [...currentStage.payouts, res.payout],
+    };
+
+    set({
+      fundedStage: nextStage,
+      fundedContinuation: true,
+      accountState: tracker.state,
+    });
+    await get().saveSession();
+    return res;
+  },
+
   restartSession: () => {
     const st = get();
     if (!st.config) return;
@@ -2206,7 +2598,11 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     const rawCandles = st.allCandles[st.activeInstrument] ?? [];
     const win = resolveWindowFromConfig(st.config);
     const firstBarTime = (!win.fullDay ? findFirstWindowBar(rawCandles, win) : null) ?? rawCandles[0]?.time ?? 0;
-    createEnginesForInstruments(st.instruments, st.config, false);
+    const preset = presetById(st.config.propRules?.presetId);
+    const startsFunded =
+      st.config.accountType === 'prop' &&
+      (preset?.accountKind === 'funded' || Boolean(st.config.propRules?.payoutPolicy));
+    createEnginesForInstruments(st.instruments, st.config, startsFunded);
     scriptPositionId = null;
     set({
       status: 'paused',
@@ -2217,7 +2613,16 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       closedTrades: [],
       accountState: engineRegistry.accountTracker?.state ?? null,
       showResults: false,
-      fundedContinuation: false,
+      fundedContinuation: startsFunded,
+      fundedStage: startsFunded
+        ? {
+            promoted: true,
+            promotedAt: null,
+            promotedTradeIndex: 0,
+            fundedPresetId: st.config.propRules?.presetId ?? null,
+            payouts: [],
+          }
+        : null,
       orderViolation: null,
       skippedWindowNoticeShown: false,
     });
@@ -2317,6 +2722,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       skippedWindowNoticeShown: false,
       killZoneTransition: null,
       showResults: false,
+      fundedStage: null,
     });
   },
 }));
