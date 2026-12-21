@@ -45,7 +45,6 @@ import { getFirmStageConsistency } from "@/lib/prop-refresh";
 import {
   buildBacktestPlans,
   drawdownTypeLabel,
-  firmMatchesInstrumentScope,
   formatMaxContractsDisplay,
   loadLastPropSelection,
   propMarketForInstruments,
@@ -877,17 +876,7 @@ export default function CreateBacktestPage() {
 
   // New sessions start fresh without pre-filling previous prop firm, size, or rules.
 
-  // Keep selected firm compatible when instruments change (e.g. NQ -> EURUSD hides futures firms).
-  useEffect(() => {
-    if (!propFirmId) return;
-    const firm = firmMetaById(propFirmId);
-    if (firm && !firmMatchesInstrumentScope(firm, propScope)) {
-      setPropFirmId(null);
-      setPropPresetId(null);
-      setPropPlanKey("");
-      setCustomizingRules(false);
-    }
-  }, [propFirmId, propScope]);
+  // Allow picking any prop firm (Futures, Forex/CFD, or Perps) without silently clearing it.
 
   const selectedStrategy = useMemo(
     () => (strategyId ? setups.find((s) => s.id === strategyId) ?? null : null),

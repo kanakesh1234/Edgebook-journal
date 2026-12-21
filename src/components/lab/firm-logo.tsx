@@ -31,6 +31,13 @@ export const FIRM_LOGO_SRC: Record<string, string> = {
   "vest-markets": "/firms/vest-markets.svg",
   myfundedperps: "/firms/myfundedperps.png",
   "tradeify-perps": "/firms/tradeify-perps.png",
+  "city-traders-imperium": "/firms/city-traders-imperium.png",
+  "hola-prime": "/firms/hola-prime.png",
+  breakout: "/firms/breakout.png",
+  "blusky-trading": "/firms/blusky-trading.png",
+  rebelsfunding: "/firms/rebelsfunding.png",
+  "lark-funding": "/firms/lark-funding.png",
+  hyrotrader: "/firms/hyrotrader.png",
 };
 
 const SIZE_STYLES = {

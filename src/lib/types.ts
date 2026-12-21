@@ -668,6 +668,10 @@ export interface Challenge {
   renewalDisabled?: boolean;
   /** Explicit payout profit split % (defaults to 90 when unknown). */
   profitSplitPct?: number | null;
+  /** Minimum payout withdrawal threshold (USD) in Funded stage. */
+  minPayoutUsd?: number | null;
+  /** Maximum calendar days allowed without a trade before inactivity breach. */
+  inactivityDays?: number | null;
   /** Plan classification track for display clarity ("evaluation" | "instant" | "funded"). */
   planTrack?: "evaluation" | "instant" | "funded";
   /** Verified contract cap text when provided by the firm (e.g. "5 minis" or "4"). */

@@ -113,6 +113,8 @@ export interface PropPayoutPolicy {
   payoutsLowerDrawdownBalance?: boolean;
   /** Optional maximum simulated payouts before live account transition. */
   maxSimPayouts?: number | null;
+  /** Optional inactivity limit in calendar days before the account is breached. */
+  inactivityDays?: number | null;
   /** Official short summary note. */
   summary?: string;
 }
@@ -173,6 +175,7 @@ export interface PropAccountRules {
   sessionClock?: AccountSessionClock;
   newsRestriction?: string | null;
   holdingRestriction?: string | null;
+  inactivityDays?: number | null;
   payoutPolicy?: PropPayoutPolicy;
   rulesCustomized?: boolean;
 }

@@ -44,8 +44,8 @@ import type { Challenge, FeeLedgerEntry, JournalEntry, JournalSettings } from ".
 
 /* ---- 2. Verified Prop Presets ---- */
 {
-  assert.equal(PROP_FIRMS.length, 25);
-  assert.ok(PROP_PRESETS.length >= 840);
+  assert.equal(PROP_FIRMS.length, 32);
+  assert.ok(PROP_PRESETS.length >= 1100);
 
   const tdqp = PROP_PRESETS.find(
     (p) => p.firmName === "TradeDay" && p.planName === "Quick Pay" && p.accountKind === "funded" && p.sizeLabel === "$50K",

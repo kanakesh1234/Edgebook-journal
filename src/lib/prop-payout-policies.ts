@@ -47,6 +47,53 @@ function approxK(sb: number): number {
 }
 
 /**
+ * Official inactivity limit in calendar days (breaches account if no trade placed).
+ * Returns null when no inactivity breach is published.
+ */
+export function resolveInactivityDays(
+  firmId: string | null | undefined,
+  accountKind?: "evaluation" | "funded" | null,
+): number | null {
+  const f = (firmId || "").toLowerCase();
+  if (!f) return null;
+  if (f === "myfundedfutures" || f === "tradeify-perps") return 7;
+  if (f === "myfundedperps") return accountKind === "funded" ? 7 : 30;
+  if (f === "e8-markets") return 60;
+  if (f === "breakout") return 90;
+  if (f === "vest-markets" || f === "rebelsfunding") return null;
+  if (
+    f === "topstep" ||
+    f === "apex" ||
+    f === "take-profit-trader" ||
+    f === "tradeify" ||
+    f === "lucid-trading" ||
+    f === "alpha-futures" ||
+    f === "fundednext" ||
+    f === "ftmo" ||
+    f === "the5ers" ||
+    f === "fundingpips" ||
+    f === "blue-guardian" ||
+    f === "fxify" ||
+    f === "brightfunded" ||
+    f === "funded-trading-plus" ||
+    f === "alpha-capital-group" ||
+    f === "bulenox" ||
+    f === "tradeday" ||
+    f === "earn2trade" ||
+    f === "elite-trader-funding" ||
+    f === "top-one-futures" ||
+    f === "city-traders-imperium" ||
+    f === "hola-prime" ||
+    f === "lark-funding" ||
+    f === "blusky-trading" ||
+    f === "hyrotrader"
+  ) {
+    return 30;
+  }
+  return null;
+}
+
+/**
  * Resolve exact official payout rules for a firm/plan/account size.
  * Every rule here reflects verified official firm help-center terms.
  */
@@ -79,6 +126,7 @@ export function resolveBasePayoutPolicy(input: PayoutPolicyInput): PropPayoutPol
     lockLevelDeltaUsd: baseLockDelta,
     payoutsLowerDrawdownBalance: input.payoutsLowerDrawdownBalance ?? true,
     maxSimPayouts: null,
+    inactivityDays: resolveInactivityDays(input.firmId),
   };
 
   if (f === "topstep") {
@@ -634,9 +682,10 @@ export function resolveBasePayoutPolicy(input: PayoutPolicyInput): PropPayoutPol
       lockLevelDeltaUsd: 0,
     };
   } else if (f === "brightfunded") {
+    const isInstant = pl.includes("instant");
     policy = {
       ...policy,
-      profitSplitPct: 80,
+      profitSplitPct: isInstant ? 90 : 80,
       bufferUsd: 0,
       keepBufferOnWithdrawal: false,
       minPayoutUsd: 100,
@@ -645,14 +694,18 @@ export function resolveBasePayoutPolicy(input: PayoutPolicyInput): PropPayoutPol
       minQualifyingDays: 0,
       minDayProfitUsd: 0,
       minCalendarDaysBetweenPayouts: 14,
-      payoutConsistencyPct: null,
+      payoutConsistencyPct: isInstant ? 15 : null,
       payoutLocksFloor: false,
       lockLevelDeltaUsd: 0,
+      summary: isInstant
+        ? "BrightFunded Instant: 90/10 split, 15% payout consistency rule, $100 min withdrawal, 14-day cycle."
+        : "BrightFunded Funded: 80/20 split, $100 min withdrawal, 14-day payout cycle.",
     };
   } else if (f === "fundingpips") {
+    const isLabs = pl.includes("labs");
     policy = {
       ...policy,
-      profitSplitPct: 80,
+      profitSplitPct: isLabs ? 85 : 80,
       bufferUsd: 0,
       keepBufferOnWithdrawal: false,
       minPayoutUsd: Math.max(50, Math.round(sb * 0.01)),
@@ -660,10 +713,13 @@ export function resolveBasePayoutPolicy(input: PayoutPolicyInput): PropPayoutPol
       maxPayoutPctOfProfit: null,
       minQualifyingDays: 0,
       minDayProfitUsd: 0,
-      minCalendarDaysBetweenPayouts: 14,
+      minCalendarDaysBetweenPayouts: isLabs ? 1 : 14,
       payoutConsistencyPct: null,
       payoutLocksFloor: false,
       lockLevelDeltaUsd: 0,
+      summary: isLabs
+        ? "FundingPips 1-Step Labs 001: 85/15 split, daily payout cycle, 1% min withdrawal."
+        : "FundingPips Funded: 80/20 split, 1% min withdrawal ($50 floor), 14-day cycle.",
     };
   } else if (f === "e8-markets") {
     policy = {
@@ -760,6 +816,136 @@ export function resolveBasePayoutPolicy(input: PayoutPolicyInput): PropPayoutPol
       payoutConsistencyPct: null,
       payoutLocksFloor: false,
       lockLevelDeltaUsd: 0,
+    };
+
+  } else if (f === "city-traders-imperium") {
+    const isDirect = pl.includes("direct");
+    policy = {
+      ...policy,
+      profitSplitPct: isDirect ? 70 : 80,
+      bufferUsd: 0,
+      keepBufferOnWithdrawal: false,
+      minPayoutUsd: 100,
+      maxPayoutUsd: null,
+      maxPayoutPctOfProfit: null,
+      minQualifyingDays: 0,
+      minDayProfitUsd: 0,
+      minCalendarDaysBetweenPayouts: 14,
+      payoutConsistencyPct: null,
+      payoutLocksFloor: false,
+      lockLevelDeltaUsd: 0,
+      summary: isDirect
+        ? "CTI Direct Funding: 70% base split (scales to 100% VIP), $100 min, 14-day cycle, no payout consistency."
+        : "CTI Funded: 80% base split (scales to 100% VIP), $100 min, 1st payout in 7d then 14-day cycle, no payout consistency.",
+    };
+  } else if (f === "hola-prime") {
+    policy = {
+      ...policy,
+      profitSplitPct: 80,
+      bufferUsd: 0,
+      keepBufferOnWithdrawal: false,
+      minPayoutUsd: 100,
+      maxPayoutUsd: null,
+      maxPayoutPctOfProfit: null,
+      minQualifyingDays: 3,
+      minDayProfitUsd: 0,
+      minCalendarDaysBetweenPayouts: 14,
+      payoutConsistencyPct: null,
+      payoutLocksFloor: false,
+      lockLevelDeltaUsd: 0,
+      summary: "Hola Prime Funded: 80% base split (up to 95%), 3 profitable days, $100 min, 14-day bi-weekly cycle (1-hour audited payouts), no consistency.",
+    };
+  } else if (f === "breakout") {
+    policy = {
+      ...policy,
+      profitSplitPct: 80,
+      bufferUsd: 0,
+      keepBufferOnWithdrawal: false,
+      minPayoutUsd: 50,
+      maxPayoutUsd: null,
+      maxPayoutPctOfProfit: null,
+      minQualifyingDays: 0,
+      minDayProfitUsd: 0,
+      minCalendarDaysBetweenPayouts: 0,
+      payoutConsistencyPct: null,
+      payoutLocksFloor: false,
+      lockLevelDeltaUsd: 0,
+      summary: "Breakout Funded (Kraken): 80% split (90% add-on), $50 min net, 24/7 on-demand USDC payouts, no cap or consistency.",
+    };
+  } else if (f === "blusky-trading") {
+    const maxCap = k <= 25 ? 1500 : k <= 50 ? 2500 : k <= 100 ? 3000 : k <= 150 ? 1500 : k <= 200 ? 2500 : 3000;
+    policy = {
+      ...policy,
+      profitSplitPct: 90,
+      bufferUsd: 0,
+      keepBufferOnWithdrawal: false,
+      minPayoutUsd: 250,
+      maxPayoutUsd: maxCap,
+      maxPayoutPctOfProfit: null,
+      minQualifyingDays: input.minTradingDays ?? 0,
+      minDayProfitUsd: input.minDayProfit ?? 0,
+      minCalendarDaysBetweenPayouts: 1,
+      payoutConsistencyPct: consPct,
+      payoutLocksFloor: true,
+      lockLevelDeltaUsd: 100,
+      summary: `BluSky Funded: 90/10 split, $250 min, daily Mon-Fri payouts (7-day cap $${maxCap.toLocaleString()}), floor locks at +$100.`,
+    };
+  } else if (f === "rebelsfunding") {
+    const split = pl.includes("bronze") ? 80 : 75;
+    policy = {
+      ...policy,
+      profitSplitPct: split,
+      bufferUsd: 0,
+      keepBufferOnWithdrawal: false,
+      minPayoutUsd: 50,
+      maxPayoutUsd: null,
+      maxPayoutPctOfProfit: null,
+      minQualifyingDays: 0,
+      minDayProfitUsd: 0,
+      minCalendarDaysBetweenPayouts: 14,
+      payoutConsistencyPct: null,
+      payoutLocksFloor: false,
+      lockLevelDeltaUsd: 0,
+      summary: `RebelsFunding Funded: ${split}% base split (scales to 90%), $50 min, 14-day cycle, no payout consistency.`,
+    };
+  } else if (f === "lark-funding") {
+    const isInstant = pl.includes("instant");
+    policy = {
+      ...policy,
+      profitSplitPct: isInstant ? 90 : 80,
+      bufferUsd: 0,
+      keepBufferOnWithdrawal: false,
+      minPayoutUsd: 100,
+      maxPayoutUsd: null,
+      maxPayoutPctOfProfit: null,
+      minQualifyingDays: 0,
+      minDayProfitUsd: 0,
+      minCalendarDaysBetweenPayouts: isInstant ? 0 : 14,
+      payoutConsistencyPct: null,
+      payoutLocksFloor: false,
+      lockLevelDeltaUsd: 0,
+      summary: isInstant
+        ? "Lark Instant Funded: 90/10 split, $100 min, on-demand 1st payout (then 30-day cycle), no consistency."
+        : "Lark Funded: 80/20 split, $100 min, 14-day payout cycle, no consistency.",
+    };
+  } else if (f === "hyrotrader") {
+    const isInstant = pl.includes("instant");
+    const maxCap = Math.round(sb * 0.05);
+    policy = {
+      ...policy,
+      profitSplitPct: 80,
+      bufferUsd: 0,
+      keepBufferOnWithdrawal: false,
+      minPayoutUsd: 25,
+      maxPayoutUsd: maxCap,
+      maxPayoutPctOfProfit: null,
+      minQualifyingDays: isInstant ? 3 : 0,
+      minDayProfitUsd: 0,
+      minCalendarDaysBetweenPayouts: 0,
+      payoutConsistencyPct: null,
+      payoutLocksFloor: false,
+      lockLevelDeltaUsd: 0,
+      summary: `HyroTrader Funded: 80% base split (scales to 90%), $25 min net, max 5% ($${maxCap.toLocaleString()}) per request${isInstant ? ", 3 min trading days" : ""}, no funded consistency.`,
     };
   }
 

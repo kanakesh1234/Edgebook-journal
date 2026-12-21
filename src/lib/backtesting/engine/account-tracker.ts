@@ -101,7 +101,7 @@ export interface BreachInfo {
   time: number;
   equity: number;
   drawdownValue: number;
-  kind?: 'max_drawdown' | 'daily_loss';
+  kind?: 'max_drawdown' | 'daily_loss' | 'inactivity';
   reason: string;
 }
 
@@ -131,6 +131,8 @@ export interface AccountConfig {
   consistencyBasis?: ConsistencyBasis | null;
   consistencyExactIsOver?: boolean;
   sessionClock?: AccountSessionClock;
+  /** Maximum calendar days allowed without a trade before inactivity breach. */
+  inactivityDays?: number | null;
   /** Current prop stage ('evaluation' or 'funded'). */
   stage?: PropStage;
   /** Official payout rules applied once in funded stage. */
@@ -173,6 +175,7 @@ export class AccountTracker {
   private _cycleTradingDates = new Set<string>();
   private _firstFundedTradeTime: number | null = null;
   private _lastPayoutTime: number | null = null;
+  private _lastActivityTime: number | null = null;
   private _lastKnownTime = 0;
   private _floorForcedLocked = false;
   private _hasOpenPositions = false;
@@ -422,6 +425,7 @@ export class AccountTracker {
     this._totalFirmSplitPaid = 0;
     this._firstFundedTradeTime = null;
     this._lastPayoutTime = null;
+    this._lastActivityTime = null;
     if (promotedAt && promotedAt > 0) this._lastKnownTime = Math.max(this._lastKnownTime, promotedAt);
     this._floorForcedLocked = false;
     this._grossWins = 0;
@@ -810,8 +814,31 @@ export class AccountTracker {
   /** Record a closed trade. */
   recordTrade(trade: SimTrade, dateKey: string): void {
     const tradeTime = trade.exitTime ?? trade.entryTime;
+    const inactivityLimit = this._config.inactivityDays ?? this._config.payoutPolicy?.inactivityDays ?? null;
+    if (
+      !this._breached &&
+      this._config.accountType === 'prop' &&
+      inactivityLimit != null &&
+      inactivityLimit > 0 &&
+      this._lastActivityTime != null &&
+      tradeTime > this._lastActivityTime
+    ) {
+      const gapDays = (tradeTime - this._lastActivityTime) / 86400;
+      if (gapDays >= inactivityLimit) {
+        const equityNow = this._balance + this._openPnl;
+        this._breached = true;
+        this._breachInfo = {
+          time: tradeTime,
+          equity: equityNow,
+          drawdownValue: 0,
+          kind: 'inactivity',
+          reason: `Inactivity breached (${Math.floor(gapDays)}d without a trade / ${inactivityLimit}d limit)`,
+        };
+      }
+    }
     if (tradeTime > 0) {
       this._lastKnownTime = Math.max(this._lastKnownTime, tradeTime);
+      this._lastActivityTime = tradeTime;
       if (this._stage === 'funded' && this._firstFundedTradeTime == null) {
         this._firstFundedTradeTime = trade.entryTime > 0 ? trade.entryTime : tradeTime;
       }
@@ -849,6 +876,29 @@ export class AccountTracker {
   setOpenPnl(pnl: number, time: number, dateKey?: string, hasOpenPositions = pnl !== 0): void {
     if (time > 0) {
       this._lastKnownTime = Math.max(this._lastKnownTime, time);
+      const inactivityLimit = this._config.inactivityDays ?? this._config.payoutPolicy?.inactivityDays ?? null;
+      if (
+        !this._breached &&
+        !hasOpenPositions &&
+        this._config.accountType === 'prop' &&
+        inactivityLimit != null &&
+        inactivityLimit > 0 &&
+        this._lastActivityTime != null &&
+        time - this._lastActivityTime >= inactivityLimit * 86400
+      ) {
+        const gapDays = Math.floor((time - this._lastActivityTime) / 86400);
+        this._breached = true;
+        this._breachInfo = {
+          time,
+          equity: this._balance + pnl,
+          drawdownValue: 0,
+          kind: 'inactivity',
+          reason: `Inactivity breached (${gapDays}d without a trade / ${inactivityLimit}d limit)`,
+        };
+      }
+      if (hasOpenPositions) {
+        this._lastActivityTime = time;
+      }
       if (this._stage === 'funded' && hasOpenPositions && this._firstFundedTradeTime == null) {
         this._firstFundedTradeTime = time;
       }
@@ -982,6 +1032,7 @@ export class AccountTracker {
     this._totalFirmSplitPaid = 0;
     this._firstFundedTradeTime = null;
     this._lastPayoutTime = null;
+    this._lastActivityTime = null;
     this._lastKnownTime = 0;
     this._floorForcedLocked = false;
     this._grossWins = 0;

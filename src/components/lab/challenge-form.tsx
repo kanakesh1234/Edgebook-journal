@@ -27,6 +27,7 @@ import {
   type PropFirmMeta,
   type PropPreset,
 } from "@/lib/prop-presets";
+import { resolveBasePayoutPolicy, resolveInactivityDays } from "@/lib/prop-payout-policies";
 import { cn, uid } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Field, TextArea, TextInput } from "@/components/ui/input";
@@ -276,7 +277,15 @@ function RuleBadge({
   );
 }
 
-type RuleCardId = "profit" | "maxLoss" | "dailyLoss" | "maxSize" | "consistency" | "minDays";
+type RuleCardId =
+  | "profit"
+  | "maxLoss"
+  | "dailyLoss"
+  | "maxSize"
+  | "consistency"
+  | "minDays"
+  | "minPayout"
+  | "inactivity";
 
 function SolidMeter({ pct, tone = "gold" }: { pct: number; tone?: "gold" | "profit" }) {
   const clamped = Math.min(100, Math.max(0, Number.isFinite(pct) ? pct : 0));
@@ -631,6 +640,12 @@ function WizardCanvas({
   const [profitSplitPct, setProfitSplitPct] = useState(
     editing?.profitSplitPct != null ? String(editing.profitSplitPct) : "90",
   );
+  const [minPayoutUsd, setMinPayoutUsd] = useState(
+    editing?.minPayoutUsd != null ? String(editing.minPayoutUsd) : "",
+  );
+  const [inactivityDays, setInactivityDays] = useState(
+    editing?.inactivityDays != null ? String(editing.inactivityDays) : "",
+  );
 
   const [startDate, setStartDate] = useState(editing?.startDate ?? "");
   const [endDate, setEndDate] = useState(editing?.endDate ?? "");
@@ -640,7 +655,7 @@ function WizardCanvas({
   const { revision: propRulesRevision } = usePropRulesRevision();
   const [syncingLive, setSyncingLive] = useState(false);
 
-  const ruleSignature = `${selectedPresetId}|${accountKind}|${startingBalance}|${targetBalance}|${profitSplitPct}|${maxDrawdown}|${drawdownMode}|${trailingBasis}|${dailyLossLimit}|${dailyLossMode}|${maxContracts}|${consistencyLimitPct}|${minTradingDays}`;
+  const ruleSignature = `${selectedPresetId}|${accountKind}|${startingBalance}|${targetBalance}|${profitSplitPct}|${minPayoutUsd}|${inactivityDays}|${maxDrawdown}|${drawdownMode}|${trailingBasis}|${dailyLossLimit}|${dailyLossMode}|${maxContracts}|${consistencyLimitPct}|${minTradingDays}`;
   const prevRuleSignatureRef = useRef(ruleSignature);
   useEffect(() => {
     if (prevRuleSignatureRef.current !== ruleSignature) {
@@ -696,14 +711,22 @@ function WizardCanvas({
 
   const filteredFirms = useMemo(() => {
     const q = firmSearch.trim().toLowerCase();
+    const compact = q.replace(/[^a-z0-9]/g, "");
+    const matchText = (value: string) => {
+      const lower = value.toLowerCase();
+      if (lower.includes(q)) return true;
+      return compact.length > 0 && lower.replace(/[^a-z0-9]/g, "").includes(compact);
+    };
     return PROP_FIRMS.filter((f) => {
-      if (marketFilter !== "all" && !f.markets.includes(marketFilter)) return false;
+      if (!q && marketFilter !== "all" && !f.markets.includes(marketFilter)) return false;
       if (!q) return true;
       const summary = firmSummaries.get(f.id);
       return (
-        f.name.toLowerCase().includes(q) ||
-        f.website.toLowerCase().includes(q) ||
-        (summary?.plans.some((p) => p.toLowerCase().includes(q)) ?? false)
+        matchText(f.name) ||
+        matchText(f.id) ||
+        matchText(f.monogram) ||
+        matchText(f.website) ||
+        (summary?.plans.some((p) => matchText(p)) ?? false)
       );
     });
   }, [firmSearch, marketFilter, firmSummaries]);
@@ -745,6 +768,74 @@ function WizardCanvas({
     () => new Set(firmPresets.map((p) => p.planName.trim())),
     [firmPresets],
   );
+
+  const activePlanInfo = useMemo(
+    () => (activePreset ? parsePlanVariant(activePreset, firmPlanNameSet) : null),
+    [activePreset, firmPlanNameSet],
+  );
+
+  const siblingPhasePresets = useMemo(() => {
+    if (presetMode !== "preset" || !activePreset || !activePlanInfo) return [];
+
+    const stageSortWeight = (p: PropPreset, subLabel: string | null) => {
+      const text = `${subLabel ?? ""} ${p.planName} ${p.phase}`.toLowerCase();
+      if (p.accountKind === "funded" || /\b(funded|ftmo account|pro trader|master|live|xfa|express)\b/.test(text)) {
+        return 40;
+      }
+      if (/\b(phase\s*1|step\s*1|stage\s*1|challenge)\b/.test(text)) return 10;
+      if (/\b(phase\s*2|step\s*2|stage\s*2|verification)\b/.test(text)) return 20;
+      if (/\b(phase\s*3|step\s*3|stage\s*3)\b/.test(text)) return 30;
+      return 15;
+    };
+
+    const stageShortLabel = (p: PropPreset, subLabel: string | null) => {
+      if (subLabel) return subLabel;
+      if (p.accountKind === "funded") return "Funded";
+      const m = p.planName.match(/\b(Phase\s*\d+|Step\s*\d+|Stage\s*\d+|Challenge|Verification)\b/i);
+      if (m) return m[1];
+      return p.phase || "Evaluation";
+    };
+
+    const candidates = firmPresets
+      .map((p) => ({ preset: p, parsed: parsePlanVariant(p, firmPlanNameSet) }))
+      .filter(
+        ({ preset, parsed }) =>
+          parsed.family === activePlanInfo.family &&
+          preset.startingBalance === activePreset.startingBalance &&
+          parsed.isConsistencyAddon === activePlanInfo.isConsistencyAddon &&
+          parsed.addonConsistencyPct === activePlanInfo.addonConsistencyPct,
+      );
+
+    // Deduplicate identical stage labels (preferring activePreset or matching drawdown mode)
+    const byLabel = new Map<string, { preset: PropPreset; label: string; weight: number }>();
+    for (const { preset, parsed } of candidates) {
+      const label = stageShortLabel(preset, parsed.subLabel);
+      const weight = stageSortWeight(preset, parsed.subLabel);
+      const existing = byLabel.get(label);
+      if (
+        !existing ||
+        preset.id === activePreset.id ||
+        (existing.preset.id !== activePreset.id &&
+          preset.drawdownMode === activePreset.drawdownMode &&
+          preset.trailingBasis === activePreset.trailingBasis)
+      ) {
+        byLabel.set(label, { preset, label, weight });
+      }
+    }
+
+    return [...byLabel.values()].sort(
+      (a, b) => a.weight - b.weight || a.label.localeCompare(b.label),
+    );
+  }, [presetMode, activePreset, activePlanInfo, firmPresets, firmPlanNameSet]);
+
+  const activeStageLabel = useMemo(() => {
+    const match = siblingPhasePresets.find((s) => s.preset.id === activePreset?.id);
+    if (match) return match.label;
+    if (activePlanInfo?.subLabel) return activePlanInfo.subLabel;
+    if (accountKind === "funded") return "Funded";
+    if (accountKind === "personal") return "Personal";
+    return "Evaluation";
+  }, [siblingPhasePresets, activePreset, activePlanInfo, accountKind]);
 
   const planFamilies = useMemo(
     () => (firmId ? buildPlanFamilies(firmId) : []),
@@ -932,6 +1023,25 @@ function WizardCanvas({
     setConsistencyWarningOnly(patch.consistencyWarningOnly !== false);
     setMinTradingDays(patch.minTradingDays != null ? String(patch.minTradingDays) : "");
     setMinDayProfit(patch.minDayProfit != null ? String(patch.minDayProfit) : "");
+    const resolvedPolicy = resolveBasePayoutPolicy({
+      presetId: preset.id,
+      firmId: preset.firmId,
+      planName: preset.planName,
+      startingBalance: preset.startingBalance,
+      maxDrawdown: preset.maxLoss,
+      lockLevelDelta: preset.lockLevelDelta,
+      payoutLocksFloor: preset.payoutLocksFloor,
+      payoutsLowerDrawdownBalance: preset.payoutsLowerDrawdownBalance,
+      minTradingDays: preset.minTradingDays,
+      minDayProfit: preset.minDayProfit,
+      consistencyLimitPct: preset.consistencyLimitPct,
+      consistencyScope: preset.consistencyScope,
+      consistencyExactIsOver: preset.consistencyExactIsOver,
+    });
+    setProfitSplitPct(String(resolvedPolicy.profitSplitPct));
+    setMinPayoutUsd(resolvedPolicy.minPayoutUsd > 0 ? String(resolvedPolicy.minPayoutUsd) : "");
+    const inactDays = resolveInactivityDays(preset.firmId, preset.accountKind === "funded" ? "funded" : "evaluation");
+    setInactivityDays(inactDays != null ? String(inactDays) : "");
     setResetFee(preset.resetFee != null ? String(preset.resetFee) : "");
     setActivationFee(preset.activationFee != null ? String(preset.activationFee) : "");
 
@@ -1161,6 +1271,8 @@ function WizardCanvas({
           activationFee: activationFee ? Number(activationFee) : null,
           overriddenFields: overrides.size > 0 ? [...overrides] : undefined,
           profitSplitPct: profitSplitPct ? Number(profitSplitPct) : null,
+          minPayoutUsd: accountKind === "funded" && minPayoutUsd ? Number(minPayoutUsd) : null,
+          inactivityDays: accountKind !== "personal" && inactivityDays ? Number(inactivityDays) : null,
           instruments: instruments
             ? instruments
                 .split(",")
@@ -2043,63 +2155,121 @@ function WizardCanvas({
                 {/* LEFT COLUMN: Firm Banner + 6 Editable Rule Cards + Verified Source Footer */}
                 <div className="space-y-4">
                   {presetMode === "preset" && activePreset ? (
-                    <div className="lab-hero-surface flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6">
-                      <div className="flex min-w-0 items-center gap-3.5">
-                        {selectedFirmMeta && <FirmLogo firm={selectedFirmMeta} size="md" />}
-                        <div className="min-w-0">
-                          <p className="truncate text-[15px] font-semibold tracking-[-0.015em] text-ink">
-                            {activePreset.planName} · {activePreset.sizeLabel}
-                          </p>
-                          <p className="mt-0.5 truncate text-[12px] text-faint">
-                            {activePreset.firmName} · Checked {activePreset.verifiedAt}
-                          </p>
+                    <div className="lab-hero-surface px-5 py-4 sm:px-6">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-3.5">
+                          {selectedFirmMeta && <FirmLogo firm={selectedFirmMeta} size="md" />}
+                          <div className="min-w-0">
+                            <p className="truncate text-[15px] font-semibold tracking-[-0.015em] text-ink">
+                              {activePreset.planName} · {activePreset.sizeLabel}
+                            </p>
+                            <p className="mt-0.5 truncate text-[12px] text-faint">
+                              {activePreset.firmName} · Checked {activePreset.verifiedAt}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={syncingLive}
-                          onClick={async () => {
-                            if (syncingLive) return;
-                            setSyncingLive(true);
-                            try {
-                              const next = await fetchAndApplyPropRefresh({
-                                force: true,
-                                firmId: activePreset.firmId,
-                              });
-                              if (next) {
-                                const updated = presetById(activePreset.id);
-                                if (updated && overrides.size === 0) applyPreset(updated);
-                                toast.success(`Synced ${activePreset.firmName} rules`);
-                              } else {
-                                toast.error("Could not reach official site right now");
-                              }
-                            } finally {
-                              setSyncingLive(false);
-                            }
-                          }}
-                          className="sf-btn !h-8 !min-w-0 !px-3.5 !text-[12px] disabled:opacity-50"
-                        >
-                          {syncingLive ? "Syncing…" : "Sync live"}
-                        </button>
-                        {overrides.size > 0 && (
+                        <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => applyPreset(activePreset)}
-                            data-on="true"
+                            disabled={syncingLive}
+                            onClick={async () => {
+                              if (syncingLive) return;
+                              setSyncingLive(true);
+                              try {
+                                const next = await fetchAndApplyPropRefresh({
+                                  force: true,
+                                  firmId: activePreset.firmId,
+                                });
+                                if (next) {
+                                  const updated = presetById(activePreset.id);
+                                  if (updated && overrides.size === 0) applyPreset(updated);
+                                  toast.success(`Synced ${activePreset.firmName} rules`);
+                                } else {
+                                  toast.error("Could not reach official site right now");
+                                }
+                              } finally {
+                                setSyncingLive(false);
+                              }
+                            }}
+                            className="sf-btn !h-8 !min-w-0 !px-3.5 !text-[12px] disabled:opacity-50"
+                          >
+                            {syncingLive ? "Syncing…" : "Sync live"}
+                          </button>
+                          {overrides.size > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => applyPreset(activePreset)}
+                              data-on="true"
+                              className="sf-btn !h-8 !min-w-0 !px-3.5 !text-[12px]"
+                            >
+                              Reset ({overrides.size})
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => navigateStep("plan")}
                             className="sf-btn !h-8 !min-w-0 !px-3.5 !text-[12px]"
                           >
-                            Reset ({overrides.size})
+                            Switch plan
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => navigateStep("plan")}
-                          className="sf-btn !h-8 !min-w-0 !px-3.5 !text-[12px]"
-                        >
-                          Switch plan
-                        </button>
+                        </div>
                       </div>
+
+                      {siblingPhasePresets.length >= 2 && (
+                        <div className="apple mt-3.5 border-t border-line-soft pt-3.5">
+                          <nav
+                            aria-label="Challenge stages"
+                            className="ap-dock ap-glass no-scrollbar"
+                          >
+                            {siblingPhasePresets.map((stage) => {
+                              const isCurrent = stage.preset.id === activePreset.id;
+                              const targetPct =
+                                stage.preset.accountKind === "evaluation" &&
+                                stage.preset.profitTarget &&
+                                stage.preset.startingBalance > 0
+                                  ? Math.round((stage.preset.profitTarget / stage.preset.startingBalance) * 1000) / 10
+                                  : null;
+                              return (
+                                <button
+                                  key={stage.preset.id}
+                                  type="button"
+                                  aria-current={isCurrent ? "page" : undefined}
+                                  onClick={() => applyPreset(stage.preset)}
+                                  className={cn(
+                                    "whitespace-nowrap",
+                                    isCurrent ? "text-on-gold" : "text-muted hover:text-ink",
+                                  )}
+                                >
+                                  {isCurrent && (
+                                    <motion.span
+                                      layoutId="ch-stage-rail-pill"
+                                      transition={
+                                        reduce
+                                          ? { duration: 0 }
+                                          : { type: "spring", stiffness: 500, damping: 36 }
+                                      }
+                                      className="ap-thumb"
+                                    />
+                                  )}
+                                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                                    <span>{stage.label}</span>
+                                    {targetPct != null && (
+                                      <span
+                                        className={cn(
+                                          "num text-[11px]",
+                                          isCurrent ? "text-on-gold/80" : "text-gold",
+                                        )}
+                                      >
+                                        +{targetPct}%
+                                      </span>
+                                    )}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </nav>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="lab-hero-surface flex flex-col gap-4 p-5 sm:flex-row sm:items-end sm:justify-between sm:p-6">
@@ -2178,7 +2348,7 @@ function WizardCanvas({
                         whileHover={reduce || activeRuleCard === "profit" ? undefined : { y: -1.5, transition: { duration: 0.2, ease: EASE_IOS } }}
                         onClick={() => setActiveRuleCard("profit")}
                         className={cn(
-                          "lab-hero-surface flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
+                          "lab-hero-surface order-1 flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
                           activeRuleCard === "profit"
                             ? "!border-gold/80 ring-1 ring-gold/25"
                             : "hover:border-line-strong",
@@ -2270,7 +2440,7 @@ function WizardCanvas({
                         whileHover={reduce || activeRuleCard === "profit" ? undefined : { y: -1.5, transition: { duration: 0.2, ease: EASE_IOS } }}
                         onClick={() => setActiveRuleCard("profit")}
                         className={cn(
-                          "lab-hero-surface flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
+                          "lab-hero-surface order-1 flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
                           activeRuleCard === "profit"
                             ? "!border-gold/80 ring-1 ring-gold/25"
                             : "hover:border-line-strong",
@@ -2346,7 +2516,7 @@ function WizardCanvas({
                       whileHover={reduce || activeRuleCard === "maxLoss" ? undefined : { y: -1.5, transition: { duration: 0.2, ease: EASE_IOS } }}
                       onClick={() => setActiveRuleCard("maxLoss")}
                       className={cn(
-                        "lab-hero-surface flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
+                        "lab-hero-surface order-1 flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
                         activeRuleCard === "maxLoss"
                           ? "!border-gold/80 ring-1 ring-gold/25"
                           : "hover:border-line-strong",
@@ -2489,6 +2659,7 @@ function WizardCanvas({
                       onClick={() => setActiveRuleCard("dailyLoss")}
                       className={cn(
                         "lab-hero-surface flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
+                        dailyLossNum && dailyLossNum > 0 ? "order-1" : "order-2",
                         activeRuleCard === "dailyLoss"
                           ? "!border-gold/80 ring-1 ring-gold/25"
                           : "hover:border-line-strong",
@@ -2612,6 +2783,7 @@ function WizardCanvas({
                           onClick={() => setActiveRuleCard("maxSize")}
                           className={cn(
                             "lab-hero-surface flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
+                            maxContracts.trim() ? "order-1" : "order-2",
                             activeRuleCard === "maxSize"
                               ? "!border-gold/80 ring-1 ring-gold/25"
                               : "hover:border-line-strong",
@@ -2687,6 +2859,7 @@ function WizardCanvas({
                       onClick={() => setActiveRuleCard("consistency")}
                       className={cn(
                         "lab-hero-surface flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
+                        consistencyLimitPct ? "order-1" : "order-2",
                         activeRuleCard === "consistency"
                           ? "!border-gold/80 ring-1 ring-gold/25"
                           : "hover:border-line-strong",
@@ -2775,6 +2948,7 @@ function WizardCanvas({
                       onClick={() => setActiveRuleCard("minDays")}
                       className={cn(
                         "lab-hero-surface flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
+                        minTradingDays ? "order-1" : "order-2",
                         activeRuleCard === "minDays"
                           ? "!border-gold/80 ring-1 ring-gold/25"
                           : "hover:border-line-strong",
@@ -2844,6 +3018,175 @@ function WizardCanvas({
                         )}
                       </AnimatePresence>
                     </motion.div>
+
+                    {/* 7. Minimum payout (Funded stage rule) */}
+                    {accountKind === "funded" && (
+                      <motion.div
+                        variants={reduce ? undefined : gridItemVariants}
+                        whileHover={reduce || activeRuleCard === "minPayout" ? undefined : { y: -1.5, transition: { duration: 0.2, ease: EASE_IOS } }}
+                        onClick={() => setActiveRuleCard("minPayout")}
+                        className={cn(
+                          "lab-hero-surface flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
+                          minPayoutUsd ? "order-1" : "order-2",
+                          activeRuleCard === "minPayout"
+                            ? "!border-gold/80 ring-1 ring-gold/25"
+                            : "hover:border-line-strong",
+                        )}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <label htmlFor="ch-minpayout" className="cursor-pointer text-[12.5px] font-medium text-muted">
+                              Minimum payout
+                            </label>
+                            <RuleBadge
+                              accepted={rulesAccepted}
+                              hasPreset={Boolean(activePreset)}
+                              firmLabel={activePreset?.firmName}
+                              edited={false}
+                            />
+                          </div>
+                          <div className="mt-3.5 flex items-baseline gap-1">
+                            <span className="num text-[22px] font-medium text-faint">$</span>
+                            <input
+                              id="ch-minpayout"
+                              type="text"
+                              inputMode="decimal"
+                              onFocus={() => setActiveRuleCard("minPayout")}
+                              onClick={(e) => e.stopPropagation()}
+                              value={minPayoutUsd}
+                              onChange={(e) => setMinPayoutUsd(num(e.target.value))}
+                              placeholder="None"
+                              className="num tabular-nums w-full bg-transparent text-[28px] font-semibold leading-none tracking-[-0.025em] text-ink placeholder:text-faint/55 focus:outline-none"
+                            />
+                          </div>
+                          <p className="mt-1.5 text-[11.5px] text-faint">Withdrawal threshold</p>
+                        </div>
+
+                        <AnimatePresence mode="wait" initial={false}>
+                          {activeRuleCard === "minPayout" ? (
+                            <RuleInlineEditor
+                              key="editor-minpayout"
+                              ariaLabel="Minimum payout"
+                              value={minPayoutUsd ? Number(minPayoutUsd) : 0}
+                              min={0}
+                              max={5000}
+                              step={50}
+                              onChange={(v) => setMinPayoutUsd(v > 0 ? String(v) : "")}
+                              defaultText={activePreset ? `${activePreset.firmName} payout rule` : null}
+                              onDone={() => setActiveRuleCard(null)}
+                            />
+                          ) : (
+                            <motion.div
+                              key="meter-minpayout"
+                              initial={{ opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              exit={{ opacity: 0 }}
+                              transition={{ duration: 0.16 }}
+                              className="mt-5 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between text-[11px] text-faint">
+                                <span>Min request</span>
+                                <span className="num">{minPayoutUsd ? fullUsd(Number(minPayoutUsd)) : "Any"}</span>
+                              </div>
+                              <SolidMeter tone="gold" pct={minPayoutUsd ? Math.min(100, (Number(minPayoutUsd) / 1000) * 100) : 0} />
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </motion.div>
+                    )}
+
+                    {/* 8. Inactivity limit (breach rule if firm enforces one) */}
+                    {accountKind !== "personal" && (
+                      <motion.div
+                        variants={reduce ? undefined : gridItemVariants}
+                        whileHover={reduce || activeRuleCard === "inactivity" ? undefined : { y: -1.5, transition: { duration: 0.2, ease: EASE_IOS } }}
+                        onClick={() => setActiveRuleCard("inactivity")}
+                        className={cn(
+                          "lab-hero-surface flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 sm:p-6",
+                          inactivityDays ? "order-1" : "order-2",
+                          activeRuleCard === "inactivity"
+                            ? "!border-gold/80 ring-1 ring-gold/25"
+                            : "hover:border-line-strong",
+                        )}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <label htmlFor="ch-inactivity" className="cursor-pointer text-[12.5px] font-medium text-muted">
+                              Inactivity rule
+                            </label>
+                            <RuleBadge
+                              accepted={rulesAccepted}
+                              hasPreset={Boolean(activePreset)}
+                              firmLabel={activePreset?.firmName}
+                              edited={false}
+                            />
+                          </div>
+                          <div className="mt-3.5 flex items-baseline gap-1.5">
+                            <input
+                              id="ch-inactivity"
+                              type="text"
+                              inputMode="numeric"
+                              onFocus={() => setActiveRuleCard("inactivity")}
+                              onClick={(e) => e.stopPropagation()}
+                              value={inactivityDays}
+                              onChange={(e) => setInactivityDays(intOnly(e.target.value))}
+                              placeholder="None"
+                              className="num tabular-nums w-full bg-transparent text-[28px] font-semibold leading-none tracking-[-0.025em] text-ink placeholder:text-faint/55 focus:outline-none"
+                            />
+                            {inactivityDays && <span className="text-[14px] font-medium text-faint">days</span>}
+                          </div>
+                          <p className="mt-1.5 text-[11.5px] text-faint">
+                            {inactivityDays ? "Breaches account if idle" : "No inactivity breach"}
+                          </p>
+                        </div>
+
+                        <AnimatePresence mode="wait" initial={false}>
+                          {activeRuleCard === "inactivity" ? (
+                            <RuleInlineEditor
+                              key="editor-inactivity"
+                              ariaLabel="Inactivity days"
+                              value={inactivityDays ? Number(inactivityDays) : 0}
+                              min={0}
+                              max={90}
+                              step={1}
+                              onChange={(v) => setInactivityDays(v > 0 ? String(v) : "")}
+                              defaultText={
+                                activePreset && resolveInactivityDays(activePreset.firmId)
+                                  ? `${activePreset.firmName} · ${resolveInactivityDays(activePreset.firmId)}d`
+                                  : "None"
+                              }
+                              onReset={
+                                activePreset
+                                  ? () => {
+                                      const d = resolveInactivityDays(
+                                        activePreset.firmId,
+                                        activePreset.accountKind === "funded" ? "funded" : "evaluation",
+                                      );
+                                      setInactivityDays(d != null ? String(d) : "");
+                                    }
+                                  : undefined
+                              }
+                              onDone={() => setActiveRuleCard(null)}
+                            />
+                          ) : (
+                            <motion.div
+                              key="meter-inactivity"
+                              initial={{ opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              exit={{ opacity: 0 }}
+                              transition={{ duration: 0.16 }}
+                              className="mt-5 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between text-[11px] text-faint">
+                                <span>Idle breach limit</span>
+                                <span className="num">{inactivityDays ? `${inactivityDays}d` : "Off"}</span>
+                              </div>
+                              <HatchedMeter pct={inactivityDays ? Math.min(100, (Number(inactivityDays) / 60) * 100) : 0} />
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </motion.div>
+                    )}
                   </motion.div>
 
                   {/* Verified source footer */}
@@ -2868,25 +3211,29 @@ function WizardCanvas({
                   )}
                 </div>
 
-                {/* RIGHT COLUMN: Sticky Live Summary (match 27-account-step3-rules.png) */}
-                <aside className="lab-hero-surface p-6 lg:sticky lg:top-24">
+                {/* RIGHT COLUMN: Fixed Summary Box (does not slide when scrolling) */}
+                <aside className="lab-hero-surface p-6 lg:self-start">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
                       {selectedFirmMeta && <FirmLogo firm={selectedFirmMeta} size="sm" />}
                       <div className="min-w-0">
                         <p className="truncate text-[14px] font-semibold tracking-[-0.015em] text-ink">
                           {activePreset
-                            ? `${activePreset.planName} · ${activePreset.sizeLabel}`
+                            ? `${activePlanInfo?.family ?? activePreset.planName} · ${activePreset.sizeLabel}`
                             : accountKind === "personal"
                               ? "Personal account"
                               : customFirmName.trim() || "Custom plan"}
                         </p>
-                        <p className="text-[11.5px] text-faint">
-                          {accountKind === "funded"
-                            ? "Funded"
-                            : accountKind === "personal"
-                              ? "Personal"
-                              : "Evaluation"}
+                        <p className="truncate text-[11.5px] text-faint">
+                          {activePreset
+                            ? activeStageLabel.toLowerCase() === (accountKind === "funded" ? "funded" : "evaluation")
+                              ? activeStageLabel
+                              : `${activeStageLabel} · ${accountKind === "funded" ? "Funded" : "Evaluation"}`
+                            : accountKind === "funded"
+                              ? "Funded"
+                              : accountKind === "personal"
+                                ? "Personal"
+                                : "Evaluation"}
                         </p>
                       </div>
                     </div>
@@ -2958,40 +3305,79 @@ function WizardCanvas({
                     </div>
                   </div>
 
-                  {/* Hairline-Separated Key / Value Rows */}
+                  {/* Hairline-Separated Key / Value Rows (active rules first, None/unset rules last) */}
                   <dl className="mt-4 divide-y divide-line-soft text-[13px]">
-                    <div className="flex items-center justify-between gap-3 py-2.5">
-                      <dt className="text-faint">Daily loss</dt>
-                      <dd className="num tabular-nums font-medium text-ink">
-                        {dailyLossNum ? `${fullUsd(dailyLossNum)} · ${dailyLossMode}` : "None"}
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 py-2.5">
-                      <dt className="text-faint">Drawdown</dt>
-                      <dd className="font-medium text-ink">
-                        {drawdownMode === "static"
-                          ? "Static"
-                          : trailingBasis === "eod"
-                            ? "EOD trailing"
-                            : "Intraday trailing"}
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 py-2.5">
-                      <dt className="text-faint">Max size</dt>
-                      <dd className="num tabular-nums font-medium text-ink">{maxContracts.trim() || "Flex"}</dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 py-2.5">
-                      <dt className="text-faint">Consistency</dt>
-                      <dd className="num tabular-nums font-medium text-ink">
-                        {consistencyLimitPct ? `${consistencyLimitPct}%` : "None"}
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 py-2.5">
-                      <dt className="text-faint">{accountKind === "funded" ? "Payout days" : "Min days"}</dt>
-                      <dd className="num tabular-nums font-medium text-ink">
-                        {minTradingDays ? `${minTradingDays}d` : "None"}
-                      </dd>
-                    </div>
+                    {[
+                      {
+                        label: "Drawdown",
+                        value:
+                          drawdownMode === "static"
+                            ? "Static"
+                            : trailingBasis === "eod"
+                              ? "EOD trailing"
+                              : "Intraday trailing",
+                        active: true,
+                        gold: false,
+                      },
+                      {
+                        label: "Daily loss",
+                        value: dailyLossNum ? `${fullUsd(dailyLossNum)} · ${dailyLossMode}` : "None",
+                        active: Boolean(dailyLossNum),
+                        gold: false,
+                      },
+                      ...(accountKind === "funded"
+                        ? [
+                            {
+                              label: "Min payout",
+                              value: minPayoutUsd ? fullUsd(Number(minPayoutUsd)) : "Any",
+                              active: Boolean(minPayoutUsd),
+                              gold: Boolean(minPayoutUsd),
+                            },
+                          ]
+                        : []),
+                      {
+                        label: "Consistency",
+                        value: consistencyLimitPct ? `${consistencyLimitPct}%` : "None",
+                        active: Boolean(consistencyLimitPct),
+                        gold: false,
+                      },
+                      {
+                        label: accountKind === "funded" ? "Payout days" : "Min days",
+                        value: minTradingDays ? `${minTradingDays}d` : "None",
+                        active: Boolean(minTradingDays),
+                        gold: false,
+                      },
+                      ...(accountKind !== "personal"
+                        ? [
+                            {
+                              label: "Inactivity",
+                              value: inactivityDays ? `${inactivityDays}d breach` : "None",
+                              active: Boolean(inactivityDays),
+                              gold: false,
+                            },
+                          ]
+                        : []),
+                      {
+                        label: "Max size",
+                        value: maxContracts.trim() || "Flex",
+                        active: Boolean(maxContracts.trim()),
+                        gold: false,
+                      },
+                    ]
+                      .sort((a, b) => Number(b.active) - Number(a.active))
+                      .map((row) => (
+                        <div key={row.label} className="flex items-center justify-between gap-3 py-2.5">
+                          <dt className="text-faint">{row.label}</dt>
+                          <dd
+                            className={cn(
+                              "num tabular-nums font-medium",
+                              row.gold ? "text-gold" : row.active ? "text-ink" : "text-faint",
+                            )}
+                          >
+                            {row.value}
+                          </dd>
+                        </div>
+                      ))}
                   </dl>
                 </aside>
               </div>
@@ -3507,7 +3893,7 @@ function WizardCanvas({
                 </div>
 
                 {/* RIGHT COLUMN: Sticky Live Account Preview (matching Ink 39-ink-step4-details.png) */}
-                <aside className="lab-hero-surface p-6 lg:sticky lg:top-24">
+                <aside className="lab-hero-surface p-6 lg:self-start">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
                       {selectedFirmMeta && <FirmLogo firm={selectedFirmMeta} size="md" />}

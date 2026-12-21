@@ -13,6 +13,7 @@ import {
   resolvePropFirmMeta,
   validateCustomLogoFile,
 } from "../../src/lib/firm-logos";
+import { PROP_FIRMS } from "../../src/lib/prop-presets";
 import type { Challenge } from "../../src/lib/types";
 
 function test(name: string, fn: () => void) {
@@ -163,4 +164,29 @@ test("validates custom logo uploads by MIME type and 256 KB size cap", () => {
   assert.equal(validateCustomLogoFile({ type: "image/gif", size: 4_000 }).ok, false);
   assert.equal(validateCustomLogoFile({ type: "image/png", size: MAX_CUSTOM_LOGO_BYTES + 1 }).ok, false);
   assert.equal(validateCustomLogoFile({ type: "image/png", size: 0 }).ok, false);
+});
+
+test("every firm in PROP_FIRMS is registered in FIRM_LOGO_SRC and has a non-empty logo file in public/firms/", () => {
+  const logoComponentSrc = fs.readFileSync(
+    path.join(process.cwd(), "src", "components", "lab", "firm-logo.tsx"),
+    "utf8",
+  );
+  const blockMatch = logoComponentSrc.match(/export const FIRM_LOGO_SRC:[\s\S]*?=\s*\{([\s\S]*?)\};/);
+  assert.ok(blockMatch, "FIRM_LOGO_SRC block found in firm-logo.tsx");
+  const registered = new Map<string, string>();
+  const entryRe = /(?:"([^"]+)"|([a-z0-9-]+))\s*:\s*"([^"]+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = entryRe.exec(blockMatch[1])) !== null) {
+    registered.set(m[1] ?? m[2], m[3]);
+  }
+
+  assert.ok(PROP_FIRMS.length >= 32, `expected >= 32 firms, got ${PROP_FIRMS.length}`);
+  for (const firm of PROP_FIRMS) {
+    const logoPath = registered.get(firm.id);
+    assert.ok(logoPath, `FIRM_LOGO_SRC missing entry for firm "${firm.id}"`);
+    assert.equal(isSafeLocalLogoSrc(logoPath), true, `unsafe logo path for "${firm.id}": ${logoPath}`);
+    const fullPath = path.join(process.cwd(), "public", logoPath.replace(/^\//, ""));
+    assert.equal(fs.existsSync(fullPath), true, `missing logo file for "${firm.id}": ${fullPath}`);
+    assert.ok(fs.statSync(fullPath).size > 200, `logo file for "${firm.id}" is unexpectedly small`);
+  }
 });

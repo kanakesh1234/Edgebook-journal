@@ -11,10 +11,7 @@ import {
   type PropPreset,
 } from "@/lib/prop-presets";
 import { usePropRulesRevision } from "./use-prop-rules-refresh";
-import {
-  firmMatchesInstrumentScope,
-  type PropMarketScope,
-} from "@/lib/backtesting/prop-challenge";
+import type { PropMarketScope } from "@/lib/backtesting/prop-challenge";
 import type { Challenge } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
@@ -326,8 +323,8 @@ export function PropFirmPickerModal({
   }, [open, search, onClose]);
 
   const scopedFirms = useMemo(
-    () => PROP_FIRMS.filter((f) => firmMatchesInstrumentScope(f, instrumentScope)),
-    [instrumentScope, revision],
+    () => PROP_FIRMS,
+    [revision],
   );
 
   const firmSummaries = useMemo(() => {
@@ -355,15 +352,26 @@ export function PropFirmPickerModal({
   );
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const raw = search.trim().toLowerCase();
+    const compact = raw.replace(/[^a-z0-9]/g, "");
     return scopedFirms.filter((f) => {
-      if (marketFilter !== "all" && !f.markets.includes(marketFilter)) return false;
-      if (!q) return true;
+      // When searching, search across all firms regardless of active market tab.
+      if (!raw && marketFilter !== "all" && !f.markets.includes(marketFilter)) return false;
+      if (!raw) return true;
       const summary = firmSummaries.get(f.id);
+      const nameLower = f.name.toLowerCase();
+      const nameCompact = nameLower.replace(/[^a-z0-9]/g, "");
+      const idCompact = f.id.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const webLower = f.website.toLowerCase();
       return (
-        f.name.toLowerCase().includes(q) ||
-        f.website.toLowerCase().includes(q) ||
-        (summary?.plans.some((p) => p.toLowerCase().includes(q)) ?? false)
+        nameLower.includes(raw) ||
+        (compact.length > 0 && (nameCompact.includes(compact) || idCompact.includes(compact))) ||
+        f.monogram.toLowerCase() === raw ||
+        webLower.includes(raw) ||
+        (summary?.plans.some((p) => {
+          const pl = p.toLowerCase();
+          return pl.includes(raw) || (compact.length > 0 && pl.replace(/[^a-z0-9]/g, "").includes(compact));
+        }) ?? false)
       );
     });
   }, [scopedFirms, search, marketFilter, firmSummaries]);
@@ -449,17 +457,6 @@ export function PropFirmPickerModal({
                   <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--eb-text-primary)]">
                     Choose your firm
                   </h2>
-                  {instrumentScope !== "all" && (
-                    <p className="mt-0.5 text-[12px] font-normal text-[var(--eb-text-secondary)]">
-                      Filtered to{" "}
-                      {instrumentScope === "futures"
-                        ? "futures"
-                        : instrumentScope === "cfd"
-                          ? "forex"
-                          : "crypto perps"}{" "}
-                      firms matching your instrument
-                    </p>
-                  )}
                 </div>
 
                 <button

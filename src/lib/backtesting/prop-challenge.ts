@@ -1,6 +1,6 @@
 import type { PropPreset, PropFirmMeta } from "../prop-presets";
 import { firmMetaById, presetById, presetsForFirm } from "../prop-presets";
-import { resolveBasePayoutPolicy } from "../prop-payout-policies";
+import { resolveBasePayoutPolicy, resolveInactivityDays } from "../prop-payout-policies";
 import { resolveInstrumentSpec } from "./instruments";
 import type { BacktestConfig, BacktestStatus, PropAccountRules } from "./types";
 import { formatMoney } from "../format";
@@ -254,6 +254,10 @@ export function propRulesFromPreset(preset: PropPreset): PropAccountRules {
     sessionClock: preset.sessionClock,
     newsRestriction: policy.newsRestriction,
     holdingRestriction: policy.holdingRestriction,
+    inactivityDays: resolveInactivityDays(
+      preset.firmId,
+      preset.accountKind === "funded" ? "funded" : "evaluation",
+    ),
     payoutPolicy:
       preset.accountKind === "funded"
         ? resolveBasePayoutPolicy({

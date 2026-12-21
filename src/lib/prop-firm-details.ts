@@ -432,7 +432,10 @@ export const PROP_FIRM_DETAILS: Record<string, PropFirmDetails> = {
       "cfd"
     ],
     "sources": [
-      "https://fundingpips.com/"
+      "https://fundingpips.com/",
+      "https://help.fundingpips.com/hc/en-us/articles/48368490585105-Compare-Account-Models",
+      "https://help.fundingpips.com/hc/en-us/articles/34502027344017-2-Step-Pro",
+      "https://fundingpips.com/zero"
     ],
     "verifiedAt": "Nov 2, 2026",
     "notes": [
@@ -629,6 +632,165 @@ export const PROP_FIRM_DETAILS: Record<string, PropFirmDetails> = {
     "missingDisclosures": [
       "Reset fees, max funded allocation per trader, leverage/position caps per coin, and final post-beta pricing are not disclosed (beta capped at 1,000 spots).",
       "7-calendar-day inactivity breach rule is not tracked by the rule engine."
+    ]
+  },
+  "city-traders-imperium": {
+    "id": "city-traders-imperium",
+    "name": "City Traders Imperium",
+    "monogram": "CTI",
+    "accent": "#0ea5e9",
+    "website": "citytradersimperium.com",
+    "markets": [
+      "cfd"
+    ],
+    "sources": [
+      "https://citytradersimperium.com/1-step-challenge/",
+      "https://citytradersimperium.com/2-step-challenge/",
+      "https://citytradersimperium.com/direct-funding/",
+      "https://citytradersimperium.com/helpcenter/"
+    ],
+    "verifiedAt": "Dec 21, 2026",
+    "notes": [
+      "CFD & Forex: 1-Step uses a 5% balance-based trailing drawdown (locks at starting balance) with no daily loss limit; 2-Step uses a 10% static drawdown and 5% daily loss limit; Direct Funding starts funded immediately with 6% static drawdown and no daily loss limit.",
+      "Minimum 3 profitable trading days (>=0.5% profit/day) per evaluation phase; no consistency rule for payouts (20% applies only for account scaling)."
+    ],
+    "missingDisclosures": [
+      "News trading, weekend holding, and VIP scaling milestones (up to 100% split) vary by plan \u2014 verify against firm docs."
+    ]
+  },
+  "hola-prime": {
+    "id": "hola-prime",
+    "name": "Hola Prime",
+    "monogram": "HP",
+    "accent": "#2563eb",
+    "website": "holaprime.com",
+    "markets": [
+      "cfd"
+    ],
+    "sources": [
+      "https://holaprime.com/forex/1-step-prime-challenge/",
+      "https://holaprime.com/forex/2-step-prime-challenge/",
+      "https://holaprime.com/rulebook/growth-programmes/"
+    ],
+    "verifiedAt": "Dec 21, 2026",
+    "notes": [
+      "CFD & Forex: daily loss resets at 17:00 EST based on previous end-of-day balance. 1-Step Prime uses 6% static max drawdown and 3% daily loss; 2-Step Prime uses 10% static max drawdown (8% on $200K) and 5% daily loss (4% on $200K).",
+      "1-hour audited payouts on a 14-day bi-weekly cycle with 80% base split (scales up to 95%) and no consistency rule."
+    ],
+    "missingDisclosures": [
+      "News trading, weekend holding, and scaling tiers vary by plan \u2014 verify against firm docs."
+    ]
+  },
+  "breakout": {
+    "id": "breakout",
+    "name": "Breakout",
+    "monogram": "BK",
+    "accent": "#10b981",
+    "website": "breakoutprop.com",
+    "markets": [
+      "perps"
+    ],
+    "sources": [
+      "https://www.breakoutprop.com/program-rules/",
+      "https://www.breakoutprop.com/pricing/",
+      "https://intercom.help/breakoutprop/en/collections/13584460-account-rules"
+    ],
+    "verifiedAt": "Dec 21, 2026",
+    "notes": [
+      "Crypto perpetual futures prop firm backed by Kraken/Payward. 1-Step Classic (10% target / 6% static DD), Pro (12% / 5% static DD), and Turbo (9% / 3% static DD) all have 3% hard daily loss (00:30 UTC reset), 0 minimum trading days, and no consistency rule.",
+      "Funded accounts offer 80% split (90% with add-on), $50 min net payout, and 24/7 on-demand USDC withdrawals with no payout cap."
+    ],
+    "missingDisclosures": [
+      "Leverage caps vary by crypto pair (up to 5x on BTC/ETH, 2x on altcoins) \u2014 verify against firm docs."
+    ]
+  },
+  "blusky-trading": {
+    "id": "blusky-trading",
+    "name": "BluSky Trading",
+    "monogram": "BS",
+    "accent": "#0284c7",
+    "website": "blusky.pro",
+    "markets": [
+      "futures"
+    ],
+    "sources": [
+      "https://help.blusky.pro/en/articles/16300862-propel-plans-phases-rules-and-costs",
+      "https://help.blusky.pro/en/articles/16300846-launch-plans-phases-rules-and-costs"
+    ],
+    "verifiedAt": "Dec 21, 2026",
+    "notes": [
+      "Futures: Propel ($0 activation fee) and Launch ($99-$179 activation fee) use EOD trailing drawdown on $25K-$100K and static drawdown on $150K-$300K, with 55% evaluation consistency and no daily loss limit during evaluation.",
+      "Sim Funded accounts pay 90/10 split with daily Mon-Fri withdrawals ($250 min, 7-day rolling caps of $1,500-$3,000 by size)."
+    ],
+    "missingDisclosures": [
+      "Monthly subscription pricing and live-brokerage graduation terms vary by promotion \u2014 verify against firm docs."
+    ]
+  },
+  "rebelsfunding": {
+    "id": "rebelsfunding",
+    "name": "RebelsFunding",
+    "monogram": "RF",
+    "accent": "#3b82f6",
+    "website": "rebelsfunding.com",
+    "markets": [
+      "cfd"
+    ],
+    "sources": [
+      "https://www.rebelsfunding.com/all-the-rules/",
+      "https://www.rebelsfunding.com/faq/"
+    ],
+    "verifiedAt": "Dec 21, 2026",
+    "notes": [
+      "CFD & Forex: RF Gold (1-phase, 10% target / 6% static DD / 4% funded daily loss), RF Silver (2-phase, 8%+5% / 10% static DD / 5% daily), RF Bronze (3-phase, 5%+5%+5% / 10% static DD / 5% daily), and RF Diamond (10% target / 6% static DD).",
+      "75%-80% starting profit split scaling up to 90%, $50 minimum payout, 14-day payout cycle, and no consistency rule."
+    ],
+    "missingDisclosures": [
+      "Challenge list fees vary by promotional tier and currency \u2014 verify current fee at checkout."
+    ]
+  },
+  "lark-funding": {
+    "id": "lark-funding",
+    "name": "Lark Funding",
+    "monogram": "LF",
+    "accent": "#14b8a6",
+    "website": "larkfunding.com",
+    "markets": [
+      "cfd"
+    ],
+    "sources": [
+      "https://larkfunding.com/how-it-works",
+      "https://helpdesk.larkfunding.com/en/articles/8117403-how-do-payouts-work"
+    ],
+    "verifiedAt": "Dec 21, 2026",
+    "notes": [
+      "CFD & Forex: 1-Step (10% target / 7% static DD / 5% daily), 1-Step Max (12% target / 12% static DD / 5% daily), 3-Step (5%+4%+3% / 5% static DD / no daily loss), and Instant (8% trailing DD / 5% daily, 90% split).",
+      "Zero minimum trading days and no consistency rule across standard plans; 14-day payout cycle ($100 min) on evals and on-demand 1st payout on Instant."
+    ],
+    "missingDisclosures": [
+      "Some account sizes' exact one-time checkout prices fluctuate with add-ons \u2014 verify at checkout."
+    ]
+  },
+  "hyrotrader": {
+    "id": "hyrotrader",
+    "name": "HyroTrader",
+    "monogram": "HT",
+    "accent": "#6366f1",
+    "website": "hyrotrader.com",
+    "markets": [
+      "perps"
+    ],
+    "sources": [
+      "https://www.hyrotrader.com/trading-rules/",
+      "https://www.hyrotrader.com/blog/how-much-does-a-funded-account-cost/",
+      "https://www.hyrotrader.com/faq/hyrotrader-account/how-much-is-the-profit-split/"
+    ],
+    "verifiedAt": "Dec 21, 2026",
+    "notes": [
+      "Crypto perpetual futures prop firm: Hyro Core (10% target / 5% static DD / 3% daily / 4 min days), One-Step (10% / 8% static DD / 4% daily / 3 min days), Two-Step (10%+5% / 10% static DD / 5% daily / 4 min days), and Hyro Instant (5% static DD / 3% daily).",
+      "40% consistency rule (of profit target) applies during evaluations only; no consistency rule on funded accounts. 80% split (up to 90% on Standard/Instant), $25 min payout, max 5% of starting balance per payout request."
+    ],
+    "missingDisclosures": [
+      "Per-trade stop-loss requirement (<=3% risk per trade) and max exposure rules are enforced on exchange \u2014 verify against firm docs."
     ]
   }
 };
@@ -3350,5 +3512,879 @@ export const PRESET_EXTRAS: Record<string, PresetExtraMeta> = {
     "af": 0,
     "vc": "Dec 4, 2026",
     "pc": "Dec 4, 2026"
+  },
+  "city-traders-imperium-1-step-evaluation-2-5k": {
+    "lp": 29,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-1-step-evaluation-5k": {
+    "lp": 49,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-1-step-evaluation-10k": {
+    "lp": 79,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-1-step-evaluation-25k": {
+    "lp": 159,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-1-step-evaluation-50k": {
+    "lp": 299,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-1-step-evaluation-100k": {
+    "lp": 449,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-2-step-phase-1-evaluation-2-5k": {
+    "lp": 39,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-2-step-phase-1-evaluation-5k": {
+    "lp": 59,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-2-step-phase-1-evaluation-10k": {
+    "lp": 99,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-2-step-phase-1-evaluation-25k": {
+    "lp": 199,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-2-step-phase-1-evaluation-50k": {
+    "lp": 329,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-2-step-phase-1-evaluation-100k": {
+    "lp": 549,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-direct-funding-funded-5k": {
+    "lp": 229,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-direct-funding-funded-10k": {
+    "lp": 399,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-direct-funding-funded-20k": {
+    "lp": 999,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-direct-funding-funded-40k": {
+    "lp": 1999,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "city-traders-imperium-direct-funding-funded-80k": {
+    "lp": 3999,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-1-step-prime-evaluation-5k": {
+    "lp": 49,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-1-step-prime-evaluation-10k": {
+    "lp": 89,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-1-step-prime-evaluation-25k": {
+    "lp": 199,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-1-step-prime-evaluation-50k": {
+    "lp": 329,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-1-step-prime-evaluation-100k": {
+    "lp": 549,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-1-step-prime-evaluation-200k": {
+    "lp": 1109,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-prime-phase-1-evaluation-5k": {
+    "lp": 35,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-prime-phase-1-evaluation-10k": {
+    "lp": 69,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-prime-phase-1-evaluation-25k": {
+    "lp": 159,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-prime-phase-1-evaluation-50k": {
+    "lp": 289,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-prime-phase-1-evaluation-100k": {
+    "lp": 519,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-prime-phase-1-evaluation-200k": {
+    "lp": 1039,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-lite-phase-1-evaluation-5k": {
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-lite-phase-1-evaluation-10k": {
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-lite-phase-1-evaluation-25k": {
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-lite-phase-1-evaluation-50k": {
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-lite-phase-1-evaluation-100k": {
+    "lp": 399,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hola-prime-2-step-lite-phase-1-evaluation-200k": {
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "hola-prime-direct-funded-5k": {
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "hola-prime-direct-funded-10k": {
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "hola-prime-direct-funded-25k": {
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "hola-prime-direct-funded-50k": {
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "hola-prime-direct-funded-100k": {
+    "lp": 1259,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-classic-evaluation-5k": {
+    "lp": 45,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-classic-evaluation-10k": {
+    "lp": 85,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-classic-evaluation-25k": {
+    "lp": 215,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-classic-evaluation-50k": {
+    "lp": 400,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-classic-evaluation-100k": {
+    "lp": 800,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-pro-evaluation-5k": {
+    "lp": 33,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-pro-evaluation-10k": {
+    "lp": 65,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-pro-evaluation-25k": {
+    "lp": 150,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-pro-evaluation-50k": {
+    "lp": 280,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-pro-evaluation-100k": {
+    "lp": 545,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-pro-evaluation-200k": {
+    "lp": 1090,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-turbo-evaluation-5k": {
+    "lp": 20,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-turbo-evaluation-10k": {
+    "lp": 40,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-turbo-evaluation-25k": {
+    "lp": 95,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-turbo-evaluation-50k": {
+    "lp": 180,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-turbo-evaluation-100k": {
+    "lp": 330,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "breakout-1-step-turbo-evaluation-200k": {
+    "lp": 660,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "blusky-trading-propel-evaluation-25k": {
+    "mc": "4",
+    "bm": "monthly",
+    "af": 0,
+    "rf": 79,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "blusky-trading-propel-funded-25k": {
+    "mc": "4"
+  },
+  "blusky-trading-propel-evaluation-50k": {
+    "mc": "5",
+    "bm": "monthly",
+    "af": 0,
+    "rf": 89,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "blusky-trading-propel-funded-50k": {
+    "mc": "5"
+  },
+  "blusky-trading-propel-evaluation-100k": {
+    "mc": "10",
+    "bm": "monthly",
+    "af": 0,
+    "rf": 99,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "blusky-trading-propel-funded-100k": {
+    "mc": "10"
+  },
+  "blusky-trading-propel-evaluation-150k": {
+    "mc": "1",
+    "bm": "monthly",
+    "af": 0,
+    "rf": 109,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "blusky-trading-propel-funded-150k": {
+    "mc": "1"
+  },
+  "blusky-trading-propel-evaluation-200k": {
+    "mc": "2",
+    "bm": "monthly",
+    "af": 0,
+    "rf": 149,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "blusky-trading-propel-funded-200k": {
+    "mc": "2"
+  },
+  "blusky-trading-propel-evaluation-300k": {
+    "mc": "5",
+    "bm": "monthly",
+    "af": 0,
+    "rf": 199,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "blusky-trading-propel-funded-300k": {
+    "mc": "5"
+  },
+  "blusky-trading-launch-evaluation-50k": {
+    "mc": "5",
+    "bm": "monthly",
+    "af": 99,
+    "rf": 49,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "blusky-trading-launch-funded-50k": {
+    "mc": "5"
+  },
+  "blusky-trading-launch-evaluation-100k": {
+    "mc": "10",
+    "bm": "monthly",
+    "af": 149,
+    "rf": 59,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "blusky-trading-launch-funded-100k": {
+    "mc": "10"
+  },
+  "blusky-trading-launch-evaluation-200k": {
+    "mc": "2",
+    "bm": "monthly",
+    "af": 179,
+    "rf": 69,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "blusky-trading-launch-funded-200k": {
+    "mc": "2"
+  },
+  "rebelsfunding-rf-gold-evaluation-5k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-silver-phase-1-evaluation-5k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-bronze-phase-1-evaluation-5k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-gold-evaluation-10k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-silver-phase-1-evaluation-10k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-bronze-phase-1-evaluation-10k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-gold-evaluation-25k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-silver-phase-1-evaluation-25k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-bronze-phase-1-evaluation-25k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-gold-evaluation-50k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-silver-phase-1-evaluation-50k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-bronze-phase-1-evaluation-50k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-gold-evaluation-100k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-silver-phase-1-evaluation-100k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-bronze-phase-1-evaluation-100k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-gold-evaluation-160k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-silver-phase-1-evaluation-160k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-bronze-phase-1-evaluation-160k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-diamond-evaluation-5k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-diamond-evaluation-10k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "rebelsfunding-rf-diamond-evaluation-20k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-1-step-evaluation-10k": {
+    "lp": 200,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "lark-funding-3-step-phase-1-evaluation-10k": {
+    "lp": 105,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "lark-funding-1-step-evaluation-25k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-3-step-phase-1-evaluation-25k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-1-step-evaluation-50k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-3-step-phase-1-evaluation-50k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-1-step-evaluation-100k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-3-step-phase-1-evaluation-100k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-1-step-evaluation-200k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-3-step-phase-1-evaluation-200k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-1-step-max-evaluation-10k": {
+    "lp": 99,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "lark-funding-1-step-max-evaluation-25k": {
+    "lp": 249,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "lark-funding-1-step-max-evaluation-50k": {
+    "lp": 389,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "lark-funding-1-step-max-evaluation-100k": {
+    "lp": 599,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "lark-funding-instant-funded-5k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-instant-funded-10k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-instant-funded-25k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-instant-funded-50k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "lark-funding-instant-funded-100k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "hyrotrader-hyro-core-evaluation-2-5k": {
+    "lp": 9,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-hyro-core-evaluation-5k": {
+    "lp": 19,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-hyro-core-evaluation-10k": {
+    "lp": 39,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-hyro-core-evaluation-25k": {
+    "lp": 99,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-hyro-core-evaluation-50k": {
+    "lp": 189,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-hyro-core-evaluation-100k": {
+    "lp": 349,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-one-step-evaluation-5k": {
+    "lp": 69,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-one-step-evaluation-10k": {
+    "lp": 129,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-one-step-evaluation-25k": {
+    "lp": 299,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-one-step-evaluation-50k": {
+    "lp": 499,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-one-step-evaluation-100k": {
+    "lp": 749,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-one-step-evaluation-200k": {
+    "lp": 1299,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-two-step-phase-1-evaluation-5k": {
+    "lp": 59,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-two-step-phase-1-evaluation-10k": {
+    "lp": 119,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-two-step-phase-1-evaluation-25k": {
+    "lp": 249,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-two-step-phase-1-evaluation-50k": {
+    "lp": 379,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-two-step-phase-1-evaluation-100k": {
+    "lp": 579,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-two-step-phase-1-evaluation-200k": {
+    "lp": 969,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-hyro-instant-funded-5k": {
+    "lp": 169,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-hyro-instant-funded-10k": {
+    "lp": 319,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-hyro-instant-funded-25k": {
+    "lp": 699,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-hyro-instant-funded-50k": {
+    "lp": 1399,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "hyrotrader-hyro-instant-funded-100k": {
+    "lp": 2799,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026",
+    "pc": "Dec 21, 2026"
+  },
+  "fundingpips-1-step-labs-001-evaluation-100k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "brightfunded-instant-funded-5k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "brightfunded-instant-funded-10k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "brightfunded-instant-funded-25k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "brightfunded-instant-funded-50k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "brightfunded-instant-funded-100k": {
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
   }
 };

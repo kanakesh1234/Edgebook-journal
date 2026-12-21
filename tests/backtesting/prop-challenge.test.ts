@@ -5,6 +5,7 @@ import {
   applyPayoutPolicyOverrides,
   buildFundedAccountRulesFromEval,
   resolveFundedCandidates,
+  resolveInactivityDays,
 } from "../../src/lib/prop-payout-policies.ts";
 import {
   compareSessionAcrossFirms,
@@ -1424,6 +1425,178 @@ const makeTrade = (id: string, exitTime: number, grossPnl: number): SimTrade => 
     cmp.bestEdgeRow && cmp.bestEdgeRow.edgeReasons.length > 0,
     "bestEdgeRow highlights concrete rule edge reasons",
   );
+}
+
+
+// 15) Expanded 32-firm catalog: 7 high-Trustpilot firms, plan grouping, payout policies, and Firm Edge comparison
+{
+  const newFirmIds = [
+    "city-traders-imperium",
+    "hola-prime",
+    "breakout",
+    "blusky-trading",
+    "rebelsfunding",
+    "lark-funding",
+    "hyrotrader",
+  ] as const;
+
+  assert.equal(PROP_FIRMS.length, 32, "catalog expanded cleanly from 25 to 32 firms");
+
+  // Ensure zero duplicate firm IDs or preset IDs
+  const firmIdSet = new Set(PROP_FIRMS.map((f) => f.id));
+  assert.equal(firmIdSet.size, PROP_FIRMS.length, "zero duplicate firm IDs");
+  const presetIdSet = new Set(PROP_PRESETS.map((p) => p.id));
+  assert.equal(presetIdSet.size, PROP_PRESETS.length, "zero duplicate preset IDs");
+
+  for (const firmId of newFirmIds) {
+    const firm = PROP_FIRMS.find((f) => f.id === firmId);
+    assert.ok(firm, `firm "${firmId}" exists in PROP_FIRMS`);
+    const plans = buildBacktestPlans(firmId);
+    assert.ok(plans.length >= 1, `buildBacktestPlans("${firmId}") returns at least 1 plan`);
+    for (const plan of plans) {
+      assert.ok(plan.presets.length >= 1, `${firmId} plan "${plan.label}" has account sizes`);
+      const sample = plan.presets[0]!;
+      const evalRules = propRulesFromPreset(sample);
+      const funded = buildFundedAccountRulesFromEval(evalRules, sample.startingBalance);
+      assert.ok(funded.payoutPolicy.profitSplitPct >= 70, `${firmId} payout split >= 70%`);
+      assert.ok(funded.payoutPolicy.minPayoutUsd >= 25, `${firmId} min payout >= $25`);
+    }
+  }
+
+  // Spot-check specific verified payout policies
+  const breakoutPreset = PROP_PRESETS.find((p) => p.firmId === "breakout" && p.accountKind === "evaluation")!;
+  const breakoutFunded = buildFundedAccountRulesFromEval(propRulesFromPreset(breakoutPreset), breakoutPreset.startingBalance);
+  assert.equal(breakoutFunded.payoutPolicy.profitSplitPct, 80);
+  assert.equal(breakoutFunded.payoutPolicy.minPayoutUsd, 50);
+  assert.equal(breakoutFunded.payoutPolicy.minCalendarDaysBetweenPayouts, 0);
+
+  const bluskyPreset = PROP_PRESETS.find((p) => p.firmId === "blusky-trading" && p.startingBalance === 50000)!;
+  const bluskyFunded = buildFundedAccountRulesFromEval(propRulesFromPreset(bluskyPreset), 50000);
+  assert.equal(bluskyFunded.payoutPolicy.profitSplitPct, 90);
+  assert.equal(bluskyFunded.payoutPolicy.maxPayoutUsd, 2500);
+  assert.equal(bluskyFunded.payoutPolicy.payoutLocksFloor, true);
+
+  const hyroPreset = PROP_PRESETS.find((p) => p.firmId === "hyrotrader" && p.startingBalance === 50000)!;
+  const hyroFunded = buildFundedAccountRulesFromEval(propRulesFromPreset(hyroPreset), 50000);
+  assert.equal(hyroFunded.payoutPolicy.minPayoutUsd, 25);
+  assert.equal(hyroFunded.payoutPolicy.maxPayoutUsd, 2500);
+
+  const bfInstant = PROP_PRESETS.find((p) => p.firmId === "brightfunded" && /instant/i.test(p.planName))!;
+  assert.ok(bfInstant, "BrightFunded Instant preset present");
+  const bfInstantPolicy = buildFundedAccountRulesFromEval(propRulesFromPreset(bfInstant), bfInstant.startingBalance).payoutPolicy;
+  assert.equal(bfInstantPolicy.profitSplitPct, 90);
+  assert.equal(bfInstantPolicy.payoutConsistencyPct, 15);
+
+  const fpLabs = PROP_PRESETS.find((p) => p.firmId === "fundingpips" && /labs/i.test(p.planName))!;
+  assert.ok(fpLabs, "FundingPips 1-Step Labs 001 preset present");
+  const fpLabsPolicy = buildFundedAccountRulesFromEval(propRulesFromPreset(fpLabs), fpLabs.startingBalance).payoutPolicy;
+  assert.equal(fpLabsPolicy.profitSplitPct, 85);
+  assert.equal(fpLabsPolicy.minCalendarDaysBetweenPayouts, 1);
+
+  // Counterfactual Firm Edge comparison across CFD firms includes new CFD additions
+  const ctiPreset = PROP_PRESETS.find((p) => p.firmId === "city-traders-imperium" && p.startingBalance === 25000 && p.accountKind === "evaluation")!;
+  assert.ok(ctiPreset, "CTI 25K evaluation preset present");
+  const tCfd = Date.UTC(2026, 4, 18, 14, 0, 0) / 1000;
+  const cfdSession: PersistedSession = {
+    id: "cfd-edge-cti",
+    config: {
+      instrumentSymbol: "EURUSD",
+      instruments: ["EURUSD"],
+      sessionName: "CTI EURUSD Run",
+      accountType: "prop",
+      startingBalance: 25000,
+      currency: "USD",
+      periodStartUtc: "2026-05-01T00:00:00Z",
+      periodEndUtc: "2026-05-20T00:00:00Z",
+      timeframe: "5m",
+      propRules: propRulesFromPreset(ctiPreset),
+    },
+    status: "paused",
+    clockPosition: tCfd,
+    activeInstrument: "EURUSD",
+    trades: [
+      makeTrade("cfd1", tCfd, 1200),
+      makeTrade("cfd2", tCfd + 86400, 1200),
+      makeTrade("cfd3", tCfd + 2 * 86400, 1200),
+    ],
+    accountState: {
+      startingBalance: 25000,
+      balance: 28600,
+      equity: 28600,
+      openPnl: 0,
+      dailyPnl: 1200,
+      netPnl: 3600,
+      totalTrades: 3,
+      winCount: 3,
+      lossCount: 0,
+      winRate: 1,
+      profitFactor: Infinity,
+      maxDrawdown: 0,
+      currentDrawdown: 0,
+      largestWin: 1200,
+      largestLoss: 0,
+      peakEquity: 28600,
+      stage: "evaluation",
+      payouts: [],
+      totalWithdrawnGross: 0,
+      totalWithdrawnNet: 0,
+      totalFirmSplitPaid: 0,
+      payoutEligibility: null,
+      drawdownThreshold: 23500,
+      drawdownRemaining: 5100,
+      floorLocked: false,
+      dailyLossRemaining: null,
+      dailyLossMode: "hard",
+      dailyLossPaused: false,
+      dailyLossPausedDate: null,
+      consistencyPct: 33.3,
+      consistencyWarning: null,
+      tradingDays: 3,
+      targetProgressPct: 100,
+      breached: false,
+      breachInfo: null,
+      passed: true,
+      passInfo: null,
+    },
+    chartSettings: {} as PersistedSession["chartSettings"],
+    drawings: {},
+    timeframe: "5m",
+    playbackSpeed: 1,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  const cfdCmp = compareSessionAcrossFirms(cfdSession, { exactSizeOnly: true });
+  assert.ok(cfdCmp.rows.some((r) => r.firmId === "city-traders-imperium"), "Firm Edge includes CTI");
+  assert.ok(cfdCmp.rows.some((r) => r.firmId === "hola-prime"), "Firm Edge includes Hola Prime");
+  assert.ok(cfdCmp.rows.some((r) => r.firmId === "rebelsfunding"), "Firm Edge includes RebelsFunding");
+  assert.ok(cfdCmp.rows.some((r) => r.firmId === "lark-funding"), "Firm Edge includes Lark Funding");
+}
+
+// 16) Inactivity rule resolution & breach enforcement
+{
+  assert.equal(resolveInactivityDays("myfundedfutures"), 7);
+  assert.equal(resolveInactivityDays("ftmo"), 30);
+  assert.equal(resolveInactivityDays("e8-markets"), 60);
+  assert.equal(resolveInactivityDays("vest-markets"), null);
+
+  const mffuInact = new AccountTracker({
+    startingBalance: 50000,
+    accountType: "prop",
+    maxDrawdown: 2000,
+    drawdownMode: "trailing",
+    trailingBasis: "eod",
+    dailyLossLimit: null,
+    consistencyRule: null,
+    inactivityDays: 7,
+  });
+  const base = Date.UTC(2026, 0, 5, 15, 0, 0) / 1000;
+  mffuInact.recordTrade(makeTrade("ia1", base, 200), "2026-01-05");
+  mffuInact.setOpenPnl(0, base + 5 * 86400, "2026-01-10", false);
+  assert.equal(mffuInact.state.breached, false);
+  mffuInact.setOpenPnl(0, base + 8 * 86400, "2026-01-13", false);
+  assert.equal(mffuInact.state.breached, true);
+  assert.equal(mffuInact.state.breachInfo?.kind, "inactivity");
+  assert.match(mffuInact.state.breachInfo?.reason ?? "", /Inactivity breached/i);
 }
 
 console.log("prop-challenge.test.ts passed");

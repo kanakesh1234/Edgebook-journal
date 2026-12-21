@@ -267,6 +267,7 @@ function buildAccountConfig(config: BacktestConfig, fundedContinuation = false):
     consistencyBasis: pr?.consistencyBasis ?? null,
     consistencyExactIsOver: pr?.consistencyExactIsOver,
     sessionClock: pr?.sessionClock,
+    inactivityDays: pr?.inactivityDays ?? payoutPolicy?.inactivityDays ?? null,
     stage: isFunded ? 'funded' : 'evaluation',
     payoutPolicy,
     fundedContinuation: isFunded,
