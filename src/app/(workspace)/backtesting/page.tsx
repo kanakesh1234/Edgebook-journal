@@ -1,13 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import { useBacktest } from "@/lib/backtesting/store";
+import { listBacktestSessions, type PersistedSession } from "@/lib/backtesting/persistence";
 import { useApp } from "@/lib/store";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 import { PlusIcon } from "@/components/ui/icons";
 import { LabProvider, useLab } from "@/components/lab/lab-overlays";
 import { BacktestsView } from "@/components/lab/backtesting";
+import {
+  FirmEdgeComparisonView,
+  PayoutsRoiView,
+} from "@/components/backtesting/backtesting-economics";
 import { FilterSortMenu, SearchField, btnPrimary, type MenuGroup } from "@/components/lab/lab-ui";
 import {
   BT_FILTERS,
@@ -24,6 +30,22 @@ import "@/components/lab/lab.css";
 const EMPTY_SETUPS: SetupInfo[] = [];
 const EMPTY_CHALLENGES: ChallengeInfo[] = [];
 
+type BacktestingTab = "sessions" | "payouts" | "edge";
+
+const BACKTESTING_TABS: { id: BacktestingTab; label: string }[] = [
+  { id: "sessions", label: "Sessions" },
+  { id: "payouts", label: "Payouts & ROI" },
+  { id: "edge", label: "Firm Edge" },
+];
+
+const VALID_BT_TABS = new Set<string>(BACKTESTING_TABS.map((t) => t.id));
+
+function parseBtTabParam(): BacktestingTab {
+  if (typeof window === "undefined") return "sessions";
+  const raw = new URLSearchParams(window.location.search).get("tab")?.toLowerCase() ?? "";
+  return VALID_BT_TABS.has(raw) ? (raw as BacktestingTab) : "sessions";
+}
+
 /**
  * Dedicated Backtesting workspace — independent main sidebar destination.
  * Preserves the replay engine, session creation, and saved session library.
@@ -38,14 +60,55 @@ export default function BacktestingPage() {
 
 function BacktestingWorkspace() {
   const lab = useLab();
+  const reduce = useReducedMotion();
   const setups = useApp((s) => s.settings.playbook ?? []);
   const sessions = useBacktest((s) => s.sessions);
   const sessionsLoading = useBacktest((s) => s.sessionsLoading);
   const loadSessionList = useBacktest((s) => s.loadSessionList);
 
+  const [tab, setTabState] = useState<BacktestingTab>("sessions");
+  const [fullSessions, setFullSessions] = useState<PersistedSession[]>([]);
+
+  useEffect(() => {
+    setTabState(parseBtTabParam());
+  }, []);
+
+  const setTab = useCallback((next: BacktestingTab) => {
+    haptic.selection();
+    setTabState(next);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (next === "sessions") url.searchParams.delete("tab");
+      else url.searchParams.set("tab", next);
+      window.history.replaceState({}, "", url.toString());
+    }
+  }, []);
+
+  const reloadFullSessions = useCallback(async () => {
+    await loadSessionList();
+    try {
+      const raw = await listBacktestSessions();
+      setFullSessions(raw);
+    } catch {
+      // ignore IndexedDB read error
+    }
+  }, [loadSessionList]);
+
   useEffect(() => {
     void loadSessionList();
   }, [loadSessionList]);
+
+  useEffect(() => {
+    let alive = true;
+    void listBacktestSessions()
+      .then((raw) => {
+        if (alive) setFullSessions(raw);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [sessions]);
 
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<BtSort>("recent");
@@ -115,14 +178,51 @@ function BacktestingWorkspace() {
   const dirty = status !== "all" || sort !== "recent" || strategy !== "all" || firm !== "all" || windowFilter !== "all";
 
   return (
-    <div className="w-full pb-28 sm:pb-16">
+    <div className="w-full space-y-5 pb-28 sm:pb-16">
+      {/* Apple Floating Top Rail — Sessions | Payouts & ROI | Firm Edge */}
+      <div className="apple pt-1">
+        <nav aria-label="Backtesting sections" className="ap-dock ap-glass no-scrollbar">
+          {BACKTESTING_TABS.map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => setTab(t.id)}
+                className={cn(active ? "text-on-gold" : "text-muted hover:text-ink")}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="backtesting-top-rail-pill"
+                    transition={
+                      reduce ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 36 }
+                    }
+                    className="ap-thumb"
+                  />
+                )}
+                <span className="relative z-10">{t.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="font-display text-[26px] font-semibold tracking-[-0.02em] text-ink sm:text-3xl">
-            Backtesting
+            {tab === "sessions"
+              ? "Backtesting"
+              : tab === "payouts"
+                ? "Purchases & Payouts"
+                : "Firm Rule Edge"}
           </h1>
-          <p className="mt-1.5 max-w-md text-[15px] leading-relaxed text-muted">
-            Market replay and session testing — pick up where you left off or start a new run.
+          <p className="mt-1.5 max-w-xl text-[15px] leading-relaxed text-muted">
+            {tab === "sessions"
+              ? "Market replay and session testing — pick up where you left off or start a new run."
+              : tab === "payouts"
+                ? "Track account purchases, funded payouts, and real Spend-to-Gain ROI across runs."
+                : "Compare your exact trades across competing prop firms to see where rules give you more edge."}
           </p>
         </div>
 
@@ -139,46 +239,61 @@ function BacktestingWorkspace() {
         </button>
       </header>
 
-      <div className="mt-5 flex flex-wrap items-center gap-2.5">
-        <div className="w-full sm:w-64">
-          <SearchField
-            inputRef={inputRef}
-            value={query}
-            onChange={setQuery}
-            placeholder="Search backtest sessions"
-            pill
-          />
-        </div>
-        <FilterSortMenu label="Filter" dirty={dirty} groups={groups} onReset={clear} pill />
-        {sessions.length > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              haptic.selection();
-              setSelectMode((m) => !m);
-            }}
-            className="ml-auto h-10 rounded-full border border-gold/40 bg-gold/[0.08] px-4 text-[14px] font-medium text-gold outline-none transition-colors hover:bg-gold/15 active:bg-gold/20 focus-visible:ring-2 focus-visible:ring-gold-strong/50"
-          >
-            {selectMode ? "Done" : "Select"}
-          </button>
-        )}
-      </div>
+      {tab === "sessions" ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="w-full sm:w-64">
+              <SearchField
+                inputRef={inputRef}
+                value={query}
+                onChange={setQuery}
+                placeholder="Search backtest sessions"
+                pill
+              />
+            </div>
+            <FilterSortMenu label="Filter" dirty={dirty} groups={groups} onReset={clear} pill />
+            {sessions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptic.selection();
+                  setSelectMode((m) => !m);
+                }}
+                className="ml-auto h-10 rounded-full border border-gold/40 bg-gold/[0.08] px-4 text-[14px] font-medium text-gold outline-none transition-colors hover:bg-gold/15 active:bg-gold/20 focus-visible:ring-2 focus-visible:ring-gold-strong/50"
+              >
+                {selectMode ? "Done" : "Select"}
+              </button>
+            )}
+          </div>
 
-      <div className="mt-6">
-        <BacktestsView
-          sessions={sessions}
-          loading={sessionsLoading}
-          query={query}
-          sort={sort}
-          status={status}
-          strategy={strategy}
-          firm={firm}
-          windowFilter={windowFilter}
-          onClear={clear}
-          selectMode={selectMode}
-          onSelectModeChange={setSelectMode}
+          <div>
+            <BacktestsView
+              sessions={sessions}
+              loading={sessionsLoading}
+              query={query}
+              sort={sort}
+              status={status}
+              strategy={strategy}
+              firm={firm}
+              windowFilter={windowFilter}
+              onClear={clear}
+              selectMode={selectMode}
+              onSelectModeChange={setSelectMode}
+            />
+          </div>
+        </>
+      ) : tab === "payouts" ? (
+        <PayoutsRoiView
+          sessions={fullSessions}
+          onReload={reloadFullSessions}
+          onNewSession={() => lab.newSession()}
         />
-      </div>
+      ) : (
+        <FirmEdgeComparisonView
+          sessions={fullSessions}
+          onNewSession={() => lab.newSession()}
+        />
+      )}
     </div>
   );
 }

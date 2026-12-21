@@ -260,6 +260,12 @@ export interface BacktestConfig {
   replayTrade?: ReplayTradeRef;
   /** True for any throw-away replay launched from the Journal (both trade and day modes). */
   journalReplay?: boolean;
+  /** Optional user-overridden purchase cost (USD) for backtest ROI tracking. */
+  purchaseCostUsd?: number | null;
+  /** Optional user-overridden funded activation fee paid (USD). */
+  activationFeeUsd?: number | null;
+  /** Number of evaluation resets/retries paid for this run. */
+  resetsCount?: number | null;
 }
 
 /* -------------------------------- Backtest state -------------------------------- */

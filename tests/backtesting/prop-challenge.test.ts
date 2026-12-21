@@ -6,6 +6,10 @@ import {
   buildFundedAccountRulesFromEval,
   resolveFundedCandidates,
 } from "../../src/lib/prop-payout-policies.ts";
+import {
+  compareSessionAcrossFirms,
+  computePortfolioEconomics,
+} from "../../src/lib/backtesting/firm-analytics.ts";
 import { applyPropRuleOverrides, challengePatchFromPreset, presetById, PROP_FIRMS, PROP_PRESETS } from "../../src/lib/prop-presets.ts";
 import {
   buildBacktestPlans,
@@ -1261,6 +1265,165 @@ const makeTrade = (id: string, exitTime: number, grossPnl: number): SimTrade => 
     if (prevIDB === undefined) delete (globalThis as Record<string, unknown>).indexedDB;
     else (globalThis as Record<string, unknown>).indexedDB = prevIDB;
   }
+}
+
+// 14) Portfolio Purchase/Payout ROI & Counterfactual Firm Rule Edge Comparison
+{
+  const rapidFundedPreset = presetById("myfundedfutures-rapid-funded-50k")!;
+  const rapidFundedRules = propRulesFromPreset(rapidFundedPreset);
+  const rapidEvalPrice = presetById("myfundedfutures-rapid-evaluation-50k")!.listPrice!;
+
+  const lucidFlexPreset = presetById("lucid-trading-lucidflex-evaluation-25k")!;
+  const lucidFlexRules = propRulesFromPreset(lucidFlexPreset);
+  const lucidPrice = lucidFlexPreset.listPrice!;
+
+  const t1 = Date.UTC(2026, 4, 18, 14, 0, 0) / 1000;
+  const fundedSession: PersistedSession = {
+    id: "econ-funded-1",
+    config: {
+      instrumentSymbol: "NQ",
+      instruments: ["NQ"],
+      sessionName: "MFFU Funded Run",
+      accountType: "prop",
+      startingBalance: 50000,
+      currency: "USD",
+      periodStartUtc: "2026-05-01T00:00:00Z",
+      periodEndUtc: "2026-05-20T00:00:00Z",
+      timeframe: "1m",
+      propRules: rapidFundedRules,
+    },
+    status: "paused",
+    clockPosition: t1,
+    activeInstrument: "NQ",
+    trades: [makeTrade("mff1", t1, 2800)],
+    accountState: {
+      startingBalance: 50000,
+      balance: 52200,
+      equity: 52200,
+      openPnl: 0,
+      dailyPnl: 0,
+      netPnl: 2200,
+      totalTrades: 1,
+      winCount: 1,
+      lossCount: 0,
+      winRate: 1,
+      profitFactor: Infinity,
+      maxDrawdown: 0,
+      currentDrawdown: 0,
+      largestWin: 2800,
+      largestLoss: 0,
+      peakEquity: 52800,
+      stage: "funded",
+      payouts: [],
+      totalWithdrawnGross: 600,
+      totalWithdrawnNet: 540,
+      totalFirmSplitPaid: 60,
+      payoutEligibility: null,
+      drawdownThreshold: 50100,
+      drawdownRemaining: 2100,
+      floorLocked: true,
+      dailyLossRemaining: null,
+      dailyLossMode: "soft",
+      dailyLossPaused: false,
+      dailyLossPausedDate: null,
+      consistencyPct: null,
+      consistencyWarning: null,
+      tradingDays: 1,
+      targetProgressPct: null,
+      breached: false,
+      breachInfo: null,
+      passed: false,
+      passInfo: null,
+    },
+    fundedStage: {
+      promoted: true,
+      promotedAt: t1 - 3600,
+      promotedTradeIndex: 0,
+      fundedPresetId: rapidFundedPreset.id,
+      payouts: [
+        {
+          id: "po1",
+          requestedAt: t1 + 86400,
+          createdAt: Date.now(),
+          grossAmount: 600,
+          profitSplitPct: 90,
+          netPayout: 540,
+          firmShare: 60,
+          balanceBefore: 52800,
+          balanceAfter: 52200,
+          drawdownFloorAfter: 50100,
+          floorLockedAfter: true,
+          cycleTradingDays: 2,
+          cycleProfitBefore: 2800,
+        },
+      ],
+    },
+    chartSettings: {} as PersistedSession["chartSettings"],
+    drawings: {},
+    timeframe: "1m",
+    playbackSpeed: 1,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  const singleDayLucidSession: PersistedSession = {
+    id: "econ-eval-lucid",
+    config: {
+      instrumentSymbol: "MNQ",
+      instruments: ["MNQ"],
+      sessionName: "Single-Day $2.8K Run",
+      accountType: "prop",
+      startingBalance: 25000,
+      currency: "USD",
+      periodStartUtc: "2026-05-18T00:00:00Z",
+      periodEndUtc: "2026-05-29T00:00:00Z",
+      timeframe: "1m",
+      propRules: lucidFlexRules,
+      resetsCount: 1,
+    },
+    status: "paused",
+    clockPosition: t1,
+    activeInstrument: "MNQ",
+    trades: [makeTrade("lf1", t1, 2806.68)],
+    accountState: {
+      ...fundedSession.accountState,
+      startingBalance: 25000,
+      balance: 27806.68,
+      equity: 27806.68,
+      netPnl: 2806.68,
+      totalTrades: 1,
+      stage: "evaluation",
+      totalWithdrawnGross: 0,
+      totalWithdrawnNet: 0,
+      totalFirmSplitPaid: 0,
+    },
+    chartSettings: {} as PersistedSession["chartSettings"],
+    drawings: {},
+    timeframe: "1m",
+    playbackSpeed: 1,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  const econ = computePortfolioEconomics([fundedSession, singleDayLucidSession]);
+  assert.equal(econ.totalPropAccounts, 2);
+  assert.equal(econ.totalAttemptsWithResets, 3, "1 reset counted in total attempts");
+  const expectedSpend = rapidEvalPrice + lucidPrice + (lucidFlexPreset.resetFee ?? lucidPrice);
+  assert.equal(econ.totalSpentUsd, expectedSpend);
+  assert.equal(econ.totalNetPayoutsUsd, 540);
+  assert.equal(econ.fundedCount, 1);
+
+  const cmp = compareSessionAcrossFirms(singleDayLucidSession, { exactSizeOnly: true });
+  assert.ok(cmp.rows.length >= 4, "compares multiple futures firms at $25K");
+  assert.equal(cmp.currentRow?.outcome, "consistency_blocked", "LucidFlex 40% rule blocks 1-day profit");
+  assert.ok(
+    cmp.rows.some((r) => (r.outcome === "passed" || r.outcome === "funded_ready") && r.evalConsistencyPct == null),
+    "at least one competing firm with no eval consistency passes on the exact same trade",
+  );
+  assert.ok(
+    cmp.bestEdgeRow && cmp.bestEdgeRow.edgeReasons.length > 0,
+    "bestEdgeRow highlights concrete rule edge reasons",
+  );
 }
 
 console.log("prop-challenge.test.ts passed");
