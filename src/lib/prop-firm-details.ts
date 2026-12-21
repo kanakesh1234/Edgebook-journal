@@ -89,12 +89,12 @@ export const PROP_FIRM_DETAILS: Record<string, PropFirmDetails> = {
       "https://help.myfundedfutures.com/en/articles/13286542-rapid-plan-100k-a-comprehensive-look",
       "https://help.myfundedfutures.com/en/articles/13286582-rapid-plan-150k-a-comprehensive-look",
       "https://help.myfundedfutures.com/en/articles/17573707-comprehensive-look-into-redesigned-pro-plan",
-      "https://help.myfundedfutures.com/en/articles/17589665-studio-plans-a-comprehensive-guide",
+      "https://help.myfundedfutures.com/en/articles/18543937-signature-plans-a-comprehensive-guide",
       "https://help.myfundedfutures.com/en/articles/8348565-end-of-day-eod-drawdown-explained"
     ],
-    "verifiedAt": "Oct 24, 2026",
+    "verifiedAt": "Dec 21, 2026",
     "notes": [
-      "Studio plans trade micros only, so their presets don't set a contract count."
+      "Signature plans (formerly Studio #001–#003) use a static Max Loss Limit, trade micros only (5/10/20 micros), and have no daily loss limit, consistency rule, or minimum trading days."
     ],
     "missingDisclosures": [
       "News trading, weekend holding, and scaling tiers vary by plan — verify against firm docs."
@@ -778,6 +778,36 @@ export const PRESET_EXTRAS: Record<string, PresetExtraMeta> = {
   },
   "myfundedfutures-pro-one-day-evaluation-50k": {
     "mc": "3"
+  },
+  "myfundedfutures-studio-001-evaluation-10k": {
+    "mc": "10 micros only",
+    "lp": 140,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "myfundedfutures-studio-001-funded-10k": {
+    "mc": "10 micros only"
+  },
+  "myfundedfutures-studio-002-evaluation-20k": {
+    "mc": "20 micros only",
+    "lp": 280,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "myfundedfutures-studio-002-funded-20k": {
+    "mc": "20 micros only"
+  },
+  "myfundedfutures-studio-003-evaluation-5k": {
+    "mc": "5 micros only",
+    "lp": 75,
+    "bm": "one_time",
+    "af": 0,
+    "vc": "Dec 21, 2026"
+  },
+  "myfundedfutures-studio-003-funded-5k": {
+    "mc": "5 micros only"
   },
   "lucid-trading-lucidpro-evaluation-25k": {
     "mc": "2",

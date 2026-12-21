@@ -19,7 +19,6 @@ import {
   FlaskIcon,
   LogoutIcon,
   PlusIcon,
-  RouteIcon,
   SettingsIcon,
   SparklesIcon,
   TrendingUpIcon,
@@ -28,16 +27,11 @@ import {
 import { useUi } from "@/lib/ui-store";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { cn } from "@/lib/utils";
-import { LessonsIcon } from "@/components/lessons/lessons-icon";
-import { FeedIcon } from "@/components/feed/feed-icons";
 
 export const NAV_ITEMS = [
   { href: "/dashboard", label: "Home", short: "Home", icon: ChartLineIcon, blurb: "Equity, risk and today" },
-  { href: "/feed", label: "Feed", short: "Feed", icon: FeedIcon, blurb: "Swipe through charts, replays and lessons" },
-  { href: "/lessons", label: "Lessons", short: "Lessons", icon: LessonsIcon, blurb: "Your written playbook" },
-  { href: "/journal", label: "Journal", short: "Journal", icon: BookOpenIcon, blurb: "Every trade, reviewed" },
-  { href: "/progress", label: "Analytics", short: "Stats", icon: TrendingUpIcon, blurb: "Overview, behaviour and prop stats" },
-  { href: "/practice", label: "Practise", short: "Practise", icon: RouteIcon, blurb: "Daily reps and the Matrix" },
+  { href: "/journal", label: "Journal", short: "Journal", icon: BookOpenIcon, blurb: "Trades, lessons and study feed" },
+  { href: "/progress", label: "Analytics", short: "Stats", icon: TrendingUpIcon, blurb: "Overview, behaviour, prop and practise" },
   { href: "/lab", label: "Trading Lab", short: "Lab", icon: FlaskIcon, blurb: "Accounts, fees and playbook" },
   { href: "/backtesting", label: "Backtesting", short: "Replay", icon: CandlestickIcon, blurb: "Market replay and sessions" },
   { href: "/friends", label: "Friends", short: "Friends", icon: UserIcon, blurb: "Compete and compare" },
@@ -45,11 +39,19 @@ export const NAV_ITEMS = [
 
 type NavItem = (typeof NAV_ITEMS)[number];
 
-const TAB_HREFS = ["/dashboard", "/feed", "/journal", "/practice"] as const;
+const TAB_HREFS = ["/dashboard", "/journal", "/progress", "/backtesting"] as const;
 const TAB_ITEMS = TAB_HREFS.map((h) => NAV_ITEMS.find((i) => i.href === h)!);
 const MORE_ITEMS = NAV_ITEMS.filter((i) => !(TAB_HREFS as readonly string[]).includes(i.href));
 
-const isActive = (pathname: string, href: string) => pathname.startsWith(href);
+const isActive = (pathname: string, href: string) => {
+  if (href === "/journal") {
+    return pathname.startsWith("/journal") || pathname.startsWith("/lessons") || pathname.startsWith("/feed");
+  }
+  if (href === "/progress") {
+    return pathname.startsWith("/progress") || pathname.startsWith("/practice");
+  }
+  return pathname.startsWith(href);
+};
 
 function useDisplayName() {
   const user = useApp((s) => s.user);
@@ -212,8 +214,6 @@ function NavLink({
 export function Sidebar() {
   const pathname = usePathname();
   const reduce = useReducedMotion();
-  const user = useApp((s) => s.user);
-  const displayName = useDisplayName();
   const openNewEntry = useUi((s) => s.openNewEntry);
   const collapsed = useUi((s) => s.sidebarCollapsed);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
@@ -290,25 +290,14 @@ export function Sidebar() {
       </div>
 
       <div className={cn("border-t border-line p-4", collapsed && "flex flex-col items-center gap-2 p-2")}>
-        <div className={cn("flex items-center justify-between pb-3", collapsed && "flex-col gap-2 pb-1")}>
+        <div className={cn("flex items-center justify-between", collapsed && "flex-col gap-2")}>
           <SettingsGear />
           <div className={cn("flex items-center gap-1.5", collapsed && "flex-col")}>
             <BalancePrivacyToggle className="h-10 w-10 rounded-xl" />
             <ThemeToggle className="h-10 w-10 rounded-xl" />
+            <SignOutButton className="h-10 w-10 rounded-xl" />
           </div>
         </div>
-        {!collapsed ? (
-          <div className="flex items-center gap-3">
-            <Avatar />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-ink">{displayName}</p>
-              <p className="truncate text-[11px] text-faint">{user?.email}</p>
-            </div>
-            <SignOutButton />
-          </div>
-        ) : (
-          <SignOutButton className="h-10 w-10 rounded-xl" />
-        )}
       </div>
     </aside>
   );
@@ -470,7 +459,15 @@ export function TabletRail() {
 export function MobileTopBar({ title }: { title?: string }) {
   const pathname = usePathname();
   const current = NAV_ITEMS.find((i) => isActive(pathname, i.href));
-  const heading = title ?? current?.label ?? (pathname.startsWith("/settings") ? "Settings" : "Edgebook");
+  const heading =
+    title ??
+    (pathname.startsWith("/lessons")
+      ? "Lessons"
+      : pathname.startsWith("/feed")
+        ? "Feed"
+        : pathname.startsWith("/practice")
+          ? "Practise"
+          : current?.label ?? (pathname.startsWith("/settings") ? "Settings" : "Edgebook"));
   const [menuOpen, setMenuOpen] = useState(false);
   const minatoOpen = useUi((s) => s.minatoOpen);
   const setMinatoOpen = useUi((s) => s.setMinatoOpen);
@@ -678,7 +675,7 @@ export function BottomTabs() {
   const pathname = usePathname();
   const openNewEntry = useUi((s) => s.openNewEntry);
   const isNoSetupToday = useIsNoSetupToday();
-  const [home, feed, journal, practice] = TAB_ITEMS;
+  const [home, journal, analytics, replay] = TAB_ITEMS;
 
   return (
     <nav
@@ -686,7 +683,7 @@ export function BottomTabs() {
       className="fixed inset-x-0 bottom-0 z-40 grid h-[var(--tabbar-h)] grid-cols-5 border-t border-line bg-surface/90 pb-[var(--safe-bottom)] pl-[var(--safe-left)] pr-[var(--safe-right)] backdrop-blur-xl dark:border-line-strong/75 dark:bg-surface/94 md:hidden"
     >
       <TabLink item={home} active={isActive(pathname, home.href)} />
-      <TabLink item={feed} active={isActive(pathname, feed.href)} />
+      <TabLink item={journal} active={isActive(pathname, journal.href)} />
 
       <div className="relative flex items-start justify-center">
         <button
@@ -704,8 +701,8 @@ export function BottomTabs() {
         </button>
       </div>
 
-      <TabLink item={journal} active={isActive(pathname, journal.href)} />
-      <TabLink item={practice} active={isActive(pathname, practice.href)} />
+      <TabLink item={analytics} active={isActive(pathname, analytics.href)} />
+      <TabLink item={replay} active={isActive(pathname, replay.href)} />
     </nav>
   );
 }

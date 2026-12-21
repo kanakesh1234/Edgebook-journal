@@ -5,7 +5,8 @@
 /*  hard-coded UTC-4 or UTC-5 offset.                                  */
 /* ------------------------------------------------------------------ */
 
-import { TRADING_TZ, zonedToUtc } from '../../tz';
+import { formatNyTime24, sessionDateOf, TRADING_TZ, zonedToUtc } from '../../tz';
+import type { AccountSessionClock } from '../../types';
 
 /**
  * Given a date key (YYYY-MM-DD), find the next valid trading day.
@@ -110,6 +111,20 @@ export function utcToNyDateKey(utcEpochSec: number): string {
     if (part.type !== 'literal') p[part.type] = part.value;
   }
   return `${p.year}-${p.month}-${p.day}`;
+}
+
+/**
+ * Map a UTC epoch timestamp to its prop-rule trading session date key (YYYY-MM-DD).
+ * Respects `sessionClock` ("calendar", "futures" 6pm ET rollover, or "cfd" 5pm ET rollover).
+ */
+export function utcToSessionDateKey(
+  utcEpochSec: number,
+  clock: AccountSessionClock = 'calendar',
+): string {
+  const nyDate = utcToNyDateKey(utcEpochSec);
+  if (!clock || clock === 'calendar') return nyDate;
+  const hhmm = formatNyTime24(new Date(utcEpochSec * 1000));
+  return sessionDateOf(nyDate, hhmm, clock);
 }
 
 /**

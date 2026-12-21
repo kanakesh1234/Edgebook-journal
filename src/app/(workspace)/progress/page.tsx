@@ -39,6 +39,7 @@ import { StrategiesView } from "@/components/progress/strategies-view";
 import { WhatIfView } from "@/components/progress/what-if-view";
 import { MarketContextView } from "@/components/progress/market-context-view";
 import { ExecutionMemoryView } from "@/components/progress/execution-memory-view";
+import PracticePage from "@/app/(workspace)/practice/page";
 import {
   DEFAULT_ANALYTICS_FILTER,
   isAnalyticsFiltered,
@@ -58,6 +59,7 @@ const TABS: { id: ProgressTabId; label: string }[] = [
   { id: "discipline", label: "Discipline" },
   { id: "prop", label: "Prop" },
   { id: "strategies", label: "Strategies" },
+  { id: "practice", label: "Practise" },
 ];
 
 const VALID_TABS = new Set<string>(TABS.map((t) => t.id));
@@ -323,8 +325,8 @@ export default function ProgressPage() {
         </div>
       )}
 
-      {/* Clean Empty State when < 10 real trades and not previewing (except Prop, Context, Execution, and Strategies with replay sessions) */}
-      {isLowData && !previewSample && tab !== "prop" && tab !== "context" && tab !== "execution" && !(tab === "strategies" && replaySessions.length > 0) ? (
+      {/* Clean Empty State when < 10 real trades and not previewing (except Prop, Context, Execution, Practise, and Strategies with replay sessions) */}
+      {isLowData && !previewSample && tab !== "prop" && tab !== "context" && tab !== "execution" && tab !== "practice" && !(tab === "strategies" && replaySessions.length > 0) ? (
         <section className="panel mx-auto max-w-xl px-6 py-14 text-center sm:px-12">
           <div className="relative mx-auto grid w-fit place-items-center">
             <Ring value={scopedEntries.length / MIN_TRADES_THRESHOLD} size={112} stroke={9} />
@@ -348,7 +350,7 @@ export default function ProgressPage() {
         </section>
       ) : (
         <div className="space-y-5">
-          {tab !== "prop" && (
+          {tab !== "prop" && tab !== "practice" && (
             <ProgressFilterBar
               entries={activeEntries}
               replaySessions={replaySessions}
@@ -359,7 +361,7 @@ export default function ProgressPage() {
             />
           )}
 
-          {tab !== "prop" && filteredEntries.length === 0 && filteredReplaySessions.length === 0 && isAnalyticsFiltered(filter) ? (
+          {tab !== "prop" && tab !== "practice" && filteredEntries.length === 0 && filteredReplaySessions.length === 0 && isAnalyticsFiltered(filter) ? (
             <section className="panel px-6 py-14 text-center">
               <h2 className="text-[22px] font-semibold tracking-[-0.025em] text-ink">No matching trades</h2>
               <div className="mt-6">
@@ -777,6 +779,8 @@ export default function ProgressPage() {
                     currency={settings.currency}
                   />
                 )}
+
+                {tab === "practice" && <PracticePage />}
               </motion.div>
             </AnimatePresence>
           )}

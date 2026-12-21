@@ -169,12 +169,12 @@ const RAW_PRESETS: RawPreset[] = [
   {"id":"myfundedfutures-pro-funded-100k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Pro","ph":"Funded","k":"funded","sz":"$100K","sb":100000,"ml":3000.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1},
   {"id":"myfundedfutures-pro-funded-150k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Pro","ph":"Funded","k":"funded","sz":"$150K","sb":150000,"ml":4500.0,"dm":"dynamic","tb":"eod","ld":100,"plf":1},
   {"id":"myfundedfutures-pro-one-day-evaluation-50k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Pro One Day","ph":"Evaluation","k":"evaluation","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","pt":4000.0,"tb":"eod","ld":100,"md":1},
-  {"id":"myfundedfutures-studio-001-evaluation-10k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Studio #001","ph":"Evaluation","k":"evaluation","sz":"$10K","sb":10000,"ml":500.0,"dm":"static","pt":1000.0},
-  {"id":"myfundedfutures-studio-001-funded-10k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Studio #001","ph":"Funded","k":"funded","sz":"$10K","sb":10000,"ml":500.0,"dm":"static"},
-  {"id":"myfundedfutures-studio-002-evaluation-20k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Studio #002","ph":"Evaluation","k":"evaluation","sz":"$20K","sb":20000,"ml":1000.0,"dm":"static","pt":2000.0},
-  {"id":"myfundedfutures-studio-002-funded-20k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Studio #002","ph":"Funded","k":"funded","sz":"$20K","sb":20000,"ml":1000.0,"dm":"static"},
-  {"id":"myfundedfutures-studio-003-evaluation-5k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Studio #003","ph":"Evaluation","k":"evaluation","sz":"$5K","sb":5000,"ml":250.0,"dm":"static","pt":500.0},
-  {"id":"myfundedfutures-studio-003-funded-5k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Studio #003","ph":"Funded","k":"funded","sz":"$5K","sb":5000,"ml":250.0,"dm":"static"},
+  {"id":"myfundedfutures-studio-001-evaluation-10k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Signature","ph":"Evaluation","k":"evaluation","sz":"$10K","sb":10000,"ml":500.0,"dm":"static","pt":1000.0},
+  {"id":"myfundedfutures-studio-001-funded-10k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Signature","ph":"Funded","k":"funded","sz":"$10K","sb":10000,"ml":500.0,"dm":"static"},
+  {"id":"myfundedfutures-studio-002-evaluation-20k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Signature","ph":"Evaluation","k":"evaluation","sz":"$20K","sb":20000,"ml":1000.0,"dm":"static","pt":2000.0},
+  {"id":"myfundedfutures-studio-002-funded-20k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Signature","ph":"Funded","k":"funded","sz":"$20K","sb":20000,"ml":1000.0,"dm":"static"},
+  {"id":"myfundedfutures-studio-003-evaluation-5k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Signature","ph":"Evaluation","k":"evaluation","sz":"$5K","sb":5000,"ml":250.0,"dm":"static","pt":500.0},
+  {"id":"myfundedfutures-studio-003-funded-5k","f":"myfundedfutures","fn":"MyFundedFutures","m":"futures","sc":"futures","pl":"Signature","ph":"Funded","k":"funded","sz":"$5K","sb":5000,"ml":250.0,"dm":"static"},
   {"id":"lucid-trading-lucidpro-evaluation-25k","f":"lucid-trading","fn":"Lucid Trading","m":"futures","sc":"futures","pl":"LucidPro","ph":"Evaluation","k":"evaluation","sz":"$25K","sb":25000,"ml":1000.0,"dm":"dynamic","pt":1250.0,"tb":"eod","ld":100,"dl":600.0,"dlo":1,"md":1},
   {"id":"lucid-trading-lucidpro-evaluation-50k","f":"lucid-trading","fn":"Lucid Trading","m":"futures","sc":"futures","pl":"LucidPro","ph":"Evaluation","k":"evaluation","sz":"$50K","sb":50000,"ml":2000.0,"dm":"dynamic","pt":3000.0,"tb":"eod","ld":100,"dl":1200.0,"dlo":1,"md":1},
   {"id":"lucid-trading-lucidpro-evaluation-100k","f":"lucid-trading","fn":"Lucid Trading","m":"futures","sc":"futures","pl":"LucidPro","ph":"Evaluation","k":"evaluation","sz":"$100K","sb":100000,"ml":3000.0,"dm":"dynamic","pt":6000.0,"tb":"eod","ld":100,"dl":1800.0,"dlo":1,"md":1},
@@ -1062,20 +1062,35 @@ const BASE_PROP_FIRMS: PropFirmMeta[] = PROP_FIRMS.map((f) => ({ ...f }));
 export function applyPropRuleOverrides(
   presetOverrides: Record<string, PropPresetOverride> = {},
   firmVerifiedAt: Record<string, string> = {},
+  addedPresets: PropPreset[] = [],
+  firmNotes: Record<string, string[]> = {},
 ): void {
   const baseById = new Map(BASE_PROP_PRESETS.map((p) => [p.id, p]));
-  for (let i = 0; i < PROP_PRESETS.length; i++) {
-    const base = baseById.get(PROP_PRESETS[i].id);
-    if (!base) continue;
+  PROP_PRESETS.length = 0;
+  for (const base of BASE_PROP_PRESETS) {
     const patch = presetOverrides[base.id];
-    Object.assign(PROP_PRESETS[i], base, patch ?? {});
+    PROP_PRESETS.push(patch ? { ...base, ...patch, id: base.id } : { ...base });
   }
+  const seenIds = new Set(PROP_PRESETS.map((p) => p.id));
+  for (const added of addedPresets) {
+    if (!added?.id || baseById.has(added.id) || seenIds.has(added.id)) continue;
+    const patch = presetOverrides[added.id];
+    PROP_PRESETS.push(patch ? { ...added, ...patch, id: added.id } : { ...added });
+    seenIds.add(added.id);
+  }
+
   const baseFirmById = new Map(BASE_PROP_FIRMS.map((f) => [f.id, f]));
   for (let i = 0; i < PROP_FIRMS.length; i++) {
     const base = baseFirmById.get(PROP_FIRMS[i].id);
     if (!base) continue;
     const nextVerified = firmVerifiedAt[base.id];
-    Object.assign(PROP_FIRMS[i], base, nextVerified ? { verifiedAt: nextVerified } : {});
+    const nextNotes = firmNotes[base.id];
+    Object.assign(
+      PROP_FIRMS[i],
+      base,
+      nextVerified ? { verifiedAt: nextVerified } : {},
+      nextNotes && nextNotes.length > 0 ? { notes: nextNotes } : {},
+    );
   }
 }
 

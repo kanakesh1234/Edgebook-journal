@@ -1,5 +1,5 @@
 import type { PropPreset, PropFirmMeta } from "../prop-presets";
-import { firmMetaById, presetById } from "../prop-presets";
+import { firmMetaById, presetById, presetsForFirm } from "../prop-presets";
 import { resolveInstrumentSpec } from "./instruments";
 import type { BacktestConfig, BacktestStatus, PropAccountRules } from "./types";
 import { formatMoney } from "../format";
@@ -312,6 +312,114 @@ export function formatPropRulesSummaryLine(
 
 export function isChallengeFailedStatus(status: BacktestStatus): boolean {
   return status === "failed" || status === "breached";
+}
+
+export interface BacktestPlanGroup {
+  key: string;
+  label: string;
+  presets: PropPreset[];
+  allVariants: PropPreset[];
+  addonPresets: PropPreset[];
+}
+
+const LATER_STAGE_PLAN_RE = /\b(Phase\s*[2-9]|Step\s*[2-9]|Verification)\b/i;
+const CONSISTENCY_ADDON_PLAN_RE = /\s*\(\d+%\s+consistency(?:\s+add-on)?\)\s*$/i;
+const DRAWDOWN_SUFFIX_RE = /\s+(?:EOD|Intraday|Trailing|Static)$/i;
+const DRAWDOWN_PAREN_RE = /\s+\((?:EOD|Intraday|Trailing|Static)\)$/i;
+const PURE_DRAWDOWN_PLAN_RE = /^(?:EOD|Intraday|Option\s*\d+\s*\((?:Trailing|EOD)\))$/i;
+
+function stripConsAndPhase(planName: string): string {
+  return planName
+    .trim()
+    .replace(CONSISTENCY_ADDON_PLAN_RE, "")
+    .replace(/\s+(Phase\s*1|Step\s*1|Challenge)\s*$/i, "")
+    .trim();
+}
+
+function stripDrawdownVariant(name: string): string {
+  if (PURE_DRAWDOWN_PLAN_RE.test(name)) return "Standard";
+  return name.replace(DRAWDOWN_PAREN_RE, "").replace(DRAWDOWN_SUFFIX_RE, "").trim();
+}
+
+/**
+ * Group a firm's presets into clean Backtesting plan choices with exact account sizes.
+ * - Starts at the evaluation (or instant-funded when no evaluation exists) stage.
+ * - Merges drawdown-type variants (e.g. "LucidDaily EOD" + "LucidDaily Intraday" -> "LucidDaily",
+ *   "Quick Pay EOD" + "Quick Pay Intraday" -> "Quick Pay", "Apex EOD" + "Apex Intraday" -> "Standard")
+ *   since EOD vs Trailing vs Static is a rule, not a separate plan.
+ * - Excludes consistency add-on variants from Plan pills (stored in `addonPresets`).
+ */
+export function buildBacktestPlans(firmId: string): BacktestPlanGroup[] {
+  const all = presetsForFirm(firmId);
+  if (all.length === 0) return [];
+
+  const eligible = all.filter((p) => !LATER_STAGE_PLAN_RE.test(p.planName));
+
+  // Count distinct stripped names per drawdown-stripped base so we collapse any pair
+  // sharing a base name across drawdown modes (e.g. Foo EOD + Foo Intraday, or Foo + Foo EOD).
+  const rawNamesByBase = new Map<string, Set<string>>();
+  for (const p of eligible) {
+    if (CONSISTENCY_ADDON_PLAN_RE.test(p.planName)) continue;
+    const stepClean = stripConsAndPhase(p.planName);
+    const ddClean = stripDrawdownVariant(stepClean);
+    const set = rawNamesByBase.get(ddClean) ?? new Set<string>();
+    set.add(stepClean.toLowerCase());
+    rawNamesByBase.set(ddClean, set);
+  }
+
+  const resolvePlanLabel = (planName: string): string => {
+    const stepClean = stripConsAndPhase(planName);
+    if (PURE_DRAWDOWN_PLAN_RE.test(stepClean)) return "Standard";
+    const ddClean = stripDrawdownVariant(stepClean);
+    if (ddClean !== stepClean && (rawNamesByBase.get(ddClean)?.size ?? 0) > 1) {
+      return ddClean;
+    }
+    return stepClean;
+  };
+
+  const grouped = new Map<string, { base: PropPreset[]; addons: PropPreset[] }>();
+  for (const p of eligible) {
+    const isAddon = CONSISTENCY_ADDON_PLAN_RE.test(p.planName);
+    const label = resolvePlanLabel(p.planName);
+    const bucket = grouped.get(label) ?? { base: [], addons: [] };
+    if (isAddon) bucket.addons.push(p);
+    else bucket.base.push(p);
+    grouped.set(label, bucket);
+  }
+
+  const out: BacktestPlanGroup[] = [];
+  for (const [label, bucket] of grouped.entries()) {
+    const source = bucket.base.length > 0 ? bucket.base : bucket.addons;
+    const evals = source.filter((p) => p.accountKind === "evaluation");
+    const chosen = evals.length > 0 ? evals : source.filter((p) => p.planTrack === "instant");
+    if (chosen.length === 0) continue;
+
+    // For each startingBalance, pick a canonical default preset:
+    // prefer exact planName match over drawdown-suffixed variants, and prefer EOD over live trailing.
+    const byBalance = new Map<number, PropPreset>();
+    const rank = (p: PropPreset): number => {
+      const exactMatch = stripConsAndPhase(p.planName).toLowerCase() === label.toLowerCase() ? 0 : 2;
+      const ddRank = p.drawdownMode === "static" ? 0 : p.trailingBasis === "eod" ? 0 : 1;
+      return exactMatch + ddRank;
+    };
+    for (const p of chosen) {
+      const existing = byBalance.get(p.startingBalance);
+      if (!existing || rank(p) < rank(existing)) {
+        byBalance.set(p.startingBalance, p);
+      }
+    }
+    const sorted = [...byBalance.values()].sort((a, b) => a.startingBalance - b.startingBalance);
+    const allVariants = [...chosen].sort((a, b) => a.startingBalance - b.startingBalance);
+
+    const addonEvals = bucket.addons.filter((p) => p.accountKind === "evaluation");
+    const addonChosen =
+      addonEvals.length > 0 ? addonEvals : bucket.addons.filter((p) => p.planTrack === "instant");
+    const sortedAddons = [...addonChosen].sort((a, b) => a.startingBalance - b.startingBalance);
+
+    out.push({ key: label, label, presets: sorted, allVariants, addonPresets: sortedAddons });
+  }
+
+  return out;
 }
 
 export type BufferHealthTone = "normal" | "warn" | "crit";

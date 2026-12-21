@@ -6,7 +6,13 @@
 /*  daily loss limits, min trading days, consistency checks, and pass. */
 /* ------------------------------------------------------------------ */
 
-import type { DailyLossMode, TrailingBasis } from '../../types';
+import type {
+  AccountSessionClock,
+  ConsistencyBasis,
+  ConsistencyScope,
+  DailyLossMode,
+  TrailingBasis,
+} from '../../types';
 import type { AccountType, DrawdownMode, ConsistencyRule } from '../types';
 import type { SimTrade } from './order-engine';
 
@@ -37,6 +43,8 @@ export interface AccountState {
   dailyLossPausedDate: string | null;
   consistencyPct: number | null;
   consistencyWarning: string | null;
+  consistencyViolated?: boolean;
+  consistencyMoreProfitNeeded?: number | null;
   tradingDays: number;
   targetProgressPct: number | null;
   breached: boolean;
@@ -73,6 +81,10 @@ export interface AccountConfig {
   profitTarget?: number | null;
   minTradingDays?: number | null;
   consistencyRule: ConsistencyRule | null;
+  consistencyScope?: ConsistencyScope | null;
+  consistencyBasis?: ConsistencyBasis | null;
+  consistencyExactIsOver?: boolean;
+  sessionClock?: AccountSessionClock;
   /** When true, user chose "Keep trading (funded simulation)" after passing, so pass won't re-trigger. */
   fundedContinuation?: boolean;
 }
@@ -143,30 +155,85 @@ export class AccountTracker {
 
   private computeConsistency(equity: number): {
     pct: number | null;
+    isOver: boolean;
+    violated: boolean;
+    moreProfitNeeded: number | null;
     warning: string | null;
   } {
     const rule = this._config.consistencyRule;
-    if (!rule?.enabled || this._config.accountType !== 'prop') {
-      return { pct: null, warning: null };
+    if (!rule?.enabled || this._config.accountType !== 'prop' || rule.maxDailyProfitPct <= 0) {
+      return { pct: null, isOver: false, violated: false, moreProfitNeeded: null, warning: null };
     }
-    const totalProfit = equity - this._config.startingBalance;
-    if (totalProfit <= 0) return { pct: 0, warning: null };
 
+    const totalProfit = equity - this._config.startingBalance;
     // Include open unrealized P&L on current active day if present
     const dailyTotals = new Map<string, number>(this._dailyPnlByDate);
-    if (this._currentDate && this._openPnl !== 0) {
-      dailyTotals.set(this._currentDate, (dailyTotals.get(this._currentDate) ?? 0) + this._openPnl);
+    if (this._openPnl !== 0) {
+      const key = this._currentDate || '__current__';
+      dailyTotals.set(key, (dailyTotals.get(key) ?? 0) + this._openPnl);
     }
-    const maxDayProfit = Math.max(0, ...dailyTotals.values());
-    const pct = (maxDayProfit / totalProfit) * 100;
+    const bestDayProfit = Math.max(0, ...dailyTotals.values());
     const limit = rule.maxDailyProfitPct;
-    const target = this._config.profitTarget;
-    const nearTarget = target && target > 0 ? totalProfit >= target * 0.75 : totalProfit > 0;
-    const warning =
-      pct > limit + 1e-6 && nearTarget
-        ? `Best day is ${pct.toFixed(0)}% of net profit (limit ${limit}%)`
-        : null;
-    return { pct, warning };
+    const exactIsOver = Boolean(this._config.consistencyExactIsOver);
+    const basis: ConsistencyBasis = this._config.consistencyBasis ?? 'total_profit';
+    const scope: ConsistencyScope = this._config.consistencyScope ?? 'pass';
+    const target = this._config.profitTarget ?? null;
+
+    if (bestDayProfit <= 0) {
+      return { pct: 0, isOver: false, violated: false, moreProfitNeeded: 0, warning: null };
+    }
+
+    if (basis !== 'profit_target' && totalProfit <= 0) {
+      return { pct: 0, isOver: false, violated: false, moreProfitNeeded: null, warning: null };
+    }
+
+    const denominator =
+      basis === 'profit_target' && target != null && target > 0
+        ? Math.max(target, Math.max(0, totalProfit))
+        : totalProfit;
+
+    if (denominator <= 0) {
+      return { pct: 0, isOver: false, violated: false, moreProfitNeeded: null, warning: null };
+    }
+
+    const pct = (bestDayProfit / denominator) * 100;
+    const isOver = exactIsOver ? pct >= limit - 1e-9 : pct > limit + 1e-9;
+
+    let moreProfitNeeded = 0;
+    if (isOver) {
+      const requiredTotal = bestDayProfit / (limit / 100);
+      const rawGap = Math.max(0, requiredTotal - totalProfit);
+      moreProfitNeeded = rawGap > 0 ? Math.ceil(rawGap * 100) / 100 : (exactIsOver ? 0.01 : 0);
+    }
+
+    const hasTarget = target != null && target > 0;
+    const targetReached = hasTarget ? totalProfit >= target : totalProfit > 0;
+    const nearTarget = hasTarget ? totalProfit >= target * 0.75 : totalProfit > 0;
+    const maxDayAtTarget = hasTarget ? target * (limit / 100) : 0;
+    const exceededTargetDayBudget = hasTarget
+      ? (exactIsOver ? bestDayProfit >= maxDayAtTarget - 1e-9 : bestDayProfit > maxDayAtTarget + 1e-9)
+      : false;
+
+    const violated = isOver && (targetReached || exceededTargetDayBudget || !hasTarget);
+    const shouldWarn = isOver && (nearTarget || exceededTargetDayBudget || targetReached);
+
+    let warning: string | null = null;
+    if (shouldWarn) {
+      const basisLabel = basis === 'profit_target' && !targetReached ? 'target' : 'net profit';
+      if (targetReached && scope !== 'payout' && moreProfitNeeded > 0) {
+        warning = `Best day is ${pct.toFixed(0)}% of ${basisLabel} (limit ${limit}%) — need ${fmtUsd(moreProfitNeeded)} more profit to pass`;
+      } else {
+        warning = `Best day is ${pct.toFixed(0)}% of ${basisLabel} (limit ${limit}%)`;
+      }
+    }
+
+    return {
+      pct,
+      isOver,
+      violated,
+      moreProfitNeeded: isOver ? moreProfitNeeded : 0,
+      warning,
+    };
   }
 
   /** Sync current NY calendar date so daily P&L resets and EOD trailing high-water mark locks at session rollover. */
@@ -231,7 +298,12 @@ export class AccountTracker {
       }
     }
 
-    const { pct: consistencyPct, warning: consistencyWarning } = this.computeConsistency(equity);
+    const {
+      pct: consistencyPct,
+      violated: consistencyViolated,
+      moreProfitNeeded: consistencyMoreProfitNeeded,
+      warning: consistencyWarning,
+    } = this.computeConsistency(equity);
     const targetProgressPct =
       this._config.accountType === 'prop' &&
       this._config.profitTarget &&
@@ -265,6 +337,8 @@ export class AccountTracker {
       dailyLossPausedDate: this._dailyLossPausedDate,
       consistencyPct,
       consistencyWarning,
+      consistencyViolated,
+      consistencyMoreProfitNeeded,
       tradingDays: this._tradingDates.size,
       targetProgressPct,
       breached: this._breached,
@@ -366,20 +440,24 @@ export class AccountTracker {
       }
     }
 
-    // 3) Profit target reached + minimum trading days met -> challenge PASSED
+    // 3) Profit target reached + minimum trading days met + consistency satisfied -> challenge PASSED
     if (!this._passed && !this._fundedContinuation && this._config.profitTarget && this._config.profitTarget > 0) {
       const netProfit = equity - this._config.startingBalance;
       const minDaysReq = this._config.minTradingDays ?? 0;
       if (netProfit >= this._config.profitTarget && this._tradingDates.size >= minDaysReq) {
-        const { warning } = this.computeConsistency(equity);
-        this._passed = true;
-        this._passInfo = {
-          time,
-          equity,
-          profit: netProfit,
-          tradingDays: this._tradingDates.size,
-          consistencyWarning: warning,
-        };
+        const consistency = this.computeConsistency(equity);
+        const scope = this._config.consistencyScope ?? 'pass';
+        const consistencyBlocksPass = scope !== 'payout' && consistency.isOver;
+        if (!consistencyBlocksPass) {
+          this._passed = true;
+          this._passInfo = {
+            time,
+            equity,
+            profit: netProfit,
+            tradingDays: this._tradingDates.size,
+            consistencyWarning: consistency.warning,
+          };
+        }
       }
     }
   }

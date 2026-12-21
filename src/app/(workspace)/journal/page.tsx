@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useApp, persistFailedSince } from "@/lib/store";
 import { strategyColor } from "@/lib/strategies";
 import { buildFirmFilterOptions } from "@/components/lab/lab-model";
@@ -36,6 +36,22 @@ import {
 } from "@/components/journal/journal-model";
 import { cn } from "@/lib/utils";
 import { TerminalBridge } from "@/components/journal/terminal-bridge";
+import LessonsPage from "@/app/(workspace)/lessons/page";
+import { FeedScreen } from "@/components/feed/feed-screen";
+
+type JournalSection = "journal" | "lessons" | "feed";
+const JOURNAL_TABS: { id: JournalSection; label: string }[] = [
+  { id: "journal", label: "Journal" },
+  { id: "lessons", label: "Lessons" },
+  { id: "feed", label: "Feed" },
+];
+const VALID_JOURNAL_TABS = new Set<string>(JOURNAL_TABS.map((t) => t.id));
+
+function parseJournalTabParam(): JournalSection {
+  if (typeof window === "undefined") return "journal";
+  const raw = new URLSearchParams(window.location.search).get("tab")?.toLowerCase() ?? "";
+  return VALID_JOURNAL_TABS.has(raw) ? (raw as JournalSection) : "journal";
+}
 
 const VIEW_KEY = "edgebook.journal.view";
 
@@ -59,6 +75,8 @@ export default function JournalPage() {
   );
 
   // ── view state ────────────────────────────────────────────────
+  const reduce = useReducedMotion();
+  const [section, setSectionState] = useState<JournalSection>("journal");
   const [view, setViewState] = useState<ViewMode>("list");
   const [lens, setLens] = useState<Lens>({ kind: "all" });
   const [path, setPathState] = useState(""); // "" | YYYY | YYYY-MM | YYYY-MM-DD
@@ -74,6 +92,31 @@ export default function JournalPage() {
   const [reviewWeek, setReviewWeek] = useState(() => mondayOf(todayKey()));
   const [reviewMonth, setReviewMonth] = useState(() => monthOf(todayKey()));
   const [returnTo, setReturnTo] = useState<"weekly" | "monthly" | null>(null);
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      setSectionState(parseJournalTabParam());
+    };
+    syncFromUrl();
+    window.addEventListener("popstate", syncFromUrl);
+    return () => window.removeEventListener("popstate", syncFromUrl);
+  }, []);
+
+  const setSection = useCallback((next: JournalSection) => {
+    haptic.selection();
+    setSectionState(next);
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (next === "journal") params.delete("tab");
+      else params.set("tab", next);
+      const qs = params.toString();
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${window.location.pathname}${qs ? `?${qs}` : ""}`,
+      );
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -310,6 +353,7 @@ export default function JournalPage() {
 
   // ── keyboard ──────────────────────────────────────────────────
   useEffect(() => {
+    if (section !== "journal") return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable;
@@ -321,7 +365,7 @@ export default function JournalPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectMode, viewingId, editing, deleting, moving, path, filtered, exitSelect, setPath]);
+  }, [section, selectMode, viewingId, editing, deleting, moving, path, filtered, exitSelect, setPath]);
 
   // ── review sheet ──────────────────────────────────────────────
   const viewing = entries.find((e) => e.id === viewingId) ?? null;
@@ -394,7 +438,40 @@ export default function JournalPage() {
   }
 
   return (
-    <div ref={rootRef} className="flex min-h-[calc(100dvh-4rem)]" style={{ "--tb": `${tbH}px` } as CSSProperties}>
+    <div className="space-y-4">
+      {/* Top rail switching between Journal, Lessons, and Feed */}
+      <div className="apple pt-1">
+        <nav aria-label="Journal sections" className="ap-dock ap-glass no-scrollbar">
+          {JOURNAL_TABS.map((t) => {
+            const active = section === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => setSection(t.id)}
+                className={cn(active ? "text-on-gold" : "text-muted hover:text-ink")}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="journal-section-pill"
+                    transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 36 }}
+                    className="ap-thumb"
+                  />
+                )}
+                <span className="relative z-10">{t.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {section === "lessons" ? (
+        <LessonsPage />
+      ) : section === "feed" ? (
+        <FeedScreen />
+      ) : (
+        <div ref={rootRef} className="flex min-h-[calc(100dvh-4rem)]" style={{ "--tb": `${tbH}px` } as CSSProperties}>
       {/* Sidebar — desktop */}
       {wide && (
         <aside className={cn("shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(.32,.72,0,1)]", collapsed ? "w-0" : "w-[236px]")} aria-hidden={collapsed}>
@@ -572,6 +649,8 @@ export default function JournalPage() {
         body="These trades are permanently removed along with their screenshots, reviews and Practise history. This cannot be undone."
         confirmLabel={`Delete ${selectedCount}`}
       />
+    </div>
+      )}
     </div>
   );
 }

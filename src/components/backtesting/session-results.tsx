@@ -33,10 +33,18 @@ function buildEquityPoints(trades: SimTrade[], start: number): number[] {
   return pts;
 }
 
-function buildInsights(trades: SimTrade[], profitFactor: number, maxDrawdown: number, breachReason?: string | null) {
+function buildInsights(
+  trades: SimTrade[],
+  profitFactor: number,
+  maxDrawdown: number,
+  breachReason?: string | null,
+  consistencyBlockReason?: string | null,
+) {
   const out: Array<{ tone: "good" | "warn" | "neutral"; text: string }> = [];
   if (breachReason) {
     out.push({ tone: "warn", text: `Rule limit triggered · ${breachReason}` });
+  } else if (consistencyBlockReason) {
+    out.push({ tone: "warn", text: `Consistency rule blocked pass · ${consistencyBlockReason}` });
   }
   if (trades.length === 0) {
     out.push({ tone: "neutral", text: "Completed pass — no orders executed." });
@@ -108,13 +116,23 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
 
   const insights = useMemo(() => {
     if (!accountState) return [];
+    const consistencyBlocked =
+      config?.accountType === "prop" &&
+      !accountState.breached &&
+      !accountState.passed &&
+      status !== "passed" &&
+      accountState.consistencyViolated &&
+      accountState.consistencyWarning
+        ? accountState.consistencyWarning
+        : null;
     return buildInsights(
       closedTrades,
       accountState.profitFactor,
       accountState.maxDrawdown,
       accountState.breachInfo?.reason ?? null,
+      consistencyBlocked,
     );
-  }, [closedTrades, accountState]);
+  }, [closedTrades, accountState, config?.accountType, status]);
 
   if (!visible || !config || !accountState || typeof document === "undefined") return null;
 

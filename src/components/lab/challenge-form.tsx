@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/icons";
 import { Segmented, StatusPill, useRetained } from "./lab-ui";
 import { FirmLogo } from "./firm-logo";
+import { fetchAndApplyPropRefresh, usePropRulesRevision } from "./use-prop-rules-refresh";
 import {
   buildPlanFamilies,
   compactUsd,
@@ -636,6 +637,8 @@ function WizardCanvas({
   const [instruments, setInstruments] = useState(editing?.instruments?.join(", ") ?? "");
   const [notes, setNotes] = useState(editing?.notes ?? "");
   const [error, setError] = useState<string | null>(null);
+  const { revision: propRulesRevision } = usePropRulesRevision();
+  const [syncingLive, setSyncingLive] = useState(false);
 
   const ruleSignature = `${selectedPresetId}|${accountKind}|${startingBalance}|${targetBalance}|${profitSplitPct}|${maxDrawdown}|${drawdownMode}|${trailingBasis}|${dailyLossLimit}|${dailyLossMode}|${maxContracts}|${consistencyLimitPct}|${minTradingDays}`;
   const prevRuleSignatureRef = useRef(ruleSignature);
@@ -675,13 +678,13 @@ function WizardCanvas({
     const cfd = PROP_FIRMS.filter((f) => f.markets.includes("cfd")).length;
     const perps = PROP_FIRMS.filter((f) => f.markets.includes("perps")).length;
     return { futures, cfd, perps, all: PROP_FIRMS.length };
-  }, []);
+  }, [propRulesRevision]);
 
   const firmSummaries = useMemo(() => {
     const map = new Map<string, FirmCardSummary>();
     for (const f of PROP_FIRMS) map.set(f.id, summarizeFirm(f.id));
     return map;
-  }, []);
+  }, [propRulesRevision]);
 
   const userFirmCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -734,9 +737,9 @@ function WizardCanvas({
     [filteredFirms, userFirmCounts, marketFilter],
   );
 
-  const selectedFirmMeta = useMemo(() => firmMetaById(firmId), [firmId]);
-  const firmPresets = useMemo(() => (firmId ? presetsForFirm(firmId) : []), [firmId]);
-  const activePreset = useMemo(() => presetById(selectedPresetId), [selectedPresetId]);
+  const selectedFirmMeta = useMemo(() => firmMetaById(firmId), [firmId, propRulesRevision]);
+  const firmPresets = useMemo(() => (firmId ? presetsForFirm(firmId) : []), [firmId, propRulesRevision]);
+  const activePreset = useMemo(() => presetById(selectedPresetId), [selectedPresetId, propRulesRevision]);
 
   const firmPlanNameSet = useMemo(
     () => new Set(firmPresets.map((p) => p.planName.trim())),
@@ -2053,6 +2056,32 @@ function WizardCanvas({
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={syncingLive}
+                          onClick={async () => {
+                            if (syncingLive) return;
+                            setSyncingLive(true);
+                            try {
+                              const next = await fetchAndApplyPropRefresh({
+                                force: true,
+                                firmId: activePreset.firmId,
+                              });
+                              if (next) {
+                                const updated = presetById(activePreset.id);
+                                if (updated && overrides.size === 0) applyPreset(updated);
+                                toast.success(`Synced ${activePreset.firmName} rules`);
+                              } else {
+                                toast.error("Could not reach official site right now");
+                              }
+                            } finally {
+                              setSyncingLive(false);
+                            }
+                          }}
+                          className="sf-btn !h-8 !min-w-0 !px-3.5 !text-[12px] disabled:opacity-50"
+                        >
+                          {syncingLive ? "Syncing…" : "Sync live"}
+                        </button>
                         {overrides.size > 0 && (
                           <button
                             type="button"

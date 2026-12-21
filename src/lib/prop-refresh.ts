@@ -2,25 +2,52 @@ import {
   applyPropRuleOverrides,
   challengePatchFromPreset,
   presetById,
+  presetsForFirm,
   type PropPreset,
   type PropPresetOverride,
 } from "./prop-presets";
 import { propRulesFromPreset } from "./backtesting/prop-challenge";
 import type { BacktestConfig } from "./backtesting/types";
-import type { Challenge } from "./types";
+import type { Challenge, ConsistencyBasis } from "./types";
 
 export const PROP_REFRESH_STORAGE_KEY = "edgebook.propRules.refreshState";
 export const PROP_REFRESH_EVENT = "edgebook:prop-rules-refreshed";
 /** Daily refresh hour in UTC (05:00 UTC = 00:00 America/New_York EST). */
 export const PROP_REFRESH_UTC_HOUR = 5;
 
+export interface StageConsistencyLive {
+  hasConsistency: boolean | null;
+  limitPct: number | null;
+  basis: ConsistencyBasis | null;
+  exactIsOver: boolean;
+  notes: string | null;
+}
+
+export interface FirmLiveSyncInfo {
+  firmId: string;
+  verifiedAt: string;
+  reachable: boolean;
+  contentHash?: string;
+  fetchedUrls: string[];
+  blockedUrls?: string[];
+  evaluationConsistency: StageConsistencyLive;
+  fundedConsistency: StageConsistencyLive;
+  notes?: string[];
+  lastChangeSummary?: string[];
+}
+
 export interface PropRefreshState {
   lastRefreshedAt: string | null;
   nextRefreshAt: string;
   presetOverrides: Record<string, PropPresetOverride>;
+  addedPresets?: PropPreset[];
   firmVerifiedAt: Record<string, string>;
+  firmNotes?: Record<string, string[]>;
+  firmLiveInfo?: Record<string, FirmLiveSyncInfo>;
   checkedFirms?: number;
   reachableFirms?: number;
+  updatedPresetsCount?: number;
+  addedPresetsCount?: number;
 }
 
 /**
@@ -58,9 +85,14 @@ export function loadPropRefreshState(): PropRefreshState | null {
       lastRefreshedAt: typeof parsed.lastRefreshedAt === "string" ? parsed.lastRefreshedAt : null,
       nextRefreshAt: parsed.nextRefreshAt,
       presetOverrides: parsed.presetOverrides ?? {},
+      addedPresets: Array.isArray(parsed.addedPresets) ? parsed.addedPresets : [],
       firmVerifiedAt: parsed.firmVerifiedAt ?? {},
+      firmNotes: parsed.firmNotes ?? {},
+      firmLiveInfo: parsed.firmLiveInfo ?? {},
       checkedFirms: parsed.checkedFirms,
       reachableFirms: parsed.reachableFirms,
+      updatedPresetsCount: parsed.updatedPresetsCount,
+      addedPresetsCount: parsed.addedPresetsCount,
     };
   } catch {
     return null;
@@ -213,9 +245,87 @@ export function adaptBacktestConfigToPreset(
  * Apply a `PropRefreshState` to the in-memory preset catalog and notify listeners.
  */
 export function applyPropRefreshState(state: PropRefreshState): void {
-  applyPropRuleOverrides(state.presetOverrides, state.firmVerifiedAt);
+  applyPropRuleOverrides(
+    state.presetOverrides,
+    state.firmVerifiedAt,
+    state.addedPresets ?? [],
+    state.firmNotes ?? {},
+  );
   savePropRefreshState(state);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(PROP_REFRESH_EVENT, { detail: state }));
   }
+}
+
+export interface FirmStageConsistencySummary {
+  evaluation: StageConsistencyLive;
+  funded: StageConsistencyLive;
+  source: "live" | "presets";
+}
+
+function summarizeStageFromPresets(
+  presets: PropPreset[],
+  kind: "evaluation" | "funded",
+): StageConsistencyLive {
+  const stagePresets = presets.filter((p) => p.accountKind === kind);
+  if (stagePresets.length === 0) {
+    return { hasConsistency: null, limitPct: null, basis: null, exactIsOver: false, notes: null };
+  }
+  const withRule = stagePresets.filter(
+    (p) => p.consistencyLimitPct != null && p.consistencyLimitPct > 0,
+  );
+  if (withRule.length === 0) {
+    return {
+      hasConsistency: false,
+      limitPct: null,
+      basis: null,
+      exactIsOver: false,
+      notes: "No consistency rule",
+    };
+  }
+  const pcts = [...new Set(withRule.map((p) => p.consistencyLimitPct!))].sort((a, b) => a - b);
+  const exactIsOver = withRule.some((p) => p.consistencyExactIsOver);
+  const basis = withRule[0]!.consistencyBasis ?? (kind === "funded" ? "since_last_payout" : "total_profit");
+  const allHave = withRule.length === stagePresets.length;
+  const labelPcts = pcts.length === 1 ? `${pcts[0]}%` : `${pcts[0]}%–${pcts[pcts.length - 1]}%`;
+  return {
+    hasConsistency: true,
+    limitPct: pcts[0]!,
+    basis,
+    exactIsOver,
+    notes: allHave ? `${labelPcts} rule` : `${labelPcts} on select plans`,
+  };
+}
+
+/**
+ * Resolve Evaluation vs Funded stage consistency summary for a firm,
+ * preferring live-fetched website data when available and falling back to presets.
+ */
+export function getFirmStageConsistency(
+  firmId: string,
+  liveInfo?: FirmLiveSyncInfo | null,
+): FirmStageConsistencySummary {
+  const presets = presetsForFirm(firmId);
+  const evalFromPresets = summarizeStageFromPresets(presets, "evaluation");
+  const fundedFromPresets = summarizeStageFromPresets(presets, "funded");
+
+  if (!liveInfo) {
+    return {
+      evaluation: evalFromPresets,
+      funded: fundedFromPresets,
+      source: "presets",
+    };
+  }
+
+  return {
+    evaluation:
+      liveInfo.evaluationConsistency.hasConsistency !== null
+        ? liveInfo.evaluationConsistency
+        : evalFromPresets,
+    funded:
+      liveInfo.fundedConsistency.hasConsistency !== null
+        ? liveInfo.fundedConsistency
+        : fundedFromPresets,
+    source: "live",
+  };
 }

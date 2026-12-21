@@ -12,7 +12,8 @@ export type ProgressTabId =
   | "what-if"
   | "discipline"
   | "prop"
-  | "strategies";
+  | "strategies"
+  | "practice";
 
 function targetTabForInsight(id: string): ProgressTabId {
   if (id === "revenge-reentry" || id === "late-trades") return "behaviour";

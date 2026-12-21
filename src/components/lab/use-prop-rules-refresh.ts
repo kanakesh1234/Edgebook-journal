@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useApp } from "@/lib/store";
 import { useBacktest } from "@/lib/backtesting/store";
 import { presetById } from "@/lib/prop-presets";
@@ -10,6 +10,7 @@ import {
   computeNextRefreshAt,
   isPropRefreshDue,
   loadPropRefreshState,
+  PROP_REFRESH_EVENT,
   reconcileChallengesWithPresets,
   type PropRefreshState,
 } from "@/lib/prop-refresh";
@@ -38,9 +39,19 @@ function reconcileAppAndBacktest(): void {
   }
 }
 
-async function fetchAndApplyRefresh(): Promise<PropRefreshState | null> {
+export async function fetchAndApplyPropRefresh(opts?: {
+  force?: boolean;
+  firmId?: string;
+}): Promise<PropRefreshState | null> {
   try {
-    const res = await fetch("/api/prop-rules/refresh", { method: "POST" });
+    const res = await fetch("/api/prop-rules/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        force: Boolean(opts?.force),
+        firmId: opts?.firmId,
+      }),
+    });
     if (!res.ok) return null;
     const data = (await res.json()) as Partial<PropRefreshState> & { ok?: boolean };
     if (!data || !data.nextRefreshAt) return null;
@@ -48,9 +59,14 @@ async function fetchAndApplyRefresh(): Promise<PropRefreshState | null> {
       lastRefreshedAt: data.lastRefreshedAt ?? new Date().toISOString(),
       nextRefreshAt: data.nextRefreshAt,
       presetOverrides: data.presetOverrides ?? {},
+      addedPresets: Array.isArray(data.addedPresets) ? data.addedPresets : [],
       firmVerifiedAt: data.firmVerifiedAt ?? {},
+      firmNotes: data.firmNotes ?? {},
+      firmLiveInfo: data.firmLiveInfo ?? {},
       checkedFirms: data.checkedFirms,
       reachableFirms: data.reachableFirms,
+      updatedPresetsCount: data.updatedPresetsCount,
+      addedPresetsCount: data.addedPresetsCount,
     };
     applyPropRefreshState(state);
     reconcileAppAndBacktest();
@@ -58,6 +74,32 @@ async function fetchAndApplyRefresh(): Promise<PropRefreshState | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Subscribe to daily / live prop-rules refresh updates so UI components
+ * re-render automatically when updated rules or new plans arrive.
+ */
+export function usePropRulesRevision(): {
+  revision: number;
+  refreshState: PropRefreshState | null;
+} {
+  const [revision, setRevision] = useState(0);
+  const [refreshState, setRefreshState] = useState<PropRefreshState | null>(() =>
+    loadPropRefreshState(),
+  );
+
+  useEffect(() => {
+    const onRefresh = (e: Event) => {
+      const detail = (e as CustomEvent<PropRefreshState>).detail;
+      setRefreshState(detail ?? loadPropRefreshState());
+      setRevision((r) => r + 1);
+    };
+    window.addEventListener(PROP_REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(PROP_REFRESH_EVENT, onRefresh);
+  }, []);
+
+  return { revision, refreshState };
 }
 
 /**
@@ -94,7 +136,7 @@ export function usePropRulesAutoRefresh(): void {
       reconcileAppAndBacktest();
 
       if (isPropRefreshDue(existing)) {
-        const updated = await fetchAndApplyRefresh();
+        const updated = await fetchAndApplyPropRefresh();
         if (!cancelled) {
           scheduleNext(updated?.nextRefreshAt ?? computeNextRefreshAt());
         }

@@ -53,7 +53,13 @@ import {
   type ChartScaleState,
 } from './layouts';
 import { timeframeToSeconds } from './engine/candle-aggregator';
-import { utcToNyDateKey, navigateToNextSession, navigateToPreviousSession, utcToNyTimeStr } from './engine/session-manager';
+import {
+  utcToNyDateKey,
+  utcToSessionDateKey,
+  navigateToNextSession,
+  navigateToPreviousSession,
+  utcToNyTimeStr,
+} from './engine/session-manager';
 import { uid } from '../utils';
 import { barCovers, timeframeSec } from './journal-replay';
 import { clearAllLiveTicks, getLiveExecutionPrice, snapPriceToTick } from './live-tick';
@@ -103,12 +109,21 @@ function resolveActiveReplayWindow(
   return null;
 }
 
+function sessionDateKeyForConfig(
+  epochSec: number,
+  config?: Pick<BacktestConfig, 'propRules'> | null,
+): string {
+  if (!epochSec || epochSec <= 0) return '';
+  return utcToSessionDateKey(epochSec, config?.propRules?.sessionClock ?? 'calendar');
+}
+
 function flattenOpenPositionsAtTime(
   instruments: string[],
   allCandles: Record<string, CandleData[]>,
   closeTime: number,
+  config?: Pick<BacktestConfig, 'propRules'> | null,
 ) {
-  const dateKey = closeTime > 0 ? utcToNyDateKey(closeTime) : '';
+  const dateKey = sessionDateKeyForConfig(closeTime, config);
   for (const sym of instruments) {
     const engine = engineRegistry.orderEngines[sym];
     if (!engine || engine.openPositions.length === 0) continue;
@@ -121,7 +136,7 @@ function flattenOpenPositionsAtTime(
       if (trade) {
         engineRegistry.accountTracker?.recordTrade(
           trade,
-          dateKey || utcToNyDateKey(trade.exitTime ?? trade.entryTime),
+          dateKey || sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
         );
       }
     }
@@ -210,6 +225,10 @@ function buildAccountConfig(config: BacktestConfig, fundedContinuation = false):
     profitTarget: config.propRules?.profitTarget ?? null,
     minTradingDays: config.propRules?.minTradingDays ?? null,
     consistencyRule: config.propRules?.consistencyRule ?? null,
+    consistencyScope: config.propRules?.consistencyScope ?? null,
+    consistencyBasis: config.propRules?.consistencyBasis ?? null,
+    consistencyExactIsOver: config.propRules?.consistencyExactIsOver,
+    sessionClock: config.propRules?.sessionClock,
     fundedContinuation,
   };
 }
@@ -566,6 +585,8 @@ const INITIAL_ACCOUNT_STATE: AccountState = {
   dailyLossPausedDate: null,
   consistencyPct: null,
   consistencyWarning: null,
+  consistencyViolated: false,
+  consistencyMoreProfitNeeded: null,
   tradingDays: 0,
   targetProgressPct: null,
   breached: false,
@@ -775,7 +796,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     scriptPositionId = null;
     if (engineRegistry.accountTracker) {
       for (const trade of session.trades) {
-        engineRegistry.accountTracker.recordTrade(trade, utcToNyDateKey(trade.exitTime ?? trade.entryTime));
+        engineRegistry.accountTracker.recordTrade(
+          trade,
+          sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, session.config),
+        );
       }
       if (hydratedFunded) engineRegistry.accountTracker.enableFundedContinuation();
     }
@@ -1166,7 +1190,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       if (activeWin && !isUtcInDailyWindow(nextCandle.time, activeWin)) {
         const isConfiguredWindow = !dailyWindow.fullDay;
         if (isConfiguredWindow && dailyWindow.flattenAtEnd && currentTime > 0) {
-          flattenOpenPositionsAtTime(instruments, allCandles, currentTime);
+          flattenOpenPositionsAtTime(instruments, allCandles, currentTime, get().config);
         }
 
         const jumpUtc = findNextWindowBar(candles, currentTime, activeWin);
@@ -1197,7 +1221,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
                   for (const trade of trades) {
                     engineRegistry.accountTracker?.recordTrade(
                       trade,
-                      utcToNyDateKey(trade.exitTime ?? trade.entryTime),
+                      sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, get().config),
                     );
                   }
                 }
@@ -1240,7 +1264,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
             color: isConfiguredWindow ? '#D8B36A' : getKillZoneColor(killZone),
           },
         });
-        const jumpDateKey = jumpUtc > 0 ? utcToNyDateKey(jumpUtc) : '';
+        const jumpDateKey = sessionDateKeyForConfig(jumpUtc, get().config);
         engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, jumpUtc, jumpDateKey, anyOpen);
         get().updateVisibleCandles();
         get().syncEngineState();
@@ -1248,7 +1272,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       }
 
       runTradeScript(nextCandle.time, 'pre');
-      const barDateKey = utcToNyDateKey(nextCandle.time);
+      const curConfig = get().config;
+      const barDateKey = sessionDateKeyForConfig(nextCandle.time, curConfig);
       // Process every instrument's engine against its candle at (or up to)
       // the new time — the clock is global, so all engines step together.
       let totalOpenPnl = 0;
@@ -1263,7 +1288,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
           for (const trade of trades) {
             engineRegistry.accountTracker?.recordTrade(
               trade,
-              utcToNyDateKey(trade.exitTime ?? trade.entryTime),
+              sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, curConfig),
             );
           }
         }
@@ -1400,7 +1425,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     }
 
     const type = opts?.type ?? 'market';
-    const orderDateKey = currentTime > 0 ? utcToNyDateKey(currentTime) : '';
+    const orderDateKey = sessionDateKeyForConfig(currentTime, config);
     if (orderDateKey) engineRegistry.accountTracker?.markDayActive(orderDateKey);
     if (type === 'market') {
       // Fill immediately at the exact live forming price displayed on screen
@@ -1414,7 +1439,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       if (price === null) return;
       const trades = engine.executeMarket(side, quantity, price, currentTime, opts?.stopLoss, opts?.takeProfit);
       for (const trade of trades) {
-        engineRegistry.accountTracker?.recordTrade(trade, utcToNyDateKey(trade.exitTime ?? trade.entryTime));
+        engineRegistry.accountTracker?.recordTrade(
+          trade,
+          sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
+        );
       }
       if (engine.openPositions.length > 0) {
         engine.markToMarket(price);
@@ -1428,7 +1456,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   },
 
   closePositionForSymbol: (symbol, orderId) => {
-    const { activeInstrument, currentTime, allCandles } = get();
+    const { activeInstrument, currentTime, allCandles, config } = get();
     const sym = symbol ?? activeInstrument;
     const engine = engineRegistry.orderEngines[sym];
     if (!engine) return;
@@ -1443,7 +1471,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     for (const pos of targets) {
       const trade = engine.closePosition(pos.orderId, price ?? pos.entryPrice, currentTime);
       if (trade) {
-        engineRegistry.accountTracker?.recordTrade(trade, utcToNyDateKey(trade.exitTime ?? trade.entryTime));
+        engineRegistry.accountTracker?.recordTrade(
+          trade,
+          sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
+        );
       }
     }
     get().syncEngineState();
@@ -1476,7 +1507,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     const { orderEngines, accountTracker } = engineRegistry;
     const st = get();
     const { allCandles, currentTime, config, instruments, fundedContinuation } = st;
-    const dateKey = currentTime > 0 ? utcToNyDateKey(currentTime) : '';
+    const dateKey = sessionDateKeyForConfig(currentTime, config);
 
     // Mark every open position to current price so equity and prop rule checks stay exact.
     {
@@ -1510,7 +1541,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
           const trade = engine.closePosition(pos.orderId, closePx ?? pos.entryPrice, currentTime);
           if (trade) {
             flattenedAny = true;
-            accountTracker.recordTrade(trade, dateKey || utcToNyDateKey(trade.exitTime ?? trade.entryTime));
+            accountTracker.recordTrade(
+              trade,
+              dateKey || sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
+            );
           }
         }
         for (const ord of [...engine.pendingOrders]) {
@@ -1541,7 +1575,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         for (const pos of [...engine.openPositions]) {
           const trade = engine.closePosition(pos.orderId, closePx ?? pos.entryPrice, currentTime);
           if (trade) {
-            accountTracker.recordTrade(trade, dateKey || utcToNyDateKey(trade.exitTime ?? trade.entryTime));
+            accountTracker.recordTrade(
+              trade,
+              dateKey || sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
+            );
           }
         }
         for (const ord of [...engine.pendingOrders]) {
@@ -1770,14 +1807,14 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
       if (activeWin && !inWin) {
         if (prevBarInWin && !st0.dailyWindow.fullDay && st0.dailyWindow.flattenAtEnd && curTime > 0) {
-          flattenOpenPositionsAtTime(instruments, st0.allCandles, curTime);
+          flattenOpenPositionsAtTime(instruments, st0.allCandles, curTime, st0.config);
         }
         prevBarInWin = false;
         continue;
       }
       prevBarInWin = true;
       curTime = t;
-      const barDateKey = utcToNyDateKey(curTime);
+      const barDateKey = sessionDateKeyForConfig(curTime, st0.config);
 
       runTradeScript(curTime, 'pre');
       let totalOpenPnl = 0;
@@ -1791,7 +1828,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
           for (const trade of trades) {
             engineRegistry.accountTracker?.recordTrade(
               trade,
-              utcToNyDateKey(trade.exitTime ?? trade.entryTime),
+              sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, st0.config),
             );
           }
         }
@@ -2307,7 +2344,10 @@ function runTradeScript(barTime: number, phase: 'pre' | 'post'): void {
   const barSec = timeframeSec(st.dataResolution || '1m');
   const record = (trades: ReturnType<OrderEngine['executeMarket']>) => {
     for (const t of trades) {
-      engineRegistry.accountTracker?.recordTrade(t, utcToNyDateKey(t.exitTime ?? t.entryTime));
+      engineRegistry.accountTracker?.recordTrade(
+        t,
+        sessionDateKeyForConfig(t.exitTime ?? t.entryTime, st.config),
+      );
     }
   };
 

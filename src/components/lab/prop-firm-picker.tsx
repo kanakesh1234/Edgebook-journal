@@ -10,6 +10,7 @@ import {
   type PropFirmMeta,
   type PropPreset,
 } from "@/lib/prop-presets";
+import { usePropRulesRevision } from "./use-prop-rules-refresh";
 import {
   firmMatchesInstrumentScope,
   type PropMarketScope,
@@ -290,6 +291,7 @@ export function PropFirmPickerModal({
   const [activeIdx, setActiveIdx] = useState(-1);
   const searchRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const { revision } = usePropRulesRevision();
 
   // Reset filter to match instrument scope whenever opened.
   useEffect(() => {
@@ -325,14 +327,14 @@ export function PropFirmPickerModal({
 
   const scopedFirms = useMemo(
     () => PROP_FIRMS.filter((f) => firmMatchesInstrumentScope(f, instrumentScope)),
-    [instrumentScope],
+    [instrumentScope, revision],
   );
 
   const firmSummaries = useMemo(() => {
     const map = new Map<string, FirmCardSummary>();
     for (const f of scopedFirms) map.set(f.id, summarizeFirm(f.id));
     return map;
-  }, [scopedFirms]);
+  }, [scopedFirms, revision]);
 
   const userFirmCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -589,11 +591,7 @@ export function PropFirmPickerModal({
                       </p>
                       {yourFirms.map((f, i) => {
                         const globalIndex = i;
-                        const summary = firmSummaries.get(f.id);
-                        const planCount = summary?.plans.length ?? 0;
-                        const acctCount = userFirmCounts.get(f.id) ?? 0;
                         const selected = selectedFirmId === f.id;
-                        const metaText = `${acctCount} account${acctCount === 1 ? "" : "s"}${summary?.sizeRange ? ` · ${summary.sizeRange}` : ""}`;
 
                         return (
                           <FirmPickerRow
@@ -602,8 +600,6 @@ export function PropFirmPickerModal({
                               rowRefs.current[globalIndex] = el;
                             }}
                             firm={f}
-                            metaText={metaText}
-                            planCount={planCount}
                             selected={selected}
                             highlighted={activeIdx === globalIndex}
                             onHover={() => setActiveIdx(globalIndex)}
@@ -627,12 +623,7 @@ export function PropFirmPickerModal({
                       )}
                       {restFirms.map((f, i) => {
                         const globalIndex = yourFirms.length + i;
-                        const summary = firmSummaries.get(f.id);
-                        const planCount = summary?.plans.length ?? 0;
                         const selected = selectedFirmId === f.id;
-                        const metaText = summary?.sizeRange
-                          ? `${summary.sizeRange}${planCount ? ` · ${planCount} ${planCount === 1 ? "plan" : "plans"}` : ""}`
-                          : `${planCount} plans`;
 
                         return (
                           <FirmPickerRow
@@ -641,8 +632,6 @@ export function PropFirmPickerModal({
                               rowRefs.current[globalIndex] = el;
                             }}
                             firm={f}
-                            metaText={metaText}
-                            planCount={planCount}
                             selected={selected}
                             highlighted={activeIdx === globalIndex}
                             onHover={() => setActiveIdx(globalIndex)}
@@ -675,7 +664,6 @@ export function PropFirmPickerModal({
 
 function FirmPickerRow({
   firm,
-  metaText,
   selected,
   highlighted,
   refCallback,
@@ -683,8 +671,6 @@ function FirmPickerRow({
   onSelect,
 }: {
   firm: PropFirmMeta;
-  metaText: string;
-  planCount: number;
   selected: boolean;
   highlighted: boolean;
   refCallback: (el: HTMLButtonElement | null) => void;
@@ -700,7 +686,7 @@ function FirmPickerRow({
       onMouseEnter={onHover}
       aria-selected={selected}
       className={cn(
-        "eb-interactive eb-focus-ring flex min-h-[54px] w-full items-center justify-between gap-3 rounded-[12px] px-3 py-2 text-left",
+        "eb-interactive eb-focus-ring flex min-h-[48px] w-full items-center justify-between gap-3 rounded-[12px] px-3 py-2 text-left",
         selected
           ? "bg-[var(--eb-accent-tint)]"
           : highlighted
@@ -710,19 +696,14 @@ function FirmPickerRow({
     >
       <div className="flex min-w-0 items-center gap-3">
         <FirmLogo firm={firm} size="sm" className="rounded-[10px]" />
-        <div className="min-w-0">
-          <p
-            className={cn(
-              "truncate text-[14.5px] font-medium",
-              selected ? "text-[var(--eb-accent-text)]" : "text-[var(--eb-text-primary)]",
-            )}
-          >
-            {firm.name}
-          </p>
-          <p className="truncate text-[12px] font-normal text-[var(--eb-text-secondary)] tabular-nums">
-            {metaText}
-          </p>
-        </div>
+        <p
+          className={cn(
+            "truncate text-[14.5px] font-medium",
+            selected ? "text-[var(--eb-accent-text)]" : "text-[var(--eb-text-primary)]",
+          )}
+        >
+          {firm.name}
+        </p>
       </div>
 
       {selected && (

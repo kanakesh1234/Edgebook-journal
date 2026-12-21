@@ -113,7 +113,9 @@ export default function PracticePage() {
     const mode = modeFromUrl();
     if (!mode) return;
     deepLink.current = mode;
-    try { window.history.replaceState(null, "", "/practice"); } catch { /* optional */ }
+    if (window.location.pathname === "/practice") {
+      try { window.history.replaceState(null, "", "/practice"); } catch { /* optional */ }
+    }
   }, []);
   useEffect(() => {
     const mode = deepLink.current;

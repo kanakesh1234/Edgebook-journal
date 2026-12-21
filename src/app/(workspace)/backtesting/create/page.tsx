@@ -36,11 +36,14 @@ import {
   type PropPreset,
 } from "@/lib/prop-presets";
 import { FirmLogo } from "@/components/lab/firm-logo";
+import { PropFirmPickerModal } from "@/components/lab/prop-firm-picker";
 import {
-  PropFirmPickerModal,
-  buildPlanFamilies,
-} from "@/components/lab/prop-firm-picker";
+  fetchAndApplyPropRefresh,
+  usePropRulesRevision,
+} from "@/components/lab/use-prop-rules-refresh";
+import { getFirmStageConsistency } from "@/lib/prop-refresh";
 import {
+  buildBacktestPlans,
   drawdownTypeLabel,
   firmMatchesInstrumentScope,
   formatMaxContractsDisplay,
@@ -132,6 +135,60 @@ function FieldLabel({
     >
       {children}
     </label>
+  );
+}
+
+function ApplePillSelect<T extends string>({
+  value,
+  onChange,
+  options,
+  label,
+  layoutId,
+}: {
+  value: T;
+  onChange: (next: T) => void;
+  options: { id: T; label: string }[];
+  label: string;
+  layoutId: string;
+}) {
+  if (options.length <= 4) {
+    return (
+      <SegmentedControl
+        layoutId={layoutId}
+        label={label}
+        compact
+        value={value}
+        onChange={onChange}
+        options={options}
+      />
+    );
+  }
+  return (
+    <div role="tablist" aria-label={label} className="flex flex-wrap items-center gap-1.5">
+      {options.map((o) => {
+        const on = value === o.id;
+        return (
+          <button
+            key={o.id}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            onClick={() => {
+              haptic.selection();
+              onChange(o.id);
+            }}
+            className={cn(
+              "eb-interactive eb-focus-ring inline-flex min-h-[34px] items-center justify-center rounded-full px-3.5 text-[12.5px] font-medium tracking-[-0.01em] whitespace-nowrap transition-all",
+              on
+                ? "bg-[var(--eb-bg-elevated)] text-[var(--eb-text-primary)] shadow-[0_1px_4px_rgba(0,0,0,0.28)] ring-1 ring-inset ring-[var(--eb-accent)]/55"
+                : "bg-[var(--eb-bg-fill)] text-[var(--eb-text-secondary)] hover:bg-[var(--eb-bg-fill-hover)] hover:text-[var(--eb-text-primary)]",
+            )}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -453,7 +510,7 @@ function RangeCalendar({
                 />
               </div>
 
-              <div className="mt-2 flex items-center justify-center border-t border-[var(--eb-hairline)] pt-2">
+              <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--eb-hairline)] pt-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -465,6 +522,16 @@ function RangeCalendar({
                   className="eb-interactive eb-focus-ring min-h-[36px] rounded-full px-4 text-[13px] font-medium text-[var(--eb-accent-text)] hover:bg-[var(--eb-accent-tint)]"
                 >
                   Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic.selection();
+                    setWheelOpen(false);
+                  }}
+                  className="eb-interactive eb-focus-ring min-h-[36px] rounded-full bg-[var(--eb-accent)] px-4 text-[13px] font-semibold text-[var(--eb-on-accent)] hover:bg-[var(--eb-accent-bright)]"
+                >
+                  Done
                 </button>
               </div>
             </div>
@@ -682,14 +749,12 @@ export default function CreateBacktestPage() {
   // Prop firm & preset state (reuses Trading Lab canonical catalog)
   const [firmPickerOpen, setFirmPickerOpen] = useState(false);
   const [propFirmId, setPropFirmId] = useState<string | null>(null);
-  const [propPlanFamilyKey, setPropPlanFamilyKey] = useState<string>("");
-  const [propSubKey, setPropSubKey] = useState<string>("");
+  const [propPlanKey, setPropPlanKey] = useState<string>("");
   const [propPresetId, setPropPresetId] = useState<string | null>(null);
 
   // Guided sequence + edit state for Prop right column
   const [editingSetup, setEditingSetup] = useState(false);
   const [stepDoneInstrument, setStepDoneInstrument] = useState(true);
-  const [stepDoneFirm, setStepDoneFirm] = useState(false);
   const [customizingRules, setCustomizingRules] = useState(false);
 
   // Rule values (populated from selected prop preset; customizable)
@@ -707,38 +772,39 @@ export default function CreateBacktestPage() {
   const [creating, setCreating] = useState(false);
 
   const existingChallenges = settings.challenges ?? [];
+  const { revision: propRulesRevision, refreshState } = usePropRulesRevision();
+  const [syncingFirmRules, setSyncingFirmRules] = useState(false);
   const propScope = useMemo(() => propMarketForInstruments(instruments), [instruments]);
-  const selectedFirmMeta = useMemo(() => firmMetaById(propFirmId), [propFirmId]);
-  const planFamilies = useMemo(
-    () => (propFirmId ? buildPlanFamilies(propFirmId) : []),
-    [propFirmId],
+  const selectedFirmMeta = useMemo(
+    () => firmMetaById(propFirmId),
+    [propFirmId, propRulesRevision],
   );
-  const activePlanFamily = useMemo(
-    () => planFamilies.find((f) => f.key === propPlanFamilyKey) ?? planFamilies[0] ?? null,
-    [planFamilies, propPlanFamilyKey],
+  const backtestPlans = useMemo(
+    () => (propFirmId ? buildBacktestPlans(propFirmId) : []),
+    [propFirmId, propRulesRevision],
   );
-  const activeSubVariant = useMemo(
-    () =>
-      activePlanFamily?.subVariants.find((s) => s.key === propSubKey) ??
-      activePlanFamily?.subVariants[0] ??
-      null,
-    [activePlanFamily, propSubKey],
+  const activePlan = useMemo(
+    () => backtestPlans.find((p) => p.key === propPlanKey) ?? backtestPlans[0] ?? null,
+    [backtestPlans, propPlanKey],
   );
-  const sizePresets = useMemo<PropPreset[]>(() => {
-    if (!activeSubVariant) return [];
-    const list =
-      activeSubVariant.basePresets.length > 0
-        ? activeSubVariant.basePresets
-        : (activeSubVariant.addonOptions[0]?.presets ?? []);
-    return [...list].sort((a, b) => a.startingBalance - b.startingBalance);
-  }, [activeSubVariant]);
+  const sizePresets = useMemo<PropPreset[]>(
+    () => activePlan?.presets ?? [],
+    [activePlan],
+  );
   const selectedPreset = useMemo(
     () => presetById(propPresetId) ?? sizePresets.find((p) => p.id === propPresetId) ?? null,
-    [propPresetId, sizePresets],
+    [propPresetId, sizePresets, propRulesRevision],
   );
   const basePresetRules = useMemo(
     () => (selectedPreset ? propRulesFromPreset(selectedPreset) : null),
     [selectedPreset],
+  );
+  const stageConsistency = useMemo(
+    () =>
+      propFirmId
+        ? getFirmStageConsistency(propFirmId, refreshState?.firmLiveInfo?.[propFirmId])
+        : null,
+    [propFirmId, refreshState, propRulesRevision],
   );
 
   const hasInstrument = instruments.length > 0;
@@ -774,7 +840,6 @@ export default function CreateBacktestPage() {
     setErrors((e) => e.filter((x) => !x.field.startsWith("propRules")));
     if (collapseAfter) {
       setStepDoneInstrument(true);
-      setStepDoneFirm(true);
       setEditingSetup(false);
     }
   }
@@ -783,38 +848,24 @@ export default function CreateBacktestPage() {
     firmId: string,
     opts?: { preferredPresetId?: string | null; collapseAfter?: boolean; requireSizePick?: boolean },
   ) {
-    const families = buildPlanFamilies(firmId);
-    const firmAll = presetsForFirm(firmId);
+    const plans = buildBacktestPlans(firmId);
+    const allFirmPresets = plans.flatMap((pl) => pl.presets);
     const preferred =
       (opts?.preferredPresetId
-        ? firmAll.find((p) => p.id === opts.preferredPresetId)
+        ? allFirmPresets.find((p) => p.id === opts.preferredPresetId)
         : undefined) ??
-      firmAll.find((p) => p.startingBalance === 50000 && p.accountKind === "evaluation") ??
-      firmAll.find((p) => p.accountKind === "evaluation") ??
-      firmAll[0];
+      allFirmPresets.find((p) => p.startingBalance === 50000 && p.accountKind === "evaluation") ??
+      allFirmPresets.find((p) => p.accountKind === "evaluation") ??
+      allFirmPresets[0];
 
     setPropFirmId(firmId);
-    setStepDoneFirm(true);
-    if (preferred && families.length > 0) {
-      const fam =
-        families.find((f) =>
-          f.subVariants.some(
-            (s) =>
-              s.basePresets.some((p) => p.id === preferred.id) ||
-              s.addonOptions.some((a) => a.presets.some((p) => p.id === preferred.id)),
-          ),
-        ) ?? families[0];
-      const sub =
-        fam.subVariants.find(
-          (s) =>
-            s.basePresets.some((p) => p.id === preferred.id) ||
-            s.addonOptions.some((a) => a.presets.some((p) => p.id === preferred.id)),
-        ) ?? fam.subVariants[0];
-      setPropPlanFamilyKey(fam.key);
-      if (sub) setPropSubKey(sub.key);
+    if (preferred && plans.length > 0) {
+      const plan =
+        plans.find((pl) => pl.presets.some((p) => p.id === preferred.id)) ?? plans[0];
+      setPropPlanKey(plan.key);
 
       if (opts?.requireSizePick) {
-        // Collapses Firm step, leaves Plan & Size visible until user clicks a Size pill
+        // Leave Plan & Size visible until the user explicitly clicks a Size pill
         setPropPresetId(null);
       } else {
         pickPreset(preferred, opts?.collapseAfter ?? true);
@@ -833,9 +884,7 @@ export default function CreateBacktestPage() {
     if (firm && !firmMatchesInstrumentScope(firm, propScope)) {
       setPropFirmId(null);
       setPropPresetId(null);
-      setPropPlanFamilyKey("");
-      setPropSubKey("");
-      setStepDoneFirm(false);
+      setPropPlanKey("");
       setCustomizingRules(false);
     }
   }, [propFirmId, propScope]);
@@ -1051,20 +1100,20 @@ export default function CreateBacktestPage() {
   const propHeaderSummary = useMemo(() => {
     if (!selectedFirmMeta) return "";
     const parts = [selectedFirmMeta.name];
-    if (activePlanFamily) parts.push(activePlanFamily.family);
+    if (activePlan) parts.push(activePlan.label);
     else if (selectedPreset) parts.push(selectedPreset.planName);
     if (selectedPreset) parts.push(selectedPreset.sizeLabel);
     if (instruments.length > 0) parts.push(instruments.join(", "));
     return parts.join(" · ");
-  }, [selectedFirmMeta, activePlanFamily, selectedPreset, instruments]);
+  }, [selectedFirmMeta, activePlan, selectedPreset, instruments]);
 
   const footerPropSegment = useMemo(() => {
     if (accountType !== "prop" || !selectedFirmMeta) return null;
     if (!selectedPreset) return selectedFirmMeta.name;
-    const planLabel = activePlanFamily?.family || selectedPreset.planName;
+    const planLabel = activePlan?.label || selectedPreset.planName;
     const cleanSize = selectedPreset.sizeLabel.replace(/^\$/, "");
     return `${selectedFirmMeta.name} ${planLabel} ${cleanSize}`;
-  }, [accountType, selectedFirmMeta, activePlanFamily, selectedPreset]);
+  }, [accountType, selectedFirmMeta, activePlan, selectedPreset]);
 
   const footerPrimaryText = useMemo(() => {
     if (firstError) return firstError;
@@ -1236,10 +1285,8 @@ export default function CreateBacktestPage() {
                           if (selectedFirmMeta && selectedPreset && hasInstrument) {
                             loadRulesFromPreset(selectedPreset);
                             setStepDoneInstrument(true);
-                            setStepDoneFirm(true);
                           } else {
                             setStepDoneInstrument(hasInstrument);
-                            setStepDoneFirm(Boolean(selectedFirmMeta));
                           }
                         }
                       }}
@@ -1331,146 +1378,90 @@ export default function CreateBacktestPage() {
                             />
                           </div>
 
-                          {/* Step 3: Firm (collapses once firm is selected unless changing in Edit) */}
-                          <AnimatePresence initial={false}>
-                            {(!selectedFirmMeta || !stepDoneFirm || editingSetup) && (
-                              <Collapse key="step-firm">
-                                <div className="space-y-1.5">
-                                  <FieldLabel>Firm</FieldLabel>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      haptic.selection();
-                                      setFirmPickerOpen(true);
-                                    }}
-                                    className="eb-interactive eb-focus-ring flex min-h-[48px] w-full items-center justify-between gap-3 rounded-[12px] bg-[var(--eb-bg-fill)] px-3.5 py-2 text-left hover:bg-[var(--eb-bg-fill-hover)]"
+                          {/* Step 3: Firm (stays visible until account size is selected, or while Editing) */}
+                          <div className="space-y-1.5">
+                            <FieldLabel>Firm</FieldLabel>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptic.selection();
+                                setFirmPickerOpen(true);
+                              }}
+                              className="eb-interactive eb-focus-ring flex min-h-[48px] w-full items-center justify-between gap-3 rounded-[12px] bg-[var(--eb-bg-fill)] px-3.5 py-2 text-left hover:bg-[var(--eb-bg-fill-hover)]"
+                            >
+                              {selectedFirmMeta ? (
+                                <span className="flex min-w-0 items-center gap-2.5">
+                                  <FirmLogo firm={selectedFirmMeta} size="xs" />
+                                  <span className="truncate text-[14px] font-medium text-[var(--eb-text-primary)]">
+                                    {selectedFirmMeta.name}
+                                  </span>
+                                </span>
+                              ) : (
+                                <span className="flex min-w-0 items-center gap-2.5">
+                                  <span
+                                    aria-hidden
+                                    className="grid h-6 w-6 shrink-0 place-items-center rounded-[7px] bg-[var(--eb-bg-elevated)] font-mono text-[10.5px] font-semibold text-[var(--eb-text-tertiary)]"
                                   >
-                                    {selectedFirmMeta ? (
-                                      <span className="flex min-w-0 items-center gap-2.5">
-                                        <FirmLogo firm={selectedFirmMeta} size="xs" />
-                                        <span className="truncate text-[14px] font-medium text-[var(--eb-text-primary)]">
-                                          {selectedFirmMeta.name}
-                                        </span>
-                                      </span>
-                                    ) : (
-                                      <span className="flex min-w-0 items-center gap-2.5">
-                                        <span
-                                          aria-hidden
-                                          className="grid h-6 w-6 shrink-0 place-items-center rounded-[7px] bg-[var(--eb-bg-elevated)] font-mono text-[10.5px] font-semibold text-[var(--eb-text-tertiary)]"
-                                        >
-                                          PF
-                                        </span>
-                                        <span className="text-[14px] font-medium text-[var(--eb-text-secondary)]">
-                                          Choose your firm
-                                        </span>
-                                      </span>
-                                    )}
-                                    <ChevronRightIcon
-                                      className="h-4 w-4 shrink-0 text-[var(--eb-text-tertiary)]"
-                                      strokeWidth={1.5}
-                                    />
-                                  </button>
-                                </div>
-                              </Collapse>
-                            )}
-                          </AnimatePresence>
+                                    PF
+                                  </span>
+                                  <span className="text-[14px] font-medium text-[var(--eb-text-secondary)]">
+                                    Choose your firm
+                                  </span>
+                                </span>
+                              )}
+                              <ChevronRightIcon
+                                className="h-4 w-4 shrink-0 text-[var(--eb-text-tertiary)]"
+                                strokeWidth={1.5}
+                              />
+                            </button>
+                          </div>
 
-                          {/* Step 4: Plan + Evaluation/Funded on ONE row, Size on ONE row */}
+                          {/* Step 4: Clean Apple-style rows for Plan and Size */}
                           <AnimatePresence initial={false}>
                             {selectedFirmMeta && (
                               <Collapse key="step-plan-size">
-                                <div className="space-y-3.5">
-                                  {(planFamilies.length > 0 ||
-                                    (activePlanFamily && activePlanFamily.subVariants.length > 1)) && (
+                                <div className="space-y-3">
+                                  {backtestPlans.length > 0 && (
                                     <div className="space-y-1.5">
                                       <FieldLabel>Plan</FieldLabel>
-                                      <div className="flex items-center gap-2">
-                                        {planFamilies.length > 0 && (
-                                          <div className="min-w-0 flex-1">
-                                            <SegmentedControl
-                                              layoutId="seg-prop-plan"
-                                              label="Plan family"
-                                              compact
-                                              scrollable
-                                              value={activePlanFamily?.key ?? ""}
-                                              onChange={(famKey) => {
-                                                setPropPlanFamilyKey(famKey);
-                                                const fam = planFamilies.find(
-                                                  (f) => f.key === famKey,
-                                                );
-                                                const firstSub = fam?.subVariants[0];
-                                                if (firstSub) {
-                                                  setPropSubKey(firstSub.key);
-                                                  const list =
-                                                    firstSub.basePresets.length > 0
-                                                      ? firstSub.basePresets
-                                                      : (firstSub.addonOptions[0]?.presets ?? []);
-                                                  const matching =
-                                                    list.find(
-                                                      (p) =>
-                                                        p.startingBalance ===
-                                                        selectedPreset?.startingBalance,
-                                                    ) ?? list[0];
-                                                  if (matching) {
-                                                    pickPreset(matching, false);
-                                                  }
-                                                }
-                                              }}
-                                              options={planFamilies.map((fam) => ({
-                                                id: fam.key,
-                                                label: fam.family,
-                                              }))}
-                                            />
-                                          </div>
-                                        )}
-
-                                        {activePlanFamily && activePlanFamily.subVariants.length > 1 && (
-                                          <div className="shrink-0">
-                                            <SegmentedControl
-                                              layoutId="seg-prop-track"
-                                              label="Account stage"
-                                              compact
-                                              scrollable
-                                              value={activeSubVariant?.key ?? ""}
-                                              onChange={(subKey) => {
-                                                setPropSubKey(subKey);
-                                                const sub = activePlanFamily.subVariants.find(
-                                                  (s) => s.key === subKey,
-                                                );
-                                                if (!sub) return;
-                                                const list =
-                                                  sub.basePresets.length > 0
-                                                    ? sub.basePresets
-                                                    : (sub.addonOptions[0]?.presets ?? []);
-                                                const matching =
-                                                  list.find(
-                                                    (p) =>
-                                                      p.startingBalance ===
-                                                      selectedPreset?.startingBalance,
-                                                  ) ?? list[0];
-                                                if (matching) {
-                                                  pickPreset(matching, false);
-                                                }
-                                              }}
-                                              options={activePlanFamily.subVariants.map((sub) => ({
-                                                id: sub.key,
-                                                label: sub.label,
-                                              }))}
-                                            />
-                                          </div>
-                                        )}
-                                      </div>
+                                      <ApplePillSelect
+                                        layoutId="seg-prop-plan"
+                                        label="Plan"
+                                        value={activePlan?.key ?? ""}
+                                        onChange={(planKey) => {
+                                          setPropPlanKey(planKey);
+                                          const plan = backtestPlans.find((pl) => pl.key === planKey);
+                                          if (!plan) return;
+                                          // Only auto-match a preset if an account size was already chosen;
+                                          // otherwise wait until the user clicks a Size pill before collapsing.
+                                          if (propPresetId) {
+                                            const matching =
+                                              plan.presets.find(
+                                                (p) =>
+                                                  p.startingBalance ===
+                                                  selectedPreset?.startingBalance,
+                                              ) ??
+                                              plan.presets.find((p) => p.startingBalance === 50000) ??
+                                              plan.presets[0];
+                                            if (matching) {
+                                              pickPreset(matching, false);
+                                            }
+                                          }
+                                        }}
+                                        options={backtestPlans.map((pl) => ({
+                                          id: pl.key,
+                                          label: pl.label,
+                                        }))}
+                                      />
                                     </div>
                                   )}
 
                                   {sizePresets.length > 0 && (
                                     <div className="space-y-1.5">
-                                      <FieldLabel>Account size</FieldLabel>
-                                      <SegmentedControl
+                                      <FieldLabel>Size</FieldLabel>
+                                      <ApplePillSelect
                                         layoutId="seg-prop-size"
-                                        label="Account size"
-                                        compact
-                                        scrollable
+                                        label="Size"
                                         value={selectedPreset?.id ?? ""}
                                         onChange={(pid) => {
                                           const target = sizePresets.find((p) => p.id === pid);
@@ -1539,11 +1530,9 @@ export default function CreateBacktestPage() {
                               if (editingSetup) {
                                 setEditingSetup(false);
                                 setStepDoneInstrument(true);
-                                setStepDoneFirm(true);
                               } else {
                                 setCustomizingRules(false);
                                 setStepDoneInstrument(false);
-                                setStepDoneFirm(false);
                                 setEditingSetup(true);
                               }
                             }}
@@ -1623,10 +1612,52 @@ export default function CreateBacktestPage() {
                                     <RuleTile
                                       label="Consistency"
                                       value={consistencyEnabled ? `${consistencyPct}%` : "Off"}
-                                      subValue={consistencyEnabled ? "max single day" : undefined}
+                                      subValue={
+                                        consistencyEnabled
+                                          ? selectedPreset?.accountKind === "funded"
+                                            ? "max single day · funded"
+                                            : "max single day"
+                                          : undefined
+                                      }
                                       edited={editedConsistency}
                                     />
                                   )}
+
+                                  {stageConsistency &&
+                                    selectedPreset?.accountKind !== "funded" &&
+                                    stageConsistency.funded.hasConsistency !== null && (
+                                      <RuleTile
+                                        label="Funded consistency"
+                                        value={
+                                          stageConsistency.funded.hasConsistency
+                                            ? `${stageConsistency.funded.limitPct ?? ""}%`
+                                            : "None"
+                                        }
+                                        subValue={
+                                          stageConsistency.funded.hasConsistency
+                                            ? "payout stage"
+                                            : "no payout rule"
+                                        }
+                                      />
+                                    )}
+
+                                  {stageConsistency &&
+                                    selectedPreset?.accountKind === "funded" &&
+                                    stageConsistency.evaluation.hasConsistency !== null && (
+                                      <RuleTile
+                                        label="Eval consistency"
+                                        value={
+                                          stageConsistency.evaluation.hasConsistency
+                                            ? `${stageConsistency.evaluation.limitPct ?? ""}%`
+                                            : "None"
+                                        }
+                                        subValue={
+                                          stageConsistency.evaluation.hasConsistency
+                                            ? "evaluation stage"
+                                            : "no eval rule"
+                                        }
+                                      />
+                                    )}
 
                                   {(minTradingDays || basePresetRules.minTradingDays != null) &&
                                     Number(minTradingDays || basePresetRules.minTradingDays) > 0 && (
@@ -1698,6 +1729,21 @@ export default function CreateBacktestPage() {
                                             : "live"
                                       }
                                       onChange={(val) => {
+                                        const matchVariant = activePlan?.allVariants.find(
+                                          (v) =>
+                                            v.startingBalance ===
+                                              (selectedPreset?.startingBalance ??
+                                                Number(startingBalance)) &&
+                                            (val === "static"
+                                              ? v.drawdownMode === "static"
+                                              : v.drawdownMode === "dynamic" &&
+                                                (v.trailingBasis ?? "eod") === val),
+                                        );
+                                        if (matchVariant && matchVariant.id !== selectedPreset?.id) {
+                                          pickPreset(matchVariant, false);
+                                          setCustomizingRules(true);
+                                          return;
+                                        }
                                         if (val === "static") {
                                           setDrawdownMode("static");
                                         } else {
@@ -1791,10 +1837,36 @@ export default function CreateBacktestPage() {
                                 </div>
                               )}
 
-                              {/* Quiet 1-line verification note inside card */}
-                              <p className="pt-0.5 text-[11.5px] text-[var(--eb-text-tertiary)]">
-                                Rules loaded from {selectedFirmMeta.name}. Verify with the firm before trading live.
-                              </p>
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11.5px] text-[var(--eb-text-tertiary)]">
+                                <span>
+                                  Rules from {selectedFirmMeta.name} · Checked {selectedFirmMeta.verifiedAt}.
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={syncingFirmRules}
+                                  onClick={async () => {
+                                    if (!propFirmId || syncingFirmRules) return;
+                                    setSyncingFirmRules(true);
+                                    try {
+                                      const res = await fetchAndApplyPropRefresh({
+                                        force: true,
+                                        firmId: propFirmId,
+                                      });
+                                      if (res && selectedPreset) {
+                                        const refreshed = presetById(selectedPreset.id);
+                                        if (refreshed && !anyRuleEdited) {
+                                          loadRulesFromPreset(refreshed);
+                                        }
+                                      }
+                                    } finally {
+                                      setSyncingFirmRules(false);
+                                    }
+                                  }}
+                                  className="eb-focus-ring rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--eb-accent-text)] hover:bg-[var(--eb-accent-tint)] disabled:opacity-50"
+                                >
+                                  {syncingFirmRules ? "Syncing…" : "Sync live"}
+                                </button>
+                              </div>
                             </div>
                           </Collapse>
                         )}

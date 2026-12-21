@@ -271,7 +271,9 @@ export default function PaperPanel() {
                   className="ej-prop-outcome-pill is-warn"
                   title={account.consistencyWarning}
                 >
-                  Consistency {account.consistencyPct?.toFixed(0)}%
+                  {!isPassed && targetPct != null && targetPct >= 100 && account.consistencyViolated
+                    ? `Consistency blocked · ${account.consistencyPct?.toFixed(0)}%`
+                    : `Consistency ${account.consistencyPct?.toFixed(0)}%`}
                 </span>
               )}
 
@@ -388,6 +390,17 @@ export default function PaperPanel() {
                     <span>Days traded</span>
                     <b>{account.tradingDays}</b>
                   </div>
+                  {account.consistencyPct != null && (
+                    <div>
+                      <span>Consistency</span>
+                      <b className={account.consistencyViolated ? "tv-down" : undefined}>
+                        {account.consistencyPct.toFixed(0)}%
+                        {account.consistencyMoreProfitNeeded && account.consistencyMoreProfitNeeded > 0
+                          ? ` (need +${formatMoney(account.consistencyMoreProfitNeeded)})`
+                          : ""}
+                      </b>
+                    </div>
+                  )}
                   <div>
                     <span>Largest win</span>
                     <b className="tv-up">{formatMoney(account.largestWin)}</b>
