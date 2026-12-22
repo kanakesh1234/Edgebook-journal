@@ -181,6 +181,13 @@ export default function DashboardPage() {
           defaultChallengeId={challenge?.id ?? null}
           spacious
         />
+
+        <footer aria-label="Trading maxim" className="px-4 pb-6 pt-4 text-center">
+          <div className="mx-auto mb-4 h-px w-8 bg-gold/40" aria-hidden="true" />
+          <blockquote className="mx-auto max-w-xl font-serif text-[17px] italic leading-relaxed tracking-[0.005em] text-muted/85 sm:text-[19px]">
+            &ldquo;The moment you are disturbed by a loss or pleased by a profit, you are still a slave.&rdquo;
+          </blockquote>
+        </footer>
       </div>
 
       <PlanTradeFlow open={planOpen && !isNoSetupToday} onClose={() => setPlanOpen(false)} />

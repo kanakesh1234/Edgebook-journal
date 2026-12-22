@@ -17,12 +17,11 @@ import {
   type StatUnit,
 } from "@/lib/stats";
 import { generateDemoEntries } from "@/lib/seed";
-import { formatMoney, formatPct, formatSignedMoney } from "@/lib/format";
+import { formatMoney, formatSignedMoney } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 import { PlusIcon, SparklesIcon } from "@/components/ui/icons";
 import { PillButton, Ring } from "@/components/apple/apple-ui";
-import { EquityCurve, type CurvePoint, type CurveTone } from "@/components/charts/equity-curve";
 import { DailyBars } from "@/components/charts/daily-bars";
 import { type ProgressTabId } from "@/components/progress/insight-banner";
 import {
@@ -69,10 +68,6 @@ function parseTabParam(): ProgressTabId {
   return VALID_TABS.has(raw) ? (raw as ProgressTabId) : "overview";
 }
 
-function formatSignedR(value: number): string {
-  const sign = value > 0 ? "+" : value < 0 ? "\u2212" : "";
-  return `${sign}${Math.abs(value).toFixed(2)}R`;
-}
 
 export default function ProgressPage() {
   const allEntries = useApp((s) => s.entries);
@@ -95,7 +90,6 @@ export default function ProgressPage() {
   const [filter, setFilterState] = useState<AnalyticsFilter>(DEFAULT_ANALYTICS_FILTER);
   const [unit] = useState<StatUnit>("currency");
   const [previewSample, setPreviewSample] = useState(false);
-  const [scrub, setScrub] = useState<number | null>(null);
 
   // Lazily memoize sample data only when preview is enabled
   const sampleEntries = useMemo(
@@ -194,79 +188,7 @@ export default function ProgressPage() {
     }
     return list;
   }, [replaySessions, filter]);
-  const filterKey = `${filter.window}:${filter.symbol ?? "all"}:${filter.side ?? "all"}:${filter.session ?? "all"}:${filter.strategy ?? "all"}:${filter.firm ?? "all"}:${filter.replayStatus ?? "all"}:${filter.replayWindow ?? "all"}`;
-
   const stats = useMemo(() => computeStats(filteredEntries, settings), [filteredEntries, settings]);
-
-  // Build currency or cumulative-R curve points
-  const { points, totalR, avgRPerDay, bestDayR, worstDayR } = useMemo(() => {
-    if (unit === "currency") {
-      const curve = stats.equityCurve;
-      const pts: CurvePoint[] =
-        curve.length > 0
-          ? [
-              { date: curve[0]!.date, equity: settings.startingEquity, pnl: 0, kind: "start" },
-              ...curve.map((p) => ({ date: p.date, equity: p.equity, pnl: p.pnl, kind: "day" as const })),
-            ]
-          : [];
-      return { points: pts, totalR: 0, avgRPerDay: 0, bestDayR: 0, worstDayR: 0 };
-    }
-
-    const byDayR = new Map<string, number>();
-    for (const e of filteredEntries) {
-      if (e.rr == null || !Number.isFinite(e.rr)) continue;
-      byDayR.set(e.date, (byDayR.get(e.date) ?? 0) + e.rr);
-    }
-    const ordered = [...byDayR.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-    let running = 0;
-    let best = -Infinity;
-    let worst = Infinity;
-    const pts: CurvePoint[] =
-      ordered.length > 0 ? [{ date: ordered[0]![0], equity: 0, pnl: 0, kind: "start" }] : [];
-
-    for (const [date, rDay] of ordered) {
-      running += rDay;
-      best = Math.max(best, rDay);
-      worst = Math.min(worst, rDay);
-      pts.push({ date, equity: running, pnl: rDay, kind: "day" });
-    }
-
-    return {
-      points: pts,
-      totalR: running,
-      avgRPerDay: ordered.length > 0 ? running / ordered.length : 0,
-      bestDayR: best === -Infinity ? 0 : best,
-      worstDayR: worst === Infinity ? 0 : worst,
-    };
-  }, [unit, stats.equityCurve, settings.startingEquity, filteredEntries]);
-
-  // Reset scrub when switching unit, filter, or dataset
-  useEffect(() => {
-    setScrub(null);
-  }, [unit, previewSample, filterKey, filteredEntries.length]);
-
-  const hasCurve = points.length >= 2;
-  const picked = scrub != null ? points[scrub] : null;
-  const baseVal = hasCurve ? points[0]!.equity : 0;
-  const endVal = picked ? picked.equity : hasCurve ? points[points.length - 1]!.equity : 0;
-  const deltaVal = endVal - baseVal;
-  const curveTone: CurveTone = !hasCurve ? "neutral" : deltaVal > 0 ? "profit" : deltaVal < 0 ? "loss" : "neutral";
-
-  const grossProfit = useMemo(
-    () => filteredEntries.reduce((s, e) => (e.pnl > 0 ? s + e.pnl : s), 0),
-    [filteredEntries],
-  );
-  const grossLoss = useMemo(
-    () => filteredEntries.reduce((s, e) => (e.pnl < 0 ? s + Math.abs(e.pnl) : s), 0),
-    [filteredEntries],
-  );
-  const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0;
-
-  const pctVal = hasCurve && baseVal !== 0 && unit === "currency" ? deltaVal / Math.abs(baseVal) : null;
-  const pctLabel =
-    pctVal == null ? null : `${pctVal > 0 ? "+" : pctVal < 0 ? "\u2212" : ""}${Math.abs(pctVal * 100).toFixed(1)}%`;
-  const netVal = unit === "r" ? totalR : stats.totalPnl;
-  const toneOf = (v: number) => (v > 0 ? ("profit" as const) : v < 0 ? ("loss" as const) : undefined);
 
   const accountLabel = previewSample
     ? "Sample dataset · 4 months"
@@ -369,251 +291,6 @@ export default function ProgressPage() {
               >
                 {tab === "overview" && (
                   <>
-                    {/* Equity Curve (exact Home page Performance style) */}
-                    <section className="panel overflow-hidden" aria-label="Equity curve">
-                      <div className="px-5 pt-5 sm:px-8 sm:pt-7">
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint">
-                            {unit === "r" ? "Cumulative R" : accountLabel}
-                          </p>
-                          <p className="num text-[12px] text-faint">
-                            {stats.tradingDays} trading days · {stats.tradeCount} trades
-                          </p>
-                        </div>
-
-                        <p className="kpi num mt-2.5 text-[40px] font-semibold leading-none text-ink sm:text-[54px]">
-                          {unit === "r"
-                            ? formatSignedR(endVal)
-                            : formatMoney(endVal, settings.currency, { decimals: 2 })}
-                        </p>
-
-                        <p className="mt-2.5 min-h-[22px] text-[14px] leading-snug" aria-live="off">
-                          {hasCurve ? (
-                            <>
-                              <span
-                                className={cn(
-                                  "num",
-                                  curveTone === "profit"
-                                    ? "text-profit"
-                                    : curveTone === "loss"
-                                      ? "text-loss"
-                                      : "text-muted",
-                                )}
-                              >
-                                {unit === "r"
-                                  ? formatSignedR(deltaVal)
-                                  : formatSignedMoney(deltaVal, settings.currency)}
-                              </span>
-                              {pctLabel && (
-                                <span
-                                  className={cn(
-                                    "num ml-1.5 text-[13px]",
-                                    curveTone === "profit"
-                                      ? "text-profit/80"
-                                      : curveTone === "loss"
-                                        ? "text-loss/80"
-                                        : "text-muted",
-                                  )}
-                                >
-                                  {pctLabel}
-                                </span>
-                              )}
-                              <span className="ml-2 text-muted">
-                                {picked ? "on that day" : "in selected period"}
-                              </span>
-                            </>
-                          ) : (
-                            <span className="text-muted">
-                              {unit === "r"
-                                ? "Add R-multiples to your trades to plot cumulative R."
-                                : "Log at least two trading days to plot your curve."}
-                            </span>
-                          )}
-                        </p>
-                      </div>
-
-                      <div className="px-2 pb-3 pt-3 sm:px-5">
-                        <EquityCurve
-                          points={points}
-                          currency={settings.currency}
-                          unit={unit}
-                          tone={curveTone}
-                          baselineLabel={unit === "r" ? "0.0R baseline" : "Starting equity"}
-                          emptyLabel={
-                            unit === "r"
-                              ? "Add R-multiples to your trades to plot cumulative R."
-                              : "Log at least two trading days to plot your curve."
-                          }
-                          rangeKey={`${unit}:${previewSample ? "sample" : "live"}:${filterKey}:${points.length}`}
-                          onScrub={setScrub}
-                          spacious
-                        />
-                      </div>
-
-                      {/* Hairline-divided key metrics strip (Home Performance style) */}
-                      <dl
-                        className="grid grid-cols-2 gap-px border-t border-line bg-line sm:grid-cols-3 xl:grid-cols-6"
-                        aria-label="Key metrics"
-                      >
-                        <div className="bg-surface px-5 py-4">
-                          <dt className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-                            Net return
-                          </dt>
-                          <dd
-                            className={cn(
-                              "kpi num mt-1.5 text-[22px] leading-none",
-                              toneOf(netVal) === "profit"
-                                ? "text-profit"
-                                : toneOf(netVal) === "loss"
-                                  ? "text-loss"
-                                  : "text-ink",
-                            )}
-                          >
-                            {unit === "r"
-                              ? formatSignedR(totalR)
-                              : formatSignedMoney(stats.totalPnl, settings.currency, { compact: true })}
-                          </dd>
-                          <dd className="num mt-1.5 text-[11.5px] text-faint">
-                            {stats.tradeCount} {stats.tradeCount === 1 ? "trade" : "trades"}
-                          </dd>
-                        </div>
-
-                        <div className="flex items-start justify-between gap-2 bg-surface px-5 py-4">
-                          <div>
-                            <dt className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-                              Win rate
-                            </dt>
-                            <dd
-                              className={cn(
-                                "kpi num mt-1.5 text-[22px] leading-none",
-                                stats.winRate >= 0.5 ? "text-profit" : "text-loss",
-                              )}
-                            >
-                              {formatPct(stats.winRate, 0)}
-                            </dd>
-                            <dd className="num mt-1.5 text-[11.5px] text-faint">
-                              {stats.winningDays}W · {stats.losingDays}L
-                            </dd>
-                          </div>
-                          <Ring
-                            value={stats.winRate}
-                            tone={stats.winRate >= 0.5 ? "profit" : "loss"}
-                            size={34}
-                            stroke={4.5}
-                          />
-                        </div>
-
-                        <div className="bg-surface px-5 py-4">
-                          <dt className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-                            {unit === "r" ? "Avg R" : "Profit factor"}
-                          </dt>
-                          <dd
-                            className={cn(
-                              "kpi num mt-1.5 text-[22px] leading-none",
-                              (unit === "r"
-                                ? toneOf(stats.avgRR ?? 0)
-                                : profitFactor >= 1
-                                  ? "profit"
-                                  : profitFactor > 0
-                                    ? "loss"
-                                    : undefined) === "profit"
-                                ? "text-profit"
-                                : (unit === "r"
-                                      ? toneOf(stats.avgRR ?? 0)
-                                      : profitFactor >= 1
-                                        ? "profit"
-                                        : profitFactor > 0
-                                          ? "loss"
-                                          : undefined) === "loss"
-                                  ? "text-loss"
-                                  : "text-ink",
-                            )}
-                          >
-                            {unit === "r"
-                              ? stats.avgRR != null
-                                ? formatSignedR(stats.avgRR)
-                                : "—"
-                              : Number.isFinite(profitFactor)
-                                ? profitFactor.toFixed(2)
-                                : "∞"}
-                          </dd>
-                          <dd className="mt-1.5 text-[11.5px] text-faint">
-                            {unit === "r" ? "Per trade" : "Gross win / loss"}
-                          </dd>
-                        </div>
-
-                        <div className="bg-surface px-5 py-4">
-                          <dt className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-                            Average day
-                          </dt>
-                          <dd
-                            className={cn(
-                              "kpi num mt-1.5 text-[22px] leading-none",
-                              toneOf(unit === "r" ? avgRPerDay : stats.avgDayPnl) === "profit"
-                                ? "text-profit"
-                                : toneOf(unit === "r" ? avgRPerDay : stats.avgDayPnl) === "loss"
-                                  ? "text-loss"
-                                  : "text-ink",
-                            )}
-                          >
-                            {unit === "r"
-                              ? formatSignedR(avgRPerDay)
-                              : formatSignedMoney(stats.avgDayPnl, settings.currency, { compact: true })}
-                          </dd>
-                          <dd className="num mt-1.5 text-[11.5px] text-faint">
-                            {stats.tradingDays} {stats.tradingDays === 1 ? "day" : "days"}
-                          </dd>
-                        </div>
-
-                        <div className="bg-surface px-5 py-4">
-                          <dt className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-                            Best day
-                          </dt>
-                          <dd
-                            className={cn(
-                              "kpi num mt-1.5 text-[22px] leading-none",
-                              toneOf(unit === "r" ? bestDayR : (stats.bestDay?.pnl ?? 0)) === "profit"
-                                ? "text-profit"
-                                : toneOf(unit === "r" ? bestDayR : (stats.bestDay?.pnl ?? 0)) === "loss"
-                                  ? "text-loss"
-                                  : "text-ink",
-                            )}
-                          >
-                            {unit === "r"
-                              ? formatSignedR(bestDayR)
-                              : stats.bestDay
-                                ? formatSignedMoney(stats.bestDay.pnl, settings.currency, { compact: true })
-                                : "—"}
-                          </dd>
-                          <dd className="num mt-1.5 text-[11.5px] text-faint">
-                            Worst{" "}
-                            {unit === "r"
-                              ? formatSignedR(worstDayR)
-                              : stats.worstDay
-                                ? formatSignedMoney(stats.worstDay.pnl, settings.currency, { compact: true })
-                                : "—"}
-                          </dd>
-                        </div>
-
-                        <div className="bg-surface px-5 py-4">
-                          <dt className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-                            Max drawdown
-                          </dt>
-                          <dd
-                            className={cn(
-                              "kpi num mt-1.5 text-[22px] leading-none",
-                              stats.drawdown > 0 ? "text-loss" : "text-ink",
-                            )}
-                          >
-                            {stats.drawdown > 0
-                              ? `\u2212${formatMoney(stats.drawdown, settings.currency, { compact: true })}`
-                              : formatMoney(0, settings.currency)}
-                          </dd>
-                          <dd className="mt-1.5 text-[11.5px] text-faint">From peak</dd>
-                        </div>
-                      </dl>
-                    </section>
-
                     <EdgeScoreCard
                       entries={filteredEntries}
                       startingBalance={settings.startingEquity}
