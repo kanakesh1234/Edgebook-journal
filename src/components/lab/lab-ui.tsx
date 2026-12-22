@@ -171,10 +171,10 @@ export function Popover({
           <motion.div
             role="menu"
             style={{ width }}
-            initial={{ opacity: 0, scale: 0.96, y: -4 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.1 } }}
-            transition={SPRING}
+            initial={{ opacity: 0, scale: 0.92 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.12 } }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             className={cn(
               "absolute top-[calc(100%+6px)] z-50 max-w-[calc(100vw-24px)]",
               align === "right" ? "right-0 origin-top-right" : "left-0 origin-top-left",
@@ -512,7 +512,7 @@ export function CardMotion({ index, children }: { index: number; children: React
       animate={{ opacity: 1, y: 0 }}
       exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
       transition={{ duration: 0.38, delay: Math.min(index * 0.03, 0.15), ease: EASE }}
-      className="min-w-0"
+      className="h-full min-w-0"
     >
       {children}
     </motion.div>

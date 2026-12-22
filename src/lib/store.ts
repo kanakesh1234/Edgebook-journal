@@ -1,7 +1,8 @@
 "use client";
 
 import { create } from "zustand";
-import type { Challenge, FeeLedgerEntry, JournalEntry, JournalSettings, NoTradeLog, PlaybookSetup, TradePlan, TradeReflection } from "./types";
+import type { Challenge, DisciplineRulesConfig, FeeLedgerEntry, JournalEntry, JournalSettings, NoTradeLog, PlaybookSetup, TradePlan, TradeReflection } from "./types";
+import { normalizeDisciplineRules } from "./discipline-rules";
 import { defaultSettings, reviewStatusOf } from "./types";
 import {
   dataStore,
@@ -187,6 +188,8 @@ interface AppState {
     },
   ): Promise<void>;
   updateSettings(patch: Partial<JournalSettings>): Promise<void>;
+  updateDisciplineRules(rules: DisciplineRulesConfig): Promise<void>;
+  toggleManualRuleCheck(date: string, ruleId: string, value?: boolean): Promise<void>;
   setDayLimit(date: string, amount: number): Promise<boolean>;
   replaceJournal(payload: JournalPayload): Promise<void>;
   exportPayload(): JournalPayload;
@@ -1221,6 +1224,39 @@ export const useApp = create<AppState>((set, get) => ({
     const { user, entries, settings, dayLogs } = get();
     if (!user) return;
     const next = { ...settings, ...patch };
+    set({ settings: next });
+    await persist(user.id, entries, next, dayLogs, get().plans);
+  },
+
+  async updateDisciplineRules(rules) {
+    const { user, entries, settings, dayLogs } = get();
+    if (!user) return;
+    const normalized = normalizeDisciplineRules(rules);
+    const next = { ...settings, disciplineRules: normalized };
+    set({ settings: next });
+    await persist(user.id, entries, next, dayLogs, get().plans);
+  },
+
+  async toggleManualRuleCheck(date, ruleId, value) {
+    const { user, entries, settings, dayLogs } = get();
+    if (!user) return;
+    const current = normalizeDisciplineRules(settings.disciplineRules);
+    const dayMap = { ...(current.manualRuleChecks[date] ?? {}) };
+    const nextVal = value !== undefined ? value : !dayMap[ruleId];
+    const nextChecks = { ...current.manualRuleChecks };
+    if (nextVal) {
+      dayMap[ruleId] = true;
+      nextChecks[date] = dayMap;
+    } else {
+      delete dayMap[ruleId];
+      if (Object.keys(dayMap).length > 0) nextChecks[date] = dayMap;
+      else delete nextChecks[date];
+    }
+    const nextRules: DisciplineRulesConfig = {
+      ...current,
+      manualRuleChecks: nextChecks,
+    };
+    const next = { ...settings, disciplineRules: nextRules };
     set({ settings: next });
     await persist(user.id, entries, next, dayLogs, get().plans);
   },

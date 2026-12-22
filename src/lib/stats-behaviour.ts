@@ -321,6 +321,50 @@ export function computeTradeOrdinalStats(entries: JournalEntry[]): TradeOrdinalR
   });
 }
 
+export interface StrongestWeekdayInfo {
+  /** 0 = Sunday .. 6 = Saturday */
+  dayIndex: number;
+  label: string;
+  shortLabel: string;
+  trades: number;
+  winRate: number;
+  netPnl: number;
+  totalR: number;
+}
+
+/** Identify the highest-performing weekday (requires at least 2 days with >=2 trades each). */
+export function computeStrongestWeekday(
+  entries: JournalEntry[],
+  unit: StatUnit = "currency",
+): StrongestWeekdayInfo | null {
+  if (entries.length < 3) return null;
+  const days = computeSlices(entries, "day").filter((d) => d.trades >= 2 && d.key.startsWith("day:"));
+  if (days.length < 2) return null;
+
+  const sorted = [...days].sort((a, b) => {
+    const va = unit === "r" ? a.totalR : a.netPnl;
+    const vb = unit === "r" ? b.totalR : b.netPnl;
+    return vb - va;
+  });
+  const best = sorted[0];
+  if (!best) return null;
+  const metricVal = unit === "r" ? best.totalR : best.netPnl;
+  if (metricVal <= 0) return null;
+
+  const idx = Number(best.key.slice(4));
+  if (!Number.isInteger(idx) || idx < 0 || idx > 6) return null;
+
+  return {
+    dayIndex: idx,
+    label: best.label,
+    shortLabel: best.label.slice(0, 3),
+    trades: best.trades,
+    winRate: best.winRate,
+    netPnl: best.netPnl,
+    totalR: best.totalR,
+  };
+}
+
 /** Generate up to 4 plain-English behavioural insights ("What edgebook noticed"). */
 export function computeInsights(entries: JournalEntry[]): AnalyticsInsight[] {
   if (entries.length < 3) return [];

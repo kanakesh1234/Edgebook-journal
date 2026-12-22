@@ -113,7 +113,7 @@ export function MarketContextView({
   // Default view set to Grid View per Analytics spec
   const [layout, setLayout] = useState<"grid" | "table">("grid");
   const [dimension, setDimension] = useState<BiasAnalyticsDimension>("daily_bias");
-  const [mode, setMode] = useState<BiasReadSnapshotMode>("current");
+  const mode: BiasReadSnapshotMode = "current";
   const [showDetails, setShowDetails] = useState(false);
 
   const summary = useMemo(
@@ -148,108 +148,6 @@ export function MarketContextView({
 
   return (
     <div className="space-y-4">
-      {/* Compact Header Strip */}
-      <section className="panel flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="text-[19px] font-semibold tracking-[-0.022em] text-ink">
-            Plan &amp; Context
-          </h2>
-          <span className="num text-[12.5px] text-faint">
-            {coverage.withStructuredBias} / {coverage.totalTrades}{" "}
-            {coverage.totalTrades === 1 ? "trade" : "trades"}
-            {coverage.withMacroContext > 0
-              ? ` · ${coverage.macroAssociated} near news`
-              : ""}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Grid | Table View Switcher (Grid is default) */}
-          <div
-            role="group"
-            aria-label="Analytics layout"
-            className="inline-flex w-fit items-center rounded-full border border-line/85 bg-ink/[0.04] p-0.5 dark:border-white/[0.08] dark:bg-white/[0.04]"
-          >
-            {(
-              [
-                ["grid", "Grid"],
-                ["table", "Table"],
-              ] as const
-            ).map(([id, label]) => {
-              const active = layout === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    if (!active) haptic.selection();
-                    setLayout(id);
-                  }}
-                  className={cn(
-                    "relative isolate rounded-full px-3 py-1 text-[12px] font-semibold transition-colors",
-                    active ? "text-ink" : "text-muted hover:text-ink",
-                  )}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="ctx-layout-mode"
-                      transition={
-                        reduce ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 36 }
-                      }
-                      className="absolute inset-0 -z-10 rounded-full border border-line-strong bg-surface shadow-xs dark:border-white/[0.12] dark:bg-white/[0.1]"
-                    />
-                  )}
-                  <span className="relative z-10">{label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Original Plan vs Latest Read Toggle */}
-          <div
-            role="group"
-            aria-label="Snapshot basis"
-            className="inline-flex w-fit items-center rounded-full border border-line/85 bg-ink/[0.04] p-0.5 dark:border-white/[0.08] dark:bg-white/[0.04]"
-          >
-            {(
-              [
-                ["current", "Latest"],
-                ["initial", "Original"],
-              ] as [BiasReadSnapshotMode, string][]
-            ).map(([id, label]) => {
-              const active = mode === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    if (!active) haptic.selection();
-                    setMode(id);
-                  }}
-                  className={cn(
-                    "relative isolate rounded-full px-3.5 py-1 text-[12px] font-semibold transition-colors",
-                    active ? "text-on-gold" : "text-muted hover:text-ink",
-                  )}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="ctx-snapshot-mode"
-                      transition={
-                        reduce ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 36 }
-                      }
-                      className="absolute inset-0 -z-10 rounded-full border border-gold-strong/80 bg-gradient-to-b from-gold-strong to-gold-deep shadow-[0_4px_12px_-5px_var(--gold-strong),inset_0_1px_0_rgb(255_255_255/0.28)]"
-                    />
-                  )}
-                  <span className="relative z-10">{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
       {/* Empty State */}
       {!hasAnyData ? (
         <section className="panel px-6 py-12 text-center sm:px-10">
@@ -474,6 +372,16 @@ export function MarketContextView({
               <div className="space-y-3 border-b border-line-soft px-6 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-baseline gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptic.selection();
+                        setLayout("grid");
+                      }}
+                      className="rounded-full border border-line bg-surface px-2.5 py-0.5 text-[11.5px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
+                    >
+                      ‹ All
+                    </button>
                     <h3 className="text-[16px] font-semibold tracking-[-0.02em] text-ink">
                       {activeMeta.label}
                     </h3>

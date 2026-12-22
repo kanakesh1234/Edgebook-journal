@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useDragControls, useReducedMotion } from "motion/react";
-import { groupByDay, monthGrid, type MonthCell } from "@/lib/stats";
+import { computeStrongestWeekday, groupByDay, monthGrid, type MonthCell } from "@/lib/stats";
 import type { Challenge, CurrencyCode, JournalEntry, NoTradeLog } from "@/lib/types";
 import { MASKED_BALANCE, formatDateFull, formatDateMedium, formatMoney, formatSignedMoney, monthLabel, todayKey } from "@/lib/format";
 import { calendarUtcDate, nyMonthYear } from "@/lib/tz";
@@ -12,6 +12,8 @@ import { useCountUp } from "@/lib/hooks";
 import { useUi } from "@/lib/ui-store";
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
+import { SnowflakeIcon } from "@/components/dashboard/streak-freeze-modal";
+import { StrongestDayMark } from "@/components/analytics/strongest-day-mark";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const SPRING_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -121,6 +123,7 @@ function buildMonthData(filtered: JournalEntry[], year: number, month: number): 
 export function CalendarView({
   entries,
   dayLogs,
+  frozenDates,
   currency,
   defaultChallengeId = null,
   spacious = false,
@@ -128,6 +131,7 @@ export function CalendarView({
 }: {
   entries: JournalEntry[];
   dayLogs: NoTradeLog[];
+  frozenDates?: readonly string[];
   challenges?: Challenge[];
   currency: CurrencyCode;
   defaultChallengeId?: string | null;
@@ -160,7 +164,9 @@ export function CalendarView({
     [entries, defaultChallengeId],
   );
   const byDay = useMemo(() => groupByDay(filtered), [filtered]);
+  const strongestDay = useMemo(() => computeStrongestWeekday(filtered, "currency"), [filtered]);
   const noTradeDays = useMemo(() => new Set(dayLogs.map((d) => d.date)), [dayLogs]);
+  const frozenDaySet = useMemo(() => new Set(frozenDates ?? []), [frozenDates]);
 
   // Prefetch / memoize current + adjacent (prev & next) months so transitions have zero compute lag
   const prefetchedMonths = useMemo(() => {
@@ -413,18 +419,43 @@ export function CalendarView({
       >
         {/* Column Headers: 7 Weekdays + Desktop Weekly P&L Column */}
         <div className="mb-2 grid grid-cols-7 gap-1.5 sm:gap-2 lg:grid-cols-[repeat(7,minmax(0,1fr))_108px]">
-          {WEEKDAYS.map((w, idx) => (
-            <div
-              key={w}
-              className={cn(
-                "pb-1 text-center text-[10.5px] font-semibold uppercase tracking-[0.12em]",
-                idx === 0 || idx === 6 ? "text-faint/60" : "text-faint",
-              )}
-            >
-              <span className="hidden sm:inline">{w}</span>
-              <span className="sm:hidden">{w[0]}</span>
-            </div>
-          ))}
+          {WEEKDAYS.map((w, idx) => {
+            const isStrongest = strongestDay?.dayIndex === idx;
+            const summaryVal =
+              isStrongest && strongestDay
+                ? hideBalances
+                  ? MASKED_BALANCE
+                  : formatSignedMoney(strongestDay.netPnl, currency, { compact: true })
+                : null;
+            return (
+              <div
+                key={w}
+                title={
+                  isStrongest && strongestDay
+                    ? `Strongest day · ${strongestDay.label} · ${summaryVal} · ${Math.round(strongestDay.winRate * 100)}% win (${strongestDay.trades}t)`
+                    : undefined
+                }
+                className={cn(
+                  "group relative flex items-center justify-center gap-1 pb-1 text-center text-[10.5px] font-semibold uppercase tracking-[0.12em]",
+                  isStrongest
+                    ? "text-gold-deep dark:text-gold"
+                    : idx === 0 || idx === 6
+                      ? "text-faint/60"
+                      : "text-faint",
+                )}
+              >
+                <span className="hidden sm:inline">{w}</span>
+                <span className="sm:hidden">{w[0]}</span>
+                {isStrongest && strongestDay && summaryVal && (
+                  <StrongestDayMark
+                    summaryVal={summaryVal}
+                    winRate={strongestDay.winRate}
+                    align="center"
+                  />
+                )}
+              </div>
+            );
+          })}
           <div className="hidden pb-1 text-right pr-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-faint lg:block">
             Weekly
           </div>
@@ -495,6 +526,7 @@ export function CalendarView({
                       const hasTrades = dayEntries.length > 0;
                       const allReviewed = hasTrades && dayEntries.every((e) => e.reviewStatus === "reviewed");
                       const isNoTrade = !hasTrades && noTradeDays.has(cell.key);
+                      const isFrozen = !hasTrades && !isNoTrade && frozenDaySet.has(cell.key);
 
                       // Proportional soft green/red surface tint
                       const ratio = pnl !== null && pnl !== 0 ? Math.min(1, Math.abs(pnl) / monthStats.maxAbsDayPnl) : 0;
@@ -563,6 +595,13 @@ export function CalendarView({
                                 title="No-trade discipline day"
                                 className="h-1.5 w-1.5 rounded-full border border-gold/80"
                               />
+                            ) : isFrozen ? (
+                              <span
+                                title="Streak freeze covered this weekday"
+                                className="text-sky-400 in-[data-theme='light']:text-sky-600"
+                              >
+                                <SnowflakeIcon className="h-3 w-3" />
+                              </span>
                             ) : null}
                           </span>
 

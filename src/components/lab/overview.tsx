@@ -442,7 +442,7 @@ export function Overview({
 
         {/* Quick Actions */}
         <div className="flex items-center gap-2">
-          <button type="button" className={cn(btn, "h-9 px-3.5 text-[13px]")} onClick={lab.newSetup}>
+          <button type="button" className={cn(btn, "h-9 px-3.5 text-[13px]")} onClick={() => lab.newSetup()}>
             <PlusIcon className="h-3.5 w-3.5" />
             New setup
           </button>
@@ -631,7 +631,7 @@ export function Overview({
                       <p className="text-[13.5px] text-muted">No setups defined yet.</p>
                       <button
                         type="button"
-                        onClick={lab.newSetup}
+                        onClick={() => lab.newSetup()}
                         className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-semibold text-gold-deep hover:underline dark:text-gold"
                       >
                         <PlusIcon className="h-3.5 w-3.5" />

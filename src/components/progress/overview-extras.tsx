@@ -10,6 +10,7 @@ import {
   computeHalfHourStats,
   computeHoldScatterStats,
   computeSlices,
+  computeStrongestWeekday,
   type HalfHourBucket,
   type HoldScatterPoint,
   type StatUnit,
@@ -17,6 +18,7 @@ import {
 import { runMonteCarlo } from "@/lib/lab/monte-carlo";
 import { formatMoney, formatSignedMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { StrongestDayMark } from "@/components/analytics/strongest-day-mark";
 
 const EASE_IOS = [0.32, 0.72, 0, 1] as const;
 
@@ -969,7 +971,13 @@ export function WorthKnowingRow({
   );
 }
 
-const HEATMAP_WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"] as const;
+const HEATMAP_WEEKDAYS = [
+  { label: "Mon", dayIndex: 1 },
+  { label: "Tue", dayIndex: 2 },
+  { label: "Wed", dayIndex: 3 },
+  { label: "Thu", dayIndex: 4 },
+  { label: "Fri", dayIndex: 5 },
+] as const;
 
 export function FourWeekHeatmapCard({
   entries,
@@ -984,6 +992,7 @@ export function FourWeekHeatmapCard({
 }) {
   const reduce = useReducedMotion();
   const heatmap = useMemo(() => computeFourWeekHeatmap(entries), [entries]);
+  const strongestDay = useMemo(() => computeStrongestWeekday(entries, unit), [entries, unit]);
   const overallVal = unit === "r" ? heatmap.totalR : heatmap.totalPnl;
 
   return (
@@ -1034,11 +1043,37 @@ export function FourWeekHeatmapCard({
 
       {/* Header row */}
       <div className="grid grid-cols-[repeat(5,minmax(0,1fr))_68px] gap-2 pb-2 text-[11px] font-medium text-faint sm:grid-cols-[repeat(5,minmax(0,1fr))_80px]">
-        {HEATMAP_WEEKDAYS.map((d) => (
-          <span key={d} className="px-1">
-            {d}
-          </span>
-        ))}
+        {HEATMAP_WEEKDAYS.map((d) => {
+          const isStrongest = strongestDay?.dayIndex === d.dayIndex;
+          const summaryVal =
+            strongestDay &&
+            (unit === "r"
+              ? formatSignedR(strongestDay.totalR)
+              : formatSignedMoney(strongestDay.netPnl, currency, { compact: true }));
+          return (
+            <span
+              key={d.label}
+              title={
+                isStrongest && strongestDay
+                  ? `Strongest day · ${strongestDay.label} · ${summaryVal} · ${Math.round(strongestDay.winRate * 100)}% win (${strongestDay.trades}t)`
+                  : undefined
+              }
+              className={cn(
+                "group relative inline-flex items-center gap-1 px-1",
+                isStrongest && "font-semibold text-gold-deep dark:text-gold",
+              )}
+            >
+              <span>{d.label}</span>
+              {isStrongest && strongestDay && summaryVal && (
+                <StrongestDayMark
+                  summaryVal={summaryVal}
+                  winRate={strongestDay.winRate}
+                  align="left"
+                />
+              )}
+            </span>
+          );
+        })}
         <span className="px-1 text-right">Week</span>
       </div>
 

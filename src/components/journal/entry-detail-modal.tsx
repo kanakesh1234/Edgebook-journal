@@ -243,6 +243,58 @@ function Stage({
 
   const cycleRate = () => setRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1));
 
+  const playbook = useApp((s) => s.settings.playbook);
+  const saveSetup = useApp((s) => s.saveSetup);
+  const linkedSetup = useMemo(() => {
+    const list = playbook ?? [];
+    if (entry.setupId) {
+      const byId = list.find((s) => s.id === entry.setupId);
+      if (byId) return byId;
+    }
+    const nameKey = entry.setup?.trim().toLowerCase();
+    if (!nameKey) return null;
+    return list.find((s) => s.name.trim().toLowerCase() === nameKey) ?? null;
+  }, [playbook, entry.setupId, entry.setup]);
+
+  const isPinned = Boolean(
+    linkedSetup &&
+      item?.kind === "image" &&
+      (linkedSetup.examples ?? []).some((ex) => ex.imageId === item.id),
+  );
+
+  const handlePinToPlaybook = () => {
+    if (!linkedSetup || !item || item.kind !== "image") return;
+    const existing = linkedSetup.examples ?? [];
+    if (existing.some((ex) => ex.imageId === item.id)) {
+      toast.success("Already pinned", linkedSetup.name);
+      return;
+    }
+    if (existing.length >= 4) {
+      toast.error("Playbook gallery is full", "Remove an example from the setup (max 4) to pin another.");
+      return;
+    }
+    const kind: "a_plus" | "trap" = entry.pnl < 0 ? "trap" : "a_plus";
+    const captionBits = [
+      entry.instrument && entry.instrument !== "—" ? entry.instrument : null,
+      entry.date ? formatDateMedium(entry.date) : null,
+      entry.rr != null ? `${entry.rr > 0 ? "+" : ""}${entry.rr}R` : null,
+    ].filter(Boolean);
+    saveSetup({
+      ...linkedSetup,
+      examples: [
+        ...existing,
+        {
+          imageId: item.id,
+          kind,
+          caption: captionBits.join(" · ") || undefined,
+          sourceTradeId: entry.id,
+          createdAt: Date.now(),
+        },
+      ],
+    });
+    toast.success("Pinned to Playbook", `${linkedSetup.name} (${kind === "a_plus" ? "A+ Blueprint" : "Trap / Avoid"})`);
+  };
+
   return (
     <section aria-label="Chart and recording" className="group/stage relative aspect-[16/10] overflow-hidden bg-ink/[0.03] lg:aspect-auto">
       {item?.kind === "video" ? (
@@ -403,14 +455,37 @@ function Stage({
         </button>
       )}
       {url && item && (
-        <button
-          type="button"
-          onClick={() => onZoom({ url, kind: item.kind })}
-          aria-label="Full screen"
-          className={cn("absolute bottom-4 right-4 z-20 grid h-10 w-10 place-items-center rounded-full outline-none active:scale-90 focus-visible:ring-2 focus-visible:ring-gold-strong/60", glass, reveal)}
-        >
-          <Sym name="expand" className="h-4 w-4" />
-        </button>
+        <div className="absolute bottom-4 right-4 z-20 flex items-center gap-1.5">
+          {linkedSetup && item.kind === "image" && (
+            <button
+              type="button"
+              onClick={handlePinToPlaybook}
+              className={cn(
+                "flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-medium outline-none active:scale-95 focus-visible:ring-2 focus-visible:ring-gold-strong/60",
+                glass,
+                isPinned ? "text-gold-deep" : reveal,
+              )}
+              title={isPinned ? `Pinned to ${linkedSetup.name}` : `Pin chart to ${linkedSetup.name}`}
+            >
+              {isPinned ? (
+                <>
+                  <Sym name="check" className="h-3.5 w-3.5 text-gold-deep" strokeWidth={2.4} />
+                  <span>Pinned</span>
+                </>
+              ) : (
+                <span>Pin to Playbook</span>
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onZoom({ url, kind: item.kind })}
+            aria-label="Full screen"
+            className={cn("grid h-10 w-10 place-items-center rounded-full outline-none active:scale-90 focus-visible:ring-2 focus-visible:ring-gold-strong/60", glass, reveal)}
+          >
+            <Sym name="expand" className="h-4 w-4" />
+          </button>
+        </div>
       )}
     </section>
   );

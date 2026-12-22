@@ -13,6 +13,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { motion } from "motion/react";
 import type { CurrencyCode, JournalStats } from "@/lib/types";
+import type { EdgeScoreResult } from "@/lib/edge-score";
 import { MASKED_BALANCE, addDays, formatMoney, formatPct, formatSignedMoney, todayKey } from "@/lib/format";
 import { useCountUp } from "@/lib/hooks";
 import { useUi } from "@/lib/ui-store";
@@ -20,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { EASE } from "@/components/landing/reveal";
 import { EquityCurve, type CurvePoint, type CurveTone } from "@/components/charts/equity-curve";
 import { Segmented } from "@/components/journal/flow-ui";
+import { EdgeScoreMiniPill } from "@/components/analytics/edge-score-card";
 
 type RangeId = "1w" | "1m" | "3m" | "all";
 const RANGES: { id: RangeId; label: string; days: number | null; phrase: string }[] = [
@@ -39,6 +41,7 @@ export function Performance({
   streak,
   emptyHint,
   allAccounts = false,
+  edgeScore,
 }: {
   stats: JournalStats;
   currency: CurrencyCode;
@@ -50,6 +53,7 @@ export function Performance({
   /** Shown instead of a curve when there is nothing to plot yet. */
   emptyHint: string;
   allAccounts?: boolean;
+  edgeScore?: EdgeScoreResult;
 }) {
   const [range, setRange] = useState<RangeId>("all");
   const [scrub, setScrub] = useState<number | null>(null);
@@ -141,16 +145,35 @@ export function Performance({
             </p>
           </div>
 
-          {available.length > 1 && (
-            <div className="self-start sm:shrink-0">
-              <Segmented
-                compact
-                label="Period"
-                layoutId="perf-range"
-                value={activeId}
-                options={available.map((r) => ({ id: r.id, label: r.label }))}
-                onChange={(id) => setRange(id)}
-              />
+          {(edgeScore || available.length > 1) && (
+            <div className="flex flex-wrap items-center gap-2 self-start sm:shrink-0">
+              {edgeScore && (
+                <Link
+                  href="/progress"
+                  aria-label={
+                    edgeScore.tradeCount > 0
+                      ? `Edge Score ${Math.round(edgeScore.score)} (${edgeScore.tier}). Open Analytics Overview.`
+                      : "Edge Score. Open Analytics Overview."
+                  }
+                  className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50"
+                >
+                  <EdgeScoreMiniPill
+                    score={edgeScore.score}
+                    tier={edgeScore.tier}
+                    tradeCount={edgeScore.tradeCount}
+                  />
+                </Link>
+              )}
+              {available.length > 1 && (
+                <Segmented
+                  compact
+                  label="Period"
+                  layoutId="perf-range"
+                  value={activeId}
+                  options={available.map((r) => ({ id: r.id, label: r.label }))}
+                  onChange={(id) => setRange(id)}
+                />
+              )}
             </div>
           )}
         </div>

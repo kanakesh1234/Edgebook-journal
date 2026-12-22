@@ -697,6 +697,20 @@ export default function CreateBacktestPage() {
   const [strategyId, setStrategyId] = useState<string | null>(null);
   const [instruments, setInstruments] = useState<string[]>(["NQ"]);
 
+  // Pre-select setup & primary instrument when deep-linked from Playbook (/backtesting/create?setup=<id>)
+  const prefilledSetupRef = useRef(false);
+  useEffect(() => {
+    if (prefilledSetupRef.current || setups.length === 0 || typeof window === "undefined") return;
+    const setupParam = new URLSearchParams(window.location.search).get("setup");
+    if (!setupParam) return;
+    const matched = setups.find((s) => s.id === setupParam);
+    if (!matched) return;
+    prefilledSetupRef.current = true;
+    setStrategyId(matched.id);
+    const firstValid = (matched.instruments ?? []).find((sym) => Boolean(instrumentBySymbol(sym)));
+    if (firstValid) setInstruments([firstValid]);
+  }, [setups]);
+
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [anchored, setAnchored] = useState(false);

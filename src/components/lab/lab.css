@@ -34,21 +34,98 @@
   .lb-card:hover { border-color: color-mix(in srgb, var(--gold) 36%, var(--line-strong)); transform: translateY(-2px); box-shadow: var(--shadow-lift); }
 }
 .lb-card:has(.lb-hit:focus-visible) { outline: 2px solid color-mix(in srgb, var(--gold) 65%, transparent); outline-offset: 3px; }
+.lb-card:has(.lb-hit:active) { transform: scale(.992); }
 .lb-card:has([aria-expanded="true"]) { z-index: 20; }
 .lb-card[data-primary="true"] { border-color: color-mix(in srgb, var(--gold) 44%, var(--line)); }
 
+/* Calm Apple-style Playbook setup card (24px pad, 20px radius, token-only surfaces, GPU transform+opacity motion) */
+.pb-card {
+  position: relative; isolation: isolate; display: flex; flex-direction: column; min-width: 0; height: 100%;
+  padding: 24px;
+  border-radius: 20px;
+  border: 1px solid var(--eb-hairline);
+  background: var(--surface);
+  box-shadow: var(--shadow-rest);
+  transform-origin: center;
+  backface-visibility: hidden;
+  -webkit-font-smoothing: antialiased;
+  transition: transform .25s cubic-bezier(.22, 1, .36, 1);
+}
+/* Subtle cursor-following gold sheen (opacity-only transition, behind card content) */
+.pb-card::before {
+  content: ""; position: absolute; inset: 0; border-radius: 20px; pointer-events: none; z-index: -1;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 50%),
+    color-mix(in srgb, var(--gold) 7%, transparent),
+    transparent 65%
+  );
+  transition: opacity .25s cubic-bezier(.22, 1, .36, 1);
+}
+[data-theme="light"] .pb-card::before {
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 50%),
+    color-mix(in srgb, var(--gold) 9%, transparent),
+    transparent 65%
+  );
+}
+/* Dedicated hover/focus elevation layer so only transform & opacity animate */
+.pb-card::after {
+  content: ""; position: absolute; inset: -1px; border-radius: 20px; pointer-events: none; z-index: -1;
+  opacity: 0;
+  border: 1px solid color-mix(in srgb, var(--gold) 30%, var(--eb-hairline-strong));
+  box-shadow: var(--shadow-lift), 0 18px 40px -22px rgb(0 0 0 / .45);
+  transition: opacity .25s cubic-bezier(.22, 1, .36, 1);
+}
+[data-theme="light"] .pb-card::after {
+  border-color: color-mix(in srgb, var(--gold) 36%, var(--eb-hairline-strong));
+  box-shadow: var(--shadow-lift), 0 16px 34px -22px rgb(38 34 26 / .22);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pb-card:hover {
+    transform: translateY(-4px) scale(1.01);
+  }
+  .pb-card:hover::before,
+  .pb-card:hover::after {
+    opacity: 1;
+  }
+}
+.pb-card .lb-hit::after { border-radius: 20px; }
+.pb-card:has(.lb-hit:focus-visible) {
+  transform: translateY(-4px) scale(1.01);
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}
+.pb-card:has(.lb-hit:focus-visible)::after {
+  opacity: 1;
+}
+.pb-card:has(.lb-hit:active) {
+  transform: scale(0.99);
+  transition-duration: .12s;
+}
+.pb-card:has([aria-expanded="true"]) { z-index: 30; }
+
 .lb-card-body { display: flex; flex-direction: column; flex: 1; min-width: 0; padding: 20px 20px 14px 22px; }
 .lb-title { font-size: 17px; font-weight: 620; line-height: 1.25; letter-spacing: -.018em; color: var(--ink); }
-.lb-hit { display: block; max-width: 100%; text-align: left; font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Never allow .apple button:hover/:active `scale` or `translate` to create a containing block on .lb-hit,
+   otherwise ::after shrinks from the whole card down to just the title text mid-hover/click. */
+.lb-hit, .lb-hit:hover, .lb-hit:active {
+  display: block; max-width: 100%; text-align: left; font: inherit; letter-spacing: inherit; color: inherit;
+  background: none; border: 0; padding: 0; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  scale: none !important; translate: none !important;
+}
 .lb-hit::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: 24px; }
-.lb-hit:focus-visible { outline: none; }
+.lb-hit:focus-visible { outline: none; box-shadow: none !important; }
 .lb-meta { margin-top: 3px; font-size: 13px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lb-dek { margin-top: 12px; font-size: 14px; line-height: 1.55; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .lb-kebab-wrap { position: relative; z-index: 2; margin: -6px -8px 0 0; }
 
 .lb-foot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: auto; padding: 0 12px 12px; gap: 6px; }
+.lb-foot-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .lb-foot > div { min-width: 0; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3.5%, transparent); padding: 10px 12px; }
-.lb-foot dt { font-size: 11.5px; font-weight: 500; color: var(--faint); }
+.lb-foot-4 > div { padding: 9px 12px; }
+.lb-foot dt { font-size: 11.5px; font-weight: 500; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Only apply default ink color when no semantic text utility class is present (unlayered CSS beats @layer utilities in Tailwind v4) */
 .lb-foot dd:not([class*="text-"]) { color: var(--ink); }
 .lb-foot dd { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
@@ -67,9 +144,12 @@ button.lb-row:active { background: color-mix(in srgb, var(--ink) 6%, transparent
 .lb-dl dd { min-width: 0; text-align: right; font-size: 14px; font-weight: 560; color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 .lb-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.lb-stats > div { min-width: 0; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4%, transparent); padding: 11px 14px; }
-.lb-stats dt { font-size: 11.5px; font-weight: 500; color: var(--faint); }
-.lb-stats dd { margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; letter-spacing: -.012em; font-variant-numeric: tabular-nums; color: var(--ink); }
+.lb-stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 480px) { .lb-stats-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.lb-stats > div { min-width: 0; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4%, transparent); padding: 11px 13px; }
+.lb-stats dt { font-size: 11.5px; font-weight: 500; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lb-stats dd:not([class*="text-"]) { color: var(--ink); }
+.lb-stats dd { margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15.5px; font-weight: 600; letter-spacing: -.012em; font-variant-numeric: tabular-nums; }
 
 /* -------------------------------- progress -------------------------------- */
 .lb-track { height: 7px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); }
@@ -158,6 +238,7 @@ button.lb-row:active { background: color-mix(in srgb, var(--ink) 6%, transparent
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lb-card, .lb-continue, .lab-btn-gold { transition: none !important; }
-  .lb-card:hover, .lb-continue:hover { transform: none !important; }
+  .lb-card, .pb-card, .pb-card::before, .pb-card::after, .lb-continue, .lab-btn-gold { transition: none !important; }
+  .lb-card:hover, .pb-card:hover, .pb-card:has(.lb-hit:focus-visible), .pb-card:has(.lb-hit:active), .lb-continue:hover { transform: none !important; }
+  .pb-card::before { opacity: 0 !important; }
 }

@@ -248,10 +248,12 @@ type EntryFormModalProps = {
   onClose?: () => void;
   entry?: JournalEntry | null;
   presetDate?: string | null;
+  presetSetupId?: string | null;
 };
 
 export function EntryFormModal(props: EntryFormModalProps = {}) {
   const globalOpen = useUi((s) => s.newEntryOpen);
+  const globalSetupId = useUi((s) => s.newEntrySetupId);
   const closeGlobal = useUi((s) => s.closeNewEntry);
   const open = props.open ?? globalOpen;
   if (!open) return null;
@@ -261,6 +263,7 @@ export function EntryFormModal(props: EntryFormModalProps = {}) {
       onClose={props.onClose ?? closeGlobal}
       entry={props.entry ?? null}
       presetDate={props.presetDate}
+      presetSetupId={props.presetSetupId ?? globalSetupId}
     />
   );
 }
@@ -270,11 +273,13 @@ function EntryFormModalInner({
   onClose,
   entry: editing,
   presetDate,
+  presetSetupId,
 }: {
   open: boolean;
   onClose: () => void;
   entry: JournalEntry | null;
   presetDate?: string | null;
+  presetSetupId?: string | null;
 }) {
   const settings = useApp((s) => s.settings);
   const entries = useApp((s) => s.entries);
@@ -431,6 +436,15 @@ function EntryFormModalInner({
       }
     } else {
       const cached = loadAddTradeDraftCache();
+      const presetSetup = presetSetupId ? playbook.find((p) => p.id === presetSetupId) ?? null : null;
+      const buildInitialRules = (setup: (typeof playbook)[number] | null | undefined) => {
+        if (!setup) return {};
+        const initStates: Record<string, PlanRuleState> = {};
+        setupRules(setup).forEach((_, i) => {
+          initStates[String(i)] = "ready";
+        });
+        return initStates;
+      };
       setCreatedId(null);
       setMode("manual");
       if (cached) {
@@ -443,9 +457,14 @@ function EntryFormModalInner({
         setWatch(cached.watch ?? []);
         setMoreWatch(false);
         setDraw(cached.draw ?? "");
-        setSetupId(cached.setupId || (playbook[0]?.id ?? ""));
+        if (presetSetup) {
+          setSetupId(presetSetup.id);
+          setRuleStates(buildInitialRules(presetSetup));
+        } else {
+          setSetupId(cached.setupId || (playbook[0]?.id ?? ""));
+          setRuleStates(cached.ruleStates ?? {});
+        }
         setPickingSetup(false);
-        setRuleStates(cached.ruleStates ?? {});
         setNotes(cached.notes ?? "");
         setEntryTime(cached.entryTime || "");
         setExitTime(cached.exitTime || "");
@@ -470,6 +489,7 @@ function EntryFormModalInner({
         }
         setCompareImage([]);
       } else {
+        const initialSetup = presetSetup ?? playbook[0] ?? null;
         setStep("trade");
         setDate(presetDate && presetDate <= todayKey() ? presetDate : todayKey());
         setPnl("");
@@ -479,18 +499,9 @@ function EntryFormModalInner({
         setWatch([]);
         setMoreWatch(false);
         setDraw("");
-        setSetupId(playbook[0]?.id ?? "");
+        setSetupId(initialSetup?.id ?? "");
         setPickingSetup(false);
-        if (playbook[0]) {
-          const pRules = setupRules(playbook[0]);
-          const initStates: Record<string, PlanRuleState> = {};
-          pRules.forEach((_, i) => {
-            initStates[String(i)] = "ready";
-          });
-          setRuleStates(initStates);
-        } else {
-          setRuleStates({});
-        }
+        setRuleStates(buildInitialRules(initialSetup));
         setNotes("");
         setImages([]);
         setCompareImage([]);

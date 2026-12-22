@@ -1,6 +1,7 @@
-import type { Challenge, FeeLedgerEntry, JournalEntry, PlaybookRule, PlaybookSetup } from "@/lib/types";
-import { setupRules } from "@/lib/types";
+import type { Challenge, FeeLedgerEntry, JournalEntry, PlaybookRule, PlaybookSetup, PlaybookStage } from "@/lib/types";
+import { setupRules, setupStage } from "@/lib/types";
 import { setupStats, tradesForSetup, type SetupStats } from "@/lib/setup-stats";
+import { computeEdgeScore, type EdgeScoreResult } from "@/lib/edge-score";
 import { challengeProgress, type ChallengeProgress } from "@/lib/challenges";
 import type { BacktestSessionSummary, BacktestStatus } from "@/lib/backtesting/types";
 import { shortZoneCode } from "@/lib/backtesting/time-window";
@@ -85,35 +86,182 @@ export function ago(t: number): string {
 
 export interface SetupInfo {
   setup: PlaybookSetup;
+  stage: PlaybookStage;
   rules: PlaybookRule[];
   trades: JournalEntry[];
   stats: SetupStats;
+  edgeScore: EdgeScoreResult;
 }
 
 export function buildSetupInfos(playbook: PlaybookSetup[], entries: JournalEntry[]): SetupInfo[] {
   return playbook.map((setup) => {
     const trades = tradesForSetup(setup, entries);
-    return { setup, rules: setupRules(setup), trades, stats: setupStats(trades) };
+    return {
+      setup,
+      stage: setupStage(setup),
+      rules: setupRules(setup),
+      trades,
+      stats: setupStats(trades),
+      edgeScore: computeEdgeScore(trades),
+    };
   });
 }
 
-export type SetupSort = "playbook" | "pnl" | "winrate" | "trades" | "name";
+export type SetupStageFilter = "live" | "testing" | "archived" | "all";
+
+export const SETUP_STAGE_FILTERS: { id: SetupStageFilter; label: string }[] = [
+  { id: "live", label: "Live" },
+  { id: "testing", label: "Testing" },
+  { id: "archived", label: "Archived" },
+  { id: "all", label: "All" },
+];
+
+export const SETUP_STAGE_META: Record<PlaybookStage, { label: string; tone: Tone }> = {
+  live: { label: "Live", tone: "gold" },
+  testing: { label: "Testing", tone: "info" },
+  archived: { label: "Archived", tone: "neutral" },
+};
+
+/** Muted Apple-style accent dots for playbook setup cards & selectors. */
+export const PLAYBOOK_COLORS: { id: string; label: string; hex: string }[] = [
+  { id: "gold", label: "Gold", hex: "#d8b36a" },
+  { id: "emerald", label: "Emerald", hex: "#38c793" },
+  { id: "slate", label: "Slate", hex: "#8e95a3" },
+  { id: "sky", label: "Sky", hex: "#5aa9ff" },
+  { id: "rose", label: "Rose", hex: "#f0719b" },
+];
+
+export interface PlaybookTemplate {
+  id: string;
+  name: string;
+  tagline: string;
+  color: string;
+  strategy: string;
+  invalidation: string;
+  exitRules: string;
+  minRR: number;
+  sessions: string[];
+  instruments: string[];
+  rules: Array<{ text: string; description?: string; category: "entry" | "management" | "exit"; required: boolean }>;
+}
+
+export const PLAYBOOK_TEMPLATES: PlaybookTemplate[] = [
+  {
+    id: "orb",
+    name: "Opening Range Breakout",
+    tagline: "First 15m range break with volume expansion",
+    color: "#d8b36a",
+    strategy: "Captures institutional order-flow expansion right after the NY cash open when price breaks and holds outside the initial 15-minute balance.",
+    invalidation: "Full 5-minute candle close back inside the opening range midpoint.",
+    exitRules: "Scale 50% at 1.5R (prior day high/low or measured range); trail remainder behind 5m swing structure.",
+    minRR: 2,
+    sessions: ["NY open"],
+    instruments: ["NQ", "ES"],
+    rules: [
+      { text: "15-minute opening range is clean and tight (no wide news spike)", category: "entry", required: true },
+      { text: "Breakout candle closes outside the range with displacement", category: "entry", required: true },
+      { text: "Retest of broken range edge holds without full-body rejection", category: "entry", required: false },
+      { text: "Move stop to breakeven once +1R prints cleanly", category: "management", required: true },
+      { text: "Take first partial at 1.5R or nearest HTF liquidity pool", category: "exit", required: true },
+    ],
+  },
+  {
+    id: "vwap-reclaim",
+    name: "VWAP Reclaim",
+    tagline: "Failed breakdown followed by strong VWAP reclaim",
+    color: "#5aa9ff",
+    strategy: "Fades trapped breakout sellers when price sweeps below session VWAP, shifts structure higher, and reclaims VWAP with institutional bid support.",
+    invalidation: "Acceptance back below VWAP and the reclaim candle low.",
+    exitRules: "Target session high / HOD liquidity; tighten stop under higher lows on 5m.",
+    minRR: 2.5,
+    sessions: ["NY open", "NY afternoon"],
+    instruments: ["NQ", "ES", "SPY"],
+    rules: [
+      { text: "Price sweeps below session VWAP into a prior demand zone or PDL", category: "entry", required: true },
+      { text: "Strong displacement candle closes back above VWAP", category: "entry", required: true },
+      { text: "Pullback holds VWAP on lighter volume", category: "entry", required: false },
+      { text: "No adding to position unless stop is at breakeven", category: "management", required: true },
+      { text: "Exit majority into session high / opposing imbalance", category: "exit", required: true },
+    ],
+  },
+  {
+    id: "sweep-fvg",
+    name: "Liquidity Sweep + FVG",
+    tagline: "Stop run into HTF level with displacement FVG entry",
+    color: "#38c793",
+    strategy: "Enters on the first fair value gap created after a clean sweep of Asian/London highs or lows during the NY kill zone.",
+    invalidation: "Candle body close beyond the sweep extreme.",
+    exitRules: "Target opposing session liquidity (2R–3R); leave stop untouched until 1.5R.",
+    minRR: 2,
+    sessions: ["London", "NY open"],
+    instruments: ["NQ", "MNQ", "ES"],
+    rules: [
+      { text: "Clear buy-side or sell-side liquidity swept at a key session level", category: "entry", required: true },
+      { text: "Market structure shift with energetic displacement leaving a 1m/5m FVG", category: "entry", required: true },
+      { text: "SMT divergence present on correlated index", category: "entry", required: false },
+      { text: "Do not choke stop before price clears internal structure (+1.5R)", category: "management", required: true },
+      { text: "Take full or majority exit at opposing draw on liquidity", category: "exit", required: true },
+    ],
+  },
+  {
+    id: "mean-reversion",
+    name: "Mean Reversion",
+    tagline: "Exhaustion fade back to session VWAP / equilibrium",
+    color: "#f0719b",
+    strategy: "Fades overextended 2–3 standard deviation moves during balanced or lunch-hour sessions back toward fair value (VWAP / mid-range).",
+    invalidation: "Fresh trend continuation beyond the exhaustion wick.",
+    exitRules: "Primary target is VWAP or 50% of the intraday range; no runners in chop.",
+    minRR: 1.5,
+    sessions: ["Lunch", "NY afternoon"],
+    instruments: ["ES", "MES"],
+    rules: [
+      { text: "Session is balanced (no trend day or high-impact FOMC/CPI driver)", category: "entry", required: true },
+      { text: "Price stretches 2+ SD from VWAP with climactic rejection wick", category: "entry", required: true },
+      { text: "Lower-timeframe momentum divergence confirms exhaustion", category: "entry", required: false },
+      { text: "Cut immediately if price stalls for > 15m without reverting", category: "management", required: true },
+      { text: "Flatten 100% at VWAP / range equilibrium", category: "exit", required: true },
+    ],
+  },
+];
+
+export type SetupSort = "playbook" | "edge" | "pnl" | "winrate" | "trades" | "name";
 export const SETUP_SORTS: { id: SetupSort; label: string }[] = [
   { id: "playbook", label: "Playbook order" },
+  { id: "edge", label: "Edge Score" },
   { id: "pnl", label: "Best P&L" },
   { id: "winrate", label: "Win rate" },
   { id: "trades", label: "Most trades" },
   { id: "name", label: "Name" },
 ];
 
-export function filterSetups(list: SetupInfo[], query: string, sort: SetupSort): SetupInfo[] {
-  const out = list.filter((i) =>
-    matchesQuery(
-      [i.setup.name, i.setup.strategy, i.setup.purpose, ...i.rules.map((r) => r.text), ...(i.setup.instruments ?? []), ...(i.setup.sessions ?? [])],
+export function filterSetups(
+  list: SetupInfo[],
+  query: string,
+  sort: SetupSort,
+  stage: SetupStageFilter = "all",
+): SetupInfo[] {
+  const out = list.filter((i) => {
+    if (stage !== "all" && i.stage !== stage) return false;
+    return matchesQuery(
+      [
+        i.setup.name,
+        i.setup.strategy,
+        i.setup.purpose,
+        i.stage,
+        ...i.rules.map((r) => r.text),
+        ...(i.setup.instruments ?? []),
+        ...(i.setup.sessions ?? []),
+      ],
       query,
-    ),
-  );
+    );
+  });
   switch (sort) {
+    case "edge":
+      return out.sort((a, b) => {
+        const relDiff = Number(b.edgeScore.isReliable) - Number(a.edgeScore.isReliable);
+        if (relDiff !== 0) return relDiff;
+        return b.edgeScore.score - a.edgeScore.score || b.stats.trades - a.stats.trades;
+      });
     case "pnl":
       return out.sort((a, b) => b.stats.totalPnl - a.stats.totalPnl);
     case "winrate":

@@ -9,11 +9,11 @@ import type { Challenge, FeeEntryKind, FeeLedgerEntry, PlaybookSetup } from "@/l
 import { ConfirmDialog } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toast";
 import { SetupSheet } from "./setup-sheet";
-import { SetupEditorSheet, blankSetup } from "./setup-editor";
+import { SetupEditorSheet, blankSetup, setupFromTemplate } from "./setup-editor";
 import { ChallengeSheet } from "./challenge-sheet";
 import { ChallengeFormSheet, type FormState } from "./challenge-form";
 import { FeeEntryModal } from "./fee-entry-modal";
-import type { ChallengeInfo, SetupInfo } from "./lab-model";
+import type { ChallengeInfo, PlaybookTemplate, SetupInfo } from "./lab-model";
 
 /**
  * Everything the Lab can open or confirm lives here, mounted once,
@@ -21,7 +21,7 @@ import type { ChallengeInfo, SetupInfo } from "./lab-model";
  */
 export interface LabActions {
   openSetup(id: string): void;
-  newSetup(): void;
+  newSetup(template?: PlaybookTemplate): void;
   editSetup(setup: PlaybookSetup): void;
   deleteSetup(setup: PlaybookSetup): void;
   openChallenge(id: string): void;
@@ -101,10 +101,10 @@ export function LabProvider({
   const actions = useMemo<LabActions>(
     () => ({
       openSetup: (id) => setOpenSetupId(id),
-      newSetup: () => {
+      newSetup: (template) => {
         setSetupFormKey((k) => k + 1);
         setCreatingSetup(true);
-        setEditingSetup(blankSetup());
+        setEditingSetup(template ? setupFromTemplate(template) : blankSetup());
       },
       editSetup: (s) => {
         setSetupFormKey((k) => k + 1);

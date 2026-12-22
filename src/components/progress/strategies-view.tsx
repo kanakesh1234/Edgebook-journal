@@ -17,6 +17,8 @@ import {
   type SliceKind,
   type StatUnit,
 } from "@/lib/stats";
+import { computeEdgeScore, type EdgeScoreResult } from "@/lib/edge-score";
+import { EdgeScoreBadge, EdgeScoreCard } from "@/components/analytics/edge-score-card";
 import { formatMoney, formatSignedMoney } from "@/lib/format";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
@@ -51,11 +53,43 @@ export function StrategiesView({
   currency: CurrencyCode;
 }) {
   const playbook = useApp((s) => s.settings.playbook ?? []);
+  const startingEquity = useApp((s) => s.settings.startingEquity);
   const reduce = useReducedMotion();
   const [selectedSetup, setSelectedSetup] = useState<string | null>(null);
   const [sliceKind, setSliceKind] = useState<SliceKind>("day");
+  const [sortBy, setSortBy] = useState<"net" | "edge">("net");
 
-  const strategies = useMemo(() => computeStrategySummaries(entries), [entries]);
+  const rawStrategies = useMemo(() => computeStrategySummaries(entries), [entries]);
+
+  const strategyEdgeScores = useMemo(() => {
+    const grouped = new Map<string, JournalEntry[]>();
+    for (const e of entries) {
+      const setup = e.setup.trim() || "Untagged setup";
+      const list = grouped.get(setup);
+      if (list) list.push(e);
+      else grouped.set(setup, [e]);
+    }
+    const out = new Map<string, EdgeScoreResult>();
+    for (const [setup, list] of grouped.entries()) {
+      out.set(setup, computeEdgeScore(list, { startingBalance: startingEquity }));
+    }
+    return out;
+  }, [entries, startingEquity]);
+
+  const strategies = useMemo(() => {
+    if (sortBy === "net") return rawStrategies;
+    return [...rawStrategies].sort((a, b) => {
+      const ea = strategyEdgeScores.get(a.setup);
+      const eb = strategyEdgeScores.get(b.setup);
+      const relA = ea?.isReliable ? 1 : 0;
+      const relB = eb?.isReliable ? 1 : 0;
+      if (relA !== relB) return relB - relA;
+      const sa = ea?.score ?? 0;
+      const sb = eb?.score ?? 0;
+      if (sa !== sb) return sb - sa;
+      return b.trades - a.trades;
+    });
+  }, [rawStrategies, sortBy, strategyEdgeScores]);
 
   const activeSetup = useMemo(() => {
     if (selectedSetup && strategies.some((s) => s.setup === selectedSetup)) {
@@ -63,6 +97,11 @@ export function StrategiesView({
     }
     return strategies[0]?.setup ?? null;
   }, [strategies, selectedSetup]);
+
+  const activeEdgeScore = useMemo(
+    () => (activeSetup ? strategyEdgeScores.get(activeSetup) ?? computeEdgeScore([]) : computeEdgeScore([])),
+    [activeSetup, strategyEdgeScores],
+  );
 
   const activeRow = useMemo(
     () => strategies.find((s) => s.setup === activeSetup) ?? null,
@@ -221,7 +260,7 @@ export function StrategiesView({
         className="panel overflow-hidden lg:col-span-12"
         aria-label="Strategy list"
       >
-        <div className="flex items-baseline justify-between border-b border-line-soft px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-soft px-5 py-4">
           <div>
             <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint">
               Playbook
@@ -230,24 +269,61 @@ export function StrategiesView({
               Strategies
             </h2>
           </div>
-          <span className="num text-[12px] text-faint">
-            {strategies.length} {strategies.length === 1 ? "strategy" : "strategies"}
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="num hidden text-[12px] text-faint sm:inline">
+              {strategies.length} {strategies.length === 1 ? "strategy" : "strategies"}
+            </span>
+            <div
+              role="group"
+              aria-label="Sort strategies"
+              className="inline-flex items-center rounded-full border border-line bg-well p-0.5 text-[11.5px]"
+            >
+              {(
+                [
+                  { id: "net", label: "Net" },
+                  { id: "edge", label: "Edge Score" },
+                ] as const
+              ).map((opt) => {
+                const active = sortBy === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      if (!active) haptic.selection();
+                      setSortBy(opt.id);
+                    }}
+                    className={cn(
+                      "rounded-full px-2.5 py-1 font-medium transition-colors",
+                      active
+                        ? "bg-gold-strong text-on-gold"
+                        : "text-muted hover:text-ink",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         <div className="divide-y divide-line-soft">
-          <div className="grid grid-cols-[minmax(0,1.4fr)_56px_76px_88px] items-center gap-3 px-5 py-2.5 text-[10.5px] font-medium uppercase tracking-[0.08em] text-faint sm:grid-cols-[minmax(0,1.5fr)_116px_64px_64px_84px_96px]">
+          <div className="grid grid-cols-[minmax(0,1.3fr)_68px_52px_84px] items-center gap-3 px-5 py-2.5 text-[10.5px] font-medium uppercase tracking-[0.08em] text-faint sm:grid-cols-[minmax(0,1.4fr)_104px_84px_56px_56px_76px_88px]">
             <span>Strategy</span>
             <span className="hidden text-center sm:inline">Every trade, in R</span>
+            <span className="text-right">Edge</span>
             <span className="text-right">Trades</span>
             <span className="hidden text-right sm:inline">Win %</span>
-            <span className="text-right">R/trade</span>
+            <span className="hidden text-right sm:inline">R/trade</span>
             <span className="text-right">Net</span>
           </div>
 
           {strategies.map((row) => {
             const selected = row.setup === activeRow.setup;
             const net = unit === "r" ? row.totalR : row.netPnl;
+            const edge = strategyEdgeScores.get(row.setup) ?? computeEdgeScore([]);
             const spark = strategySparklines.get(row.setup) ?? [];
             const sparkTone =
               spark.length > 1
@@ -268,7 +344,7 @@ export function StrategiesView({
                   setSelectedSetup(row.setup);
                 }}
                 className={cn(
-                  "grid w-full grid-cols-[minmax(0,1.4fr)_56px_76px_88px] items-center gap-3 px-5 py-3 text-left text-[13.5px] transition-colors sm:grid-cols-[minmax(0,1.5fr)_116px_64px_64px_84px_96px]",
+                  "grid w-full grid-cols-[minmax(0,1.3fr)_68px_52px_84px] items-center gap-3 px-5 py-3 text-left text-[13.5px] transition-colors sm:grid-cols-[minmax(0,1.4fr)_104px_84px_56px_56px_76px_88px]",
                   selected ? "bg-raised/85" : "hover:bg-well",
                 )}
               >
@@ -286,7 +362,11 @@ export function StrategiesView({
                 </div>
 
                 <div className="hidden justify-center sm:flex">
-                  <Sparkline values={spark} tone={sparkTone} className="h-8 w-[96px]" />
+                  <Sparkline values={spark} tone={sparkTone} className="h-8 w-[92px]" />
+                </div>
+
+                <div className="flex justify-end">
+                  <EdgeScoreBadge result={edge} size="xs" />
                 </div>
 
                 <span className="num text-right text-[13px] text-muted">{row.trades}</span>
@@ -295,7 +375,7 @@ export function StrategiesView({
                 </span>
                 <span
                   className={cn(
-                    "num text-right text-[13px]",
+                    "num hidden text-right text-[13px] sm:inline",
                     row.avgR == null
                       ? "text-faint"
                       : row.avgR > 0
@@ -424,6 +504,16 @@ export function StrategiesView({
           />
         </div>
       </motion.section>
+
+      {/* 2b. Selected Strategy Edge Score (12 cols) */}
+      <div className="lg:col-span-12">
+        <EdgeScoreCard
+          compact
+          eyebrow="Setup quality"
+          title={`${activeRow.setup} · Edge Score`}
+          result={activeEdgeScore}
+        />
+      </div>
 
       {/* 3. Where it works (6 cols) */}
       <motion.section

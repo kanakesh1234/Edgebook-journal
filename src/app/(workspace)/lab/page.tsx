@@ -238,7 +238,7 @@ function Lab({
                 groups={setupMenuGroups}
                 onReset={() => setSetupSort("playbook")}
               />
-              <button type="button" onClick={lab.newSetup} className={cn(btnPrimary, "h-10 rounded-full px-4")}>
+              <button type="button" onClick={() => lab.newSetup()} className={cn(btnPrimary, "h-10 rounded-full px-4")}>
                 <PlusIcon className="h-4 w-4" />
                 New setup
               </button>

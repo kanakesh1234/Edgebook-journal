@@ -57,3 +57,6 @@ import "./journal/firm-logos.test.ts";
 import "./journal/trade-lifecycle.test.ts";
 import "./journal/live-plan-sync.test.ts";
 import "./journal/silent-trade-capture.test.ts";
+import "./journal/discipline-rules.test.ts";
+import "./journal/edge-score.test.ts";
+import "./journal/playbook-pro.test.ts";

@@ -2,12 +2,20 @@
 
 import { useMemo } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import type { CurrencyCode, JournalEntry } from "@/lib/types";
+import type {
+  Challenge,
+  CurrencyCode,
+  DisciplineRulesConfig,
+  JournalEntry,
+  NoTradeLog,
+  TradePlan,
+} from "@/lib/types";
 import { computeDisciplineStats, sortEntriesChronologically, type StatUnit } from "@/lib/stats";
 import { extractExecutionMemory } from "@/lib/execution-memory";
 import { formatMoney, formatSignedMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { EquityCurve, type CurvePoint } from "@/components/charts/equity-curve";
+import { DisciplineRulesTracker } from "@/components/progress/discipline-rules-tracker";
 
 const IOS_EASE = [0.32, 0.72, 0, 1] as const;
 
@@ -38,10 +46,28 @@ interface PsychRow {
 
 export function DisciplineView({
   entries,
+  allEntries,
+  challenges = [],
+  startingEquity = 0,
+  plans = [],
+  dailyPlans = {},
+  dayLogs = [],
+  disciplineRules,
+  onSaveDisciplineRules,
+  onToggleManualRule,
   unit,
   currency,
 }: {
   entries: JournalEntry[];
+  allEntries?: JournalEntry[];
+  challenges?: Challenge[];
+  startingEquity?: number;
+  plans?: TradePlan[];
+  dailyPlans?: Record<string, TradePlan>;
+  dayLogs?: NoTradeLog[];
+  disciplineRules?: Partial<DisciplineRulesConfig> | null;
+  onSaveDisciplineRules?: (rules: DisciplineRulesConfig) => void | Promise<void>;
+  onToggleManualRule?: (date: string, ruleId: string) => void | Promise<void>;
   unit: StatUnit;
   currency: CurrencyCode;
 }) {
@@ -218,7 +244,25 @@ export function DisciplineView({
   const hasCheckedDays = discipline.keptDays + discipline.brokenDays > 0;
 
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+    <div className="space-y-5">
+      {onSaveDisciplineRules && onToggleManualRule && (
+        <DisciplineRulesTracker
+          entries={entries}
+          allEntries={allEntries ?? entries}
+          challenges={challenges}
+          startingEquity={startingEquity}
+          currency={currency}
+          unit={unit}
+          plans={plans}
+          dailyPlans={dailyPlans}
+          dayLogs={dayLogs}
+          rules={disciplineRules}
+          onSaveRules={onSaveDisciplineRules}
+          onToggleManualRule={onToggleManualRule}
+        />
+      )}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
       {/* Kept vs broken days curve */}
       <motion.section
         initial={reduce ? false : { opacity: 0, y: 8 }}
@@ -519,6 +563,7 @@ export function DisciplineView({
           </div>
         )}
       </motion.section>
+      </div>
     </div>
   );
 }

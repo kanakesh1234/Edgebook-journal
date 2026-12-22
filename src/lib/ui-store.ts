@@ -20,7 +20,9 @@ export type DriveStatus =
 interface UiState {
   /** Global "new trade" composer, reachable from any page. */
   newEntryOpen: boolean;
+  newEntrySetupId: string | null;
   openNewEntry(): void;
+  openNewEntryForSetup(setupId: string): void;
   closeNewEntry(): void;
   /** MINATO companion panel + optional trade-review focus + desktop docked width & focus mode. */
   minatoOpen: boolean;
@@ -52,8 +54,11 @@ export const MINATO_DEFAULT_WIDTH = 440;
 
 export const useUi = create<UiState>((set) => ({
   newEntryOpen: false,
-  openNewEntry: () => set({ newEntryOpen: true }),
-  closeNewEntry: () => set({ newEntryOpen: false }),
+  newEntrySetupId: null,
+  openNewEntry: () => set({ newEntryOpen: true, newEntrySetupId: null }),
+  openNewEntryForSetup: (setupId) =>
+    set({ newEntryOpen: true, newEntrySetupId: setupId.trim() || null }),
+  closeNewEntry: () => set({ newEntryOpen: false, newEntrySetupId: null }),
   minatoOpen: false,
   minatoTradeId: null,
   minatoWidth: MINATO_DEFAULT_WIDTH,

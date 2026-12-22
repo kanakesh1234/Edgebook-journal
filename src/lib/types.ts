@@ -505,6 +505,48 @@ export interface JournalSettings {
   showAllPropFirms?: boolean;
   /** User customisation schema for the Daily Bias & ICT Market Analysis system. */
   dailyBiasConfig?: import("./daily-bias").DailyBiasConfig;
+  /** Personal trading rules & discipline progress tracker configuration. */
+  disciplineRules?: DisciplineRulesConfig;
+  /** Monthly streak freeze vault ("1/month up to 3 stored") & protected missed weekdays. */
+  streakFreeze?: StreakFreezeState;
+}
+
+export interface StreakFreezeState {
+  /** Stored monthly streak freeze tokens (0..3). Granted 1 per calendar month up to 3. */
+  stored: number;
+  /** Last YYYY-MM calendar month when a freeze credit was granted. */
+  lastGrantedMonth?: string;
+  /** ISO weekdays (YYYY-MM-DD) covered by a freeze so a missed weekday keeps the streak intact. */
+  frozenDates?: string[];
+}
+
+export interface ManualDisciplineRule {
+  id: string;
+  label: string;
+  /** Weekdays 0 (Sun) .. 6 (Sat) when this rule applies. */
+  days: number[];
+  enabled: boolean;
+}
+
+export interface DisciplineRulesConfig {
+  /** Scheduled trading weekdays 0 (Sun) .. 6 (Sat). Default [1,2,3,4,5] (Mon-Fri). */
+  tradingDays: number[];
+  /** Allowed NY trading hours window ("HH:MM" 24h ET). */
+  tradingHours: { enabled: boolean; start: string; end: string };
+  /** Start-my-day prep/journal cutoff ("HH:MM" 24h ET). */
+  startMyDayCutoff: { enabled: boolean; time: string };
+  /** Every trade must link to a setup / playbook. */
+  requirePlaybook: boolean;
+  /** Every trade must have a stop loss recorded. */
+  requireStopLoss: boolean;
+  /** Net loss limit per individual trade. */
+  maxLossPerTrade: { enabled: boolean; mode: "usd" | "pct"; value: number };
+  /** Combined daily net loss cap across ALL accounts (multi-account prop traders). */
+  maxLossPerDayAllAccounts: { enabled: boolean; value: number };
+  /** Trading-focused manual checklist rules. */
+  manualRules: ManualDisciplineRule[];
+  /** Daily manual rule checkoffs keyed by YYYY-MM-DD -> { [ruleId]: true/false }. */
+  manualRuleChecks: Record<string, Record<string, boolean>>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -969,11 +1011,44 @@ export function reviewStatusOf(entry: Pick<JournalEntry, "review" | "reflection"
 /*  Playbook — the trader's defined setups and strategy                */
 /* ------------------------------------------------------------------ */
 
+/** Rule phase inside a setup checklist. Defaults to "entry" when omitted. */
+export type PlaybookRuleCategory = "entry" | "management" | "exit";
+
+/** Lifecycle stage of a playbook setup. Synced with legacy `active` boolean. */
+export type PlaybookStage = "live" | "testing" | "archived";
+
+export type PlaybookExampleKind = "a_plus" | "trap" | "missed";
+export const MAX_PLAYBOOK_EXAMPLES_PER_KIND = 100;
+
+/** Chart blueprint, trap, or missed-setup screenshot stored in EdgeBook's image store (never base64 in journal.json). */
+export interface PlaybookExample {
+  imageId: string;
+  kind: PlaybookExampleKind;
+  caption?: string;
+  sourceTradeId?: string;
+  createdAt: number;
+}
+
+/** Edgewonk-style ghost / missed-A+ trade log attached to a setup. */
+export interface PlaybookMissedTrade {
+  id: string;
+  date: string;
+  instrument: string;
+  potentialR?: number | null;
+  potentialPnl?: number | null;
+  reason?: string;
+  createdAt: number;
+}
+
 /** A single user-defined rule inside a setup. Canonical — referenced, never duplicated into trades. */
 export interface PlaybookRule {
   id: string;
   text: string;
   description?: string;
+  /** Rule phase: entry, management, or exit. Defaults to "entry". */
+  category?: PlaybookRuleCategory;
+  /** True = Must-Have requirement; false/undefined = optional Confluence. */
+  required?: boolean;
 }
 
 export interface PlaybookSetup {
@@ -998,6 +1073,12 @@ export interface PlaybookSetup {
   instruments?: string[];
   notes?: string;
   active?: boolean;
+  /** Lifecycle stage ("live" | "testing" | "archived"). Defaults to "live" (or "archived" if active === false). */
+  stage?: PlaybookStage;
+  /** Up to 4 annotated A+ blueprint / trap chart examples (stored by imageId in the image store). */
+  examples?: PlaybookExample[];
+  /** Missed A+ ("left on table") ghost trade log for this setup. */
+  missedTrades?: PlaybookMissedTrade[];
   /**
    * Version safety: bumped on every edit. Trades reference the version that
    * applied at execution time so historical interpretation never shifts.
@@ -1005,6 +1086,14 @@ export interface PlaybookSetup {
   version: number;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Resolve canonical setup stage with backward compatibility for legacy `active`. */
+export function setupStage(setup: Pick<PlaybookSetup, "stage" | "active"> | null | undefined): PlaybookStage {
+  if (!setup) return "live";
+  if (setup.stage === "live" || setup.stage === "testing" || setup.stage === "archived") return setup.stage;
+  if (setup.active === false) return "archived";
+  return "live";
 }
 
 /**

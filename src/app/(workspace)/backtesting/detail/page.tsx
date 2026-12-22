@@ -5,6 +5,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { useBacktest } from "@/lib/backtesting/store";
+import { useApp } from "@/lib/store";
+import { scopeToPrimary } from "@/lib/challenges";
+import { computeEdgeScore, type EdgeScoreTradeLike } from "@/lib/edge-score";
+import { EdgeScoreCard, EdgeScoreMiniPill } from "@/components/analytics/edge-score-card";
 import { drawdownTypeLabel, resolvePropMetaFromConfig } from "@/lib/backtesting/prop-challenge";
 import { FirmLogo } from "@/components/lab/firm-logo";
 import { FundedPayoutPanel } from "@/components/backtesting/funded-payout-panel";
@@ -13,6 +17,18 @@ import { presetById } from "@/lib/prop-presets";
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { SimTrade } from "@/lib/backtesting/engine/order-engine";
+
+function simTradesToEdgeInput(trades: SimTrade[]): EdgeScoreTradeLike[] {
+  return trades.map((t) => {
+    const tsSec = t.exitTime ?? t.entryTime;
+    const ms = Number.isFinite(tsSec) ? tsSec * 1000 : Date.now();
+    return {
+      pnl: t.netPnl,
+      date: new Date(ms).toISOString().slice(0, 10),
+      createdAt: ms,
+    };
+  });
+}
 
 type PropRailTab = "evaluation" | "funded";
 type PersonalRailTab = "performance" | "trades";
@@ -186,6 +202,15 @@ function BacktestDetailInner() {
   const loadSession = useBacktest((s) => s.loadSession);
   const restartSession = useBacktest((s) => s.restartSession);
   const promoteToFunded = useBacktest((s) => s.promoteToFunded);
+  const allLiveEntries = useApp((s) => s.entries);
+  const rawSettings = useApp((s) => s.settings);
+
+  const liveEdgeScore = useMemo(() => {
+    const scoped = scopeToPrimary(rawSettings, allLiveEntries);
+    return computeEdgeScore(scoped.entries, {
+      startingBalance: scoped.settings.startingEquity,
+    });
+  }, [rawSettings, allLiveEntries]);
 
   const [propTab, setPropTab] = useState<PropRailTab | null>(null);
   const [personalTab, setPersonalTab] = useState<PersonalRailTab>("performance");
@@ -288,6 +313,20 @@ function BacktestDetailInner() {
   const promoIdx = fundedStage?.promotedTradeIndex ?? closedTrades.length;
   const evalTrades = isFunded ? closedTrades.slice(0, promoIdx) : closedTrades;
   const fundedTrades = isFunded ? closedTrades.slice(promoIdx) : [];
+
+  const evalEdgeScore = computeEdgeScore(simTradesToEdgeInput(evalTrades), {
+    startingBalance: account.startingBalance,
+  });
+  const fundedEdgeScore = computeEdgeScore(simTradesToEdgeInput(fundedTrades), {
+    startingBalance: account.startingBalance,
+  });
+  const personalEdgeScore = computeEdgeScore(simTradesToEdgeInput(closedTrades), {
+    startingBalance: account.startingBalance,
+  });
+  const compareNote = (replayScore: ReturnType<typeof computeEdgeScore>) =>
+    replayScore.isReliable && liveEdgeScore.isReliable
+      ? `Replay ${Math.round(replayScore.score)} vs Live ${Math.round(liveEdgeScore.score)}`
+      : undefined;
 
   const evalStats = isFunded
     ? summarizeTradeSlice(evalTrades, account.startingBalance)
@@ -511,6 +550,17 @@ function BacktestDetailInner() {
 
           {/* Evaluation KPIs & Rules */}
           <section className="rounded-[20px] border border-line bg-surface/65 p-5 sm:p-6">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
+                Evaluation summary
+              </p>
+              <EdgeScoreMiniPill
+                score={evalEdgeScore.score}
+                tier={evalEdgeScore.tier}
+                tradeCount={evalEdgeScore.tradeCount}
+                isReliable={evalEdgeScore.isReliable}
+              />
+            </div>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
               <StatBox
                 label="Balance"
@@ -619,6 +669,16 @@ function BacktestDetailInner() {
             )}
           </section>
 
+          <EdgeScoreCard
+            compact
+            requireReliable
+            eyebrow="Replay quality"
+            title="Replay Edge Score"
+            subtitle={compareNote(evalEdgeScore)}
+            result={evalEdgeScore}
+            surfaceClassName="rounded-[20px] border border-line bg-surface/65"
+          />
+
           <TradesTable
             trades={evalTrades}
             emptyText={
@@ -636,6 +696,17 @@ function BacktestDetailInner() {
         <div className="space-y-4">
           <FundedPayoutPanel sessionId={storeSessionId} onOpenCharts={openCharts} />
           {isFunded && (
+            <EdgeScoreCard
+              compact
+              requireReliable
+              eyebrow="Funded replay quality"
+              title="Funded Edge Score"
+              subtitle={compareNote(fundedEdgeScore)}
+              result={fundedEdgeScore}
+              surfaceClassName="rounded-[20px] border border-line bg-surface/65"
+            />
+          )}
+          {isFunded && (
             <TradesTable
               trades={fundedTrades}
               emptyText="No closed funded trades yet. Open Funded Charts to build your buffer and qualifying days."
@@ -647,8 +718,20 @@ function BacktestDetailInner() {
 
       {/* PERSONAL: Performance vs Trades */}
       {!isProp && personalTab === "performance" && (
-        <section className="rounded-[20px] border border-line bg-surface/65 p-5 sm:p-6">
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="space-y-4">
+          <section className="rounded-[20px] border border-line bg-surface/65 p-5 sm:p-6">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
+                Session summary
+              </p>
+              <EdgeScoreMiniPill
+                score={personalEdgeScore.score}
+                tier={personalEdgeScore.tier}
+                tradeCount={personalEdgeScore.tradeCount}
+                isReliable={personalEdgeScore.isReliable}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
             <StatBox
               label="Balance"
               value={formatMoney(account.balance)}
@@ -680,8 +763,19 @@ function BacktestDetailInner() {
                     : "0.00"
               }
             />
-          </div>
-        </section>
+            </div>
+          </section>
+
+          <EdgeScoreCard
+            compact
+            requireReliable
+            eyebrow="Replay quality"
+            title="Replay Edge Score"
+            subtitle={compareNote(personalEdgeScore)}
+            result={personalEdgeScore}
+            surfaceClassName="rounded-[20px] border border-line bg-surface/65"
+          />
+        </div>
       )}
 
       {!isProp && personalTab === "trades" && (

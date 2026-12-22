@@ -11,7 +11,6 @@ import { ReplaySessionPills } from "@/components/backtesting/replay-session-pill
 import { useUi } from "@/lib/ui-store";
 import { scopeToPrimary } from "@/lib/challenges";
 import {
-  computeInsights,
   computeStats,
   filterAnalyticsEntries,
   type AnalyticsFilter,
@@ -25,12 +24,13 @@ import { PlusIcon, SparklesIcon } from "@/components/ui/icons";
 import { PillButton, Ring } from "@/components/apple/apple-ui";
 import { EquityCurve, type CurvePoint, type CurveTone } from "@/components/charts/equity-curve";
 import { DailyBars } from "@/components/charts/daily-bars";
-import { InsightBanner, type ProgressTabId } from "@/components/progress/insight-banner";
+import { type ProgressTabId } from "@/components/progress/insight-banner";
 import {
   FourWeekHeatmapCard,
   OverviewChartsRow,
   WorthKnowingRow,
 } from "@/components/progress/overview-extras";
+import { EdgeScoreCard } from "@/components/analytics/edge-score-card";
 import { SliceBreakdown } from "@/components/progress/slice-breakdown";
 import { BehaviourView } from "@/components/progress/behaviour-view";
 import { DisciplineView } from "@/components/progress/discipline-view";
@@ -44,7 +44,6 @@ import {
   DEFAULT_ANALYTICS_FILTER,
   isAnalyticsFiltered,
   parseFilterParams,
-  ProgressFilterBar,
   writeFilterParams,
 } from "@/components/progress/filter-bar";
 
@@ -81,6 +80,8 @@ export default function ProgressPage() {
   const dailyPlans = useApp((s) => s.dailyPlans);
   const dayLogs = useApp((s) => s.dayLogs);
   const rawSettings = useApp((s) => s.settings);
+  const updateDisciplineRules = useApp((s) => s.updateDisciplineRules);
+  const toggleManualRuleCheck = useApp((s) => s.toggleManualRuleCheck);
   const feeLedger = rawSettings.feeLedger ?? [];
   const replaySessions = useBacktest((s) => s.sessions);
   const loadSessionList = useBacktest((s) => s.loadSessionList);
@@ -196,7 +197,6 @@ export default function ProgressPage() {
   const filterKey = `${filter.window}:${filter.symbol ?? "all"}:${filter.side ?? "all"}:${filter.session ?? "all"}:${filter.strategy ?? "all"}:${filter.firm ?? "all"}:${filter.replayStatus ?? "all"}:${filter.replayWindow ?? "all"}`;
 
   const stats = useMemo(() => computeStats(filteredEntries, settings), [filteredEntries, settings]);
-  const insights = useMemo(() => computeInsights(filteredEntries), [filteredEntries]);
 
   // Build currency or cumulative-R curve points
   const { points, totalR, avgRPerDay, bestDayR, worstDayR } = useMemo(() => {
@@ -326,7 +326,7 @@ export default function ProgressPage() {
       )}
 
       {/* Clean Empty State when < 10 real trades and not previewing (except Prop, Context, Execution, Practise, and Strategies with replay sessions) */}
-      {isLowData && !previewSample && tab !== "prop" && tab !== "context" && tab !== "execution" && tab !== "practice" && !(tab === "strategies" && replaySessions.length > 0) ? (
+      {isLowData && !previewSample && tab !== "prop" && tab !== "context" && tab !== "execution" && tab !== "discipline" && tab !== "practice" && !(tab === "strategies" && replaySessions.length > 0) ? (
         <section className="panel mx-auto max-w-xl px-6 py-14 text-center sm:px-12">
           <div className="relative mx-auto grid w-fit place-items-center">
             <Ring value={scopedEntries.length / MIN_TRADES_THRESHOLD} size={112} stroke={9} />
@@ -350,17 +350,6 @@ export default function ProgressPage() {
         </section>
       ) : (
         <div className="space-y-5">
-          {tab !== "prop" && tab !== "practice" && (
-            <ProgressFilterBar
-              entries={activeEntries}
-              replaySessions={replaySessions}
-              filteredCount={filteredEntries.length}
-              filter={filter}
-              onChange={setFilter}
-              onReset={resetFilter}
-            />
-          )}
-
           {tab !== "prop" && tab !== "practice" && filteredEntries.length === 0 && filteredReplaySessions.length === 0 && isAnalyticsFiltered(filter) ? (
             <section className="panel px-6 py-14 text-center">
               <h2 className="text-[22px] font-semibold tracking-[-0.025em] text-ink">No matching trades</h2>
@@ -380,8 +369,6 @@ export default function ProgressPage() {
               >
                 {tab === "overview" && (
                   <>
-                    <InsightBanner insights={insights} onSelectTab={setTab} />
-
                     {/* Equity Curve (exact Home page Performance style) */}
                     <section className="panel overflow-hidden" aria-label="Equity curve">
                       <div className="px-5 pt-5 sm:px-8 sm:pt-7">
@@ -627,6 +614,11 @@ export default function ProgressPage() {
                       </dl>
                     </section>
 
+                    <EdgeScoreCard
+                      entries={filteredEntries}
+                      startingBalance={settings.startingEquity}
+                    />
+
                     <OverviewChartsRow
                       entries={filteredEntries}
                       unit={unit}
@@ -756,6 +748,15 @@ export default function ProgressPage() {
                 {tab === "discipline" && (
                   <DisciplineView
                     entries={filteredEntries}
+                    allEntries={previewSample ? sampleEntries : allEntries}
+                    challenges={challenges}
+                    startingEquity={settings.startingEquity}
+                    plans={allPlans}
+                    dailyPlans={dailyPlans}
+                    dayLogs={dayLogs}
+                    disciplineRules={rawSettings.disciplineRules}
+                    onSaveDisciplineRules={updateDisciplineRules}
+                    onToggleManualRule={toggleManualRuleCheck}
                     unit={unit}
                     currency={settings.currency}
                   />

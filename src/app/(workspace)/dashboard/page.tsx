@@ -5,6 +5,8 @@ import Link from "next/link";
 import { motion } from "motion/react";
 import { useApp } from "@/lib/store";
 import { computeStats, currentStreak } from "@/lib/stats";
+import { computeEdgeScore } from "@/lib/edge-score";
+import { computeStreakFreezeSummary } from "@/lib/streak-freeze";
 import { scopeToPrimary } from "@/lib/challenges";
 import { PlanTradeFlow } from "@/components/journal/plan-trade-flow";
 import { CalendarView } from "@/components/calendar/calendar-view";
@@ -13,6 +15,7 @@ import { nyHour } from "@/lib/tz";
 import { useUi } from "@/lib/ui-store";
 import { Performance } from "@/components/dashboard/performance";
 import { DailyFocusControl } from "@/components/dashboard/daily-focus-control";
+import { StreakFreezeModal, StreakFreezePill } from "@/components/dashboard/streak-freeze-modal";
 import { EmptyState } from "@/components/ui/misc";
 import { Button } from "@/components/ui/button";
 import { BookOpenIcon, PlusIcon, SparklesIcon } from "@/components/ui/icons";
@@ -21,8 +24,12 @@ export default function DashboardPage() {
   const allEntries = useApp((s) => s.entries);
   const rawSettings = useApp((s) => s.settings);
   const user = useApp((s) => s.user);
+  const plans = useApp((s) => s.plans);
+  const dailyPlans = useApp((s) => s.dailyPlans);
+  const appStatus = useApp((s) => s.status);
   const openNewEntry = useUi((s) => s.openNewEntry);
   const [planOpen, setPlanOpen] = useState(false);
+  const [freezeOpen, setFreezeOpen] = useState(false);
   const dayLogs = useApp((st) => st.dayLogs);
 
   const today = todayKey();
@@ -44,6 +51,29 @@ export default function DashboardPage() {
 
   const stats = useMemo(() => computeStats(entries, settings), [entries, settings]);
   const streak = useMemo(() => currentStreak(stats.daily), [stats.daily]);
+  const edgeScore = useMemo(
+    () => computeEdgeScore(entries, { startingBalance: settings.startingEquity }),
+    [entries, settings.startingEquity],
+  );
+  const dailyPlanDates = useMemo(() => Object.keys(dailyPlans), [dailyPlans]);
+  const freezeSummary = useMemo(
+    () =>
+      computeStreakFreezeSummary(
+        rawSettings.streakFreeze,
+        allEntries,
+        dayLogs,
+        today,
+        plans,
+        dailyPlanDates,
+      ),
+    [rawSettings.streakFreeze, allEntries, dayLogs, today, plans, dailyPlanDates],
+  );
+
+  // Persist monthly freeze credits & automatic missed-weekday protection once loaded.
+  useEffect(() => {
+    if (appStatus === "loading" || !freezeSummary.changed) return;
+    void useApp.getState().updateSettings({ streakFreeze: freezeSummary.nextState });
+  }, [appStatus, freezeSummary]);
 
   const hour = nyHour();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -56,7 +86,10 @@ export default function DashboardPage() {
     return (
       <div className="space-y-7">
         <Header greeting={greeting} firstName={firstName} dailyControl={<DailyFocusControl currency={settings.currency} />}>
-          <MinatoStarLink />
+          <div className="flex shrink-0 items-center gap-2">
+            <StreakFreezePill summary={freezeSummary} onClick={() => setFreezeOpen(true)} />
+            <MinatoStarLink />
+          </div>
         </Header>
         <EmptyState
           icon={<BookOpenIcon className="h-7 w-7" />}
@@ -79,6 +112,7 @@ export default function DashboardPage() {
           }
         />
         <PlanTradeFlow open={planOpen && !isNoSetupToday} onClose={() => setPlanOpen(false)} />
+        <StreakFreezeModal open={freezeOpen} summary={freezeSummary} onClose={() => setFreezeOpen(false)} />
       </div>
     );
   }
@@ -87,6 +121,7 @@ export default function DashboardPage() {
     <div className="space-y-6 md:space-y-8">
       <Header greeting={greeting} firstName={firstName} dailyControl={<DailyFocusControl currency={settings.currency} />}>
         <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+          <StreakFreezePill summary={freezeSummary} onClick={() => setFreezeOpen(true)} />
           <MinatoStarLink />
           <Button
             variant="outline"
@@ -128,6 +163,7 @@ export default function DashboardPage() {
                 : "Equity"
           }
           streak={streak}
+          edgeScore={edgeScore}
           allAccounts={!challenge && (rawSettings.challenges?.length ?? 0) > 0}
           emptyHint={
             challenge && stats.tradingDays === 0
@@ -139,6 +175,7 @@ export default function DashboardPage() {
         <CalendarView
           entries={entries}
           dayLogs={dayLogs}
+          frozenDates={freezeSummary.nextState.frozenDates}
           challenges={settings.challenges ?? []}
           currency={settings.currency}
           defaultChallengeId={challenge?.id ?? null}
@@ -147,6 +184,7 @@ export default function DashboardPage() {
       </div>
 
       <PlanTradeFlow open={planOpen && !isNoSetupToday} onClose={() => setPlanOpen(false)} />
+      <StreakFreezeModal open={freezeOpen} summary={freezeSummary} onClose={() => setFreezeOpen(false)} />
     </div>
   );
 }
