@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getFile, screenshotFileName } from "@/lib/server/drive";
+import { getFileResponse, screenshotFileName } from "@/lib/server/drive";
 import { authorizeFriendMedia } from "@/lib/server/friend-drive";
 
 export const dynamic = "force-dynamic";
@@ -20,16 +20,16 @@ export async function GET(request: Request, ctx: { params: Promise<{ imageId: st
   }
 
   try {
-    const blob = await getFile(auth.accessToken, auth.folders.screenshots, screenshotFileName(imageId));
-    if (!blob) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    return new NextResponse(blob, {
-      headers: {
-        "Content-Type": "image/jpeg",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-        "Cache-Control": "private, max-age=3600",
-      },
-    });
+    const file = await getFileResponse(auth.accessToken, auth.folders.screenshots, screenshotFileName(imageId));
+    if (!file || !file.body) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    const headers: Record<string, string> = {
+      "Content-Type": "image/jpeg",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Cache-Control": "private, max-age=31536000, immutable",
+    };
+    if (file.contentLength) headers["Content-Length"] = file.contentLength;
+    return new NextResponse(file.body, { headers });
   } catch {
     return NextResponse.json({ error: "drive_read_failed" }, { status: 502 });
   }

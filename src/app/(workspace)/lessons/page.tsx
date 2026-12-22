@@ -32,9 +32,11 @@ export type { LessonView } from "@/components/lessons/types";
 
 /** Survives navigating into a lesson and back, so the library is where you left it. Resets on full reload. */
 let remembered: Filters = DEFAULT_FILTERS;
+/** Module-level cache so returning to Lessons renders cards on frame 0 while refreshing silently. */
+let cachedLessons: LessonView[] | null = null;
 
 export default function LessonsPage() {
-  const [items, setItems] = useState<LessonView[] | null>(null);
+  const [items, setItems] = useState<LessonView[] | null>(cachedLessons);
   const [failed, setFailed] = useState(false);
   const [f, setF] = useState<Filters>(remembered);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -57,13 +59,16 @@ export default function LessonsPage() {
   /* ------------------------------- Data ------------------------------- */
 
   const load = useCallback(() => {
-    fetch("/api/lessons", { cache: "no-store" })
+    // Use ?brief=1 on the library grid to skip full HTML bodies and comments.
+    fetch("/api/lessons?brief=1", { cache: "no-store" })
       .then(async (r) => {
         if (!r.ok) throw new Error(String(r.status));
         return (await r.json()) as { lessons?: LessonView[] };
       })
       .then((d) => {
-        setItems(d.lessons ?? []);
+        const next = d.lessons ?? [];
+        cachedLessons = next;
+        setItems(next);
         setFailed(false);
       })
       .catch(() => {
@@ -230,7 +235,7 @@ export default function LessonsPage() {
           {resume.cover && (
             <span className="lc-continue-thumb">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={resume.cover} alt="" loading="lazy" decoding="async" />
+              <img src={resume.cover} alt="" loading="eager" fetchPriority="high" decoding="async" />
             </span>
           )}
           <span className="min-w-0 flex-1">
@@ -426,8 +431,8 @@ export default function LessonsPage() {
 
         {!loading && filtered.length > 0 && (
           <div className="lc-grid">
-            {filtered.map((l) => (
-              <LessonCard key={l.id} l={l} entry={entries[l.id]} selecting={selecting} picked={picked.has(l.id)} onPick={togglePick} onAct={act} />
+            {filtered.map((l, i) => (
+              <LessonCard key={l.id} l={l} entry={entries[l.id]} selecting={selecting} picked={picked.has(l.id)} priority={i < 3} onPick={togglePick} onAct={act} />
             ))}
           </div>
         )}

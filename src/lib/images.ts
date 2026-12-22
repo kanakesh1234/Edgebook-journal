@@ -105,8 +105,9 @@ export async function processImageFile(file: File): Promise<ProcessedImage> {
  */
 /** Hosting rejects request bodies above ~4.5 MB, so lesson media stays under 4 MB. */
 export const MAX_LESSON_MEDIA_BYTES = 4 * 1024 * 1024;
-const LESSON_PASSTHROUGH_BYTES = 3.5 * 1024 * 1024;
-const LESSON_MAX_EDGE = 2400;
+/** Compress large PNG/JPEG/WebP down so lesson cards load fast instead of downloading 3+ MB raw screenshots. */
+const LESSON_PASSTHROUGH_BYTES = 600 * 1024;
+const LESSON_MAX_EDGE = 1600;
 export async function prepareLessonImage(file: File): Promise<File> {
   const type = imageTypeOf(file);
   if (!type) throw new ImageError("Use a PNG, JPG, GIF or WebP image.");
@@ -119,8 +120,8 @@ export async function prepareLessonImage(file: File): Promise<File> {
     // Make sure the server sees a usable MIME type even when the browser left it empty.
     return file.type === type ? file : new File([file], file.name, { type });
   }
-  let { blob } = await renderToBlob(file, LESSON_MAX_EDGE, 0.88);
-  if (blob.size > LESSON_PASSTHROUGH_BYTES) ({ blob } = await renderToBlob(file, 1600, 0.8));
+  let { blob } = await renderToBlob(file, LESSON_MAX_EDGE, 0.84);
+  if (blob.size > 1_200_000) ({ blob } = await renderToBlob(file, 1400, 0.78));
   return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
 }
 

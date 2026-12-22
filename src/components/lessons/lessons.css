@@ -194,7 +194,7 @@
 /* Media: always present, always 16:10. The cover is cropped to fill, never stretched. */
 .lc-media { position: relative; flex: none; overflow: hidden; aspect-ratio: 16 / 10; background: var(--raised); }
 .lc-media::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent); }
-.lc-media img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; opacity: 0; transition: transform .9s cubic-bezier(.16, 1, .3, 1), opacity .45s ease; }
+.lc-media img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; opacity: 0; transition: transform .9s cubic-bezier(.16, 1, .3, 1), opacity .2s ease; }
 .lc-media img[data-ready="true"] { opacity: 1; }
 /* No cover (or it failed to load): a calm tonal tile in the same slot, so nothing shifts. */
 .lc-media[data-empty="true"] { display: grid; place-items: center; color: color-mix(in srgb, var(--gold) 70%, var(--faint)); background: linear-gradient(145deg, color-mix(in srgb, var(--gold) 9%, var(--raised)), color-mix(in srgb, var(--gold) 3%, var(--raised))); }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthedDrive, newRequestId, withDrive } from "@/lib/server/authed-drive";
-import { deleteFile, getFile, putFile, screenshotFileName } from "@/lib/server/drive";
+import { deleteFile, getFileResponse, putFile, screenshotFileName } from "@/lib/server/drive";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -9,7 +9,7 @@ const IMAGE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 
 /**
  * Screenshot persistence over the user's own Google Drive.
- * GET          → download screenshots/<imageId>.jpg (404 when absent)
+ * GET          → stream screenshots/<imageId>.jpg (404 when absent)
  * PUT          → upload screenshots/<imageId>.jpg
  * DELETE       → remove screenshots/<imageId>.jpg
  *
@@ -26,25 +26,25 @@ export async function GET(_request: Request, ctx: { params: Promise<{ imageId: s
   }
 
   const requestId = newRequestId();
-  let blob: Blob | null;
+  let file: Awaited<ReturnType<typeof getFileResponse>>;
   try {
-    blob = await withDrive(authed.drive, "getImage", requestId, (t) =>
-      getFile(t, authed.drive.folders.screenshots, screenshotFileName(imageId)),
+    file = await withDrive(authed.drive, "getImage", requestId, (t) =>
+      getFileResponse(t, authed.drive.folders.screenshots, screenshotFileName(imageId)),
     );
   } catch (err) {
     const de = (err as { driveError?: { status: number } }).driveError;
     if (de) return NextResponse.json({ error: "drive_read_failed", detail: String(de.status) }, { status: 502 });
     return NextResponse.json({ error: "drive_read_failed" }, { status: 502 });
   }
-  if (!blob) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  return new NextResponse(blob, {
-    headers: {
-      "Content-Type": "image/jpeg",
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
-      "Cache-Control": "private, max-age=3600",
-    },
-  });
+  if (!file || !file.body) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  const headers: Record<string, string> = {
+    "Content-Type": "image/jpeg",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cache-Control": "private, max-age=31536000, immutable",
+  };
+  if (file.contentLength) headers["Content-Length"] = file.contentLength;
+  return new NextResponse(file.body, { headers });
 }
 
 export async function PUT(request: Request, ctx: { params: Promise<{ imageId: string }> }) {

@@ -312,10 +312,59 @@ export async function putFile(
     fetchImpl,
   );
   await assertOk(res, `putFile(${name})`);
+  // Populate fileId cache immediately so subsequent reads skip files.list.
+  if (!fetchImpl) {
+    try {
+      const json = (await res.json()) as { id?: string };
+      if (json.id) setCachedFileId(folderId, name, json.id);
+    } catch { /* ignore non-JSON ok response */ }
+  }
+}
+
+/* ---------------- Per-process fileId cache ---------------- */
+const FILE_ID_CACHE_TTL_MS = 10 * 60_000;
+const FILE_ID_CACHE_MAX = 2_000;
+const fileIdCache = new Map<string, { id: string; expiresAt: number }>();
+
+function fileIdCacheKey(folderId: string, name: string): string {
+  return `${folderId}:${name}`;
+}
+
+function getCachedFileId(folderId: string, name: string): string | null {
+  const key = fileIdCacheKey(folderId, name);
+  const hit = fileIdCache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    fileIdCache.delete(key);
+    return null;
+  }
+  return hit.id;
+}
+
+function setCachedFileId(folderId: string, name: string, id: string): void {
+  if (fileIdCache.size >= FILE_ID_CACHE_MAX) {
+    const oldest = fileIdCache.keys().next().value;
+    if (oldest) fileIdCache.delete(oldest);
+  }
+  fileIdCache.set(fileIdCacheKey(folderId, name), { id, expiresAt: Date.now() + FILE_ID_CACHE_TTL_MS });
+}
+
+function dropCachedFileId(folderId: string, name: string): void {
+  fileIdCache.delete(fileIdCacheKey(folderId, name));
 }
 
 /** Find a file by name inside a folder. Returns null when absent; throws DriveError on API failure. */
-async function findFileId(accessToken: string, folderId: string, name: string, fetchImpl?: typeof fetch): Promise<string | null> {
+async function findFileId(
+  accessToken: string,
+  folderId: string,
+  name: string,
+  fetchImpl?: typeof fetch,
+  bypassCache = false,
+): Promise<string | null> {
+  if (!fetchImpl && !bypassCache) {
+    const cached = getCachedFileId(folderId, name);
+    if (cached) return cached;
+  }
   const clauses = [
     "trashed = false",
     `name = '${name.replace(/'/g, "\\'")}'`,
@@ -324,7 +373,43 @@ async function findFileId(accessToken: string, folderId: string, name: string, f
   const res = await driveFetch(accessToken, `/files?q=${encodeURIComponent(clauses.join(" and "))}&orderBy=modifiedTime%20desc&fields=files(id)&pageSize=5`, undefined, fetchImpl);
   if (!res.ok) throw Object.assign(new Error(`findFileId(${name}) query failed`), { driveError: await captureDriveError(res), operation: `findFileId(${name})` });
   const json = (await res.json()) as { files?: { id: string }[] };
-  return json.files?.[0]?.id ?? null;
+  const id = json.files?.[0]?.id ?? null;
+  if (!fetchImpl && id) setCachedFileId(folderId, name, id);
+  return id;
+}
+
+/**
+ * Stream a file's raw HTTP body directly from Google Drive (no full-body RAM buffering).
+ * Uses the cached fileId to skip files.list on repeat requests; if a cached id returns 404,
+ * evicts it and re-resolves once automatically.
+ */
+export async function getFileResponse(
+  accessToken: string,
+  folderId: string,
+  name: string,
+  fetchImpl?: typeof fetch,
+): Promise<{ body: ReadableStream<Uint8Array> | null; contentLength: string | null; contentType: string | null } | null> {
+  const usedCache = !fetchImpl && Boolean(getCachedFileId(folderId, name));
+  let id = await findFileId(accessToken, folderId, name, fetchImpl);
+  if (!id) return null;
+
+  let res = await driveFetch(accessToken, `/files/${id}?alt=media`, undefined, fetchImpl);
+  if (res.status === 404 && usedCache) {
+    dropCachedFileId(folderId, name);
+    id = await findFileId(accessToken, folderId, name, fetchImpl, true);
+    if (!id) return null;
+    res = await driveFetch(accessToken, `/files/${id}?alt=media`, undefined, fetchImpl);
+  }
+  if (res.status === 404) {
+    dropCachedFileId(folderId, name);
+    return null;
+  }
+  if (!res.ok) throw Object.assign(new Error(`getFile(${name}) download failed`), { driveError: await captureDriveError(res), operation: `getFile(${name})` });
+  return {
+    body: res.body,
+    contentLength: res.headers.get("content-length"),
+    contentType: res.headers.get("content-type"),
+  };
 }
 
 /**
@@ -333,15 +418,26 @@ async function findFileId(accessToken: string, folderId: string, name: string, f
  * throw → any other failure (401/403/429/5xx/network) — NEVER treated as missing data.
  */
 export async function getFile(accessToken: string, folderId: string, name: string, fetchImpl?: typeof fetch): Promise<Blob | null> {
-  const id = await findFileId(accessToken, folderId, name, fetchImpl);
+  const usedCache = !fetchImpl && Boolean(getCachedFileId(folderId, name));
+  let id = await findFileId(accessToken, folderId, name, fetchImpl);
   if (!id) return null;
-  const res = await driveFetch(accessToken, `/files/${id}?alt=media`, undefined, fetchImpl);
-  if (res.status === 404) return null;
+  let res = await driveFetch(accessToken, `/files/${id}?alt=media`, undefined, fetchImpl);
+  if (res.status === 404 && usedCache) {
+    dropCachedFileId(folderId, name);
+    id = await findFileId(accessToken, folderId, name, fetchImpl, true);
+    if (!id) return null;
+    res = await driveFetch(accessToken, `/files/${id}?alt=media`, undefined, fetchImpl);
+  }
+  if (res.status === 404) {
+    dropCachedFileId(folderId, name);
+    return null;
+  }
   if (!res.ok) throw Object.assign(new Error(`getFile(${name}) download failed`), { driveError: await captureDriveError(res), operation: `getFile(${name})` });
   return await res.blob();
 }
 
 export async function deleteFile(accessToken: string, folderId: string, name: string, fetchImpl?: typeof fetch): Promise<boolean> {
+  dropCachedFileId(folderId, name);
   const clauses = [
     "trashed = false",
     `name = '${name.replace(/'/g, "\\'")}'`,

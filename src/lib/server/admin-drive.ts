@@ -23,7 +23,7 @@
 /*  admin credential can't live inside the store it's used to read.     */
 /* ------------------------------------------------------------------ */
 
-import { createFolder, deleteFile, findFolder, getFile, putFile, refreshAccessTokenDetailed } from "./drive";
+import { createFolder, deleteFile, findFolder, getFile, getFileResponse, putFile, refreshAccessTokenDetailed } from "./drive";
 import { getGoogleConfig } from "./google-config";
 
 const META_FOLDER = "EdgeBook-Meta";
@@ -107,13 +107,11 @@ export function isAdminDriveConfigured(): boolean {
   return !!process.env.ADMIN_GOOGLE_REFRESH_TOKEN && !!getGoogleConfig();
 }
 
-/**
- * Read a JSON file from the admin metadata folder.
- * Returns `fallback` ONLY when the file genuinely does not exist yet.
- * Any other failure (auth, network, malformed JSON) throws — this store
- * must never silently look "empty" and cause data loss on write-back.
- */
-export async function readMetaJson<T>(name: string, fallback: T): Promise<T> {
+const META_JSON_CACHE_TTL_MS = 30_000;
+const metaJsonCache = new Map<string, { value: unknown; expiresAt: number }>();
+const metaJsonInflight = new Map<string, Promise<unknown>>();
+
+async function readMetaJsonFresh<T>(name: string, fallback: T): Promise<T> {
   const token = await getAdminAccessToken();
   const folderId = await getMetaFolderId();
   const blob = await getFile(token, folderId, name);
@@ -128,11 +126,37 @@ export async function readMetaJson<T>(name: string, fallback: T): Promise<T> {
   }
 }
 
+/**
+ * Read a JSON file from the admin metadata folder (short 30s TTL cache + in-flight dedupe).
+ * Returns `fallback` ONLY when the file genuinely does not exist yet.
+ * Any other failure (auth, network, malformed JSON) throws — this store
+ * must never silently look "empty" and cause data loss on write-back.
+ */
+export async function readMetaJson<T>(name: string, fallback: T): Promise<T> {
+  const hit = metaJsonCache.get(name);
+  if (hit && hit.expiresAt > Date.now()) return hit.value as T;
+
+  const inflight = metaJsonInflight.get(name);
+  if (inflight) return inflight as Promise<T>;
+
+  const task = readMetaJsonFresh<T>(name, fallback)
+    .then((value) => {
+      metaJsonCache.set(name, { value, expiresAt: Date.now() + META_JSON_CACHE_TTL_MS });
+      return value;
+    })
+    .finally(() => {
+      metaJsonInflight.delete(name);
+    });
+  metaJsonInflight.set(name, task);
+  return task;
+}
+
 /** Write a JSON file to the admin metadata folder (create or overwrite). */
 export async function writeMetaJson(name: string, data: unknown): Promise<void> {
   const token = await getAdminAccessToken();
   const folderId = await getMetaFolderId();
   await putFile(token, folderId, name, Buffer.from(JSON.stringify(data, null, 2)), "application/json");
+  metaJsonCache.set(name, { value: data, expiresAt: Date.now() + META_JSON_CACHE_TTL_MS });
 }
 
 /* ------------------------------------------------------------------ */
@@ -152,7 +176,7 @@ function withLock<R>(name: string, fn: () => Promise<R>): Promise<R> {
 }
 
 /**
- * Read `name`, let `fn` change it, write it back — serialised per file.
+ * Read `name` fresh from Drive, let `fn` change it, write it back — serialised per file.
  * `fn` returns `{ next, result }`; leave `next` undefined to skip the write.
  */
 export function updateMetaJson<T, R>(
@@ -161,7 +185,7 @@ export function updateMetaJson<T, R>(
   fn: (current: T) => { next?: T; result: R } | Promise<{ next?: T; result: R }>,
 ): Promise<R> {
   return withLock(name, async () => {
-    const current = await readMetaJson<T>(name, fallback);
+    const current = await readMetaJsonFresh<T>(name, fallback);
     const { next, result } = await fn(current);
     if (next !== undefined) await writeMetaJson(name, next);
     return result;
@@ -175,6 +199,9 @@ export async function putMetaFile(name: string, data: Buffer, mimeType: string):
 export async function getMetaFile(name: string): Promise<Blob | null> {
   return getFile(await getAdminAccessToken(), await getMetaFolderId(), name);
 }
+export async function getMetaFileStream(name: string) {
+  return getFileResponse(await getAdminAccessToken(), await getMetaFolderId(), name);
+}
 export async function deleteMetaFile(name: string): Promise<void> {
   await deleteFile(await getAdminAccessToken(), await getMetaFolderId(), name);
 }
@@ -185,4 +212,6 @@ export function __resetAdminDriveCachesForTests(): void {
   inflightRefresh = null;
   cachedFolderId = null;
   inflightFolder = null;
+  metaJsonCache.clear();
+  metaJsonInflight.clear();
 }

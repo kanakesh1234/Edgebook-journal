@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { sessionEmail, rateLimited } from "@/lib/server/auth";
-import { getMetaFile, putMetaFile } from "@/lib/server/admin-drive";
+import { getMetaFileStream, putMetaFile } from "@/lib/server/admin-drive";
 import { BUNDLED_DIR, uid } from "@/lib/server/lessons-store";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -80,23 +80,24 @@ export async function GET(request: Request) {
   const m = /^([a-z0-9]{6,40})\.(png|jpg|gif|webp|mp4|webm|mov|mp3|wav|m4a|ogg)$/.exec(id);
   if (!m) return NextResponse.json({ error: "bad_id" }, { status: 400 });
   try {
-    let blob: Blob | null = await getMetaFile(`lm-${id}`);
-    if (!blob) {
-      // Uploaded before the move to Drive: it still ships inside the deployment. Serve it, and copy it to Drive once.
-      const old = await fs.readFile(path.join(BUNDLED_DIR, "lesson-media", id)).catch(() => null);
-      if (!old) return NextResponse.json({ error: "not_found" }, { status: 404 });
-      await putMetaFile(`lm-${id}`, old, EXT_TO_MIME[m[2]]).catch(() => {});
-      blob = new Blob([new Uint8Array(old)], { type: EXT_TO_MIME[m[2]] });
+    const file = await getMetaFileStream(`lm-${id}`);
+    const headers: Record<string, string> = {
+      "Content-Type": EXT_TO_MIME[m[2]],
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Disposition": "inline",
+      "Cache-Control": "private, max-age=31536000, immutable",
+    };
+    if (file?.body) {
+      if (file.contentLength) headers["Content-Length"] = file.contentLength;
+      return new NextResponse(file.body, { headers });
     }
-    return new NextResponse(blob, {
-      headers: {
-        "Content-Type": EXT_TO_MIME[m[2]],
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-        "Content-Disposition": "inline",
-        "Cache-Control": "private, max-age=31536000, immutable",
-      },
-    });
+    // Uploaded before the move to Drive: it still ships inside the deployment. Serve it, and copy it to Drive once.
+    const old = await fs.readFile(path.join(BUNDLED_DIR, "lesson-media", id)).catch(() => null);
+    if (!old) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    await putMetaFile(`lm-${id}`, old, EXT_TO_MIME[m[2]]).catch(() => {});
+    headers["Content-Length"] = String(old.byteLength);
+    return new NextResponse(new Uint8Array(old), { headers });
   } catch (err) {
     console.error("[lessons/media] Drive read failed:", err instanceof Error ? err.message : err);
     return NextResponse.json({ error: "storage_failed" }, { status: 502 });

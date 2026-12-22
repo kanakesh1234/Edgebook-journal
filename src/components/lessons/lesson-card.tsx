@@ -13,6 +13,7 @@ interface Props {
   entry?: ReadEntry;
   selecting: boolean;
   picked: boolean;
+  priority?: boolean;
   onPick: (id: string) => void;
   onAct: (id: string, action: LessonAction) => void;
 }
@@ -23,7 +24,7 @@ interface Props {
  * comment count and a bookmark. Repost and discussion live on the lesson page.
  * The whole card is one stretched link (title), so it is a real, focusable anchor.
  */
-export function LessonCard({ l, entry, selecting, picked, onPick, onAct }: Props) {
+export function LessonCard({ l, entry, selecting, picked, priority = false, onPick, onAct }: Props) {
   const status = statusOf(entry);
   const pct = Math.round((entry?.p ?? 0) * 100);
   const dek = l.hook || l.subtitle || l.excerpt;
@@ -49,7 +50,8 @@ export function LessonCard({ l, entry, selecting, picked, onPick, onAct }: Props
             src={l.cover ?? undefined}
             alt=""
             data-ready={loaded ? "true" : undefined}
-            loading="lazy"
+            loading={priority ? "eager" : "lazy"}
+            fetchPriority={priority ? "high" : "auto"}
             decoding="async"
             draggable={false}
             onLoad={() => setLoaded(true)}
