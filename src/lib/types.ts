@@ -509,6 +509,8 @@ export interface JournalSettings {
   disciplineRules?: DisciplineRulesConfig;
   /** Monthly streak freeze vault ("1/month up to 3 stored") & protected missed weekdays. */
   streakFreeze?: StreakFreezeState;
+  /** Daily Note editable rules & mistake presets. */
+  dailyNoteConfig?: import("./daily-note").DailyNoteConfig;
 }
 
 export interface StreakFreezeState {

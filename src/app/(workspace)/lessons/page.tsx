@@ -25,6 +25,7 @@ import { statusOf, useReadProgress } from "@/components/lessons/progress";
 import type { LessonAction, LessonView } from "@/components/lessons/types";
 import { ConfirmDialog } from "@/components/ui/confirm";
 import { EmptyState } from "@/components/ui/misc";
+import { DailyNoteSheet } from "@/components/daily-note/daily-note-sheet";
 import "@/components/lessons/lessons.css";
 
 // Kept so existing imports (`import type { LessonView } from "../page"`) keep working.
@@ -45,11 +46,24 @@ export default function LessonsPage() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [dailyNoteOpen, setDailyNoteOpen] = useState(false);
+  const [dailyNoteOrigin, setDailyNoteOrigin] = useState<DOMRect | null>(null);
+  const [dailyNoteSandbox, setDailyNoteSandbox] = useState(false);
 
   const entries = useReadProgress();
   const inputRef = useRef<HTMLInputElement>(null);
   const filterBtnRef = useRef<HTMLButtonElement>(null);
+  const dailyNoteBtnRef = useRef<HTMLButtonElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("dn_demo") === "1") {
+      setDailyNoteSandbox(true);
+      setDailyNoteOpen(true);
+    }
+  }, []);
 
   const patch = useCallback((p: Partial<Filters>) => setF((s) => ({ ...s, ...p })), []);
   useEffect(() => {
@@ -206,9 +220,17 @@ export default function LessonsPage() {
           <p className="mt-1.5 max-w-md text-[15px] leading-relaxed text-muted">Playbooks and daily notes from you and your circle.</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Link href="/lessons/new" className={cn(btn, "hidden sm:inline-flex")}>
+          <button
+            ref={dailyNoteBtnRef}
+            type="button"
+            onClick={() => {
+              setDailyNoteOrigin(dailyNoteBtnRef.current?.getBoundingClientRect() ?? null);
+              setDailyNoteOpen(true);
+            }}
+            className={cn(btn, "inline-flex")}
+          >
             Daily note
-          </Link>
+          </button>
           <Link href="/lessons/new" className={cn(btnPrimary, "shrink-0")}>
             <PlusIcon className="h-4 w-4" />
             <span className="hidden sm:inline">Write a lesson</span>
@@ -470,6 +492,13 @@ export default function LessonsPage() {
         title={`Delete ${plural(picked.size, "lesson")}?`}
         body="This can’t be undone. Their images and videos are removed too."
         confirmLabel="Delete"
+      />
+
+      <DailyNoteSheet
+        open={dailyNoteOpen}
+        onClose={() => setDailyNoteOpen(false)}
+        originRect={dailyNoteOrigin}
+        sandboxMode={dailyNoteSandbox}
       />
     </div>
   );

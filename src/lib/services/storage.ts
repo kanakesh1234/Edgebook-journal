@@ -13,6 +13,7 @@ import type {
 } from "../types";
 import { VIDEO_CHUNK_BYTES } from "../videos";
 import { hasDailyBiasContent, type DailyBiasAnalysis } from "../daily-bias";
+import type { DailyNoteRecord } from "../daily-note";
 import { mergeMacroCalendarEvents, type MacroCalendarStore } from "../macro-news";
 
 /* ------------------------------------------------------------------ */
@@ -33,6 +34,8 @@ export interface JournalPayload {
   plans?: TradePlan[];
   /** Daily plans keyed by NY trading date (YYYY-MM-DD) for same-day carry-forward. */
   dailyPlans?: Record<string, TradePlan>;
+  /** Daily notes keyed by NY trading date (YYYY-MM-DD). */
+  dailyNotes?: Record<string, DailyNoteRecord>;
   /** Persisted automatic macro economic calendar cache (historical + upcoming). */
   macroCalendar?: MacroCalendarStore;
   /** Payload schema version. v1 payloads simply omit it. */
@@ -360,6 +363,18 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
     ...(local.settings?.dismissedRenewals ?? {}),
   };
 
+  const dailyNotes: Record<string, DailyNoteRecord> = {};
+  for (const [date, note] of Object.entries(cloud.dailyNotes ?? {})) {
+    if (note) dailyNotes[date] = note;
+  }
+  for (const [date, note] of Object.entries(local.dailyNotes ?? {})) {
+    if (!note) continue;
+    const prev = dailyNotes[date];
+    if (!prev || (note.updatedAt ?? note.createdAt ?? 0) >= (prev.updatedAt ?? prev.createdAt ?? 0)) {
+      dailyNotes[date] = note;
+    }
+  }
+
   const cloudBiasCfg = cloud.settings?.dailyBiasConfig;
   const localBiasCfg = local.settings?.dailyBiasConfig;
   const dailyBiasConfig =
@@ -368,6 +383,15 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
         ? localBiasCfg
         : cloudBiasCfg
       : (localBiasCfg ?? cloudBiasCfg);
+
+  const cloudNoteCfg = cloud.settings?.dailyNoteConfig;
+  const localNoteCfg = local.settings?.dailyNoteConfig;
+  const dailyNoteConfig =
+    cloudNoteCfg && localNoteCfg
+      ? (localNoteCfg.updatedAt ?? 0) >= (cloudNoteCfg.updatedAt ?? 0)
+        ? localNoteCfg
+        : cloudNoteCfg
+      : (localNoteCfg ?? cloudNoteCfg);
 
   const mergedMacroEvents = mergeMacroCalendarEvents(
     cloud.macroCalendar?.events ?? [],
@@ -391,6 +415,7 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
     entries,
     plans,
     ...(Object.keys(dailyPlans).length > 0 ? { dailyPlans } : {}),
+    ...(Object.keys(dailyNotes).length > 0 ? { dailyNotes } : {}),
     dayLogs,
     ...(macroCalendar ? { macroCalendar } : {}),
     settings: {
@@ -401,6 +426,7 @@ export function mergeJournalPayloads(local: JournalPayload, cloud: JournalPayloa
       ...(feeLedger.length > 0 ? { feeLedger } : {}),
       ...(Object.keys(dismissedRenewals).length > 0 ? { dismissedRenewals } : {}),
       ...(dailyBiasConfig ? { dailyBiasConfig } : {}),
+      ...(dailyNoteConfig ? { dailyNoteConfig } : {}),
     },
     ...(Object.keys(deletedMap).length > 0 ? { deletedEntryIds: deletedMap } : {}),
     ...(Object.keys(deletedPlans).length > 0 ? { deletedPlanIds: deletedPlans } : {}),

@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import type { Challenge, DisciplineRulesConfig, FeeLedgerEntry, JournalEntry, JournalSettings, NoTradeLog, PlaybookSetup, TradePlan, TradeReflection } from "./types";
+import type { DailyNoteConfig, DailyNoteRecord } from "./daily-note";
 import { normalizeDisciplineRules } from "./discipline-rules";
 import { defaultSettings, reviewStatusOf } from "./types";
 import {
@@ -129,6 +130,8 @@ interface AppState {
   plans: TradePlan[];
   /** Daily plans keyed by NY trading date (YYYY-MM-DD) for same-day carry-forward. */
   dailyPlans: Record<string, TradePlan>;
+  /** Daily notes keyed by NY trading date (YYYY-MM-DD). */
+  dailyNotes: Record<string, DailyNoteRecord>;
   /** Automatic background-synced macro economic calendar (historical + upcoming). */
   macroCalendar: MacroCalendarStore;
   upsertMacroCalendarEvents(
@@ -164,6 +167,12 @@ interface AppState {
   savePlan(plan: TradePlan): Promise<void>;
   /** Save or update the canonical daily plan for `plan.date` (YYYY-MM-DD NY). */
   saveDailyPlan(plan: TradePlan): Promise<void>;
+  /** Save or update a Daily Note for `note.date` (YYYY-MM-DD NY). Resolves true once persisted. */
+  saveDailyNote(note: DailyNoteRecord): Promise<boolean>;
+  /** Save editable Daily Note rules & mistake presets. */
+  updateDailyNoteConfig(config: DailyNoteConfig): Promise<void>;
+  /** Store an optional missed-setup chart image in IndexedDB + Drive. */
+  saveMissedSetupImage(imageId: string, blob: Blob): Promise<void>;
   deletePlan(id: string): Promise<void>;
   linkPlanToTrade(planId: string, tradeId: string): Promise<void>;
   saveChallenge(challenge: Challenge): Promise<void>;
@@ -369,13 +378,14 @@ async function persistNow(
     syncedSettings = settings;
   }
 
-  const { macroCalendar, dailyPlans } = useApp.getState();
+  const { macroCalendar, dailyPlans, dailyNotes } = useApp.getState();
   const payload: JournalPayload = {
     entries,
     settings: syncedSettings,
     dayLogs,
     plans,
     ...(Object.keys(dailyPlans).length > 0 ? { dailyPlans } : {}),
+    ...(Object.keys(dailyNotes).length > 0 ? { dailyNotes } : {}),
     ...(macroCalendar.events.length > 0 || macroCalendar.lastSyncedAt ? { macroCalendar } : {}),
     version: 2,
     ...tombstoneFields(),
@@ -431,6 +441,7 @@ export const useApp = create<AppState>((set, get) => ({
   dayLogs: [],
   plans: [],
   dailyPlans: {},
+  dailyNotes: {},
   macroCalendar: { events: [] },
 
   async upsertMacroCalendarEvents(incoming, meta) {
@@ -455,7 +466,7 @@ export const useApp = create<AppState>((set, get) => ({
   async init(externalUser?: User) {
     const user = externalUser ?? (await auth.getSession());
     if (!user) {
-      set({ status: "guest", user: null, entries: [], settings: defaultSettings(), dayLogs: [], plans: [], dailyPlans: {}, macroCalendar: { events: [] } });
+      set({ status: "guest", user: null, entries: [], settings: defaultSettings(), dayLogs: [], plans: [], dailyPlans: {}, dailyNotes: {}, macroCalendar: { events: [] } });
       return;
     }
     let payload: JournalPayload | null = null;
@@ -508,6 +519,7 @@ export const useApp = create<AppState>((set, get) => ({
       dayLogs: payload?.dayLogs ?? [],
       plans: loadedPlans,
       dailyPlans: loadedDailyPlans,
+      dailyNotes: payload?.dailyNotes ?? {},
       macroCalendar: payload?.macroCalendar ?? { events: [] },
     });
     if (dataStore.kind === "cloud" && hasPendingDriveSync(user.id)) {
@@ -536,6 +548,7 @@ export const useApp = create<AppState>((set, get) => ({
         dayLogs: [],
         plans: [],
         dailyPlans: {},
+        dailyNotes: {},
         macroCalendar: { events: [] },
       });
     } catch (err) {
@@ -567,6 +580,7 @@ export const useApp = create<AppState>((set, get) => ({
       dayLogs: payload.dayLogs ?? [],
       plans: loadedPlans,
       dailyPlans: loadedDailyPlans,
+      dailyNotes: payload.dailyNotes ?? {},
       macroCalendar: payload.macroCalendar ?? { events: [] },
     });
   },
@@ -597,6 +611,7 @@ export const useApp = create<AppState>((set, get) => ({
       dayLogs: [],
       plans: [],
       dailyPlans: {},
+      dailyNotes: {},
       macroCalendar: { events: [] },
     });
   },
@@ -914,6 +929,36 @@ export const useApp = create<AppState>((set, get) => ({
     const nextDailyPlans = { ...dailyPlans, [stamped.date]: stamped };
     set({ plans: nextPlans, dailyPlans: nextDailyPlans });
     await persist(user.id, entries, settings, dayLogs, nextPlans);
+  },
+
+  async saveDailyNote(note) {
+    const { user, entries, settings, dayLogs, plans, dailyNotes } = get();
+    const stamped: DailyNoteRecord = { ...note, updatedAt: Date.now() };
+    const nextNotes = { ...dailyNotes, [stamped.date]: stamped };
+    set({ dailyNotes: nextNotes });
+    if (!user) return false;
+    const before = Date.now();
+    await persist(user.id, entries, settings, dayLogs, plans, { silent: true });
+    // Succeeds if local write completed (offline or synced to Drive)
+    return !persistFailedSince(before) || (typeof navigator !== "undefined" && navigator.onLine === false);
+  },
+
+  async updateDailyNoteConfig(config) {
+    const { user, entries, settings, dayLogs, plans } = get();
+    const stamped: DailyNoteConfig = { ...config, updatedAt: Date.now() };
+    const next = { ...settings, dailyNoteConfig: stamped };
+    set({ settings: next });
+    if (!user) return;
+    await persist(user.id, entries, next, dayLogs, plans, { silent: true });
+  },
+
+  async saveMissedSetupImage(imageId, blob) {
+    primeImageUrl(imageId, blob);
+    try {
+      await dataStore.putImage(imageId, blob);
+    } catch (err) {
+      if (err instanceof DriveSyncError && err.status === 400) throw err;
+    }
   },
 
   async deletePlan(id) {
@@ -1268,19 +1313,21 @@ export const useApp = create<AppState>((set, get) => ({
     const dayLogs = payload.dayLogs ?? [];
     const plans = payload.plans ?? get().plans;
     const dailyPlans = hydrateDailyPlansMap(plans, payload.dailyPlans);
+    const dailyNotes = payload.dailyNotes ?? {};
     const macroCalendar = payload.macroCalendar ?? get().macroCalendar;
-    set({ entries: payload.entries ?? [], settings, dayLogs, plans, dailyPlans, macroCalendar });
+    set({ entries: payload.entries ?? [], settings, dayLogs, plans, dailyPlans, dailyNotes, macroCalendar });
     await persist(user.id, payload.entries ?? [], settings, dayLogs, plans);
   },
 
   exportPayload() {
-    const { entries, settings, dayLogs, plans, dailyPlans, macroCalendar } = get();
+    const { entries, settings, dayLogs, plans, dailyPlans, dailyNotes, macroCalendar } = get();
     return {
       entries,
       settings,
       dayLogs,
       plans,
       ...(Object.keys(dailyPlans).length > 0 ? { dailyPlans } : {}),
+      ...(Object.keys(dailyNotes).length > 0 ? { dailyNotes } : {}),
       ...(macroCalendar.events.length > 0 ? { macroCalendar } : {}),
       version: 2,
       exportedAt: Date.now(),
@@ -1342,6 +1389,7 @@ export const useApp = create<AppState>((set, get) => ({
               dayLogs: st.dayLogs,
               plans: st.plans,
               ...(Object.keys(st.dailyPlans).length > 0 ? { dailyPlans: st.dailyPlans } : {}),
+              ...(Object.keys(st.dailyNotes).length > 0 ? { dailyNotes: st.dailyNotes } : {}),
               ...(st.macroCalendar.events.length > 0 ? { macroCalendar: st.macroCalendar } : {}),
               version: 2,
               ...tombstoneFields(),
@@ -1361,6 +1409,7 @@ export const useApp = create<AppState>((set, get) => ({
               dayLogs: merged.dayLogs ?? [],
               plans: mergedPlans,
               dailyPlans: mergedDailyPlans,
+              dailyNotes: merged.dailyNotes ?? {},
               macroCalendar: merged.macroCalendar ?? st.macroCalendar,
             });
             await persist(user.id, merged.entries ?? [], mergedSettings, merged.dayLogs ?? [], merged.plans ?? [], {
@@ -1408,6 +1457,7 @@ export const useApp = create<AppState>((set, get) => ({
           dayLogs: nextDayLogs,
           plans: nextPlans,
           ...(Object.keys(nextDailyPlans).length > 0 ? { dailyPlans: nextDailyPlans } : {}),
+          ...(cloud.dailyNotes && Object.keys(cloud.dailyNotes).length > 0 ? { dailyNotes: cloud.dailyNotes } : {}),
           ...(nextMacroCalendar.events.length > 0 ? { macroCalendar: nextMacroCalendar } : {}),
           version: 2,
           ...tombstoneFields(),
@@ -1419,6 +1469,7 @@ export const useApp = create<AppState>((set, get) => ({
           dayLogs: nextDayLogs,
           plans: nextPlans,
           dailyPlans: nextDailyPlans,
+          dailyNotes: cloud.dailyNotes ?? {},
           macroCalendar: nextMacroCalendar,
         });
         setSyncPhase("synced", { pendingCount: 0, message: null, lastSyncedAt: Date.now() });
