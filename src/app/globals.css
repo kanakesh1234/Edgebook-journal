@@ -1478,6 +1478,16 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   letter-spacing: -0.01em;
   white-space: nowrap;
 }
+@media (max-width: 639px) {
+  .ap-dock {
+    padding: 3px;
+  }
+  .ap-dock button {
+    height: 2.5rem;
+    padding: 0 0.65rem;
+    font-size: 0.78125rem;
+  }
+}
 
 /* ---------- Pill search ---------- */
 .ap-search {

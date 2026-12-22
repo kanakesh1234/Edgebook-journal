@@ -505,7 +505,7 @@ function BacktestDetailInner() {
             account.netPnl >= propMeta.rules.profitTarget &&
             account.consistencyViolated && (
               <section className="rounded-[20px] border border-gold/35 bg-gold/[0.06] p-5 sm:p-6">
-                <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0 flex-1">
                     <span className="inline-flex items-center gap-2 rounded-full border border-gold/35 bg-gold/[0.12] px-3 py-1 text-[11.5px] font-semibold text-gold">
                       Target Met · Consistency Required
@@ -525,7 +525,7 @@ function BacktestDetailInner() {
                         : "Trade another day to satisfy consistency."}
                     </p>
                   </div>
-                  <button type="button" onClick={openCharts} className={btnPrimary}>
+                  <button type="button" onClick={openCharts} className={cn(btnPrimary, "min-h-[44px] w-full sm:min-h-0 sm:w-auto")}>
                     Continue on Charts
                   </button>
                 </div>

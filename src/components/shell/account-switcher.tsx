@@ -719,10 +719,10 @@ export function AccountSwitcher({
           aria-expanded={open}
           aria-label={`Switch account: ${label}`}
           className={cn(
-            "flex items-center gap-2 rounded-full text-left ring-1 ring-inset transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50",
+            "flex items-center gap-1.5 rounded-full text-left ring-1 ring-inset transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50 sm:gap-2",
             variant === "dock-pill"
               ? "h-8 max-w-[196px] pl-1.5 pr-2.5"
-              : "h-9 max-w-[110px] pl-1.5 pr-2 sm:max-w-[164px] sm:pr-2.5",
+              : "h-10 max-w-[116px] pl-1.5 pr-2 sm:h-9 sm:max-w-[164px] sm:pr-2.5",
             open
               ? "bg-raised text-ink ring-line-strong"
               : "bg-surface/85 text-ink ring-line/85 hover:bg-raised hover:ring-line-strong",

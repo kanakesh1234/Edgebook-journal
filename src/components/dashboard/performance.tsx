@@ -121,7 +121,7 @@ export function Performance({
               <p className="truncate text-[11px] font-medium uppercase tracking-[0.1em] text-faint">{eyebrow}</p>
               <Link
                 href="/progress"
-                className="shrink-0 text-[11px] font-medium text-gold transition-colors hover:text-gold-deep hover:underline"
+                className="inline-flex min-h-[44px] shrink-0 items-center -my-3 px-1 text-[11.5px] font-medium text-gold transition-colors hover:text-gold-deep hover:underline sm:my-0 sm:min-h-0 sm:px-0 sm:text-[11px]"
               >
                 Analytics →
               </Link>

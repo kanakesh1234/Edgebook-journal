@@ -2267,7 +2267,7 @@ export function PlanTradeFlow({
                   onFocusModeChange={setPlanFocusActive}
                 />
                 {!planFocusActive && (
-                  <div className="rounded-[18px] border border-line bg-raised/90 p-3 space-y-2.5">
+                  <div className="rounded-[18px] border border-line bg-raised/90 p-3.5 space-y-3 sm:p-3 sm:space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor="flow-instrument" className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted">
                         Instrument
@@ -2282,10 +2282,10 @@ export function PlanTradeFlow({
                         }}
                         placeholder="MNQ"
                         maxLength={16}
-                        className="h-7 w-24 rounded-lg border border-line bg-canvas px-2 text-right text-[12.5px] font-semibold uppercase tracking-wide text-ink tabular-nums outline-none focus:border-gold/60"
+                        className="h-10 w-28 rounded-xl border border-line bg-canvas px-3 text-right text-[16px] font-semibold uppercase tracking-wide text-ink tabular-nums outline-none focus:border-gold/60 sm:h-7 sm:w-24 sm:rounded-lg sm:px-2 sm:text-[12.5px]"
                       />
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-1.5">
                       {(["MNQ", "NQ", "MES", "ES", "GC", "CL"] as const).map((symOpt) => (
                         <button
                           key={symOpt}
@@ -2296,7 +2296,7 @@ export function PlanTradeFlow({
                             setInstrument(symOpt);
                           }}
                           className={cn(
-                            "h-7 rounded-full border px-2.5 text-[11.5px] font-semibold transition-colors",
+                            "h-10 min-w-[48px] rounded-full border px-3.5 text-[13px] font-semibold transition-colors sm:h-7 sm:min-w-0 sm:px-2.5 sm:text-[11.5px]",
                             finalInstrument === symOpt
                               ? "border-gold bg-gold text-on-gold"
                               : "border-line bg-canvas text-muted hover:border-line-strong hover:text-ink",
@@ -2306,11 +2306,11 @@ export function PlanTradeFlow({
                         </button>
                       ))}
                     </div>
-                    <div className="flex items-center justify-between gap-2 border-t border-line-soft pt-2.5">
+                    <div className="flex items-center justify-between gap-2 border-t border-line-soft pt-3 sm:pt-2.5">
                       <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted">
                         Quality
                       </span>
-                      <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Setup quality">
+                      <div className="flex items-center gap-2 sm:gap-1.5" role="radiogroup" aria-label="Setup quality">
                         {(["A+", "A", "B", "C"] as SetupQuality[]).map((q) => (
                           <button
                             key={q}
@@ -2322,7 +2322,7 @@ export function PlanTradeFlow({
                               setSetupQuality(setupQuality === q ? null : q);
                             }}
                             className={cn(
-                              "h-7 min-w-[34px] rounded-full border px-2.5 text-[11.5px] font-semibold transition-colors",
+                              "h-10 min-w-[44px] rounded-full border px-3 text-[13px] font-semibold transition-colors sm:h-7 sm:min-w-[34px] sm:px-2.5 sm:text-[11.5px]",
                               setupQuality === q
                                 ? "border-gold bg-gold text-on-gold"
                                 : "border-line bg-canvas text-muted hover:border-line-strong hover:text-ink",

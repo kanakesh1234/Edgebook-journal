@@ -74,8 +74,8 @@ export default function ConceptLearnPopover({
 
   const containerClass =
     presentation === "sheet"
-      ? "w-full rounded-t-3xl rounded-b-2xl border border-white/15 bg-[#0f131c]/96 px-4 pb-4 pt-2.5 text-[#F8FAFC] shadow-[0_-12px_48px_rgba(0,0,0,0.68)] backdrop-blur-2xl"
-      : "absolute right-3 top-3 z-40 w-[min(320px,calc(100%-24px))] rounded-2xl border border-white/15 bg-[#0f131c]/94 p-3.5 text-[#F8FAFC] shadow-[0_18px_50px_rgba(0,0,0,0.55)] backdrop-blur-xl";
+      ? "max-h-[82dvh] w-full overflow-y-auto overscroll-contain rounded-t-3xl rounded-b-2xl border border-white/15 bg-[#0f131c]/96 px-4 pb-4 pt-2.5 text-[#F8FAFC] shadow-[0_-12px_48px_rgba(0,0,0,0.68)] backdrop-blur-2xl"
+      : "absolute right-3 top-3 z-40 max-h-[calc(100dvh-116px)] w-[min(320px,calc(100%-24px))] overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#0f131c]/94 p-3.5 text-[#F8FAFC] shadow-[0_18px_50px_rgba(0,0,0,0.55)] backdrop-blur-xl";
 
   return (
     <div
@@ -116,8 +116,8 @@ export default function ConceptLearnPopover({
           type="button"
           onClick={onClose}
           aria-label="Close concept lesson"
-          className={`flex items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white ${
-            presentation === "sheet" ? "h-9 w-9" : "p-1"
+          className={`flex shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white ${
+            presentation === "sheet" ? "h-10 w-10" : "h-9 w-9 sm:h-7 sm:w-7"
           }`}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -211,7 +211,7 @@ export default function ConceptLearnPopover({
           type="button"
           disabled={pastExampleCount === 0}
           onClick={onShowAnotherExample}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/15 px-3 py-1.5 text-[11.5px] font-medium text-amber-200 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500"
+          className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/15 px-3 py-2 text-[12px] font-medium text-amber-200 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500 sm:min-h-0 sm:py-1.5 sm:text-[11.5px]"
         >
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" />

@@ -942,7 +942,7 @@ function Story({ entry, page, onPage, scroll, onReflect, canEdit, onPickLesson, 
         >
           {!sub ? (
             <>
-              <header className="shrink-0 px-9 pt-[68px]">
+              <header className="shrink-0 px-6 pt-16 sm:px-9 sm:pt-[68px]">
                 <p className="text-[13px] text-muted">{rel ? `${rel}, ${formatDateFull(entry.date)}` : formatDateFull(entry.date)}</p>
                 <h2 className="mt-1 text-[26px] font-semibold capitalize leading-tight tracking-[-0.03em] text-ink">
                   {[entry.instrument !== "—" ? entry.instrument : null, entry.direction].filter(Boolean).join(" ") || "Trade"}

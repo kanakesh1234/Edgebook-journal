@@ -108,7 +108,41 @@ export default function MobileSheet({
         role="presentation"
       >
         <div className="ej-sheet-handle" aria-hidden="true" />
-        {title && <div className="ej-sheet-title">{title}</div>}
+        {title && (
+          <div
+            className="ej-sheet-title"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <span>{title}</span>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={`Close ${title}`}
+              style={{
+                display: "grid",
+                placeItems: "center",
+                width: 36,
+                height: 36,
+                marginRight: -6,
+                borderRadius: 999,
+                border: "none",
+                background: "var(--ej-fill-1)",
+                color: "var(--tv-muted)",
+                cursor: "pointer",
+                flexShrink: 0,
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+              </svg>
+            </button>
+          </div>
+        )}
         {searchable && (
           <div style={{ padding: "0 12px 8px" }}>
             <input

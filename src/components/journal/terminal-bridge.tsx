@@ -359,7 +359,7 @@ export function TerminalBridge({ visible, className }: TerminalBridgeProps) {
                         setCopied(false);
                       }}
                       className={cn(
-                        "relative rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors outline-none",
+                        "relative min-h-[36px] rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors outline-none sm:min-h-0 sm:px-2.5 sm:py-1 sm:text-[11.5px]",
                         active ? "text-ink" : "text-muted hover:text-ink",
                       )}
                     >
@@ -391,7 +391,7 @@ export function TerminalBridge({ visible, className }: TerminalBridgeProps) {
                   whileTap={{ scale: 0.96 }}
                   aria-label={isMobile ? "Copy mobile AI command" : "Copy terminal command"}
                   className={cn(
-                    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-medium transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-gold-strong/50 disabled:opacity-50",
+                    "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-gold-strong/50 disabled:opacity-50 sm:h-8 sm:px-3.5 sm:text-[12.5px]",
                     copied
                       ? "bg-profit/15 text-profit"
                       : "bg-ink text-canvas hover:opacity-90",
@@ -417,13 +417,13 @@ export function TerminalBridge({ visible, className }: TerminalBridgeProps) {
                   "Paste straight into Gemini, ChatGPT, or Claude — or share the full .md dossier."
                 )}
               </p>
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:shrink-0">
                 {driveConnected && (
                   <button
                     type="button"
                     onClick={() => void copyCompactPrompt()}
                     disabled={busyAction !== null}
-                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-50"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-50 sm:min-h-0"
                   >
                     <span>{busyAction === "prompt" ? "Copying…" : "Copy for ChatGPT/Claude"}</span>
                   </button>
@@ -432,7 +432,7 @@ export function TerminalBridge({ visible, className }: TerminalBridgeProps) {
                   type="button"
                   onClick={() => void shareOrDownloadDossier()}
                   disabled={busyAction !== null}
-                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-50"
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-muted transition-colors hover:bg-ink/[0.06] hover:text-ink disabled:opacity-50 sm:min-h-0"
                 >
                   <Sym name="note" className="h-3 w-3" strokeWidth={1.8} />
                   <span>{busyAction === "file" ? "Preparing…" : canShareFiles ? "Share .md" : "Download .md"}</span>
@@ -442,7 +442,7 @@ export function TerminalBridge({ visible, className }: TerminalBridgeProps) {
                     type="button"
                     onClick={() => void syncDriveDossier()}
                     disabled={busyAction !== null}
-                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-gold transition-colors hover:bg-gold/10 disabled:opacity-50"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-gold transition-colors hover:bg-gold/10 disabled:opacity-50 sm:min-h-0"
                   >
                     <Sym name="repeat" className={cn("h-3 w-3", busyAction === "drive" && "animate-spin")} strokeWidth={2} />
                     <span>{busyAction === "drive" ? "Syncing…" : "Sync Drive"}</span>

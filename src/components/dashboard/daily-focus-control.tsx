@@ -171,7 +171,7 @@ export function DailyFocusControl({ currency }: { currency: CurrencyCode }) {
             setMenuOpen((open) => !open);
           }}
           className={cn(
-            "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition-all duration-150 active:scale-[0.97]",
+            "inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-all duration-150 active:scale-[0.97] sm:h-7 sm:px-2.5 sm:text-[12px]",
             noSetup
               ? "border-gold/45 bg-gold/[0.12] text-gold-deep dark:text-gold"
               : "border-line bg-surface text-muted shadow-[0_1px_2px_rgb(48_40_24_/_0.04)] hover:border-line-strong hover:text-ink",
@@ -190,13 +190,25 @@ export function DailyFocusControl({ currency }: { currency: CurrencyCode }) {
 
         <AnimatePresence>
           {menuOpen && (
-            <motion.div
-              initial={reduce ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.96 }}
-              animate={reduce ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
-              exit={reduce ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.96 }}
-              transition={{ duration: 0.2, ease: EASE }}
-              className="absolute left-0 top-[calc(100%+8px)] z-50 w-[268px] overflow-hidden rounded-[22px] border border-line-strong bg-overlay/95 p-1.5 shadow-overlay backdrop-blur-xl dark:ring-1 dark:ring-inset dark:ring-white/[0.08]"
-            >
+            <>
+              <motion.button
+                type="button"
+                aria-label="Close session controls"
+                tabIndex={-1}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                onClick={() => setMenuOpen(false)}
+                className="fixed inset-0 z-[68] bg-black/35 backdrop-blur-[2px] sm:hidden"
+              />
+              <motion.div
+                initial={reduce ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.98 }}
+                animate={reduce ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+                exit={reduce ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.98 }}
+                transition={{ duration: 0.2, ease: EASE }}
+                className="fixed inset-x-3 bottom-[calc(var(--tabbar-h)+0.75rem)] z-[69] overflow-hidden rounded-[22px] border border-line-strong bg-overlay/95 p-2 shadow-overlay backdrop-blur-xl dark:ring-1 dark:ring-inset dark:ring-white/[0.08] sm:absolute sm:inset-auto sm:left-0 sm:top-[calc(100%+8px)] sm:z-50 sm:w-[268px] sm:p-1.5"
+              >
               {/* Row 1 — Apple iOS Switch Row for No-Setup Day */}
               <button
                 type="button"
@@ -204,20 +216,20 @@ export function DailyFocusControl({ currency }: { currency: CurrencyCode }) {
                 aria-checked={noSetup}
                 disabled={hasTraded}
                 onClick={() => void handleToggleNoSetup()}
-                className="flex w-full items-center justify-between gap-3 rounded-[16px] px-3 py-2.5 text-left transition-colors hover:bg-well disabled:cursor-default disabled:opacity-45"
+                className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-[16px] px-3 py-2.5 text-left transition-colors hover:bg-well disabled:cursor-default disabled:opacity-45 sm:min-h-0"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span
                     className={cn(
-                      "grid h-7 w-7 shrink-0 place-items-center rounded-[8px] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)] transition-colors",
+                      "grid h-8 w-8 shrink-0 place-items-center rounded-[8px] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)] transition-colors sm:h-7 sm:w-7",
                       noSetup ? "bg-gradient-to-b from-gold-strong to-gold-deep" : "bg-[#8e8e93]",
                     )}
                   >
                     <HandPauseGlyph className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0">
-                    <span className="block truncate text-[13.5px] font-medium text-ink">No-setup day</span>
-                    <span className="block truncate text-[11px] text-muted">
+                    <span className="block truncate text-[14px] font-medium text-ink sm:text-[13.5px]">No-setup day</span>
+                    <span className="block truncate text-[12px] text-muted sm:text-[11px]">
                       {hasTraded ? "Trade logged today" : noSetup ? "Trading locked" : "Locks Plan & Add trade"}
                     </span>
                   </div>
@@ -227,7 +239,7 @@ export function DailyFocusControl({ currency }: { currency: CurrencyCode }) {
                 <span
                   aria-hidden
                   className={cn(
-                    "relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full p-0.5 transition-colors duration-200",
+                    "relative inline-flex h-[24px] w-[42px] shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 sm:h-[22px] sm:w-[38px]",
                     noSetup ? "bg-profit" : "bg-well-hover dark:bg-white/[0.16]",
                   )}
                 >
@@ -235,7 +247,7 @@ export function DailyFocusControl({ currency }: { currency: CurrencyCode }) {
                     layout
                     transition={SPRING}
                     className={cn(
-                      "h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_3px_rgb(0_0_0/0.28)]",
+                      "h-[20px] w-[20px] rounded-full bg-white shadow-[0_1px_3px_rgb(0_0_0/0.28)] sm:h-[18px] sm:w-[18px]",
                       noSetup ? "ml-auto" : "ml-0",
                     )}
                   />
@@ -250,22 +262,23 @@ export function DailyFocusControl({ currency }: { currency: CurrencyCode }) {
                   setMenuOpen(false);
                   setLimitOpen(true);
                 }}
-                className="mt-0.5 flex w-full items-center justify-between gap-3 rounded-[16px] px-3 py-2.5 text-left transition-colors hover:bg-well disabled:cursor-default disabled:opacity-40"
+                className="mt-0.5 flex min-h-[52px] w-full items-center justify-between gap-3 rounded-[16px] px-3 py-2.5 text-left transition-colors hover:bg-well disabled:cursor-default disabled:opacity-40 sm:min-h-0"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] bg-[#5e5ce6] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] bg-[#5e5ce6] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)] sm:h-7 sm:w-7">
                     <ShieldIcon className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0">
-                    <span className="block truncate text-[13.5px] font-medium text-ink">Daily loss limit</span>
-                    <span className="block truncate text-[11px] text-muted">
+                    <span className="block truncate text-[14px] font-medium text-ink sm:text-[13.5px]">Daily loss limit</span>
+                    <span className="block truncate text-[12px] text-muted sm:text-[11px]">
                       {hasLimit ? `${formatMoney(limitAmount, currency, { decimals: 0 })} active` : "Set session guardrail"}
                     </span>
                   </div>
                 </div>
                 <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-faint" />
               </button>
-            </motion.div>
+              </motion.div>
+            </>
           )}
         </AnimatePresence>
       </div>

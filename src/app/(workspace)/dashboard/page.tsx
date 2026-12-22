@@ -140,7 +140,7 @@ export default function DashboardPage() {
             disabled={isNoSetupToday}
             title={noSetupTitle}
             onClick={() => setPlanOpen(true)}
-            className="rounded-full px-4 sm:px-5"
+            className="min-h-[44px] rounded-full px-4 sm:min-h-0 sm:px-5"
           >
             <span className="sm:hidden">Plan trade</span>
             <span className="hidden sm:inline">Plan a trade</span>

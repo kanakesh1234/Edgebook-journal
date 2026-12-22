@@ -36,6 +36,7 @@
 .ej-sheet-row {
   display: flex;
   align-items: center;
+  justify-content: flex-start !important;
   gap: 12px;
   width: 100%;
   min-height: 46px;
@@ -74,8 +75,16 @@
   /* Hide desktop quick TF row on phones so Symbol, TF dropdown, Indicators, P&L, Trade & End stay accessible */
   .tv-top {
     height: 46px;
-    padding: 0 max(6px, var(--safe-left)) 0 max(6px, var(--safe-left));
+    padding: 0 max(6px, var(--safe-right)) 0 max(6px, var(--safe-left));
     gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tv-top::-webkit-scrollbar {
+    display: none;
+  }
+  .tv-top .tv-grow {
+    display: none;
   }
   .tv-top .tv-tf-quick {
     display: none !important;
@@ -100,6 +109,8 @@
   .ej-pnl-chip {
     display: inline-flex;
     align-items: center;
+    flex: none;
+    white-space: nowrap;
     height: 32px;
     padding: 0 9px;
     border-radius: 99px;
@@ -200,17 +211,17 @@
     flex-wrap: wrap;
   }
 
-  /* Replay Bar anchors thumb-first at the bottom of .tv-stage above RangeBar */
+  /* Replay Bar anchors thumb-first cleanly above the fixed mobile bottom dock */
   .tv-replay,
   .tv-replay.is-shifted {
     top: auto !important;
-    bottom: 10px !important;
+    bottom: calc(74px + max(0px, var(--safe-bottom))) !important;
     left: 50% !important;
     transform: translate(calc(-50% + var(--dx, 0px)), var(--dy, 0px)) !important;
     max-width: calc(100vw - 16px);
     overflow-x: auto;
     scrollbar-width: none;
-    z-index: 25;
+    z-index: 62;
   }
   .tv-replay::-webkit-scrollbar {
     display: none;

@@ -467,7 +467,11 @@ export function MobileTopBar({ title }: { title?: string }) {
         ? "Feed"
         : pathname.startsWith("/practice")
           ? "Practise"
-          : current?.label ?? (pathname.startsWith("/settings") ? "Settings" : "Edgebook"));
+          : pathname.startsWith("/lab")
+            ? "Lab"
+            : pathname.startsWith("/backtesting")
+              ? "Replay"
+              : current?.label ?? (pathname.startsWith("/settings") ? "Settings" : "Edgebook"));
   const [menuOpen, setMenuOpen] = useState(false);
   const minatoOpen = useUi((s) => s.minatoOpen);
   const setMinatoOpen = useUi((s) => s.setMinatoOpen);

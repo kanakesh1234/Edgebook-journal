@@ -351,17 +351,17 @@ export function CalendarView({
 
           {/* Controls: Apple HIG Pill < Month Year > + Today Button */}
           <div className="flex flex-wrap items-center gap-2 self-start">
-            <div className="inline-flex h-10 items-center gap-0.5 rounded-full border border-line bg-surface p-1">
+            <div className="inline-flex h-11 items-center gap-0.5 rounded-full border border-line bg-surface p-0.5 sm:h-10 sm:p-1">
               <button
                 type="button"
                 onClick={() => navigate(-1)}
                 aria-label="Previous month"
-                className="hit-44 grid h-8 w-8 place-items-center rounded-full text-muted transition-all hover:bg-raised hover:text-ink active:scale-90"
+                className="grid h-10 w-10 place-items-center rounded-full text-muted transition-all hover:bg-raised hover:text-ink active:scale-90 sm:h-8 sm:w-8"
               >
                 <ChevronLeftIcon className="h-4 w-4" />
               </button>
 
-              <div className="relative min-w-[132px] overflow-hidden px-2 text-center">
+              <div className="relative min-w-[124px] overflow-hidden px-1.5 text-center sm:min-w-[132px] sm:px-2">
                 <AnimatePresence mode="wait" initial={false} custom={dir}>
                   <motion.span
                     key={`${view.year}-${view.month}`}
@@ -381,7 +381,7 @@ export function CalendarView({
                 type="button"
                 onClick={() => navigate(1)}
                 aria-label="Next month"
-                className="hit-44 grid h-8 w-8 place-items-center rounded-full text-muted transition-all hover:bg-raised hover:text-ink active:scale-90"
+                className="grid h-10 w-10 place-items-center rounded-full text-muted transition-all hover:bg-raised hover:text-ink active:scale-90 sm:h-8 sm:w-8"
               >
                 <ChevronRightIcon className="h-4 w-4" />
               </button>
@@ -390,7 +390,7 @@ export function CalendarView({
             <button
               type="button"
               onClick={jumpToToday}
-              className="hit-44 h-10 rounded-full border border-line bg-surface px-4 text-[12.5px] font-semibold text-gold transition-all hover:border-gold/50 hover:bg-raised active:scale-95"
+              className="h-11 rounded-full border border-line bg-surface px-4 text-[13px] font-semibold text-gold transition-all hover:border-gold/50 hover:bg-raised active:scale-95 sm:h-10 sm:text-[12.5px]"
             >
               Today
             </button>
@@ -554,7 +554,7 @@ export function CalendarView({
                           aria-label={`${formatDateFull(cell.key)}${pnl !== null ? `, ${formatSignedMoney(pnl, currency, { masked: hideBalances })}` : ", no trades"}`}
                           aria-pressed={isSelected}
                           className={cn(
-                            "group relative flex flex-col justify-between rounded-[12px] border p-1.5 text-left outline-none transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-[1px] active:scale-[0.97] sm:rounded-[14px] sm:p-2.5",
+                            "group relative flex flex-col justify-between rounded-[12px] border px-1 py-1.5 text-left outline-none transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-[1px] active:scale-[0.97] sm:rounded-[14px] sm:p-2.5",
                             cellHeight,
                             isSelected
                               ? "border-gold ring-2 ring-gold/40"
@@ -568,7 +568,7 @@ export function CalendarView({
                           )}
                         >
                           {/* Top Row: Day number top-left (filled circle on Today) + review status indicator */}
-                          <span className="flex w-full items-center justify-between">
+                          <span className="flex w-full items-center justify-between px-0.5 sm:px-0">
                             <span
                               className={cn(
                                 "text-[11px] font-semibold tabular-nums leading-none sm:text-[12px]",
@@ -586,14 +586,14 @@ export function CalendarView({
                               <span
                                 title={allReviewed ? "All trades reviewed" : "Pending review"}
                                 className={cn(
-                                  "h-1.5 w-1.5 rounded-full",
+                                  "h-1.5 w-1.5 shrink-0 rounded-full",
                                   allReviewed ? "bg-profit" : "bg-gold",
                                 )}
                               />
                             ) : isNoTrade ? (
                               <span
                                 title="No-trade discipline day"
-                                className="h-1.5 w-1.5 rounded-full border border-gold/80"
+                                className="h-1.5 w-1.5 shrink-0 rounded-full border border-gold/80"
                               />
                             ) : isFrozen ? (
                               <span
@@ -607,7 +607,7 @@ export function CalendarView({
 
                           {/* Mobile compact colored marker dots + compact P&L */}
                           {pnl !== null && pnl !== 0 && (
-                            <span className="flex flex-col items-center justify-end sm:items-start">
+                            <span className="flex w-full flex-col items-center justify-end sm:items-start">
                               <span
                                 className={cn(
                                   "mb-0.5 h-1.5 w-1.5 rounded-full sm:hidden",
@@ -616,13 +616,15 @@ export function CalendarView({
                               />
                               <span
                                 className={cn(
-                                  "num block max-w-full truncate font-mono text-[9.5px] font-semibold leading-none tracking-[-0.02em] sm:text-[14px]",
+                                  "num block max-w-full truncate font-mono text-[9px] font-semibold leading-none tracking-[-0.04em] sm:text-[14px] sm:tracking-[-0.02em]",
                                   pnl > 0 ? "text-profit" : "text-loss",
                                 )}
                               >
                                 {hideBalances
                                   ? MASKED_BALANCE
-                                  : `${pnl > 0 ? "+" : "−"}$${Math.abs(pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}`}
+                                  : Math.abs(pnl) >= 1000
+                                    ? `${pnl > 0 ? "+" : "−"}$${(Math.abs(pnl) / 1000).toFixed(1)}k`
+                                    : `${pnl > 0 ? "+" : "−"}$${Math.abs(pnl).toLocaleString("en-US", { maximumFractionDigits: 0 })}`}
                               </span>
                             </span>
                           )}
