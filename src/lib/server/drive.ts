@@ -367,6 +367,7 @@ export async function deleteFile(accessToken: string, folderId: string, name: st
 /* ------------------------------------------------------------------ */
 
 export const JOURNAL_FILE = "journal.json";
+export const AI_DOSSIER_FILE = "EdgeBook-AI-Dossier.md";
 
 /** Read the journal document. null ONLY when the file does not exist yet. */
 export async function readJournalDoc(accessToken: string, folders: EdgeBookFolders, fetchImpl?: typeof fetch): Promise<unknown | null> {
@@ -384,6 +385,11 @@ export async function readJournalDoc(accessToken: string, folders: EdgeBookFolde
 
 export async function writeJournalDoc(accessToken: string, folders: EdgeBookFolders, payload: unknown, fetchImpl?: typeof fetch): Promise<void> {
   await putFile(accessToken, folders.journals, JOURNAL_FILE, Buffer.from(JSON.stringify(payload, null, 2)), "application/json", fetchImpl);
+}
+
+/** Write the AI-readable Markdown dossier into the top-level EdgeBook folder so Gemini, ChatGPT, and Claude can attach it from Drive. */
+export async function writeAiDossierDoc(accessToken: string, folders: EdgeBookFolders, markdown: string, fetchImpl?: typeof fetch): Promise<void> {
+  await putFile(accessToken, folders.root, AI_DOSSIER_FILE, Buffer.from(markdown, "utf8"), "text/markdown", fetchImpl);
 }
 
 /** Screenshot file naming — kept stable per image id. */

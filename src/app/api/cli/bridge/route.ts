@@ -9,12 +9,13 @@ import { defaultSettings, type JournalEntry, type JournalSettings, type NoTradeL
 import { getGoogleConfig } from "@/lib/server/google-config";
 import { APP_SESSION_COOKIE, openAppSession, readCookie, sealAppSession, type AppSession } from "@/lib/server/session";
 import { newRequestId, resolveDriveForSession, withDrive } from "@/lib/server/authed-drive";
-import { getFile, readJournalDoc } from "@/lib/server/drive";
+import { AI_DOSSIER_FILE, getFile, readJournalDoc, writeAiDossierDoc } from "@/lib/server/drive";
 import { readLessons } from "@/lib/server/lessons-store";
 import { blocksToHtml, coverOf, hookOf, readMinutes, textOf } from "@/lib/server/lessons-html";
 import { listAccounts } from "@/lib/server/accounts";
 import { listFor } from "@/lib/server/friends";
 import {
+  generateAiChatDossier,
   generateBashScript,
   generatePowerShellScript,
   mergeCliBundles,
@@ -163,7 +164,7 @@ async function loadServerDriveBundle(session: AppSession): Promise<ExportBundle 
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as Partial<ExportBundle>;
+    const body = (await request.json()) as Partial<ExportBundle> & { syncDrive?: boolean };
     const key = crypto.randomBytes(12).toString("hex");
 
     const bundle: ExportBundle = {
@@ -187,16 +188,43 @@ export async function POST(request: Request) {
     saveBundle(key, bundle);
 
     let token: string | null = null;
+    let driveConnected = false;
+    let driveSynced = false;
     const config = getGoogleConfig();
     if (config) {
       const cookie = readCookie(request, APP_SESSION_COOKIE);
       const session = openAppSession(cookie, config.tokenSecret);
       if (session) {
         token = sealAppSession(session, config.tokenSecret);
+        driveConnected = true;
+
+        if (body.syncDrive) {
+          try {
+            const resolved = await resolveDriveForSession(session, config);
+            if (resolved.ok) {
+              const driveBundle = await loadServerDriveBundle(session).catch(() => null);
+              const merged = mergeCliBundles(driveBundle, bundle);
+              const markdown = generateAiChatDossier(merged, { includeLessons: true });
+              const requestId = newRequestId();
+              await withDrive(resolved.drive, "syncAiDossier", requestId, (t) =>
+                writeAiDossierDoc(t, resolved.drive.folders, markdown),
+              );
+              driveSynced = true;
+            }
+          } catch (syncErr) {
+            console.warn("[CLI_BRIDGE] Drive AI dossier sync skipped:", syncErr instanceof Error ? syncErr.message : syncErr);
+          }
+        }
       }
     }
 
-    return NextResponse.json({ key, token });
+    return NextResponse.json({
+      key,
+      token,
+      driveConnected,
+      driveSynced,
+      driveFile: driveConnected ? `EdgeBook/${AI_DOSSIER_FILE}` : null,
+    });
   } catch (err) {
     console.error("[CLI_BRIDGE] Failed to register export bundle:", err);
     return NextResponse.json({ error: "failed_to_register" }, { status: 400 });
@@ -213,19 +241,39 @@ export async function GET(request: Request) {
   const key = url.searchParams.get("k");
   const token = url.searchParams.get("t");
   const format = url.searchParams.get("format");
+  const scope = url.searchParams.get("scope");
+  const download = url.searchParams.get("download") === "1";
 
   const memBundle = key ? loadBundle(key) : null;
   let driveBundle: ExportBundle | null = null;
 
-  if (token) {
-    const config = getGoogleConfig();
-    const session = config ? openAppSession(token, config.tokenSecret) : null;
+  const config = getGoogleConfig();
+  if (config) {
+    const rawSession = token || readCookie(request, APP_SESSION_COOKIE);
+    const session = openAppSession(rawSession, config.tokenSecret);
     if (session) {
       driveBundle = await loadServerDriveBundle(session).catch(() => null);
     }
   }
 
   const bundle = mergeCliBundles(driveBundle, memBundle);
+
+  if (format === "md" || format === "dossier") {
+    const isCompact = scope === "compact";
+    const markdown = generateAiChatDossier(bundle, {
+      maxTrades: isCompact ? 30 : Infinity,
+      maxPlans: isCompact ? 20 : Infinity,
+      includeLessons: !isCompact,
+    });
+    const headers: Record<string, string> = {
+      "Content-Type": "text/markdown; charset=utf-8",
+      "Cache-Control": "no-store",
+    };
+    if (download) {
+      headers["Content-Disposition"] = `attachment; filename="${AI_DOSSIER_FILE}"`;
+    }
+    return new NextResponse(markdown, { status: 200, headers });
+  }
 
   const syncParams = new URLSearchParams();
   if (token) syncParams.set("t", token);

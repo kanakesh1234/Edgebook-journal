@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { getAuthedDrive, newRequestId, withDrive } from "@/lib/server/authed-drive";
-import { JOURNAL_FILE, readJournalDoc, writeJournalDoc } from "@/lib/server/drive";
+import { AI_DOSSIER_FILE, JOURNAL_FILE, readJournalDoc, writeAiDossierDoc, writeJournalDoc } from "@/lib/server/drive";
+import { generateAiChatDossier } from "@/lib/server/cli-bridge-scripts";
 import { invalidateMetricsCache } from "@/lib/server/metrics";
 import type { DriveError } from "@/lib/server/drive";
 import type { JournalPayload } from "@/lib/services/storage";
@@ -123,6 +124,31 @@ export async function PUT(request: Request) {
 
     // Invalidate cached friend metrics for this user so their leaderboard score updates immediately
     invalidateMetricsCache(authed.drive.session.email);
+
+    // Keep EdgeBook/EdgeBook-AI-Dossier.md fresh in Google Drive after response (non-blocking)
+    after(async () => {
+      try {
+        const markdown = generateAiChatDossier(
+          {
+            entries: body.entries,
+            challenges: Array.isArray(body.settings?.challenges) ? body.settings.challenges : [],
+            plans: Array.isArray(body.plans) ? body.plans : [],
+            dayLogs: Array.isArray(body.dayLogs) ? body.dayLogs : [],
+            settings: body.settings,
+            createdAt: storedAt,
+          },
+          { includeLessons: false },
+        );
+        await withDrive(authed.drive, "writeAiDossier", requestId, (t) =>
+          writeAiDossierDoc(t, authed.drive.folders, markdown),
+        );
+      } catch (dossierErr) {
+        console.warn(
+          `[DRIVE] AI_DOSSIER_SYNC_SKIPPED requestId=${requestId} file=${AI_DOSSIER_FILE}`,
+          dossierErr instanceof Error ? dossierErr.message : dossierErr,
+        );
+      }
+    });
 
     console.log(
       `[DRIVE] PUT_DATA_OK requestId=${requestId} handle=${authed.drive.handle} operation=writeJournal rootFolderId=${authed.drive.folders.root} fileIdResolvedByName=${JOURNAL_FILE} tradeCount=${body.entries.length} readBackConfirmed=true`,

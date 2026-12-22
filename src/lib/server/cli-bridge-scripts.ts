@@ -639,3 +639,139 @@ Write-Host "  .\\sync.ps1   Re-sync from Drive" -ForegroundColor Cyan
 Write-Host ""
 `;
 }
+
+export interface AiChatDossierOptions {
+  /** Cap trade transcripts for clipboard/mobile prompts (undefined or Infinity = all trades). */
+  maxTrades?: number;
+  /** Cap pre-trade plans for compact mode (undefined or Infinity = all plans). */
+  maxPlans?: number;
+  /** Include full lessons markdown (true for file downloads / Drive dossier; false for compact clipboard copy). */
+  includeLessons?: boolean;
+}
+
+/**
+ * Generates a single self-contained Markdown dossier for mobile & web AI chats
+ * (ChatGPT, Claude, Gemini) with zero terminal commands, zero local paths, and zero tokens.
+ */
+export function generateAiChatDossier(
+  bundle: ExportBundle | null,
+  options: AiChatDossierOptions = {},
+): string {
+  const allEntries = bundle?.entries ?? [];
+  const challenges = bundle?.challenges ?? [];
+  const allPlans = bundle?.plans ?? [];
+  const dayLogs = bundle?.dayLogs ?? [];
+  const settings: JournalSettings = { ...defaultSettings(), ...(bundle?.settings ?? {}), challenges };
+  const lessons = bundle?.lessons ?? [];
+  const currency = settings.currency ?? "USD";
+
+  const maxTrades = options.maxTrades && Number.isFinite(options.maxTrades) ? options.maxTrades : Infinity;
+  const maxPlans = options.maxPlans && Number.isFinite(options.maxPlans) ? options.maxPlans : Infinity;
+  const includeLessons = options.includeLessons ?? true;
+
+  const sortedEntries = [...allEntries].sort(
+    (a, b) => (b.date || "").localeCompare(a.date || "") || (b.createdAt || 0) - (a.createdAt || 0),
+  );
+  const scopedEntries = Number.isFinite(maxTrades) ? sortedEntries.slice(0, maxTrades) : sortedEntries;
+  const truncatedTrades = sortedEntries.length - scopedEntries.length;
+
+  const sortedPlans = [...allPlans].sort(
+    (a, b) => (b.date || "").localeCompare(a.date || "") || (b.createdAt || 0) - (a.createdAt || 0),
+  );
+  const scopedPlans = Number.isFinite(maxPlans) ? sortedPlans.slice(0, maxPlans) : sortedPlans;
+  const truncatedPlans = sortedPlans.length - scopedPlans.length;
+
+  const allStats = computeAllStats(allEntries, settings, dayLogs, allPlans);
+  const statsMd = statsToMarkdown(allStats, settings);
+  const transcriptMd = tradesToMarkdown(scopedEntries, scopedPlans, challenges, new Map(), currency);
+  const plansMd = plansToMarkdown(scopedPlans, challenges);
+  const reviewsMd = reviewsToMarkdown(settings);
+  const noTradeMd = dayLogs.length
+    ? [
+        "## No-Trade & Discipline Day Logs",
+        "",
+        ...[...dayLogs]
+          .sort((a, b) => b.date.localeCompare(a.date))
+          .slice(0, Number.isFinite(maxTrades) ? 20 : dayLogs.length)
+          .map((l) => `- **${l.date}**: ${l.reason || "No trades taken"}`),
+      ].join("\n")
+    : "";
+
+  const traderName = settings.traderName || settings.fullName || "Trader";
+  const primaryChallenge = challenges.find((c) => c.id === settings.primaryChallengeId) || challenges[0];
+  const updatedIso = new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC";
+
+  const challengeLines = challenges.length
+    ? challenges.map((c) => {
+        const bits = [
+          `**${c.name}**`,
+          c.firmName ? `(${c.firmName})` : "",
+          c.accountStatus ? `· ${c.accountStatus}` : "",
+          c.targetBalance ? `· Target: ${c.targetBalance}` : "",
+          c.maxDrawdown ? `· Max DD: ${c.maxDrawdown}` : "",
+        ].filter(Boolean);
+        return `- ${bits.join(" ")}`;
+      })
+    : ["- None configured"];
+
+  const sections: string[] = [
+    `# EdgeBook Trading Journal Dossier — ${traderName}`,
+    "",
+    `> Updated: ${updatedIso} · ${allEntries.length} trades · ${allPlans.length} plans · ${challenges.length} challenges · Currency: ${currency}`,
+    "",
+    "## AI Mentor Instructions",
+    "You are my institutional trading and psychology mentor (ICT methodology: IPDA, liquidity sweeps, killzones, displacement, Fair Value Gaps, and quantitative risk management).",
+    "- Use the pre-computed stats, trade transcripts, pre-trade plans, and reviews below as ground truth.",
+    "- Speak naturally like a seasoned mentor—do not recite internal IDs or raw metadata fields unless asked.",
+    "- Give crisp, balanced feedback that highlights execution leaks, emotional patterns, and rule breaks alongside what worked.",
+    "- Use clean Markdown tables for numeric breakdowns and close deep reviews with 2–3 concrete rules for the next session.",
+    "- Wait for my question, or if I just pasted this without a question, start with a brief 3-bullet snapshot of my current form, biggest leak, and ask what I want to audit.",
+    "",
+    "## Trader Profile & Challenges",
+    `- **Trader**: ${traderName}`,
+    `- **Primary Account / Challenge**: ${primaryChallenge?.name || "Default"}`,
+    `- **Total Recorded**: ${allEntries.length} trades, ${allPlans.length} plans, ${dayLogs.length} no-trade days, ${lessons.length} lessons`,
+    "",
+    "### Challenges",
+    ...challengeLines,
+    "",
+    "---",
+    "",
+    statsMd.trim(),
+    "",
+    "---",
+    "",
+    truncatedTrades > 0
+      ? `> Showing latest ${scopedEntries.length} of ${allEntries.length} trades (${truncatedTrades} older trades omitted for compact chat context; all-time stats above include all ${allEntries.length} trades).\n\n${transcriptMd.trim()}`
+      : transcriptMd.trim(),
+  ];
+
+  if (scopedPlans.length > 0) {
+    sections.push(
+      "",
+      "---",
+      "",
+      truncatedPlans > 0
+        ? `> Showing latest ${scopedPlans.length} of ${allPlans.length} pre-trade plans.\n\n${plansMd.trim()}`
+        : plansMd.trim(),
+    );
+  }
+
+  if (reviewsMd.trim()) {
+    sections.push("", "---", "", reviewsMd.trim());
+  }
+
+  if (noTradeMd) {
+    sections.push("", "---", "", noTradeMd);
+  }
+
+  if (includeLessons && lessons.length > 0) {
+    const lessonsMd = lessonsToMarkdown(lessons).trim();
+    if (lessonsMd) {
+      sections.push("", "---", "", lessonsMd);
+    }
+  }
+
+  return sections.join("\n") + "\n";
+}
+
