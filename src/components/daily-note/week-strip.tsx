@@ -6,6 +6,7 @@ import { calendarUtcDate } from "@/lib/tz";
 import type { WeekDayStripItem } from "@/lib/daily-note";
 import type { CurrencyCode } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { ChevronLeftIcon, ChevronRightIcon } from "./daily-note-icons";
 import { AnchoredPopover } from "./daily-note-popover";
 
 interface WeekStripProps {
@@ -63,11 +64,9 @@ export function WeekStrip({
         whileTap={reduced ? undefined : { scale: 0.94 }}
         onClick={() => onShiftWeek(-7)}
         aria-label="Previous week"
-        className="grid h-8 w-7 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-well-hover hover:text-ink"
+        className="grid h-9 w-8 shrink-0 place-items-center rounded-xl text-muted transition-colors hover:bg-well-hover hover:text-ink"
       >
-        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M15 18l-6-6 6-6" />
-        </svg>
+        <ChevronLeftIcon className="h-4 w-4" />
       </motion.button>
 
       <div className="flex items-center gap-1" role="listbox" aria-label="Trading week">
@@ -76,12 +75,12 @@ export function WeekStrip({
           const isFuture = item.date > today;
           const isToday = item.date === today;
           const dayNum = Number(item.date.slice(8, 10));
-          const wd = weekdayShort(item.date).slice(0, 2);
+          const wd = weekdayShort(item.date).slice(0, 1);
 
           const pnlText =
             item.netPnl === null
               ? item.status === "no-trade"
-                ? "No trade"
+                ? "No trades"
                 : "–"
               : formatSignedMoney(item.netPnl, currency, { masked: hideBalances });
 
@@ -97,28 +96,32 @@ export function WeekStrip({
           return (
             <AnchoredPopover
               key={item.date}
-              hoverDelay={150}
+              hoverDelay={140}
               disabled={isFuture}
               content={
-                <div className="min-w-[152px] space-y-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[11px] font-medium text-muted">{formatDateMedium(item.date)}</span>
-                    <span className={cn("num text-[13px] font-semibold", pnlTone)}>{pnlText}</span>
+                <div className="min-w-[200px] space-y-2.5 text-[15px]">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="font-medium text-muted">{formatDateMedium(item.date)}</span>
+                    <span className={cn("tabular font-semibold", pnlTone)}>{pnlText}</span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 border-t border-line-soft pt-2 text-[11px]">
+                  <div className="grid grid-cols-3 gap-3 border-t border-line-soft pt-2.5 text-[15px]">
                     <div>
                       <div className="text-muted">Trades</div>
-                      <div className="num text-ink">{item.tradeCount > 0 ? item.tradeCount : "–"}</div>
-                    </div>
-                    <div>
-                      <div className="text-muted">Rules</div>
-                      <div className="num text-ink">
-                        {item.hasNote && item.rulesTotal > 0 ? `${item.rulesKept}/${item.rulesTotal}` : "–"}
+                      <div className="tabular font-medium text-ink">
+                        {item.tradeCount > 0 ? item.tradeCount : "–"}
                       </div>
                     </div>
                     <div>
-                      <div className="text-muted">Mood</div>
-                      <div className="truncate text-ink">{item.mood ?? "–"}</div>
+                      <div className="text-muted">Rules</div>
+                      <div className="tabular font-medium text-ink">
+                        {item.hasNote && item.rulesTotal > 0
+                          ? `${item.rulesKept}/${item.rulesTotal}`
+                          : "–"}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted">Mind</div>
+                      <div className="truncate font-medium text-ink">{item.mood ?? "–"}</div>
                     </div>
                   </div>
                 </div>
@@ -139,19 +142,33 @@ export function WeekStrip({
                     onSelectDate(item.date);
                   }}
                   className={cn(
-                    "relative flex h-10 min-w-[40px] flex-col items-center justify-center gap-0.5 rounded-lg px-2 transition-colors",
+                    "relative flex h-11 min-w-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition-colors",
                     isFuture
                       ? "cursor-not-allowed opacity-30 text-muted"
                       : isSelected
-                        ? "bg-gold/[0.14] text-ink ring-1 ring-gold/45"
+                        ? "bg-gold/[0.15] text-ink ring-1 ring-gold/45"
                         : "text-muted hover:bg-well-hover hover:text-ink",
                   )}
                 >
-                  <span className={cn("text-[11px] leading-none", isSelected ? "font-semibold text-gold" : isToday ? "text-gold" : "text-muted")}>
+                  <span
+                    className={cn(
+                      "text-[15px] leading-none",
+                      isSelected
+                        ? "font-semibold text-gold"
+                        : isToday
+                          ? "font-medium text-gold"
+                          : "text-muted",
+                    )}
+                  >
                     {wd}
                   </span>
                   <div className="flex items-center gap-1">
-                    <span className={cn("num text-[11px] leading-none", isSelected ? "font-semibold text-ink" : "text-ink/85")}>
+                    <span
+                      className={cn(
+                        "tabular text-[15px] leading-none",
+                        isSelected ? "font-semibold text-ink" : "font-medium text-ink/85",
+                      )}
+                    >
                       {dayNum}
                     </span>
                     <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotClass(item.status))} />
@@ -170,15 +187,13 @@ export function WeekStrip({
         onClick={() => canGoNext && onShiftWeek(7)}
         aria-label="Next week"
         className={cn(
-          "grid h-8 w-7 shrink-0 place-items-center rounded-lg transition-colors",
+          "grid h-9 w-8 shrink-0 place-items-center rounded-xl transition-colors",
           canGoNext
             ? "text-muted hover:bg-well-hover hover:text-ink"
             : "cursor-not-allowed text-muted opacity-30",
         )}
       >
-        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M9 18l6-6-6-6" />
-        </svg>
+        <ChevronRightIcon className="h-4 w-4" />
       </motion.button>
     </div>
   );

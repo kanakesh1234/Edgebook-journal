@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent, type WheelEvent } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -19,14 +19,38 @@ import { useApp } from "@/lib/store";
 import { calendarUtcDate } from "@/lib/tz";
 import { useUi } from "@/lib/ui-store";
 import { cn } from "@/lib/utils";
-import { XIcon } from "@/components/ui/icons";
-import { BeforeStage } from "./before-stage";
-import { ReviewStage } from "./review-stage";
+import {
+  AlertTriangleIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartLineIcon,
+  CheckIcon,
+  HeartIcon,
+  MapIcon,
+  ShieldIcon,
+  SunriseIcon,
+  XIcon,
+} from "./daily-note-icons";
 import { InsightsStage } from "./insights-stage";
+import { MindScreen } from "./mind-screen";
+import { MistakesScreen } from "./mistakes-screen";
+import { NextScreen } from "./next-screen";
+import { PlanScreen } from "./plan-screen";
+import { ReadyScreen } from "./ready-screen";
+import { ResultScreen } from "./result-screen";
+import { RulesScreen } from "./rules-screen";
 import { WeekStrip } from "./week-strip";
 import { buildDailyNoteSandboxData, type DailyNoteSandboxData } from "./daily-note-sandbox";
 
-export type DailyNoteStage = "before" | "review" | "insights";
+export type DailyNoteMode = "today" | "insights";
+export type DailyNoteScreenId =
+  | "ready"
+  | "result"
+  | "plan"
+  | "rules"
+  | "mind"
+  | "mistakes"
+  | "next";
 
 interface DailyNoteSheetProps {
   open: boolean;
@@ -35,9 +59,25 @@ interface DailyNoteSheetProps {
   sandboxMode?: boolean;
 }
 
-const STAGES: { id: DailyNoteStage; label: string }[] = [
-  { id: "before", label: "Before" },
-  { id: "review", label: "Review" },
+interface ScreenMeta {
+  id: DailyNoteScreenId;
+  label: string;
+  accentVar: string;
+  Icon: typeof ChartLineIcon;
+}
+
+const SCREENS: ScreenMeta[] = [
+  { id: "ready", label: "Ready", accentVar: "var(--dn-amber)", Icon: SunriseIcon },
+  { id: "result", label: "Result", accentVar: "var(--profit)", Icon: ChartLineIcon },
+  { id: "plan", label: "Plan", accentVar: "var(--dn-blue)", Icon: MapIcon },
+  { id: "rules", label: "Rules", accentVar: "var(--dn-violet)", Icon: ShieldIcon },
+  { id: "mind", label: "Mind", accentVar: "var(--dn-pink)", Icon: HeartIcon },
+  { id: "mistakes", label: "Mistakes", accentVar: "var(--dn-orange)", Icon: AlertTriangleIcon },
+  { id: "next", label: "Next", accentVar: "var(--dn-teal)", Icon: ArrowRightIcon },
+];
+
+const MODES: { id: DailyNoteMode; label: string }[] = [
+  { id: "today", label: "Today" },
   { id: "insights", label: "Insights" },
 ];
 
@@ -45,10 +85,56 @@ function weekdayIndex(key: string): number {
   return calendarUtcDate(key).getUTCDay();
 }
 
+const SANDBOX_STORAGE_KEY = "edgebook.dn.sandbox.v1";
+
+function loadOrBuildSandbox(): DailyNoteSandboxData {
+  if (typeof window !== "undefined") {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("dn_reset") === "1") {
+        window.sessionStorage.removeItem(SANDBOX_STORAGE_KEY);
+      } else {
+        const raw = window.sessionStorage.getItem(SANDBOX_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as DailyNoteSandboxData;
+          if (parsed && parsed.dailyNotes && parsed.entries && parsed.config) {
+            return parsed;
+          }
+        }
+      }
+    } catch {
+      /* ignore sessionStorage errors */
+    }
+  }
+  const fresh = buildDailyNoteSandboxData();
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.setItem(SANDBOX_STORAGE_KEY, JSON.stringify(fresh));
+    } catch {
+      /* ignore sessionStorage errors */
+    }
+  }
+  return fresh;
+}
+
+function saveSandbox(next: DailyNoteSandboxData): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(SANDBOX_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore sessionStorage errors */
+  }
+}
+
 export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false }: DailyNoteSheetProps) {
   const reduced = useReducedMotion();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const lastActiveRef = useRef<HTMLElement | null>(null);
+  const railBtnRefs = useRef<Partial<Record<DailyNoteScreenId, HTMLButtonElement | null>>>({});
+  const wheelCooldownRef = useRef<number>(0);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const clearTickRef = useRef<number | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -65,11 +151,11 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
   const hideBalances = useUi((s) => s.hideBalances);
 
   const [sandbox, setSandbox] = useState<DailyNoteSandboxData | null>(() =>
-    sandboxMode ? buildDailyNoteSandboxData() : null,
+    sandboxMode ? loadOrBuildSandbox() : null,
   );
   useEffect(() => {
     if (sandboxMode && !sandbox) {
-      setSandbox(buildDailyNoteSandboxData());
+      setSandbox(loadOrBuildSandbox());
     }
   }, [sandboxMode, sandbox]);
 
@@ -85,10 +171,10 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
   const currency = storeSettings.currency ?? "USD";
 
   const [selectedDate, setSelectedDate] = useState<string>(() => todayKey());
-  const [stage, setStage] = useState<DailyNoteStage>("review");
+  const [mode, setMode] = useState<DailyNoteMode>("today");
+  const [screen, setScreen] = useState<DailyNoteScreenId>("result");
+  const [direction, setDirection] = useState<1 | -1>(1);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "offline-saved">("idle");
-  const saveTimerRef = useRef<number | null>(null);
-  const clearTickRef = useRef<number | null>(null);
 
   const [draftNote, setDraftNote] = useState<DailyNoteRecord>(() =>
     dailyNotes[todayKey()] ?? emptyDailyNote(todayKey()),
@@ -104,6 +190,51 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
   }, [open, selectedDate, sandboxReady]);
 
   useEffect(() => {
+    return () => {
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      if (clearTickRef.current !== null) window.clearTimeout(clearTickRef.current);
+    };
+  }, []);
+
+  const screenIndex = SCREENS.findIndex((s) => s.id === screen);
+
+  const goToScreen = useCallback(
+    (nextId: DailyNoteScreenId) => {
+      const nextIdx = SCREENS.findIndex((s) => s.id === nextId);
+      const curIdx = SCREENS.findIndex((s) => s.id === screen);
+      if (nextIdx === -1 || nextIdx === curIdx) return;
+      setDirection(nextIdx > curIdx ? 1 : -1);
+      setScreen(nextId);
+    },
+    [screen],
+  );
+
+  const stepScreen = useCallback(
+    (delta: 1 | -1) => {
+      const curIdx = SCREENS.findIndex((s) => s.id === screen);
+      const nextIdx = curIdx + delta;
+      if (nextIdx < 0 || nextIdx >= SCREENS.length) return;
+      setDirection(delta);
+      setScreen(SCREENS[nextIdx].id);
+    },
+    [screen],
+  );
+
+  // Keep selected rail item centred on narrow screens
+  useEffect(() => {
+    if (!open || mode !== "today") return;
+    const btn = railBtnRefs.current[screen];
+    if (btn && typeof btn.scrollIntoView === "function") {
+      btn.scrollIntoView({
+        inline: "center",
+        block: "nearest",
+        behavior: reduced ? "auto" : "smooth",
+      });
+    }
+  }, [open, mode, screen, reduced]);
+
+  // Body scroll lock, focus management, keyboard navigation (Escape, Arrows, 1-7)
+  useEffect(() => {
     if (!open) return;
     lastActiveRef.current = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
@@ -113,6 +244,28 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
       if (e.key === "Escape") {
         e.stopPropagation();
         onCloseRef.current();
+        return;
+      }
+      if (mode !== "today") return;
+      const target = e.target as HTMLElement | null;
+      const typing = Boolean(
+        target &&
+          (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable),
+      );
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepScreen(1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepScreen(-1);
+      } else if (e.key >= "1" && e.key <= "7") {
+        const idx = Number(e.key) - 1;
+        if (SCREENS[idx]) {
+          e.preventDefault();
+          goToScreen(SCREENS[idx].id);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -122,14 +275,40 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
       document.body.style.overflow = prevOverflow;
       lastActiveRef.current?.focus?.();
     };
-  }, [open]);
+  }, [open, mode, stepScreen, goToScreen]);
 
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-      if (clearTickRef.current !== null) window.clearTimeout(clearTickRef.current);
-    };
+  const handleWheel = useCallback(
+    (e: WheelEvent<HTMLDivElement>) => {
+      if (mode !== "today") return;
+      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.4 || Math.abs(e.deltaX) < 28) return;
+      const now = Date.now();
+      if (now - wheelCooldownRef.current < 420) return;
+      wheelCooldownRef.current = now;
+      stepScreen(e.deltaX > 0 ? 1 : -1);
+    },
+    [mode, stepScreen],
+  );
+
+  const handleTouchStart = useCallback((e: TouchEvent<HTMLDivElement>) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
   }, []);
+
+  const handleTouchEnd = useCallback(
+    (e: TouchEvent<HTMLDivElement>) => {
+      if (mode !== "today" || !touchStartRef.current) return;
+      const touch = e.changedTouches[0];
+      if (!touch) return;
+      const dx = touch.clientX - touchStartRef.current.x;
+      const dy = touch.clientY - touchStartRef.current.y;
+      touchStartRef.current = null;
+      if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        stepScreen(dx < 0 ? 1 : -1);
+      }
+    },
+    [mode, stepScreen],
+  );
 
   const resolvedPlan = useMemo(
     () => resolveDayPlan(selectedDate, dailyPlans, plans, draftNote),
@@ -185,11 +364,15 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
       }
 
       if (sandboxMode) {
-        setSandbox((prev) =>
-          prev
-            ? { ...prev, dailyNotes: { ...prev.dailyNotes, [nextNote.date]: nextNote } }
-            : prev,
-        );
+        setSandbox((prev) => {
+          if (!prev) return prev;
+          const updated: DailyNoteSandboxData = {
+            ...prev,
+            dailyNotes: { ...prev.dailyNotes, [nextNote.date]: nextNote },
+          };
+          saveSandbox(updated);
+          return updated;
+        });
         const offline = typeof navigator !== "undefined" && navigator.onLine === false;
         setSaveState(offline ? "offline-saved" : "saved");
         clearTickRef.current = window.setTimeout(() => setSaveState("idle"), 2400);
@@ -233,7 +416,12 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
   const handleUpdateConfig = useCallback(
     (nextConfig: DailyNoteConfig) => {
       if (sandboxMode) {
-        setSandbox((prev) => (prev ? { ...prev, config: nextConfig } : prev));
+        setSandbox((prev) => {
+          if (!prev) return prev;
+          const updated: DailyNoteSandboxData = { ...prev, config: nextConfig };
+          saveSandbox(updated);
+          return updated;
+        });
         setSaveState("saved");
         return;
       }
@@ -252,6 +440,34 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
     [sandboxMode, saveMissedSetupImageStore],
   );
 
+  // Small dot ONLY on screens that still need user input. Result never needs one.
+  const needsInputMap = useMemo<Record<DailyNoteScreenId, boolean>>(
+    () => ({
+      ready: draftNote.readiness == null || draftNote.sleep == null || draftNote.focus == null,
+      result: false,
+      plan: Boolean(resolvedPlan.locked) && draftNote.planVerdict == null,
+      rules:
+        config.rules.length > 0 &&
+        config.rules.some((r) => draftNote.ruleChecks?.[r.id] === undefined),
+      mind: draftNote.mindBefore == null || draftNote.mindAfter == null,
+      mistakes:
+        daySummary.tradeCount > 0 &&
+        (draftNote.mistakes?.length ?? 0) === 0 &&
+        (draftNote.missedSetups?.length ?? 0) === 0,
+      next: !draftNote.tomorrowIf?.trim() && !draftNote.tomorrowThen?.trim(),
+    }),
+    [draftNote, resolvedPlan.locked, config.rules, daySummary.tradeCount],
+  );
+
+  const resultAccentVar =
+    daySummary.tradeCount === 0 || hideBalances
+      ? "var(--gold)"
+      : daySummary.netPnl > 0
+        ? "var(--profit)"
+        : daySummary.netPnl < 0
+          ? "var(--loss)"
+          : "var(--muted)";
+
   const springInitial = useMemo(() => {
     if (reduced) return { opacity: 0 };
     if (typeof window === "undefined" || !originRect) {
@@ -264,6 +480,9 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
     return { opacity: 0, x: dx * 0.25, y: dy * 0.25, scale: 0.95 };
   }, [originRect, reduced]);
 
+  const prevScreen = screenIndex > 0 ? SCREENS[screenIndex - 1] : null;
+  const nextScreen = screenIndex < SCREENS.length - 1 ? SCREENS[screenIndex + 1] : null;
+
   if (typeof document === "undefined") return null;
 
   return createPortal(
@@ -271,7 +490,7 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
       {open && (
         <motion.div
           key="daily-note-root"
-          className="fixed inset-0 z-[85] flex items-end justify-center p-0 sm:items-center sm:p-4"
+          className="fixed inset-0 z-[85] flex items-center justify-center p-0 sm:p-4"
           initial="hidden"
           animate="visible"
           exit="hidden"
@@ -287,7 +506,7 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
             className="absolute inset-0 cursor-default bg-black/55 backdrop-blur-[10px]"
           />
 
-          {/* Sheet — single surface level, wide 2-column desktop layout */}
+          {/* Fixed-size sheet: min(880px, 92vw) x min(720px, 90vh); full-screen on narrow */}
           <motion.div
             ref={panelRef}
             tabIndex={-1}
@@ -304,164 +523,297 @@ export function DailyNoteSheet({ open, onClose, originRect, sandboxMode = false 
                 : { type: "spring", stiffness: 420, damping: 34, mass: 0.8 }
             }
             className={cn(
-              "relative flex max-h-[92dvh] w-full flex-col overflow-hidden border border-line bg-surface text-ink outline-none focus:!outline-none focus-visible:!outline-none",
-              "rounded-t-[24px] pb-[var(--safe-bottom)] shadow-overlay sm:max-h-[88vh] sm:w-[min(1040px,92vw)] sm:rounded-[20px] sm:pb-0",
+              "apple relative flex h-[100dvh] w-full flex-col overflow-hidden bg-surface text-ink outline-none focus:!outline-none focus-visible:!outline-none",
+              "rounded-none border-0 shadow-overlay sm:h-[min(720px,90vh)] sm:w-[min(880px,92vw)] sm:rounded-[24px] sm:border sm:border-line",
             )}
           >
-            {/* Mobile grabber */}
-            <div className="pt-2 sm:hidden">
-              <div className="sheet-handle" />
-            </div>
-
-            {/* Compact single-row header: date, week strip, close */}
-            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-4 py-2 sm:flex-nowrap sm:gap-4 sm:px-6">
-              <div className="flex items-center gap-2 shrink-0">
-                <h2 className="font-display text-[15px] font-semibold tracking-tight text-ink">
-                  {formatDateMedium(selectedDate)}
-                </h2>
-                {sandboxMode && (
-                  <span className="rounded-md bg-well px-1.5 py-0.5 text-[11px] font-medium text-muted">
-                    Test
-                  </span>
-                )}
-                <span
-                  aria-live="polite"
-                  className={cn(
-                    "inline-flex items-center gap-1 text-[11px] font-medium transition-opacity duration-200",
-                    saveState === "saved" || saveState === "offline-saved"
-                      ? "opacity-100 text-profit"
-                      : "opacity-0",
-                  )}
-                >
-                  <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M20 6L9 17l-5-5" />
-                  </svg>
-                  {saveState === "offline-saved" ? "Offline" : "Saved"}
-                </span>
-              </div>
-
-              <div className="order-3 w-full overflow-x-auto sm:order-2 sm:flex sm:w-auto sm:justify-center sm:overflow-visible">
-                <WeekStrip
-                  days={weekStrip}
-                  selectedDate={selectedDate}
-                  currency={currency}
-                  hideBalances={hideBalances}
-                  onSelectDate={setSelectedDate}
-                  onShiftWeek={(delta) => setSelectedDate((cur) => addDays(cur, delta))}
-                />
-              </div>
-
-              <motion.button
-                type="button"
-                whileTap={reduced ? undefined : { scale: 0.94 }}
-                onClick={onClose}
-                aria-label="Close"
-                className="order-2 grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-well-hover hover:text-ink sm:order-3"
-              >
-                <XIcon className="h-4 w-4" />
-              </motion.button>
-            </header>
-
-            {/* Sub-bar: small label-sized segmented control (32px) + timezone indicator */}
-            <div className="flex items-center justify-between gap-4 border-b border-line-soft px-4 py-2 sm:px-6">
-              <div
-                role="tablist"
-                aria-label="Daily note stage"
-                className="inline-flex h-8 w-fit items-center gap-0.5 rounded-lg bg-well p-0.5"
-                onKeyDown={(e) => {
-                  const idx = STAGES.findIndex((s) => s.id === stage);
-                  if (e.key === "ArrowRight") {
-                    e.preventDefault();
-                    setStage(STAGES[(idx + 1) % STAGES.length].id);
-                  } else if (e.key === "ArrowLeft") {
-                    e.preventDefault();
-                    setStage(STAGES[(idx - 1 + STAGES.length) % STAGES.length].id);
-                  }
-                }}
-              >
-                {STAGES.map((tab) => {
-                  const active = stage === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setStage(tab.id)}
+            {/* ZONE 1: Fixed Header */}
+            <header className="shrink-0 border-b border-line-soft px-5 py-3 sm:px-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 sm:flex-nowrap">
+                {/* Left: date + NY time once + Saved tick */}
+                <div className="flex min-w-0 flex-col">
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
+                      {formatDateMedium(selectedDate)}
+                    </h2>
+                    <span
+                      aria-live="polite"
                       className={cn(
-                        "relative z-10 flex h-7 items-center justify-center rounded-md px-3 text-[13px] font-medium transition-colors",
-                        active ? "text-ink" : "text-muted hover:text-ink",
+                        "inline-flex items-center gap-1 text-[15px] font-medium transition-opacity duration-200",
+                        saveState === "saved" || saveState === "offline-saved"
+                          ? "opacity-100 text-profit"
+                          : "opacity-0",
                       )}
                     >
-                      {active && (
-                        <motion.span
-                          layoutId="dn-stage-pill"
-                          transition={
-                            reduced
-                              ? { duration: 0.01 }
-                              : { type: "spring", stiffness: 520, damping: 38 }
-                          }
-                          className="absolute inset-0 -z-10 rounded-md bg-gold/[0.16] ring-1 ring-gold/40"
+                      <CheckIcon className="h-4 w-4" />
+                      {saveState === "offline-saved" ? "Offline" : "Saved"}
+                    </span>
+                  </div>
+                  <span className="text-[15px] leading-tight text-muted">NY time</span>
+                </div>
+
+                {/* Middle: Week strip with result dot per day */}
+                <div className="order-3 flex w-full justify-center overflow-x-auto no-scrollbar sm:order-2 sm:w-auto sm:overflow-visible">
+                  <WeekStrip
+                    days={weekStrip}
+                    selectedDate={selectedDate}
+                    currency={currency}
+                    hideBalances={hideBalances}
+                    onSelectDate={setSelectedDate}
+                    onShiftWeek={(delta) =>
+                      setSelectedDate((cur) => {
+                        const next = addDays(cur, delta);
+                        const today = todayKey();
+                        return next > today ? today : next;
+                      })
+                    }
+                  />
+                </div>
+
+                {/* Right: Quiet neutral Today | Insights rail, then Close */}
+                <div className="order-2 flex shrink-0 items-center gap-2 sm:order-3">
+                  <div
+                    role="tablist"
+                    aria-label="Daily note view"
+                    className="inline-flex items-center rounded-full border border-line bg-well/70 p-1"
+                  >
+                    {MODES.map((m) => {
+                      const active = mode === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setMode(m.id)}
+                          className={cn(
+                            "relative inline-flex h-8 items-center rounded-full px-3.5 text-[15px] font-medium transition-colors",
+                            active ? "text-ink" : "text-muted hover:text-ink",
+                          )}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="dn-mode-pill"
+                              transition={
+                                reduced
+                                  ? { duration: 0 }
+                                  : { type: "spring", stiffness: 500, damping: 36 }
+                              }
+                              className="absolute inset-0 rounded-full border border-line-strong bg-raised shadow-sm"
+                            />
+                          )}
+                          <span className="relative z-10">{m.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <motion.button
+                    type="button"
+                    whileTap={reduced ? undefined : { scale: 0.94 }}
+                    onClick={onClose}
+                    aria-label="Close"
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-well-hover hover:text-ink"
+                  >
+                    <XIcon className="h-5 w-5" />
+                  </motion.button>
+                </div>
+              </div>
+            </header>
+
+            {/* ZONE 2: Fixed Top Rail (only active item is solid gold; dot only when input needed, never on Result) */}
+            {mode === "today" && (
+              <div className="shrink-0 border-b border-line-soft px-3 py-2.5 sm:px-6">
+                <nav
+                  aria-label="Daily note sections"
+                  className="ap-dock ap-glass no-scrollbar !static !h-12 !max-w-full !items-center !p-1"
+                >
+                  {SCREENS.map((item) => {
+                    const active = screen === item.id;
+                    const needsInput = needsInputMap[item.id];
+                    const accent = item.id === "result" ? resultAccentVar : item.accentVar;
+                    const Icon = item.Icon;
+
+                    return (
+                      <button
+                        key={item.id}
+                        ref={(el) => {
+                          railBtnRefs.current[item.id] = el;
+                        }}
+                        type="button"
+                        aria-current={active ? "page" : undefined}
+                        onClick={() => goToScreen(item.id)}
+                        className={cn(
+                          "!inline-flex !h-10 !items-center !gap-1.5 !px-3 !text-[15px] !font-medium",
+                          active ? "text-on-gold" : "text-muted hover:text-ink",
+                        )}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="dn-top-rail-pill"
+                            transition={
+                              reduced
+                                ? { duration: 0 }
+                                : { type: "spring", stiffness: 500, damping: 36 }
+                            }
+                            className="ap-thumb"
+                          />
+                        )}
+                        <span className="relative z-10 inline-flex items-center gap-1.5">
+                          <Icon
+                            className="h-[17px] w-[17px] shrink-0"
+                            style={active ? undefined : { color: accent }}
+                          />
+                          <span>{item.label}</span>
+                          {needsInput && (
+                            <span
+                              aria-label="Needs input"
+                              className={cn(
+                                "h-1.5 w-1.5 shrink-0 rounded-full",
+                                active ? "bg-on-gold/75" : "bg-gold",
+                              )}
+                            />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              </div>
+            )}
+
+            {/* ZONE 3: Fixed-frame Content (vertically centred, >= 32px above footer) */}
+            <div
+              className="relative min-h-0 flex-1 overflow-hidden"
+              onWheel={handleWheel}
+              onTouchStart={handleTouchStart}
+              onTouchEnd={handleTouchEnd}
+            >
+              <div className="relative h-full overflow-x-hidden overflow-y-auto px-5 py-6 pb-8 sm:px-10 sm:py-8">
+                {mode === "insights" ? (
+                  <InsightsStage
+                    insights={insights}
+                    currency={currency}
+                    hideBalances={hideBalances}
+                  />
+                ) : (
+                  <AnimatePresence mode="popLayout" initial={false} custom={direction}>
+                    <motion.div
+                      key={`${screen}-${selectedDate}`}
+                      custom={direction}
+                      variants={{
+                        enter: (dir: number) =>
+                          reduced ? { opacity: 0 } : { opacity: 0, x: dir * 36 },
+                        center: { opacity: 1, x: 0 },
+                        exit: (dir: number) =>
+                          reduced ? { opacity: 0 } : { opacity: 0, x: -dir * 36 },
+                      }}
+                      initial="enter"
+                      animate="center"
+                      exit="exit"
+                      transition={{
+                        duration: reduced ? 0.01 : 0.25,
+                        ease: [0.32, 0.72, 0, 1],
+                      }}
+                      className="min-h-full w-full"
+                    >
+                      {screen === "ready" && (
+                        <ReadyScreen
+                          note={draftNote}
+                          carryOver={carryOver}
+                          onChange={handleNoteChange}
                         />
                       )}
-                      {tab.label}
-                    </button>
-                  );
-                })}
+                      {screen === "result" && (
+                        <ResultScreen
+                          date={selectedDate}
+                          daySummary={daySummary}
+                          currency={currency}
+                          hideBalances={hideBalances}
+                        />
+                      )}
+                      {screen === "plan" && (
+                        <PlanScreen
+                          note={draftNote}
+                          resolvedPlan={resolvedPlan}
+                          onChange={handleNoteChange}
+                          onCloseSheet={onClose}
+                        />
+                      )}
+                      {screen === "rules" && (
+                        <RulesScreen
+                          note={draftNote}
+                          config={config}
+                          onChange={handleNoteChange}
+                          onUpdateConfig={handleUpdateConfig}
+                        />
+                      )}
+                      {screen === "mind" && (
+                        <MindScreen
+                          note={draftNote}
+                          onChange={handleNoteChange}
+                        />
+                      )}
+                      {screen === "mistakes" && (
+                        <MistakesScreen
+                          note={draftNote}
+                          config={config}
+                          daySummary={daySummary}
+                          currency={currency}
+                          hideBalances={hideBalances}
+                          onChange={handleNoteChange}
+                          onUpdateConfig={handleUpdateConfig}
+                          onSaveChartImage={handleSaveChartImage}
+                        />
+                      )}
+                      {screen === "next" && (
+                        <NextScreen
+                          note={draftNote}
+                          onChange={handleNoteChange}
+                        />
+                      )}
+                    </motion.div>
+                  </AnimatePresence>
+                )}
               </div>
-
-              <span className="num text-[11px] text-muted">Times in NY (EST/EDT)</span>
             </div>
 
-            {/* Single scroll area with soft fade at the bottom */}
-            <div className="relative min-h-0 flex-1 overflow-hidden">
-              <div className="h-full overflow-y-auto px-4 pb-10 pt-6 sm:px-6">
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.div
-                    key={`${stage}-${selectedDate}`}
-                    initial={reduced ? { opacity: 0 } : { opacity: 0, y: 4 }}
-                    animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0 }}
-                    exit={reduced ? { opacity: 0 } : { opacity: 0, y: -3 }}
-                    transition={{ duration: reduced ? 0.01 : 0.16, ease: [0.32, 0.72, 0, 1] }}
-                  >
-                    {stage === "before" && (
-                      <BeforeStage
-                        note={draftNote}
-                        resolvedPlan={resolvedPlan}
-                        carryOver={carryOver}
-                        onChange={handleNoteChange}
-                      />
-                    )}
-                    {stage === "review" && (
-                      <ReviewStage
-                        note={draftNote}
-                        config={config}
-                        resolvedPlan={resolvedPlan}
-                        daySummary={daySummary}
-                        currency={currency}
-                        hideBalances={hideBalances}
-                        onChange={handleNoteChange}
-                        onUpdateConfig={handleUpdateConfig}
-                        onSaveChartImage={handleSaveChartImage}
-                      />
-                    )}
-                    {stage === "insights" && (
-                      <InsightsStage
-                        insights={insights}
-                        currency={currency}
-                        hideBalances={hideBalances}
-                      />
-                    )}
-                  </motion.div>
-                </AnimatePresence>
-              </div>
+            {/* FOOTER: Back and quiet neutral Next (no 2/7 counter) */}
+            {mode === "today" && (
+              <footer className="flex shrink-0 items-center justify-between gap-4 border-t border-line-soft px-5 py-3 sm:px-10">
+                <motion.button
+                  type="button"
+                  disabled={!prevScreen}
+                  whileTap={reduced || !prevScreen ? undefined : { scale: 0.97 }}
+                  onClick={() => stepScreen(-1)}
+                  className={cn(
+                    "inline-flex h-11 items-center gap-2 rounded-full px-4 text-[15px] font-medium transition-colors",
+                    prevScreen
+                      ? "text-ink hover:bg-well-hover"
+                      : "cursor-not-allowed text-muted opacity-35",
+                  )}
+                >
+                  <ArrowLeftIcon className="h-4 w-4" />
+                  <span>{prevScreen ? prevScreen.label : "Back"}</span>
+                </motion.button>
 
-              {/* Soft bottom scroll fade */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-surface to-transparent"
-              />
-            </div>
+                <motion.button
+                  type="button"
+                  disabled={!nextScreen}
+                  whileTap={reduced || !nextScreen ? undefined : { scale: 0.97 }}
+                  onClick={() => stepScreen(1)}
+                  className={cn(
+                    "inline-flex h-11 items-center gap-2 rounded-full border px-5 text-[15px] font-medium transition-colors",
+                    nextScreen
+                      ? "border-line-strong bg-raised text-ink hover:bg-well-hover"
+                      : "cursor-not-allowed border-line bg-well text-muted opacity-40",
+                  )}
+                >
+                  <span>{nextScreen ? nextScreen.label : "Next"}</span>
+                  <ArrowRightIcon className="h-4 w-4" />
+                </motion.button>
+              </footer>
+            )}
           </motion.div>
         </motion.div>
       )}

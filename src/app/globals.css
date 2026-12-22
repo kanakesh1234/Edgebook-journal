@@ -46,6 +46,14 @@
 
   --info: #4c6e9e;
 
+  /* Daily Note screen accents (icon & soft selection fills only) */
+  --dn-amber: #b47412;
+  --dn-blue: #2f63a8;
+  --dn-violet: #6d4fc2;
+  --dn-pink: #b84a7c;
+  --dn-orange: #c25e1e;
+  --dn-teal: #1e7e77;
+
   /* Journey road (SVG layers) */
   --road-shadow: #e3ddcf;
   --road-base: #dcd5c4;
@@ -102,6 +110,14 @@
   --nav-active: var(--gold);
 
   --info: #6ea8fe;
+
+  /* Daily Note screen accents (icon & soft selection fills only) */
+  --dn-amber: #eab354;
+  --dn-blue: #6ea8fe;
+  --dn-violet: #a78bfa;
+  --dn-pink: #f472b6;
+  --dn-orange: #fb923c;
+  --dn-teal: #2dd4bf;
 
   /* Journey road (SVG layers) */
   --road-shadow: #09090c;
