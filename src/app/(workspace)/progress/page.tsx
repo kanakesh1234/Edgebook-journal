@@ -25,7 +25,6 @@ import { PillButton, Ring } from "@/components/apple/apple-ui";
 import { DailyBars } from "@/components/charts/daily-bars";
 import { type ProgressTabId } from "@/components/progress/insight-banner";
 import {
-  FourWeekHeatmapCard,
   OverviewChartsRow,
   WorthKnowingRow,
 } from "@/components/progress/overview-extras";
@@ -308,12 +307,6 @@ export default function ProgressPage() {
                       currency={settings.currency}
                       challenge={challenge}
                       dayLogs={dayLogs}
-                    />
-
-                    <FourWeekHeatmapCard
-                      entries={filteredEntries}
-                      unit={unit}
-                      currency={settings.currency}
                     />
 
                     <SliceBreakdown

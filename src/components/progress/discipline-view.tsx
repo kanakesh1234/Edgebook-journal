@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import type {
   Challenge,
@@ -24,12 +24,35 @@ function fmtR(v: number): string {
   return `${sign}${Math.abs(v).toFixed(2)}R`;
 }
 
+const MAX_CHECKLIST_SIGNALS = 5;
+const MAX_PSYCH_LEAKS = 3;
+const MAX_PSYCH_EDGES = 2;
+
 function humanizeLabel(raw: string): string {
   return raw
     .trim()
     .replace(/[_-]+/g, " ")
     .replace(/\s+/g, " ")
     .replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/** Merge duplicate feeling/mistake aliases (e.g. "Fomo" & "FOMO", "Revenge" & "Revenge trade"). */
+function canonicalizePsychTag(
+  raw: string,
+  kind: "Feeling" | "Mistake",
+): { key: string; label: string; kind: "Feeling" | "Mistake" } | null {
+  const normalized = raw.trim().replace(/[_-]+/g, " ").replace(/\s+/g, " ").toLowerCase();
+  if (!normalized || normalized === "none" || normalized === "n/a" || normalized === "na") {
+    return null;
+  }
+  if (normalized === "fomo") return { key: "fomo", label: "FOMO", kind: "Mistake" };
+  if (normalized === "revenge" || normalized === "revenge trade" || normalized === "revenge trading") {
+    return { key: "revenge trade", label: "Revenge trade", kind: "Mistake" };
+  }
+  if (normalized === "hesitation" || normalized === "hesitated") {
+    return { key: "hesitation", label: "Hesitation", kind: "Mistake" };
+  }
+  return { key: normalized, label: humanizeLabel(raw), kind };
 }
 
 interface PsychRow {
@@ -72,6 +95,8 @@ export function DisciplineView({
   currency: CurrencyCode;
 }) {
   const reduce = useReducedMotion();
+  const [showAllChecklist, setShowAllChecklist] = useState(false);
+  const [showAllPsych, setShowAllPsych] = useState(false);
   const discipline = useMemo(() => computeDisciplineStats(entries), [entries]);
 
   const { keptCurve, brokenCurve, keptTotalR, brokenTotalR, keptAvgR, brokenAvgR } = useMemo(() => {
@@ -161,20 +186,19 @@ export function DisciplineView({
       const add = (raw: string | null | undefined, kind: "Feeling" | "Mistake") => {
         const clean = raw?.trim();
         if (!clean) return;
-        const label = humanizeLabel(clean);
-        const key = `${kind}:${label.toLowerCase()}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        tags.push({ label, kind });
+        const canon = canonicalizePsychTag(clean, kind);
+        if (!canon || seen.has(canon.key)) return;
+        seen.add(canon.key);
+        tags.push({ label: canon.label, kind: canon.kind });
       };
 
       const psy = e.review?.psychology;
-      add(psy?.emotionBefore, "Feeling");
-      add(psy?.emotionAfter, "Feeling");
-      add(e.review?.postLossGate?.emotionalState, "Feeling");
       if (psy?.fomo) add("FOMO", "Mistake");
       if (psy?.revenge) add("Revenge trade", "Mistake");
       if (psy?.fearExit) add("Fear exit", "Mistake");
+      add(psy?.emotionBefore, "Feeling");
+      add(psy?.emotionAfter, "Feeling");
+      add(e.review?.postLossGate?.emotionalState, "Feeling");
 
       const exec = e.review?.execution;
       if (exec?.movedStop) add("Moved stop", "Mistake");
@@ -199,7 +223,7 @@ export function DisciplineView({
       }
 
       for (const t of tags) {
-        const key = `${t.kind}:${t.label.toLowerCase()}`;
+        const key = t.label.toLowerCase();
         const acc = map.get(key) ?? {
           key,
           label: t.label,
@@ -211,6 +235,8 @@ export function DisciplineView({
           rSum: 0,
           rCount: 0,
         };
+        // Prefer "Mistake" if a tag appears as both Mistake and Feeling
+        if (t.kind === "Mistake") acc.kind = "Mistake";
         acc.trades += 1;
         acc.netPnl += e.pnl;
         if (e.pnl > 0) acc.wins += 1;
@@ -240,6 +266,46 @@ export function DisciplineView({
       })
       .sort((a, b) => Math.abs(b.netPnl) - Math.abs(a.netPnl));
   }, [entries]);
+
+  // Auto-ranked checklist signals: surface items with real win-rate contrast, non-zero impact, or repeat skips.
+  const { rankedChecklist, topChecklist } = useMemo(() => {
+    const scored = discipline.checklistImpact.map((row) => {
+      const skippedCount = row.totalCount - row.followedCount;
+      const hasContrast = row.followedCount > 0 && skippedCount > 0;
+      const isSignal = row.diffPct !== 0 || skippedCount >= 2;
+      return { row, skippedCount, hasContrast, isSignal };
+    });
+    scored.sort((a, b) => {
+      if (a.hasContrast !== b.hasContrast) return a.hasContrast ? -1 : 1;
+      if (a.isSignal !== b.isSignal) return a.isSignal ? -1 : 1;
+      if (Math.abs(b.row.diffPct) !== Math.abs(a.row.diffPct)) {
+        return Math.abs(b.row.diffPct) - Math.abs(a.row.diffPct);
+      }
+      if (b.row.totalCount !== a.row.totalCount) return b.row.totalCount - a.row.totalCount;
+      return b.skippedCount - a.skippedCount;
+    });
+    const signals = scored.filter((s) => s.isSignal);
+    const top = (signals.length > 0 ? signals : scored).slice(0, MAX_CHECKLIST_SIGNALS);
+    return { rankedChecklist: scored, topChecklist: top };
+  }, [discipline.checklistImpact]);
+
+  // Auto-ranked psychology briefing: top 3 costliest leaks + top 2 winning mindsets (excluding lucky mistakes).
+  const { topLeaks, topEdgeStates, topPsychCount } = useMemo(() => {
+    const metricOf = (r: PsychRow) => (unit === "r" ? (r.totalR ?? 0) : r.netPnl);
+    const leaks = psychRows
+      .filter((r) => metricOf(r) < 0)
+      .sort((a, b) => metricOf(a) - metricOf(b) || b.trades - a.trades)
+      .slice(0, MAX_PSYCH_LEAKS);
+    const edgeStates = psychRows
+      .filter((r) => r.kind === "Feeling" && metricOf(r) > 0)
+      .sort((a, b) => metricOf(b) - metricOf(a) || b.trades - a.trades)
+      .slice(0, MAX_PSYCH_EDGES);
+    return {
+      topLeaks: leaks,
+      topEdgeStates: edgeStates,
+      topPsychCount: leaks.length + edgeStates.length,
+    };
+  }, [psychRows, unit]);
 
   const hasCheckedDays = discipline.keptDays + discipline.brokenDays > 0;
 
@@ -439,127 +505,257 @@ export function DisciplineView({
         </div>
       </motion.aside>
 
-      {/* Checklist: followed vs skipped */}
+      {/* Checklist: top live signals only */}
       <motion.section
         initial={reduce ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.28, delay: 0.08, ease: IOS_EASE }}
-        className="panel overflow-hidden lg:col-span-6"
+        className="panel flex flex-col justify-between overflow-hidden lg:col-span-6"
         aria-label="Checklist impact"
       >
-        <div className="flex items-baseline justify-between border-b border-line-soft px-5 py-4">
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint">
-              Pre-trade
-            </p>
-            <h2 className="mt-1 text-[16px] font-semibold tracking-[-0.015em] text-ink">
-              Checklist: followed vs skipped
-            </h2>
+        <div>
+          <div className="flex items-baseline justify-between border-b border-line-soft px-5 py-4">
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint">
+                Pre-trade
+              </p>
+              <h2 className="mt-1 text-[16px] font-semibold tracking-[-0.015em] text-ink">
+                Key checklist signals
+              </h2>
+            </div>
+            <span className="text-[11.5px] text-faint">Live impact</span>
           </div>
-          <span className="text-[11.5px] text-faint">Win-rate diff</span>
+
+          {rankedChecklist.length === 0 ? (
+            <div className="px-5 py-10 text-center text-[13px] text-faint">
+              No pre-trade checklist items recorded yet.
+            </div>
+          ) : (
+            <div className="divide-y divide-line-soft">
+              {(showAllChecklist ? rankedChecklist : topChecklist).map(({ row, skippedCount, hasContrast }) => {
+                const followWinPct = Math.round(row.winWhenFollowed * 100);
+                const skipWinPct = Math.round(row.winWhenSkipped * 100);
+                const badgeText = hasContrast
+                  ? row.diffPct > 0
+                    ? `+${row.diffPct}%`
+                    : `${row.diffPct}%`
+                  : row.followedCount === 0
+                    ? `Skipped ×${skippedCount}`
+                    : `${followWinPct}% win`;
+                const badgeTone = hasContrast
+                  ? row.diffPct > 0
+                    ? "bg-profit/12 text-profit"
+                    : row.diffPct < 0
+                      ? "bg-loss/12 text-loss"
+                      : "bg-well text-muted"
+                  : row.followedCount === 0
+                    ? "bg-loss/12 text-loss"
+                    : followWinPct >= 50
+                      ? "bg-profit/12 text-profit"
+                      : "bg-well text-muted";
+                return (
+                  <div
+                    key={row.label}
+                    className="flex items-center justify-between gap-3 px-5 py-3.5 text-[13px]"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-ink">{row.label}</p>
+                      <p className="num mt-0.5 text-[11.5px] text-faint">
+                        {hasContrast
+                          ? `${row.followedCount}/${row.totalCount} followed · ${followWinPct}% vs ${skipWinPct}%`
+                          : row.followedCount === 0
+                            ? `Skipped ${skippedCount} of ${row.totalCount} ${row.totalCount === 1 ? "trade" : "trades"}`
+                            : `Followed ${row.followedCount}/${row.totalCount} · ${followWinPct}% win`}
+                      </p>
+                    </div>
+                    <span
+                      className={cn(
+                        "num shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                        badgeTone,
+                      )}
+                    >
+                      {badgeText}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {discipline.checklistImpact.length === 0 ? (
-          <div className="px-5 py-10 text-center text-[13px] text-faint">
-            No pre-trade checklist items recorded yet.
-          </div>
-        ) : (
-          <div className="divide-y divide-line-soft">
-            {discipline.checklistImpact.map((row) => (
-              <div
-                key={row.label}
-                className="flex items-center justify-between gap-3 px-5 py-3.5 text-[13px]"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-medium text-ink">{row.label}</p>
-                  <p className="num mt-0.5 text-[11.5px] text-faint">
-                    {row.followedCount}/{row.totalCount} followed ·{" "}
-                    {Math.round(row.winWhenFollowed * 100)}% vs{" "}
-                    {Math.round(row.winWhenSkipped * 100)}%
-                  </p>
-                </div>
-                <span
-                  className={cn(
-                    "num shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-medium",
-                    row.diffPct > 0
-                      ? "bg-profit/12 text-profit"
-                      : row.diffPct < 0
-                        ? "bg-loss/12 text-loss"
-                        : "bg-well text-muted",
-                  )}
-                >
-                  {row.diffPct > 0 ? `+${row.diffPct}%` : `${row.diffPct}%`}
-                </span>
-              </div>
-            ))}
+        {rankedChecklist.length > topChecklist.length && (
+          <div className="flex items-center justify-between border-t border-line-soft px-5 py-2.5 text-[11.5px] text-faint">
+            <span>
+              {showAllChecklist
+                ? `Showing all ${rankedChecklist.length} checks`
+                : `Top ${topChecklist.length} of ${rankedChecklist.length} · auto-ranked`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowAllChecklist((v) => !v)}
+              className="font-medium text-muted transition-colors hover:text-ink"
+            >
+              {showAllChecklist ? "Show key only" : `Show all (${rankedChecklist.length})`}
+            </button>
           </div>
         )}
       </motion.section>
 
-      {/* Feelings and Mistakes */}
+      {/* Psychology: costliest leaks & best mindset only */}
       <motion.section
         initial={reduce ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.28, delay: 0.1, ease: IOS_EASE }}
-        className="panel overflow-hidden lg:col-span-6"
+        className="panel flex flex-col justify-between overflow-hidden lg:col-span-6"
         aria-label="Feelings and mistakes"
       >
-        <div className="flex items-baseline justify-between border-b border-line-soft px-5 py-4">
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint">
-              Psychology
-            </p>
-            <h2 className="mt-1 text-[16px] font-semibold tracking-[-0.015em] text-ink">
-              Feelings &amp; mistakes
-            </h2>
+        <div>
+          <div className="flex items-baseline justify-between border-b border-line-soft px-5 py-4">
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint">
+                Psychology
+              </p>
+              <h2 className="mt-1 text-[16px] font-semibold tracking-[-0.015em] text-ink">
+                Leaks &amp; edge states
+              </h2>
+            </div>
+            <span className="text-[11.5px] text-faint">Net impact</span>
           </div>
-          <span className="text-[11.5px] text-faint">Net impact</span>
+
+          {psychRows.length === 0 ? (
+            <div className="px-5 py-10 text-center text-[13px] text-faint">
+              No feelings or mistakes logged in trade reviews yet.
+            </div>
+          ) : showAllPsych || topPsychCount === 0 ? (
+            <div className="divide-y divide-line-soft">
+              {psychRows.map((row) => {
+                const isUnavailableR = unit === "r" && row.totalR === null;
+                const val = unit === "r" ? row.totalR : row.netPnl;
+                return (
+                  <div
+                    key={row.key}
+                    className="flex items-center justify-between gap-3 px-5 py-3.5 text-[13px]"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-ink">{row.label}</p>
+                      <p className="num mt-0.5 text-[11.5px] text-faint">
+                        {row.kind} · {row.trades} {row.trades === 1 ? "trade" : "trades"} ·{" "}
+                        {Math.round(row.winRate * 100)}% win
+                      </p>
+                    </div>
+                    <span
+                      className={cn(
+                        "num shrink-0 text-[13.5px] font-medium",
+                        isUnavailableR
+                          ? "text-faint"
+                          : val != null && val > 0
+                            ? "text-profit"
+                            : val != null && val < 0
+                              ? "text-loss"
+                              : "text-muted",
+                      )}
+                    >
+                      {isUnavailableR
+                        ? "—"
+                        : unit === "r"
+                          ? fmtR(val ?? 0)
+                          : row.netPnl === 0
+                            ? formatMoney(0, currency)
+                            : formatSignedMoney(row.netPnl, currency, { compact: true })}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div>
+              {topLeaks.length > 0 && (
+                <div>
+                  <p className="border-b border-line-soft bg-well/40 px-5 py-1.5 text-[10.5px] font-medium uppercase tracking-[0.1em] text-faint">
+                    Costliest leaks
+                  </p>
+                  <div className="divide-y divide-line-soft">
+                    {topLeaks.map((row) => {
+                      const isUnavailableR = unit === "r" && row.totalR === null;
+                      const val = unit === "r" ? row.totalR : row.netPnl;
+                      return (
+                        <div
+                          key={row.key}
+                          className="flex items-center justify-between gap-3 px-5 py-3.5 text-[13px]"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-ink">{row.label}</p>
+                            <p className="num mt-0.5 text-[11.5px] text-faint">
+                              {row.kind} · {row.trades} {row.trades === 1 ? "trade" : "trades"} ·{" "}
+                              {Math.round(row.winRate * 100)}% win
+                            </p>
+                          </div>
+                          <span className="num shrink-0 text-[13.5px] font-medium text-loss">
+                            {isUnavailableR
+                              ? "—"
+                              : unit === "r"
+                                ? fmtR(val ?? 0)
+                                : formatSignedMoney(row.netPnl, currency, { compact: true })}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {topEdgeStates.length > 0 && (
+                <div className={topLeaks.length > 0 ? "border-t border-line-soft" : undefined}>
+                  <p className="border-b border-line-soft bg-well/40 px-5 py-1.5 text-[10.5px] font-medium uppercase tracking-[0.1em] text-faint">
+                    Best mindset
+                  </p>
+                  <div className="divide-y divide-line-soft">
+                    {topEdgeStates.map((row) => {
+                      const isUnavailableR = unit === "r" && row.totalR === null;
+                      const val = unit === "r" ? row.totalR : row.netPnl;
+                      return (
+                        <div
+                          key={row.key}
+                          className="flex items-center justify-between gap-3 px-5 py-3.5 text-[13px]"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-ink">{row.label}</p>
+                            <p className="num mt-0.5 text-[11.5px] text-faint">
+                              {row.trades} {row.trades === 1 ? "trade" : "trades"} ·{" "}
+                              {Math.round(row.winRate * 100)}% win
+                            </p>
+                          </div>
+                          <span className="num shrink-0 text-[13.5px] font-medium text-profit">
+                            {isUnavailableR
+                              ? "—"
+                              : unit === "r"
+                                ? fmtR(val ?? 0)
+                                : formatSignedMoney(row.netPnl, currency, { compact: true })}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {psychRows.length === 0 ? (
-          <div className="px-5 py-10 text-center text-[13px] text-faint">
-            No feelings or mistakes logged in trade reviews yet.
-          </div>
-        ) : (
-          <div className="divide-y divide-line-soft">
-            {psychRows.map((row) => {
-              const isUnavailableR = unit === "r" && row.totalR === null;
-              const val = unit === "r" ? row.totalR : row.netPnl;
-              return (
-                <div
-                  key={row.key}
-                  className="flex items-center justify-between gap-3 px-5 py-3.5 text-[13px]"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-ink">{row.label}</p>
-                    <p className="num mt-0.5 text-[11.5px] text-faint">
-                      {row.kind} · {row.trades} {row.trades === 1 ? "trade" : "trades"} ·{" "}
-                      {Math.round(row.winRate * 100)}% win
-                    </p>
-                  </div>
-                  <span
-                    className={cn(
-                      "num shrink-0 text-[13.5px] font-medium",
-                      isUnavailableR
-                        ? "text-faint"
-                        : val != null && val > 0
-                          ? "text-profit"
-                          : val != null && val < 0
-                            ? "text-loss"
-                            : "text-muted",
-                    )}
-                  >
-                    {isUnavailableR
-                      ? "—"
-                      : unit === "r"
-                        ? fmtR(val ?? 0)
-                        : row.netPnl === 0
-                          ? formatMoney(0, currency)
-                          : formatSignedMoney(row.netPnl, currency, { compact: true })}
-                  </span>
-                </div>
-              );
-            })}
+        {topPsychCount > 0 && psychRows.length > topPsychCount && (
+          <div className="flex items-center justify-between border-t border-line-soft px-5 py-2.5 text-[11.5px] text-faint">
+            <span>
+              {showAllPsych
+                ? `Showing all ${psychRows.length} tags`
+                : `Top ${topPsychCount} of ${psychRows.length} · auto-ranked`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowAllPsych((v) => !v)}
+              className="font-medium text-muted transition-colors hover:text-ink"
+            >
+              {showAllPsych ? "Show key only" : `Show all (${psychRows.length})`}
+            </button>
           </div>
         )}
       </motion.section>
