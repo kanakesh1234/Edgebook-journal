@@ -34,7 +34,11 @@ import { haptic } from "@/lib/haptics";
 import { CandleAnimator } from "./candle-animator";
 import RiskHandles, { type LiveHandle } from "./risk-handles";
 import { SessionWindowShadePrimitive } from "./window-shade-primitive";
-import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
+import {
+  getQuantityRules,
+  resolveSessionInstrumentSpec,
+  sanitizeOrderQty,
+} from "@/lib/backtesting/prop-challenge";
 import { candleColorsFor, paletteFor, useChartAppearance } from "@/lib/backtesting/appearance";
 import { formatMoney } from "@/lib/format";
 import { useTheme } from "@/lib/theme";
@@ -390,6 +394,7 @@ export default function BacktestChart({
   const playing = useBacktest((s) => s.playing);
   const dailyWindow = useBacktest((s) => s.dailyWindow);
   const dataLoading = useBacktest((s) => s.dataLoading) || isLoading;
+  const config = useBacktest((s) => s.config);
   const orderQty = useBacktest((s) => s.orderQty);
   const setOrderQty = useBacktest((s) => s.setOrderQty);
   const placeOrder = useBacktest((s) => s.placeOrder);
@@ -398,7 +403,8 @@ export default function BacktestChart({
   const { resolved: theme } = useTheme();
   const appearance = useChartAppearance();
   const pal = useMemo(() => paletteFor(theme, appearance), [theme, appearance]);
-  const spec = resolveInstrumentSpec(symbol);
+  const spec = resolveSessionInstrumentSpec(symbol, config);
+  const qtyRules = getQuantityRules(symbol, config);
   const drawings = useMemo(() => drawingsAll[symbol] || [], [drawingsAll, symbol]);
 
   /* ---------------- refs ---------------- */
@@ -1625,11 +1631,10 @@ export default function BacktestChart({
     setPriceEdit(null);
   };
 
-  const parsedQty = Math.floor(Number(qtyText));
-  const qtyOk = qtyText.trim() !== "" && Number.isFinite(parsedQty) && parsedQty >= 1;
+  const parsedQty = qtyRules.fractional ? Number(qtyText) : Math.floor(Number(qtyText));
+  const qtyOk = qtyText.trim() !== "" && Number.isFinite(parsedQty) && parsedQty >= qtyRules.minQty;
   const commitQty = (raw: string) => {
-    const n = Math.floor(Number(raw));
-    const next = Number.isFinite(n) && n >= 1 ? n : 1;
+    const next = sanitizeOrderQty(Number(raw), qtyRules);
     setOrderQty(next);
     setQtyText(String(next));
   };
@@ -1697,19 +1702,23 @@ export default function BacktestChart({
                   <b ref={sellPxRef}>{fmtPrice(last)}</b><span>SELL</span>
                 </button>
                 <input
-                  aria-label="Quantity"
+                  aria-label={`Quantity (${qtyRules.unitLabel})`}
+                  title={qtyRules.sizingHint ?? `${qtyRules.unitLabel}`}
                   className="tv-pill-qty"
                   type="number"
-                  inputMode="numeric"
-                  min={1}
+                  inputMode={qtyRules.fractional ? "decimal" : "numeric"}
+                  min={qtyRules.minQty}
+                  step={qtyRules.fractional ? "any" : 1}
                   value={qtyText}
                   onPointerDown={(e) => e.stopPropagation()}
                   onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => {
                     const v = e.target.value;
                     setQtyText(v);
-                    const n = Math.floor(Number(v));
-                    if (v.trim() !== "" && Number.isFinite(n) && n >= 1) setOrderQty(n);
+                    const n = qtyRules.fractional ? Number(v) : Math.floor(Number(v));
+                    if (v.trim() !== "" && Number.isFinite(n) && n >= qtyRules.minQty) {
+                      setOrderQty(sanitizeOrderQty(n, qtyRules));
+                    }
                   }}
                   onBlur={() => commitQty(qtyText)}
                   onKeyDown={(e) => {

@@ -2,8 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
-import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
-import { isMicroFuturesSymbol, resolveEffectiveMaxContracts } from "@/lib/backtesting/prop-challenge";
+import {
+  getQuantityRules,
+  isMicroFuturesSymbol,
+  isVestMarketsPerpSession,
+  resolveEffectiveMaxContracts,
+  resolveSessionInstrumentSpec,
+  sanitizeOrderQty,
+} from "@/lib/backtesting/prop-challenge";
 import type { OrderType } from "@/lib/backtesting/types";
 import { I } from "./tv-icons";
 import { useCompactDock } from "./mobile-sheet";
@@ -29,22 +35,22 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
   const [price, setPrice] = useState("");
   const [sl, setSl] = useState("");
   const [tp, setTp] = useState("");
-  const spec = resolveInstrumentSpec(symbol);
+  const spec = resolveSessionInstrumentSpec(symbol, config);
+  const qtyRules = getQuantityRules(symbol, config);
   const step = spec?.tickSize ?? 0.25;
-  const parsedQty = Math.floor(Number(qtyText));
-  const qtyOk = qtyText.trim() !== "" && Number.isFinite(parsedQty) && parsedQty >= 1;
+  const parsedQty = qtyRules.fractional ? Number(qtyText) : Math.floor(Number(qtyText));
+  const qtyOk = qtyText.trim() !== "" && Number.isFinite(parsedQty) && parsedQty >= qtyRules.minQty;
   const canTrade =
     status === "paused" || status === "running" || (status === "passed" && fundedContinuation);
   const maxContractsCap =
-    config?.accountType === "prop"
+    config?.accountType === "prop" && !isVestMarketsPerpSession(config)
       ? resolveEffectiveMaxContracts(config.propRules, symbol)
       : null;
   const needsPrice = type !== "market";
   const priceOk = !needsPrice || parseFloat(price) > 0;
 
   const commitQty = (raw: string) => {
-    const n = Math.floor(Number(raw));
-    const next = Number.isFinite(n) && n >= 1 ? n : 1;
+    const next = sanitizeOrderQty(Number(raw), qtyRules);
     setQty(next);
     setQtyText(String(next));
   };
@@ -55,8 +61,10 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
     if (needsPrice) { opts.type = type; opts.price = parseFloat(price); }
     if (parseFloat(sl) > 0) opts.stopLoss = parseFloat(sl);
     if (parseFloat(tp) > 0) opts.takeProfit = parseFloat(tp);
-    placeOrder(side, qty, opts);
+    placeOrder(side, sanitizeOrderQty(qty, qtyRules), opts);
   };
+
+  const unitHeading = qtyRules.unitLabel.charAt(0).toUpperCase() + qtyRules.unitLabel.slice(1);
 
   return (
     <div className="tv-ticket" role="dialog" aria-label="Order ticket" onKeyDown={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
@@ -64,7 +72,7 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
         <div aria-hidden="true" style={{ width: 36, height: 4, borderRadius: 2, background: "var(--tv-hair)", margin: "0 auto 8px", flexShrink: 0 }} />
       )}
       <h4>
-        <span>{symbol} <small>{spec ? `$${spec.tickValue}/tick` : ""}</small></span>
+        <span>{symbol} <small>{spec ? `$${spec.pointValue}/pt` : ""}</small></span>
         <button type="button" className="tv-tbtn" style={{ height: 44, minWidth: 44, touchAction: "manipulation" }} onClick={onClose} aria-label="Close order ticket" data-tip="Close"><I name="close" size={16} /></button>
       </h4>
       <div className="tv-seg" role="radiogroup" aria-label="Order type">
@@ -79,30 +87,76 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
       )}
       <label className="tv-field">
         <span>
-          Units
+          {unitHeading}
           {maxContractsCap
             ? ` (max ${maxContractsCap}${isMicroFuturesSymbol(symbol) ? " micros" : ""})`
             : ""}
         </span>
         <div className="tv-qty">
-          <button type="button" aria-label="Decrease units" onClick={() => setQty(qty - 1)}>−</button>
+          <button
+            type="button"
+            aria-label={`Decrease ${qtyRules.unitLabel}`}
+            onClick={() => setQty(sanitizeOrderQty(qty - qtyRules.step, qtyRules))}
+          >
+            −
+          </button>
           <input
             type="number"
-            inputMode="numeric"
-            min={1}
+            inputMode={qtyRules.fractional ? "decimal" : "numeric"}
+            min={qtyRules.minQty}
+            step={qtyRules.fractional ? "any" : 1}
             value={qtyText}
             onChange={(e) => {
               const v = e.target.value;
               setQtyText(v);
-              const n = Math.floor(Number(v));
-              if (v.trim() !== "" && Number.isFinite(n) && n >= 1) setQty(n);
+              const n = qtyRules.fractional ? Number(v) : Math.floor(Number(v));
+              if (v.trim() !== "" && Number.isFinite(n) && n >= qtyRules.minQty) {
+                setQty(sanitizeOrderQty(n, qtyRules));
+              }
             }}
             onBlur={() => commitQty(qtyText)}
             onKeyDown={(e) => { if (e.key === "Enter") commitQty(qtyText); }}
             style={{ fontSize: 16 }}
           />
-          <button type="button" aria-label="Increase units" onClick={() => setQty(qty + 1)}>+</button>
+          <button
+            type="button"
+            aria-label={`Increase ${qtyRules.unitLabel}`}
+            onClick={() => setQty(sanitizeOrderQty(qty + qtyRules.step, qtyRules))}
+          >
+            +
+          </button>
         </div>
+        {qtyRules.fractional && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
+            {qtyRules.presets.map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => {
+                  setQty(p);
+                  setQtyText(String(p));
+                }}
+                style={{
+                  padding: "3px 7px",
+                  borderRadius: 6,
+                  fontSize: 11,
+                  fontFamily: "var(--font-mono, monospace)",
+                  border: "1px solid var(--tv-hair)",
+                  background: Math.abs(qty - p) < 1e-6 ? "var(--tv-accent-soft, rgba(212,175,55,0.18))" : "transparent",
+                  color: "inherit",
+                  cursor: "pointer",
+                }}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+        )}
+        {qtyRules.sizingHint && (
+          <small style={{ display: "block", marginTop: 4, fontSize: 11, opacity: 0.72 }}>
+            {qtyRules.sizingHint}
+          </small>
+        )}
       </label>
       <div className="tv-row">
         <label className="tv-field"><span>Stop loss</span><input type="number" inputMode="decimal" step={step} value={sl} onChange={(e) => setSl(e.target.value)} placeholder="Price" style={{ fontSize: 16 }} /></label>

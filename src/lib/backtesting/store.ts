@@ -70,8 +70,12 @@ import { barCovers, timeframeSec } from './journal-replay';
 import { clearAllLiveTicks, getLiveExecutionPrice, snapPriceToTick } from './live-tick';
 import {
   contractMiniEquivalent,
+  getQuantityRules,
   isMicroFuturesSymbol,
+  isVestMarketsPerpSession,
   resolveEffectiveMaxContracts,
+  resolveSessionInstrumentSpec,
+  sanitizeOrderQty,
 } from './prop-challenge';
 import {
   DEFAULT_KILL_ZONE,
@@ -403,7 +407,7 @@ function synthesizeLegacyRecoveredTrades(
 function createEnginesForInstruments(instruments: string[], config: BacktestConfig, fundedContinuation = false): void {
   engineRegistry.orderEngines = {};
   for (const symbol of instruments) {
-    engineRegistry.orderEngines[symbol] = new OrderEngine(resolveInstrumentSpec(symbol));
+    engineRegistry.orderEngines[symbol] = new OrderEngine(resolveSessionInstrumentSpec(symbol, config));
   }
   engineRegistry.accountTracker = new AccountTracker(buildAccountConfig(config, fundedContinuation));
 }
@@ -1348,7 +1352,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     if (!symbol || !st.config?.periodStartUtc || !st.config?.periodEndUtc) return;
     if (!st.instruments.includes(symbol)) {
       if (!engineRegistry.orderEngines[symbol]) {
-        engineRegistry.orderEngines[symbol] = new OrderEngine(resolveInstrumentSpec(symbol));
+        engineRegistry.orderEngines[symbol] = new OrderEngine(resolveSessionInstrumentSpec(symbol, st.config));
       }
       set((s) => ({
         instruments: s.instruments.includes(symbol) ? s.instruments : [...s.instruments, symbol],
@@ -1665,13 +1669,14 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
           return;
         }
 
-        // Also enforce combined mini-equivalent exposure across all futures instruments (10 micros = 1 mini).
-        const spec = resolveInstrumentSpec(symbol);
-        if (spec.assetClass === 'futures' && miniCap !== null && miniCap > 0) {
+        // Also enforce combined mini-equivalent exposure across all CME futures instruments (10 micros = 1 mini).
+        // Vest Markets index perps use leverage rather than CME contract caps.
+        const spec = resolveSessionInstrumentSpec(symbol, config);
+        if (!isVestMarketsPerpSession(config) && spec.assetClass === 'futures' && miniCap !== null && miniCap > 0) {
           const currentSymbolNet = Math.abs(sameSideQty - oppQty);
           const otherFuturesMinis = Object.entries(engineRegistry.orderEngines).reduce((sum, [sym, eng]) => {
             if (sym === symbol) return sum;
-            if (resolveInstrumentSpec(sym).assetClass !== 'futures') return sum;
+            if (resolveSessionInstrumentSpec(sym, config).assetClass !== 'futures') return sum;
             const netSymQty = eng.openPositions.reduce((q, p) => q + p.quantity, 0);
             return sum + contractMiniEquivalent(sym, netSymQty);
           }, 0);
@@ -2019,7 +2024,10 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   setStayInDrawing: (v) => set({ stayInDrawing: v }),
   setActiveEmoji: (e) => set({ activeEmoji: e }),
 
-  setOrderQty: (q) => set({ orderQty: Math.max(1, Math.floor(q) || 1) }),
+  setOrderQty: (q) =>
+    set((s) => ({
+      orderQty: sanitizeOrderQty(q, getQuantityRules(s.activeInstrument, s.config)),
+    })),
 
   addAlert: (symbol, price, direction) => set(s => ({
     alerts: [...s.alerts, { id: uid('alert'), symbol, price, direction, triggered: false }],

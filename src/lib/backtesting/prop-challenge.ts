@@ -2,10 +2,341 @@ import type { PropPreset, PropFirmMeta } from "../prop-presets";
 import { firmMetaById, presetById, presetsForFirm } from "../prop-presets";
 import { resolveBasePayoutPolicy, resolveInactivityDays } from "../prop-payout-policies";
 import { resolveInstrumentSpec } from "./instruments";
-import type { BacktestConfig, BacktestStatus, PropAccountRules } from "./types";
+import type { AssetClass, BacktestConfig, BacktestStatus, PropAccountRules } from "./types";
 import { formatMoney } from "../format";
 
 export type PropMarketScope = "futures" | "cfd" | "perps" | "all";
+
+export interface FirmInstrumentScope {
+  /** Asset classes tradable on this firm / selected plan. */
+  assetClasses: AssetClass[];
+  /** Optional symbol allowlist for a given asset class. */
+  allowedSymbolsByClass?: Partial<Record<AssetClass, string[]>>;
+  /** Whether CME Micro contract toggles (MNQ, MES, etc.) apply. */
+  allowMicroToggle: boolean;
+  /** Optional display label overrides for category tabs. */
+  categoryLabels?: Partial<Record<AssetClass, string>>;
+  /** Short human-readable summary for the picker header. */
+  summaryLabel: string;
+}
+
+/**
+ * Vest Markets offers perpetual contracts on US indices, commodities, crypto, FX, and equities
+ * (excluding CME treasury bonds and CME currency futures, since it uses spot FX pairs).
+ */
+const VEST_MARKETS_INDEX_COMMODITY_SYMBOLS = [
+  "NQ",
+  "ES",
+  "YM",
+  "RTY",
+  "GC",
+  "SI",
+  "CL",
+  "NG",
+  "HG",
+];
+
+/**
+ * Resolve which instruments a prop firm (and optionally its active plan market) can trade.
+ */
+export function instrumentScopeForPropFirm(
+  firmId: string | null | undefined,
+  activeMarket?: "futures" | "cfd" | "perps" | null,
+): FirmInstrumentScope | null {
+  if (!firmId) return null;
+  const firm = firmMetaById(firmId);
+  if (!firm) return null;
+
+  // Vest Markets trades index/commodity perps (NQ, ES, GC, CL, etc.) alongside crypto, FX, and stocks.
+  if (firm.id === "vest-markets") {
+    return {
+      assetClasses: ["futures", "crypto", "forex", "stock"],
+      allowedSymbolsByClass: {
+        futures: VEST_MARKETS_INDEX_COMMODITY_SYMBOLS,
+      },
+      allowMicroToggle: false,
+      categoryLabels: { futures: "Indices" },
+      summaryLabel: "Indices, Crypto, Forex & Stocks",
+    };
+  }
+
+  const markets: ("futures" | "cfd" | "perps")[] = activeMarket
+    ? [activeMarket]
+    : firm.markets.length > 0
+      ? firm.markets
+      : ["futures"];
+
+  const hasFutures = markets.includes("futures");
+  const hasCfd = markets.includes("cfd");
+  const hasPerps = markets.includes("perps");
+
+  if (hasFutures && !hasCfd && !hasPerps) {
+    return {
+      assetClasses: ["futures"],
+      allowMicroToggle: true,
+      summaryLabel: "Futures",
+    };
+  }
+
+  if (hasCfd && !hasFutures && !hasPerps) {
+    return {
+      assetClasses: ["forex"],
+      allowMicroToggle: false,
+      summaryLabel: "Forex & Metals",
+    };
+  }
+
+  if (hasPerps && !hasFutures && !hasCfd) {
+    return {
+      assetClasses: ["crypto"],
+      allowMicroToggle: false,
+      summaryLabel: "Crypto Perps",
+    };
+  }
+
+  const assetClasses: AssetClass[] = [];
+  const labels: string[] = [];
+  if (hasFutures) {
+    assetClasses.push("futures");
+    labels.push("Futures");
+  }
+  if (hasCfd) {
+    assetClasses.push("forex");
+    labels.push("Forex");
+  }
+  if (hasPerps) {
+    assetClasses.push("crypto");
+    labels.push("Crypto");
+  }
+
+  return {
+    assetClasses: assetClasses.length > 0 ? assetClasses : ["futures"],
+    allowMicroToggle: hasFutures,
+    summaryLabel: labels.join(" & "),
+  };
+}
+
+const MICRO_TO_PARENT_MAP: Record<string, string> = {
+  MNQ: "NQ",
+  MES: "ES",
+  MYM: "YM",
+  M2K: "RTY",
+  MGC: "GC",
+  MCL: "CL",
+};
+
+/**
+ * Return true if `symbol` is tradable under the given firm scope.
+ */
+export function isSymbolAllowedForFirmScope(
+  symbol: string,
+  scope: FirmInstrumentScope | null | undefined,
+): boolean {
+  if (!scope) return true;
+  const up = symbol.trim().toUpperCase();
+  const spec = resolveInstrumentSpec(up);
+
+  if (!scope.assetClasses.includes(spec.assetClass)) return false;
+
+  if (spec.assetClass === "futures" && isMicroFuturesSymbol(spec.symbol)) {
+    if (!scope.allowMicroToggle) return false;
+  }
+
+  const allowlist = scope.allowedSymbolsByClass?.[spec.assetClass];
+  if (allowlist) {
+    const parent = MICRO_TO_PARENT_MAP[spec.symbol] ?? spec.symbol;
+    return allowlist.includes(spec.symbol) || allowlist.includes(parent);
+  }
+
+  return true;
+}
+
+/**
+ * Filter a selected symbol list to those valid under `scope`.
+ * If a CME micro (e.g. MNQ) is selected and the firm trades the parent (e.g. Vest Markets NQ)
+ * without a micro toggle, upgrade it to the parent symbol.
+ */
+export function reconcileSymbolsForFirmScope(
+  symbols: string[],
+  scope: FirmInstrumentScope | null | undefined,
+): string[] {
+  if (!scope) return symbols;
+  const next: string[] = [];
+  for (const sym of symbols) {
+    if (isSymbolAllowedForFirmScope(sym, scope)) {
+      if (!next.includes(sym)) next.push(sym);
+      continue;
+    }
+    const parent = MICRO_TO_PARENT_MAP[sym.trim().toUpperCase()];
+    if (parent && isSymbolAllowedForFirmScope(parent, scope)) {
+      if (!next.includes(parent)) next.push(parent);
+    }
+  }
+  return next;
+}
+
+export type SessionSpecContext = {
+  accountType?: "personal" | "prop" | null;
+  propRules?: { firmId?: string | null } | null;
+} | null | undefined;
+
+export function isVestMarketsPerpSession(config?: SessionSpecContext): boolean {
+  return config?.accountType === "prop" && config?.propRules?.firmId === "vest-markets";
+}
+
+/**
+ * Resolve the effective contract specification for a symbol inside a backtest session.
+ * - Vest Markets index/commodity perps (NQ, ES, YM, RTY, GC, CL, etc.) are 1:1 perpetual units
+ *   ($1 per 1.00 point; e.g. 2 qty on Vest NQ = $2/pt = 1 MNQ micro) with zero CME contract fees.
+ * - CME Futures, Forex/Metals CFDs, Crypto Perps, and Stocks keep their canonical specs.
+ */
+export function resolveSessionInstrumentSpec(
+  symbol: string,
+  config?: SessionSpecContext,
+): ReturnType<typeof resolveInstrumentSpec> {
+  const base = resolveInstrumentSpec(symbol);
+  if (isVestMarketsPerpSession(config)) {
+    if (base.assetClass === "futures") {
+      return {
+        ...base,
+        exchange: "VEST",
+        pointValue: 1,
+        tickValue: base.tickSize,
+        commissionPerContract: 0,
+        feesPerContract: 0,
+      };
+    }
+    return {
+      ...base,
+      exchange: "VEST",
+      commissionPerContract: 0,
+      feesPerContract: 0,
+    };
+  }
+  return base;
+}
+
+export interface QuantityRules {
+  fractional: boolean;
+  minQty: number;
+  step: number;
+  defaultQty: number;
+  decimals: number;
+  unitLabel: string;
+  presets: number[];
+  sizingHint: string | null;
+}
+
+const VEST_INDEX_MICRO_HINTS: Record<string, string> = {
+  NQ: "1 qty = $1/pt · 2 qty = 1 MNQ",
+  ES: "1 qty = $1/pt · 5 qty = 1 MES",
+  YM: "1 qty = $1/pt · 0.5 qty = 1 MYM",
+  RTY: "1 qty = $1/pt · 5 qty = 1 M2K",
+  GC: "1 qty = $1/pt · 10 qty = 1 MGC",
+  CL: "1 qty = $1/pt · 100 qty = 1 MCL",
+};
+
+/**
+ * Return quantity input/step/min rules for the active symbol + session firm.
+ * - CME Futures: integer contracts (1, 2, 3...)
+ * - Vest Markets Indices/Commodities: fractional perp units (0.01 / 0.1 / 1 / 2...)
+ * - Forex & Metals CFDs: fractional lots (0.01 micro, 0.10 mini, 1.00 standard)
+ * - Crypto Perps: fractional coin units (0.01 / 0.1 / 1...)
+ */
+export function getQuantityRules(
+  symbol: string,
+  config?: SessionSpecContext,
+): QuantityRules {
+  const up = symbol.trim().toUpperCase();
+  const base = resolveInstrumentSpec(up);
+
+  if (isVestMarketsPerpSession(config)) {
+    if (base.assetClass === "futures") {
+      return {
+        fractional: true,
+        minQty: 0.01,
+        step: 0.1,
+        defaultQty: 1,
+        decimals: 2,
+        unitLabel: "units",
+        presets: [0.01, 0.1, 0.5, 1, 2],
+        sizingHint: VEST_INDEX_MICRO_HINTS[base.symbol] ?? "1 qty = $1/pt · min 0.01",
+      };
+    }
+    if (base.assetClass === "stock") {
+      return {
+        fractional: true,
+        minQty: 0.01,
+        step: 0.1,
+        defaultQty: 1,
+        decimals: 2,
+        unitLabel: "units",
+        presets: [0.1, 0.5, 1, 5, 10],
+        sizingHint: "Fractional perp · min 0.01",
+      };
+    }
+  }
+
+  if (base.assetClass === "forex") {
+    return {
+      fractional: true,
+      minQty: 0.01,
+      step: 0.01,
+      defaultQty: 0.1,
+      decimals: 2,
+      unitLabel: "lots",
+      presets: [0.01, 0.05, 0.1, 0.5, 1],
+      sizingHint: "0.01 micro · 0.10 mini · 1.00 std lot",
+    };
+  }
+
+  if (base.assetClass === "crypto") {
+    return {
+      fractional: true,
+      minQty: 0.01,
+      step: 0.01,
+      defaultQty: 0.1,
+      decimals: 2,
+      unitLabel: "units",
+      presets: [0.01, 0.1, 0.5, 1, 2],
+      sizingHint: "1 qty = 1 unit · min 0.01",
+    };
+  }
+
+  if (base.assetClass === "stock") {
+    return {
+      fractional: false,
+      minQty: 1,
+      step: 1,
+      defaultQty: 1,
+      decimals: 0,
+      unitLabel: "shares",
+      presets: [1, 5, 10, 25, 100],
+      sizingHint: null,
+    };
+  }
+
+  return {
+    fractional: false,
+    minQty: 1,
+    step: 1,
+    defaultQty: 1,
+    decimals: 0,
+    unitLabel: "contracts",
+    presets: [1, 2, 3, 5, 10],
+    sizingHint: null,
+  };
+}
+
+export function sanitizeOrderQty(raw: number, rules: QuantityRules): number {
+  if (!Number.isFinite(raw) || raw <= 0) return rules.defaultQty;
+  if (!rules.fractional) {
+    return Math.max(rules.minQty, Math.floor(raw) || rules.defaultQty);
+  }
+  const factor = 10 ** rules.decimals;
+  const rounded = Math.round(raw * factor) / factor;
+  return Math.max(rules.minQty, rounded);
+}
 
 const LAST_PROP_STORAGE_KEY = "edgebook.backtesting.lastPropSelection";
 

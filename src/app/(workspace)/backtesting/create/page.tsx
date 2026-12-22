@@ -46,9 +46,11 @@ import {
   buildBacktestPlans,
   drawdownTypeLabel,
   formatMaxContractsDisplay,
+  instrumentScopeForPropFirm,
   loadLastPropSelection,
   propMarketForInstruments,
   propRulesFromPreset,
+  reconcileSymbolsForFirmScope,
   saveLastPropSelection,
 } from "@/lib/backtesting/prop-challenge";
 import {
@@ -819,12 +821,42 @@ export default function CreateBacktestPage() {
         : null,
     [propFirmId, refreshState, propRulesRevision],
   );
+  const activePropMarket: PropPreset["market"] | null =
+    selectedPreset?.market ?? activePlan?.presets[0]?.market ?? null;
+  const firmInstrumentScope = useMemo(
+    () =>
+      accountType === "prop" && propFirmId
+        ? instrumentScopeForPropFirm(propFirmId, activePropMarket)
+        : null,
+    [accountType, propFirmId, activePropMarket, propRulesRevision],
+  );
 
   const hasInstrument = instruments.length > 0;
   const propFullyChosen =
     accountType === "prop" && Boolean(selectedFirmMeta) && Boolean(selectedPreset);
   // End state: ONLY the Rules card remains once setup is complete and not editing.
   const propEndState = propFullyChosen && hasInstrument && !editingSetup;
+
+  function reconcileInstrumentsForFirm(
+    firmId: string,
+    market?: PropPreset["market"] | null,
+  ): boolean {
+    const scope = instrumentScopeForPropFirm(firmId, market);
+    if (!scope) return instruments.length > 0;
+
+    const next = reconcileSymbolsForFirmScope(instruments, scope);
+    const changed =
+      next.length !== instruments.length || next.some((s, i) => s !== instruments[i]);
+    if (changed) {
+      setInstruments(next);
+      setErrors((e) => e.filter((x) => x.field !== "instruments"));
+    }
+    if (next.length === 0) {
+      setStepDoneInstrument(false);
+      return false;
+    }
+    return true;
+  }
 
   function loadRulesFromPreset(preset: PropPreset) {
     const r = propRulesFromPreset(preset);
@@ -871,6 +903,9 @@ export default function CreateBacktestPage() {
       allFirmPresets.find((p) => p.accountKind === "evaluation") ??
       allFirmPresets[0];
 
+    const targetMarket = preferred?.market ?? plans[0]?.presets[0]?.market ?? null;
+    const stillHasValidInstrument = reconcileInstrumentsForFirm(firmId, targetMarket);
+
     setPropFirmId(firmId);
     if (preferred && plans.length > 0) {
       const plan =
@@ -881,7 +916,7 @@ export default function CreateBacktestPage() {
         // Leave Plan & Size visible until the user explicitly clicks a Size pill
         setPropPresetId(null);
       } else {
-        pickPreset(preferred, opts?.collapseAfter ?? true);
+        pickPreset(preferred, (opts?.collapseAfter ?? true) && stillHasValidInstrument);
       }
     } else {
       setPropPresetId(null);
@@ -1285,11 +1320,14 @@ export default function CreateBacktestPage() {
                         setAccountType(nextType);
                         if (nextType === "prop") {
                           setEditingSetup(false);
-                          if (selectedFirmMeta && selectedPreset && hasInstrument) {
+                          const validInst = propFirmId
+                            ? reconcileInstrumentsForFirm(propFirmId, activePropMarket)
+                            : hasInstrument;
+                          if (selectedFirmMeta && selectedPreset && validInst) {
                             loadRulesFromPreset(selectedPreset);
                             setStepDoneInstrument(true);
                           } else {
-                            setStepDoneInstrument(hasInstrument);
+                            setStepDoneInstrument(validInst);
                           }
                         }
                       }}
@@ -1334,33 +1372,7 @@ export default function CreateBacktestPage() {
                     {!propEndState && (
                       <Collapse key="prop-guided-steps">
                         <div className="space-y-4">
-                          {/* Step 1: Instruments (auto-collapses once picked) */}
-                          <AnimatePresence initial={false}>
-                            {(!hasInstrument || !stepDoneInstrument) && (
-                              <Collapse key="step-inst">
-                                <div className="space-y-2.5">
-                                  <SectionHeading>Instruments</SectionHeading>
-                                  <InstrumentPicker
-                                    selected={instruments}
-                                    onChange={(next) => {
-                                      setErrors((e) =>
-                                        e.filter((x) => x.field !== "instruments"),
-                                      );
-                                      setInstruments(next);
-                                    }}
-                                    onRowPicked={() => setStepDoneInstrument(true)}
-                                  />
-                                  {errorFor("instruments") && (
-                                    <p role="alert" className="text-[13px] font-medium text-loss">
-                                      {errorFor("instruments")}
-                                    </p>
-                                  )}
-                                </div>
-                              </Collapse>
-                            )}
-                          </AnimatePresence>
-
-                          {/* Step 2: Account (Real / Prop) */}
+                          {/* Step 1: Account (Real / Prop) */}
                           <div className="space-y-2.5">
                             <SectionHeading>Account</SectionHeading>
                             <SegmentedControl
@@ -1381,7 +1393,7 @@ export default function CreateBacktestPage() {
                             />
                           </div>
 
-                          {/* Step 3: Firm (stays visible until account size is selected, or while Editing) */}
+                          {/* Step 2: Firm (drives available instruments and rules) */}
                           <div className="space-y-1.5">
                             <FieldLabel>Firm</FieldLabel>
                             <button
@@ -1419,7 +1431,7 @@ export default function CreateBacktestPage() {
                             </button>
                           </div>
 
-                          {/* Step 4: Clean Apple-style rows for Plan and Size */}
+                          {/* Step 3: Clean Apple-style rows for Plan and Size */}
                           <AnimatePresence initial={false}>
                             {selectedFirmMeta && (
                               <Collapse key="step-plan-size">
@@ -1435,6 +1447,12 @@ export default function CreateBacktestPage() {
                                           setPropPlanKey(planKey);
                                           const plan = backtestPlans.find((pl) => pl.key === planKey);
                                           if (!plan) return;
+                                          if (propFirmId) {
+                                            reconcileInstrumentsForFirm(
+                                              propFirmId,
+                                              plan.presets[0]?.market ?? null,
+                                            );
+                                          }
                                           // Only auto-match a preset if an account size was already chosen;
                                           // otherwise wait until the user clicks a Size pill before collapsing.
                                           if (propPresetId) {
@@ -1468,7 +1486,7 @@ export default function CreateBacktestPage() {
                                         value={selectedPreset?.id ?? ""}
                                         onChange={(pid) => {
                                           const target = sizePresets.find((p) => p.id === pid);
-                                          if (target) pickPreset(target, true);
+                                          if (target) pickPreset(target, hasInstrument);
                                         }}
                                         options={sizePresets.map((p) => ({
                                           id: p.id,
@@ -1481,6 +1499,68 @@ export default function CreateBacktestPage() {
                               </Collapse>
                             )}
                           </AnimatePresence>
+
+                          {/* Step 4: Instruments (scoped to the chosen firm & plan market) */}
+                          <div className="space-y-2.5">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <SectionHeading>Instruments</SectionHeading>
+                              {firmInstrumentScope && (
+                                <span className="truncate text-[12px] font-medium text-[var(--eb-text-tertiary)]">
+                                  {firmInstrumentScope.summaryLabel}
+                                </span>
+                              )}
+                            </div>
+
+                            <AnimatePresence initial={false}>
+                              {!hasInstrument || !stepDoneInstrument ? (
+                                <Collapse key="step-inst">
+                                  <div className="space-y-2">
+                                    <InstrumentPicker
+                                      selected={instruments}
+                                      firmScope={firmInstrumentScope}
+                                      onChange={(next) => {
+                                        setErrors((e) =>
+                                          e.filter((x) => x.field !== "instruments"),
+                                        );
+                                        setInstruments(next);
+                                      }}
+                                      onRowPicked={() => setStepDoneInstrument(true)}
+                                    />
+                                    {errorFor("instruments") && (
+                                      <p role="alert" className="text-[13px] font-medium text-loss">
+                                        {errorFor("instruments")}
+                                      </p>
+                                    )}
+                                  </div>
+                                </Collapse>
+                              ) : (
+                                <Collapse key="step-inst-summary">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      haptic.selection();
+                                      setStepDoneInstrument(false);
+                                    }}
+                                    className="eb-interactive eb-focus-ring flex min-h-[48px] w-full items-center justify-between gap-3 rounded-[12px] bg-[var(--eb-bg-fill)] px-3.5 py-2 text-left hover:bg-[var(--eb-bg-fill-hover)]"
+                                  >
+                                    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                      {instruments.map((sym) => (
+                                        <span
+                                          key={sym}
+                                          className="rounded-[7px] bg-[var(--eb-bg-elevated)] px-2 py-0.5 font-mono text-[12.5px] font-semibold text-[var(--eb-text-primary)]"
+                                        >
+                                          {sym}
+                                        </span>
+                                      ))}
+                                    </span>
+                                    <span className="shrink-0 text-[12.5px] font-medium text-[var(--eb-accent-text)]">
+                                      Change
+                                    </span>
+                                  </button>
+                                </Collapse>
+                              )}
+                            </AnimatePresence>
+                          </div>
                         </div>
                       </Collapse>
                     )}

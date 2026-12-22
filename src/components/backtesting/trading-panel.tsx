@@ -5,7 +5,11 @@ import { cn } from "@/lib/utils";
 import { formatMoney } from "@/lib/format";
 import { pnlClass } from "@/components/ui/misc";
 import { useBacktest } from "@/lib/backtesting/store";
-import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
+import {
+  getQuantityRules,
+  resolveSessionInstrumentSpec,
+  sanitizeOrderQty,
+} from "@/lib/backtesting/prop-challenge";
 import type { OrderType } from "@/lib/backtesting/types";
 
 /**
@@ -14,6 +18,7 @@ import type { OrderType } from "@/lib/backtesting/types";
  */
 export default function TradingPanel() {
   const activeInstrument = useBacktest((s) => s.activeInstrument);
+  const config = useBacktest((s) => s.config);
   const status = useBacktest((s) => s.status);
   const openPositions = useBacktest((s) => s.openPositions);
   const pendingOrders = useBacktest((s) => s.pendingOrders);
@@ -23,15 +28,15 @@ export default function TradingPanel() {
   const closePositionForSymbol = useBacktest((s) => s.closePositionForSymbol);
   const cancelPendingOrder = useBacktest((s) => s.cancelPendingOrder);
 
-  const [quantity, setQuantity] = useState(1);
-  const [qtyText, setQtyText] = useState("1");
+  const spec = resolveSessionInstrumentSpec(activeInstrument, config);
+  const qtyRules = getQuantityRules(activeInstrument, config);
+  const [quantity, setQuantity] = useState(qtyRules.defaultQty);
+  const [qtyText, setQtyText] = useState(String(qtyRules.defaultQty));
   useEffect(() => { setQtyText(String(quantity)); }, [quantity]);
   const [orderType, setOrderType] = useState<OrderType>("market");
   const [limitPrice, setLimitPrice] = useState<string>("");
   const [stopLoss, setStopLoss] = useState<string>("");
   const [takeProfit, setTakeProfit] = useState<string>("");
-
-  const spec = resolveInstrumentSpec(activeInstrument);
   const activePosition = openPositions.find((p) => p.symbol === activeInstrument);
   const canTrade = status === "paused" || status === "running";
 
@@ -99,39 +104,47 @@ export default function TradingPanel() {
         )}
 
         {/* Quantity */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-            className="grid h-7 w-7 shrink-0 place-items-center rounded border border-white/10 text-[13px] text-white/60 hover:bg-white/10"
-          >
-            −
-          </button>
-          <input
-            type="number"
-            min={1}
-            value={qtyText}
-            onChange={(e) => {
-              const v = e.target.value;
-              setQtyText(v);
-              const n = Math.floor(Number(v));
-              if (v.trim() !== "" && Number.isFinite(n) && n >= 1) setQuantity(n);
-            }}
-            onBlur={() => {
-              const n = Math.floor(Number(qtyText));
-              const next = Number.isFinite(n) && n >= 1 ? n : 1;
-              setQuantity(next);
-              setQtyText(String(next));
-            }}
-            className="h-7 w-full rounded border border-white/10 bg-white/5 text-center text-[12px] font-mono text-white outline-none focus:border-gold/50"
-          />
-          <button
-            type="button"
-            onClick={() => setQuantity((q) => q + 1)}
-            className="grid h-7 w-7 shrink-0 place-items-center rounded border border-white/10 text-[13px] text-white/60 hover:bg-white/10"
-          >
-            +
-          </button>
+        <div className="space-y-1">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setQuantity((q) => sanitizeOrderQty(q - qtyRules.step, qtyRules))}
+              className="grid h-7 w-7 shrink-0 place-items-center rounded border border-white/10 text-[13px] text-white/60 hover:bg-white/10"
+            >
+              −
+            </button>
+            <input
+              type="number"
+              inputMode={qtyRules.fractional ? "decimal" : "numeric"}
+              min={qtyRules.minQty}
+              step={qtyRules.fractional ? "any" : 1}
+              value={qtyText}
+              onChange={(e) => {
+                const v = e.target.value;
+                setQtyText(v);
+                const n = qtyRules.fractional ? Number(v) : Math.floor(Number(v));
+                if (v.trim() !== "" && Number.isFinite(n) && n >= qtyRules.minQty) {
+                  setQuantity(sanitizeOrderQty(n, qtyRules));
+                }
+              }}
+              onBlur={() => {
+                const next = sanitizeOrderQty(Number(qtyText), qtyRules);
+                setQuantity(next);
+                setQtyText(String(next));
+              }}
+              className="h-7 w-full rounded border border-white/10 bg-white/5 text-center text-[12px] font-mono text-white outline-none focus:border-gold/50"
+            />
+            <button
+              type="button"
+              onClick={() => setQuantity((q) => sanitizeOrderQty(q + qtyRules.step, qtyRules))}
+              className="grid h-7 w-7 shrink-0 place-items-center rounded border border-white/10 text-[13px] text-white/60 hover:bg-white/10"
+            >
+              +
+            </button>
+          </div>
+          {qtyRules.sizingHint && (
+            <p className="text-[10px] text-white/45">{qtyRules.sizingHint}</p>
+          )}
         </div>
 
         {/* SL/TP inputs */}

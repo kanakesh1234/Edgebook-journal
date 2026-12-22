@@ -42,7 +42,7 @@ import { buildConceptOverlayForSync, findAdjacentConceptTime } from "@/lib/backt
 import { publishDebounceMsForMode } from "@/lib/backtesting/sync-supabase";
 import { getChartAppearance, subscribeChartAppearance } from "@/lib/backtesting/appearance";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
-import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
+import { resolveSessionInstrumentSpec } from "@/lib/backtesting/prop-challenge";
 import { getLiveExecutionPrice } from "@/lib/backtesting/live-tick";
 import {
   buildProjectedTimeframeBase,
@@ -233,7 +233,7 @@ function BacktestWorkspaceInner() {
       candles = sliceProjectedCandles(proj, st.currentTime);
     }
     const trimmed = clampCandlesToReplayTime(candles, st.currentTime, tf);
-    const spec = resolveInstrumentSpec(sym);
+    const spec = resolveSessionInstrumentSpec(sym, st.config);
     const vp = getPaneVisibleRange(pane.id);
     const now = Date.now();
     const conceptUi = useConceptEngineUI.getState();
@@ -735,7 +735,7 @@ function BacktestWorkspaceInner() {
           schedulePublish(true, false);
         } else if (ctrl.type === "place-order") {
           const ord = ctrl.order;
-          const spec = resolveInstrumentSpec(syncedSym);
+          const spec = resolveSessionInstrumentSpec(syncedSym, st.config);
           const base1m = st.allCandles[syncedSym] ?? [];
           const hostCandleIndex = candleIdxAtOrBefore(base1m, st.currentTime);
           const marketPrice =

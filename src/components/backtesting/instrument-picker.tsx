@@ -5,6 +5,10 @@ import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { INSTRUMENTS, resolveInstrumentSpec } from "@/lib/backtesting/instruments";
+import {
+  isSymbolAllowedForFirmScope,
+  type FirmInstrumentScope,
+} from "@/lib/backtesting/prop-challenge";
 import type { AssetClass, InstrumentSpec } from "@/lib/backtesting/types";
 import { CheckIcon, SearchIcon, XIcon } from "@/components/ui/icons";
 
@@ -61,13 +65,19 @@ interface InstrumentPickerProps {
   selected: string[];
   onChange: (next: string[]) => void;
   onRowPicked?: (next: string[]) => void;
+  firmScope?: FirmInstrumentScope | null;
 }
 
 const PAGE_SIZE = 60;
 const ROW_H = 56;
 const LIST_VIEWPORT_HEIGHT = ROW_H * 4 + 8; // 224px + 8px padding = exact 4 rows without clipping
 
-export function InstrumentPicker({ selected, onChange, onRowPicked }: InstrumentPickerProps) {
+export function InstrumentPicker({
+  selected,
+  onChange,
+  onRowPicked,
+  firmScope = null,
+}: InstrumentPickerProps) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [catalogSymbols, setCatalogSymbols] = useState<string[]>([]);
@@ -80,6 +90,31 @@ export function InstrumentPicker({ selected, onChange, onRowPicked }: Instrument
   const listRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
   const reducedMotion = useReducedMotion();
+
+  const allowMicro = firmScope ? firmScope.allowMicroToggle : true;
+
+  const availableCategories = useMemo<{ id: CategoryFilter; label: string }[]>(() => {
+    if (!firmScope) return CATEGORIES;
+    if (firmScope.assetClasses.length <= 1) return [];
+    return [
+      { id: "all", label: "All" },
+      ...firmScope.assetClasses.map((cls) => ({
+        id: cls,
+        label: firmScope.categoryLabels?.[cls] ?? ASSET_LABEL[cls],
+      })),
+    ];
+  }, [firmScope]);
+
+  // Keep selected category valid whenever the prop firm scope changes.
+  useEffect(() => {
+    if (availableCategories.length === 0) {
+      setCategory("all");
+      return;
+    }
+    if (!availableCategories.some((c) => c.id === category)) {
+      setCategory("all");
+    }
+  }, [availableCategories, category]);
 
   // Merge any additional symbols from the live LSE catalog endpoint.
   useEffect(() => {
@@ -101,7 +136,7 @@ export function InstrumentPicker({ selected, onChange, onRowPicked }: Instrument
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
     setActiveIndex(-1);
-  }, [query, category]);
+  }, [query, category, firmScope]);
 
   const allInstruments = useMemo<InstrumentSpec[]>(() => {
     const known = new Set<string>();
@@ -119,8 +154,10 @@ export function InstrumentPicker({ selected, onChange, onRowPicked }: Instrument
       extras.push(resolveInstrumentSpec(up));
     }
     // Exclude standalone micro rows; micros are toggled inline inside parent futures rows.
-    return [...INSTRUMENTS, ...extras].filter((inst) => !MICRO_SYMBOLS.has(inst.symbol));
-  }, [catalogSymbols]);
+    const merged = [...INSTRUMENTS, ...extras].filter((inst) => !MICRO_SYMBOLS.has(inst.symbol));
+    if (!firmScope) return merged;
+    return merged.filter((inst) => isSymbolAllowedForFirmScope(inst.symbol, firmScope));
+  }, [catalogSymbols, firmScope]);
 
   const microBySymbol = useMemo(() => {
     const map = new Map<string, InstrumentSpec>();
@@ -138,19 +175,20 @@ export function InstrumentPicker({ selected, onChange, onRowPicked }: Instrument
       if (category !== "all" && inst.assetClass !== category) return false;
       if (!q) return true;
       const cleanName = (CLEAN_DISPLAY_NAMES[inst.symbol] ?? inst.name).toLowerCase();
-      const microSym = PARENT_TO_MICRO[inst.symbol];
+      const microSym = allowMicro ? PARENT_TO_MICRO[inst.symbol] : undefined;
       const microSpec = microSym ? microBySymbol.get(microSym) : undefined;
+      const catLabel = (firmScope?.categoryLabels?.[inst.assetClass] ?? ASSET_LABEL[inst.assetClass]).toLowerCase();
       return (
         inst.symbol.toLowerCase().includes(q) ||
         cleanName.includes(q) ||
         inst.name.toLowerCase().includes(q) ||
         inst.exchange.toLowerCase().includes(q) ||
-        ASSET_LABEL[inst.assetClass].toLowerCase().includes(q) ||
+        catLabel.includes(q) ||
         (microSym ? microSym.toLowerCase().includes(q) : false) ||
         (microSpec ? microSpec.name.toLowerCase().includes(q) : false)
       );
     });
-  }, [allInstruments, microBySymbol, query, category]);
+  }, [allInstruments, microBySymbol, query, category, allowMicro, firmScope]);
 
   const visible = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
   const remaining = filtered.length - visible.length;
@@ -197,7 +235,7 @@ export function InstrumentPicker({ selected, onChange, onRowPicked }: Instrument
   }
 
   function handleRowToggle(parentSymbol: string) {
-    const microSym = PARENT_TO_MICRO[parentSymbol];
+    const microSym = allowMicro ? PARENT_TO_MICRO[parentSymbol] : undefined;
     if (!microSym) {
       toggleExact(parentSymbol);
       return;
@@ -217,6 +255,7 @@ export function InstrumentPicker({ selected, onChange, onRowPicked }: Instrument
   }
 
   function handleMicroToggle(parentSymbol: string) {
+    if (!allowMicro) return;
     const microSym = PARENT_TO_MICRO[parentSymbol];
     if (!microSym) return;
     haptic.selection();
@@ -295,7 +334,11 @@ export function InstrumentPicker({ selected, onChange, onRowPicked }: Instrument
             }
             handleKeyNavigation(e);
           }}
-          placeholder="Search instruments"
+          placeholder={
+            firmScope
+              ? `Search ${firmScope.summaryLabel.toLowerCase()}`
+              : "Search instruments"
+          }
           aria-controls="eb-instrument-listbox"
           className="min-w-0 flex-1 bg-transparent text-[14px] font-normal text-[var(--eb-text-primary)] placeholder:text-[var(--eb-text-tertiary)]"
         />
@@ -314,49 +357,51 @@ export function InstrumentPicker({ selected, onChange, onRowPicked }: Instrument
         )}
       </label>
 
-      {/* Apple segmented category control */}
-      <LayoutGroup id="eb-instrument-categories">
-        <div
-          role="tablist"
-          aria-label="Instrument category"
-          className="inline-flex w-full items-center rounded-full bg-[var(--eb-bg-fill)] p-1"
-        >
-          {CATEGORIES.map((cat) => {
-            const active = category === cat.id;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  haptic.selection();
-                  setCategory(cat.id);
-                }}
-                className={cn(
-                  "eb-interactive eb-focus-ring relative z-10 flex h-9 flex-1 items-center justify-center rounded-full px-2 text-[12.5px] font-medium whitespace-nowrap",
-                  active
-                    ? "text-[var(--eb-text-primary)]"
-                    : "text-[var(--eb-text-secondary)] hover:text-[var(--eb-text-primary)]",
-                )}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="eb-cat-pill"
-                    transition={
-                      reducedMotion
-                        ? { duration: 0 }
-                        : { duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }
-                    }
-                    className="absolute inset-0 -z-10 rounded-full bg-[var(--eb-bg-elevated)] shadow-[0_1px_4px_rgba(0,0,0,0.28)]"
-                  />
-                )}
-                {cat.label}
-              </button>
-            );
-          })}
-        </div>
-      </LayoutGroup>
+      {/* Apple segmented category control (hidden when firm only trades a single asset class) */}
+      {availableCategories.length > 1 && (
+        <LayoutGroup id="eb-instrument-categories">
+          <div
+            role="tablist"
+            aria-label="Instrument category"
+            className="inline-flex w-full items-center rounded-full bg-[var(--eb-bg-fill)] p-1"
+          >
+            {availableCategories.map((cat) => {
+              const active = category === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    haptic.selection();
+                    setCategory(cat.id);
+                  }}
+                  className={cn(
+                    "eb-interactive eb-focus-ring relative z-10 flex h-9 flex-1 items-center justify-center rounded-full px-2 text-[12.5px] font-medium whitespace-nowrap",
+                    active
+                      ? "text-[var(--eb-text-primary)]"
+                      : "text-[var(--eb-text-secondary)] hover:text-[var(--eb-text-primary)]",
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="eb-cat-pill"
+                      transition={
+                        reducedMotion
+                          ? { duration: 0 }
+                          : { duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }
+                      }
+                      className="absolute inset-0 -z-10 rounded-full bg-[var(--eb-bg-elevated)] shadow-[0_1px_4px_rgba(0,0,0,0.28)]"
+                    />
+                  )}
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
+      )}
 
       {/* Single-column 4-row scroll-snap viewport (232px) with bottom fade only */}
       <div
@@ -400,7 +445,7 @@ export function InstrumentPicker({ selected, onChange, onRowPicked }: Instrument
         ) : (
           <div>
             {visible.map((inst, index) => {
-              const microSym = PARENT_TO_MICRO[inst.symbol];
+              const microSym = allowMicro ? PARENT_TO_MICRO[inst.symbol] : undefined;
               const parentSelected = selected.includes(inst.symbol);
               const microSelected = microSym ? selected.includes(microSym) : false;
               const isSelected = parentSelected || microSelected;
@@ -410,7 +455,7 @@ export function InstrumentPicker({ selected, onChange, onRowPicked }: Instrument
               const isHighlighted = index === activeIndex;
               const displayName = CLEAN_DISPLAY_NAMES[inst.symbol] ?? inst.name;
               const prevInst = index > 0 ? visible[index - 1] : null;
-              const prevMicro = prevInst ? PARENT_TO_MICRO[prevInst.symbol] : undefined;
+              const prevMicro = prevInst && allowMicro ? PARENT_TO_MICRO[prevInst.symbol] : undefined;
               const prevSelected = Boolean(
                 prevInst && (selected.includes(prevInst.symbol) || (prevMicro && selected.includes(prevMicro))),
               );

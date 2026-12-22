@@ -227,31 +227,33 @@ export class OrderEngine {
    */
   private applyFill(order: SimOrder, fillPrice: number, time: number): SimTrade[] {
     const trades: SimTrade[] = [];
-    let remaining = order.quantity;
+    const roundQty = (q: number) => Math.round(q * 1e6) / 1e6;
+    const QTY_EPS = 1e-8;
+    let remaining = roundQty(order.quantity);
 
     const opposing = this._openPositions
       .filter(p => p.side !== order.side)
       .sort((a, b) => a.entryTime - b.entryTime);
     for (const pos of opposing) {
-      if (remaining <= 0) break;
-      const closeQty = Math.min(pos.quantity, remaining);
+      if (remaining <= QTY_EPS) break;
+      const closeQty = roundQty(Math.min(pos.quantity, remaining));
       const trade = this.createTrade(pos, fillPrice, time, closeQty);
       trades.push(trade);
       this._closedTrades.push(trade);
-      if (closeQty >= pos.quantity) {
+      if (closeQty >= pos.quantity - QTY_EPS) {
         this._openPositions = this._openPositions.filter(p => p !== pos);
       } else {
-        const remainQty = pos.quantity - closeQty;
+        const remainQty = roundQty(pos.quantity - closeQty);
         const ratio = remainQty / pos.quantity;
         pos.quantity = remainQty;
         pos.mae *= ratio;
         pos.mfe *= ratio;
         pos.unrealizedPnl *= ratio;
       }
-      remaining -= closeQty;
+      remaining = roundQty(remaining - closeQty);
     }
 
-    if (remaining > 0) {
+    if (remaining > QTY_EPS) {
       this._openPositions.push({
         symbol: order.symbol,
         side: order.side,
