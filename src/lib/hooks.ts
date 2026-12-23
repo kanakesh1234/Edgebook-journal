@@ -1,14 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { resolveImageUrl } from "./images";
+import { peekImageUrl, resolveImageUrl } from "./images";
 import { resolveVideoUrl } from "./videos";
 import { dataStore } from "./services/storage";
 
-/** Resolve object URLs for stored image ids (memoized module-level). */
+function readCachedUrls(ids: string[]): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  for (const id of ids) {
+    const hit = peekImageUrl(id);
+    if (hit) out[id] = hit;
+  }
+  return out;
+}
+
+/** Resolve object URLs for stored image ids (memoized module-level, frame-0 sync hit from cache). */
 export function useImageUrls(ids: string[], retryNonce = 0): Record<string, string | null> {
   const key = ids.join("|");
-  const [urls, setUrls] = useState<Record<string, string | null>>({});
+  const [urls, setUrls] = useState<Record<string, string | null>>(() => readCachedUrls(ids));
 
   useEffect(() => {
     let alive = true;
@@ -20,11 +29,14 @@ export function useImageUrls(ids: string[], retryNonce = 0): Record<string, stri
     setUrls((prev) => {
       const next: Record<string, string | null> = {};
       for (const id of list) {
-        if (typeof prev[id] === "string") next[id] = prev[id];
+        const hit = peekImageUrl(id);
+        if (hit) next[id] = hit;
+        else if (typeof prev[id] === "string") next[id] = prev[id];
       }
       return next;
     });
     for (const id of list) {
+      if (peekImageUrl(id)) continue;
       void resolveImageUrl(id, (i) => dataStore.getImage(i)).then((url) => {
         if (!alive) return;
         setUrls((prev) => (prev[id] === url ? prev : { ...prev, [id]: url }));

@@ -8,6 +8,8 @@ import { useApp } from "@/lib/store";
 import { useUi } from "@/lib/ui-store";
 import { formatVideoDuration } from "@/lib/videos";
 import { useImageUrls } from "@/lib/hooks";
+import { prefetchImageUrls } from "@/lib/images";
+import { dataStore } from "@/lib/services/storage";
 import { formatGapShort } from "@/lib/trade-timing";
 import { CheckIcon, ImageIcon, TrendingDownIcon, TrendingUpIcon } from "@/components/ui/icons";
 import { FirmBadge } from "@/components/ui/firm-badge";
@@ -77,6 +79,9 @@ export function EntryCard({
       transition={{ ...SPRING, delay: Math.min(index * 0.025, 0.2) }}
       whileTap={reduce ? undefined : { scale: 0.985 }}
       onClick={activate}
+      onMouseEnter={() => {
+        if (imageIds.length > 0) void prefetchImageUrls(imageIds, (id) => dataStore.getImage(id), 4);
+      }}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
@@ -107,9 +112,11 @@ export function EntryCard({
 
       <div className="relative h-[54px] w-[76px] shrink-0 overflow-hidden rounded-[12px] border border-line-soft bg-canvas">
         {thumb ? (
-          <img src={thumb} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.05]" />
+          <img src={thumb} alt="" decoding="async" draggable={false} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.05]" />
         ) : thumbLoading ? (
-          <div className="h-full w-full animate-pulse bg-raised" />
+          <div className="grid h-full w-full animate-pulse place-items-center bg-gold/[0.07] text-gold/45">
+            <ImageIcon className="h-4 w-4" />
+          </div>
         ) : (
           <div className={cn("grid h-full w-full place-items-center", entry.pnl >= 0 ? "bg-profit/[0.07] text-profit/70" : "bg-loss/[0.07] text-loss/70")}>
             <Dir className="h-5 w-5" />

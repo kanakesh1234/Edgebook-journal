@@ -325,6 +325,8 @@ export async function putFile(
 const FILE_ID_CACHE_TTL_MS = 10 * 60_000;
 const FILE_ID_CACHE_MAX = 2_000;
 const fileIdCache = new Map<string, { id: string; expiresAt: number }>();
+const folderWarmUntil = new Map<string, number>();
+const folderWarmInflight = new Map<string, Promise<void>>();
 
 function fileIdCacheKey(folderId: string, name: string): string {
   return `${folderId}:${name}`;
@@ -353,6 +355,41 @@ function dropCachedFileId(folderId: string, name: string): void {
   fileIdCache.delete(fileIdCacheKey(folderId, name));
 }
 
+/**
+ * Batch-index all file names -> IDs inside a folder in ONE Drive files.list call.
+ * Eliminates N-1 cold-start files.list round-trips when loading many trade chart screenshots.
+ */
+async function warmFolderFileIdCache(accessToken: string, folderId: string): Promise<void> {
+  const now = Date.now();
+  if ((folderWarmUntil.get(folderId) ?? 0) > now) return;
+  const inflight = folderWarmInflight.get(folderId);
+  if (inflight) return inflight;
+  const task = (async () => {
+    try {
+      const clauses = ["trashed = false", `'${folderId}' in parents`];
+      const res = await driveFetch(
+        accessToken,
+        `/files?q=${encodeURIComponent(clauses.join(" and "))}&orderBy=modifiedTime%20desc&fields=files(id,name)&pageSize=500`,
+      );
+      if (!res.ok) return;
+      const json = (await res.json()) as { files?: { id?: string; name?: string }[] };
+      const seen = new Set<string>();
+      for (const f of json.files ?? []) {
+        if (!f.id || !f.name || seen.has(f.name)) continue;
+        seen.add(f.name);
+        setCachedFileId(folderId, f.name, f.id);
+      }
+      folderWarmUntil.set(folderId, Date.now() + FILE_ID_CACHE_TTL_MS);
+    } catch {
+      /* best-effort batch warm; falls back to single query */
+    } finally {
+      folderWarmInflight.delete(folderId);
+    }
+  })();
+  folderWarmInflight.set(folderId, task);
+  return task;
+}
+
 /** Find a file by name inside a folder. Returns null when absent; throws DriveError on API failure. */
 async function findFileId(
   accessToken: string,
@@ -364,6 +401,9 @@ async function findFileId(
   if (!fetchImpl && !bypassCache) {
     const cached = getCachedFileId(folderId, name);
     if (cached) return cached;
+    await warmFolderFileIdCache(accessToken, folderId);
+    const warmed = getCachedFileId(folderId, name);
+    if (warmed) return warmed;
   }
   const clauses = [
     "trashed = false",

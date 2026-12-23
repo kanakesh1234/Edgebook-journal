@@ -5,6 +5,8 @@ import { useRouter, usePathname } from "next/navigation";
 import { motion } from "motion/react";
 import { useApp } from "@/lib/store";
 import { useBootstrap } from "@/lib/bootstrap";
+import { prefetchImageUrls } from "@/lib/images";
+import { dataStore } from "@/lib/services/storage";
 import { LogoMark } from "@/components/landing/logo";
 import { BottomTabs, MobileTopBar, Sidebar, TabletRail } from "@/components/shell/nav";
 import { EntryFormModal } from "@/components/journal/entry-form-modal";
@@ -40,10 +42,26 @@ function Splash() {
 export default function WorkspaceLayout({ children }: { children: React.ReactNode }) {
   useBootstrap();
   const status = useApp((s) => s.status);
+  const entries = useApp((s) => s.entries);
   useMacroCalendar();
   usePropRulesAutoRefresh();
   const router = useRouter();
   const pathname = usePathname();
+
+  // Background-warm recent trade chart thumbnails into IndexedDB + memory so Journal and trade modals paint instantly.
+  useEffect(() => {
+    if (status !== "authenticated" || entries.length === 0) return;
+    const recentIds: string[] = [];
+    for (let i = 0; i < entries.length && recentIds.length < 24; i++) {
+      const firstImg = entries[i]?.images?.[0]?.id;
+      if (firstImg) recentIds.push(firstImg);
+    }
+    if (recentIds.length === 0) return;
+    const timer = window.setTimeout(() => {
+      void prefetchImageUrls(recentIds, (id) => dataStore.getImage(id), 4);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [status, entries]);
 
   // Fullscreen mode for the backtesting workspace and the lesson writer
   const isBacktestingWorkspace = pathname.startsWith("/backtesting/session") || pathname === "/lessons/new";

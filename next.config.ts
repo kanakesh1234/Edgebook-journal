@@ -27,6 +27,18 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [{ source: "/practice/matrix/:path*", destination: "/practice", permanent: false }];
   },
+  async headers() {
+    return [
+      {
+        source: "/firms/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
+        source: "/firm-logos/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

@@ -27,7 +27,7 @@ const SIZE_CLASSES: Record<FirmBadgeSize, string> = {
 export function FirmBadge({
   source,
   size = "sm",
-  eager = false,
+  eager = true,
   className,
 }: {
   source?: ChallengeBadgeSource | null;

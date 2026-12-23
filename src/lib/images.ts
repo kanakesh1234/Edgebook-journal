@@ -130,6 +130,11 @@ export async function prepareLessonImage(file: File): Promise<File> {
 const urlCache = new Map<string, string>();
 const pending = new Map<string, Promise<string | null>>();
 
+/** Synchronous read of an already-resolved object URL so components paint on frame 0 without flashing blank. */
+export function peekImageUrl(id: string): string | undefined {
+  return urlCache.get(id);
+}
+
 /** Resolve (and memoize) an object URL for a stored image id. */
 export function resolveImageUrl(
   id: string,
@@ -152,6 +157,25 @@ export function resolveImageUrl(
     pending.set(id, p);
   }
   return p;
+}
+
+/** Pre-warm image blobs into IndexedDB + memory with bounded concurrency so charts appear instantly. */
+export async function prefetchImageUrls(
+  ids: string[],
+  fetcher: (id: string) => Promise<Blob | undefined>,
+  concurrency = 4,
+): Promise<void> {
+  const queue = Array.from(new Set(ids)).filter((id) => Boolean(id) && !urlCache.has(id));
+  if (queue.length === 0) return;
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+    while (cursor < queue.length) {
+      const id = queue[cursor++];
+      if (!id || urlCache.has(id)) continue;
+      await resolveImageUrl(id, fetcher);
+    }
+  });
+  await Promise.allSettled(workers);
 }
 
 /** Shows a just-picked image instantly from memory, so no screen waits for the Drive upload to read it back. */

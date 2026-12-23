@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { PropFirmMeta } from "@/lib/prop-presets";
+import { FIRM_LOGO_DATA_URI } from "@/lib/firm-logo-data";
 import { cn } from "@/lib/utils";
 
 /** Local official icon paths for firms in PROP_FIRMS (monogram fallback when absent). */
@@ -51,7 +52,7 @@ export function FirmLogo({
   firm,
   fallbackMonogram,
   size = "md",
-  eager = false,
+  eager = true,
   className,
 }: {
   firm?: Pick<PropFirmMeta, "id" | "name" | "monogram" | "accent"> | null;
@@ -61,7 +62,7 @@ export function FirmLogo({
   className?: string;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const src = firm ? FIRM_LOGO_SRC[firm.id] : undefined;
+  const src = firm ? (FIRM_LOGO_DATA_URI[firm.id] ?? FIRM_LOGO_SRC[firm.id]) : undefined;
   const showImage = Boolean(src && failedSrc !== src);
   const monogram = firm?.monogram ?? fallbackMonogram ?? "AC";
 
@@ -76,7 +77,7 @@ export function FirmLogo({
         firm
           ? {
               borderColor: `${firm.accent}55`,
-              backgroundColor: showImage ? undefined : `${firm.accent}12`,
+              backgroundColor: `${firm.accent}18`,
             }
           : undefined
       }
@@ -87,6 +88,7 @@ export function FirmLogo({
           alt={firm ? `${firm.name} logo` : ""}
           loading={eager ? "eager" : "lazy"}
           decoding={eager ? "sync" : "async"}
+          draggable={false}
           onError={() => setFailedSrc(src ?? null)}
           className="h-full w-full object-cover"
         />

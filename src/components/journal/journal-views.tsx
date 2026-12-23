@@ -5,6 +5,8 @@ import type { JournalEntry } from "@/lib/types";
 import { reviewStatusOf } from "@/lib/types";
 import { relativeDayLabel } from "@/lib/format";
 import { useImageUrls } from "@/lib/hooks";
+import { prefetchImageUrls } from "@/lib/images";
+import { dataStore } from "@/lib/services/storage";
 import { useApp } from "@/lib/store";
 import { FirmBadge } from "@/components/ui/firm-badge";
 import { Sym } from "./symbols";
@@ -71,6 +73,9 @@ export const TradeRow = memo(function TradeRow({ entry, showDate, p }: { entry: 
     <button
       type="button" role="listitem"
       onClick={(e) => (p.selectMode ? p.onToggle(entry, e.shiftKey) : p.onOpen(entry))}
+      onMouseEnter={() => {
+        if (entry.images.length > 0) void prefetchImageUrls(entry.images.map((i) => i.id), (id) => dataStore.getImage(id), 4);
+      }}
       onContextMenu={(e) => { e.preventDefault(); p.onContext(entry, e.clientX, e.clientY); }}
       aria-pressed={p.selectMode ? selected : undefined}
       className={cn(
@@ -83,9 +88,11 @@ export const TradeRow = memo(function TradeRow({ entry, showDate, p }: { entry: 
       {p.selectMode ? <SelectDot on={selected} /> : <ReviewMark entry={entry} />}
       <div className="relative h-[42px] w-[62px] shrink-0 overflow-hidden rounded-[9px] bg-ink/[0.05]">
         {thumb.url ? (
-          <img src={thumb.url} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
+          <img src={thumb.url} alt="" decoding="async" draggable={false} className="h-full w-full object-cover" />
         ) : thumb.loading ? (
-          <div className="h-full w-full animate-pulse bg-ink/[0.06]" />
+          <div className="grid h-full w-full animate-pulse place-items-center bg-gold/[0.07] text-gold/45">
+            <Sym name="photo" className="h-3.5 w-3.5" />
+          </div>
         ) : (
           <div className={cn("grid h-full w-full place-items-center", tone(entry.pnl))}>
             <Sym name={entry.direction === "short" ? "arrowDownRight" : "arrowUpRight"} className="h-5 w-5 opacity-70" />
@@ -157,6 +164,9 @@ export const TradeTile = memo(function TradeTile({ entry, showDate, p, anchor }:
     <button
       type="button" role="listitem"
       onClick={(e) => (p.selectMode ? p.onToggle(entry, e.shiftKey) : p.onOpen(entry))}
+      onMouseEnter={() => {
+        if (entry.images.length > 0) void prefetchImageUrls(entry.images.map((i) => i.id), (id) => dataStore.getImage(id), 4);
+      }}
       onContextMenu={(e) => { e.preventDefault(); p.onContext(entry, e.clientX, e.clientY); }}
       aria-pressed={p.selectMode ? selected : undefined}
       id={anchor} className="group flex w-full flex-col items-stretch justify-start self-start scroll-mt-[calc(var(--tb)+56px)] text-left outline-none"
@@ -167,9 +177,11 @@ export const TradeTile = memo(function TradeTile({ entry, showDate, p, anchor }:
         selected && "ring-[3px] ring-gold-strong",
       )}>
         {thumb.url ? (
-          <img src={thumb.url} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
+          <img src={thumb.url} alt="" decoding="async" draggable={false} className="h-full w-full object-cover" />
         ) : thumb.loading ? (
-          <div className="h-full w-full animate-pulse" />
+          <div className="grid h-full w-full animate-pulse place-items-center bg-gold/[0.07] text-gold/45">
+            <Sym name="photo" className="h-5 w-5" />
+          </div>
         ) : (
           <div className={cn("grid h-full w-full place-items-center", tone(entry.pnl))}>
             <Sym name={entry.direction === "short" ? "arrowDownRight" : "arrowUpRight"} className="h-8 w-8 opacity-50" strokeWidth={1.3} />
