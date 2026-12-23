@@ -87,7 +87,7 @@ function ProgressRing() {
         cy="20"
         r="16"
         fill="none"
-        stroke="var(--gold)"
+        stroke="#D8B36A"
         strokeWidth="3"
         strokeLinecap="round"
         strokeDasharray="100.53"
@@ -495,18 +495,18 @@ export function ImageUploader({
           whileTap={reduced ? undefined : { scale: 0.99 }}
           onClick={() => inputRef.current?.click()}
           className={cn(
-            "group relative flex min-h-[220px] w-full flex-col items-center justify-center gap-3.5 rounded-[26px] border border-dashed transition-all duration-250 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/65",
+            "group relative flex min-h-[220px] w-full flex-col items-center justify-center gap-3.5 rounded-[26px] border border-dashed backdrop-blur-xl transition-all duration-250 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/65",
             dragging
-              ? "border-gold/70 bg-gold/[0.08]"
-              : "border-line-strong bg-raised hover:border-gold/50 hover:bg-overlay/60",
+              ? "border-gold/70 bg-gold/[0.09] shadow-[0_18px_40px_-20px_color-mix(in_srgb,var(--gold)_35%,transparent),inset_0_1px_0_var(--edge-top)]"
+              : "border-line-strong/85 bg-surface/85 shadow-[inset_0_1px_0_var(--edge-top)] hover:border-gold/45 hover:bg-well dark:border-white/[0.12] dark:bg-white/[0.03] dark:hover:border-gold/35 dark:hover:bg-white/[0.05]",
           )}
         >
           <span
             className={cn(
               "grid h-14 w-14 place-items-center rounded-[18px] border transition-transform duration-250 group-hover:scale-105",
               dragging
-                ? "border-gold/45 bg-gold/[0.18] text-gold-deep dark:text-gold"
-                : "border-line bg-surface text-gold-deep dark:text-gold",
+                ? "border-gold/50 bg-gold/[0.2] text-gold-deep dark:text-gold"
+                : "border-gold/35 bg-gold/[0.13] text-gold-deep shadow-[inset_0_1px_0_var(--edge-top)] dark:text-gold",
             )}
           >
             <ImageIcon className="h-6 w-6" />
@@ -515,7 +515,7 @@ export function ImageUploader({
             <span className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
               {dragging ? "Drop to attach" : "Add chart"}
             </span>
-            <kbd className="rounded-md border border-line bg-surface px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted">
+            <kbd className="rounded-md border border-line bg-raised px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted">
               {pasteKey}
             </kbd>
           </div>
@@ -575,12 +575,12 @@ export function ImageUploader({
                   exit={{ opacity: 0, scale: 0.88 }}
                   transition={{ type: "spring", stiffness: 320, damping: 26 }}
                   className={cn(
-                    "group relative flex flex-col overflow-hidden rounded-[22px] border bg-raised shadow-panel outline-none transition-[border-color,box-shadow] focus-visible:ring-2 focus-visible:ring-gold/70",
-                    isOver ? "border-gold/70 ring-2 ring-gold/35" : "border-line",
+                    "group relative flex flex-col overflow-hidden rounded-[22px] border bg-surface shadow-[0_14px_30px_-18px_rgba(38,34,26,0.22),inset_0_1px_0_var(--edge-top)] outline-none transition-[border-color,box-shadow] focus-visible:ring-2 focus-visible:ring-gold/70 dark:bg-raised dark:shadow-[0_14px_30px_-18px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)]",
+                    isOver ? "border-gold/70 ring-2 ring-gold/35" : "border-line dark:border-white/[0.09]",
                     items.length > 1 && "cursor-grab active:cursor-grabbing",
                   )}
                 >
-                  <div className="relative aspect-[16/10] w-full overflow-hidden bg-black/40">
+                  <div className="relative aspect-[16/10] w-full overflow-hidden bg-canvas/80 dark:bg-black/40">
                     {url ? (
                       <button
                         type="button"
@@ -609,7 +609,7 @@ export function ImageUploader({
                           removeAt(item.meta.id);
                         }}
                         aria-label={`Remove chart ${idx + 1}`}
-                        className="pointer-events-auto grid h-8 w-8 place-items-center rounded-full border border-line-strong bg-canvas/75 text-ink shadow-sm backdrop-blur-xl transition-all hover:bg-loss hover:text-white active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/80"
+                        className="pointer-events-auto grid h-8 w-8 place-items-center rounded-full border border-white/[0.16] bg-black/55 text-white/90 shadow-[0_4px_12px_rgba(0,0,0,0.4)] backdrop-blur-xl transition-all hover:bg-loss/85 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
                       >
                         <XIcon className="h-3.5 w-3.5" />
                       </button>
@@ -618,7 +618,7 @@ export function ImageUploader({
 
                   {/* Inline chart caption */}
                   <div
-                    className="border-t border-white/[0.06] bg-white/[0.02] px-3 py-2"
+                    className="border-t border-line-soft bg-well/60 px-3 py-2 dark:border-white/[0.06] dark:bg-white/[0.02]"
                     onClick={(e) => e.stopPropagation()}
                     onMouseDown={(e) => e.stopPropagation()}
                   >
@@ -629,7 +629,7 @@ export function ImageUploader({
                       placeholder="Caption…"
                       maxLength={120}
                       aria-label={`Caption for chart ${idx + 1}`}
-                      className="w-full bg-transparent text-[12.5px] text-ink outline-none placeholder:text-faint/55"
+                      className="w-full bg-transparent text-[12.5px] text-ink outline-none placeholder:text-faint/65"
                     />
                   </div>
                 </motion.div>
@@ -644,7 +644,7 @@ export function ImageUploader({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.9 }}
                 transition={{ type: "spring", stiffness: 320, damping: 26 }}
-                className="relative aspect-[16/10] overflow-hidden rounded-[22px] border border-gold/45 bg-raised"
+                className="relative aspect-[16/10] overflow-hidden rounded-[22px] border border-gold/45 bg-surface dark:bg-raised"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={pend.preview} alt="" className="h-full w-full object-cover opacity-65 blur-[1px]" draggable={false} />
@@ -662,13 +662,13 @@ export function ImageUploader({
                 whileTap={reduced ? undefined : { scale: 0.98 }}
                 onClick={() => inputRef.current?.click()}
                 className={cn(
-                  "group flex aspect-[16/10] flex-col items-center justify-center gap-2 rounded-[22px] border border-dashed transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/65",
+                  "group flex aspect-[16/10] flex-col items-center justify-center gap-2 rounded-[22px] border border-dashed backdrop-blur-xl transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/65",
                   dragging
-                    ? "border-gold/70 bg-gold/[0.08]"
-                    : "border-line-strong bg-raised hover:border-gold/50 hover:bg-overlay/60",
+                    ? "border-gold/70 bg-gold/[0.09]"
+                    : "border-line-strong/80 bg-surface/75 hover:border-gold/45 hover:bg-well dark:border-white/[0.12] dark:bg-white/[0.025] dark:hover:border-gold/35 dark:hover:bg-white/[0.045]",
                 )}
               >
-                <span className="grid h-10 w-10 place-items-center rounded-[13px] border border-line bg-surface text-muted transition-colors group-hover:border-gold/45 group-hover:bg-gold/[0.14] group-hover:text-gold-deep dark:group-hover:text-gold">
+                <span className="grid h-10 w-10 place-items-center rounded-[13px] border border-line bg-well text-muted transition-colors group-hover:border-gold/40 group-hover:bg-gold/[0.14] group-hover:text-gold-deep dark:group-hover:text-gold">
                   <PlusIcon className="h-4 w-4" />
                 </span>
                 <span className="text-[12.5px] font-medium text-muted group-hover:text-ink">Add chart</span>

@@ -47,12 +47,15 @@ function toMinutes(hhmm: string): number | null {
   return h * 60 + min;
 }
 
-export function holdMinutes(e: Pick<JournalEntry, "entryTime" | "exitTime">): number | null {
+export function holdMinutes(e: Pick<JournalEntry, "entryTime" | "exitTime"> & { holdMinutes?: number | null }): number | null {
+  if (typeof e.holdMinutes === "number" && Number.isFinite(e.holdMinutes) && e.holdMinutes >= 0) {
+    return e.holdMinutes;
+  }
   if (!e.entryTime || !e.exitTime) return null;
   const a = toMinutes(e.entryTime);
   const b = toMinutes(e.exitTime);
   if (a == null || b == null) return null;
-  return Math.max(0, b - a);
+  return b >= a ? b - a : 1440 - a + b;
 }
 
 function median(values: number[]): number | null {

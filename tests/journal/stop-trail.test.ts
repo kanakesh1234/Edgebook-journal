@@ -379,10 +379,15 @@ assert.deepEqual(formatHoldDurationMs(10_000, 190_000), { minutes: 3, label: "3m
 assert.deepEqual(formatHoldDurationMs(0, 5_400_000), { minutes: 90, label: "1h 30m" });
 
 const planFlowFile = fs.readFileSync(path.resolve("src/components/journal/plan-trade-flow.tsx"), "utf8");
+const logTradeStepFile = fs.readFileSync(path.resolve("src/components/journal/log-review/LogTradeStep.tsx"), "utf8");
 const flowUiFile = fs.readFileSync(path.resolve("src/components/journal/flow-ui.tsx"), "utf8");
 assert.ok(!planFlowFile.includes('id="flow-pnl"\n                          autoFocus'), "#flow-pnl must not autofocus on Step 4");
 assert.ok(!planFlowFile.includes('"09:30"'), "plan-trade-flow must never contain hardcoded 09:30 default");
-assert.ok(planFlowFile.includes('id="flow-exit-price"') && planFlowFile.includes('placeholder="—"'), "exit price must use — placeholder, never 0.00");
+assert.ok(
+  (planFlowFile.includes('id="flow-exit-price"') && planFlowFile.includes('placeholder="—"')) ||
+    (logTradeStepFile.includes('id="flow-exit-price"') && logTradeStepFile.includes('placeholder="—"')),
+  "exit price must use — placeholder, never 0.00",
+);
 assert.ok(flowUiFile.includes("{!value && (") && flowUiFile.includes("—"), "TimeField must render — when exit timestamp is empty");
 
 // 19. Step 4 closed-session lifecycle: justClosed + 5 flat polls preserve exit; new journal starts blank; new open trade overrides

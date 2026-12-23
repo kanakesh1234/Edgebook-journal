@@ -104,7 +104,7 @@ export function Modal({ open, onClose, title, description, size = "md", children
             variants={{ hidden: { opacity: 0 }, visible: { opacity: 1 } }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             onClick={onClose}
-            className="absolute inset-0 cursor-default bg-black/70 backdrop-blur-[10px]"
+            className="absolute inset-0 cursor-default bg-[var(--scrim)] backdrop-blur-[10px]"
           />
 
           {/* Panel */}
@@ -121,8 +121,8 @@ export function Modal({ open, onClose, title, description, size = "md", children
             transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             style={keyboardInset > 0 ? { maxHeight: `calc(100dvh - ${keyboardInset}px - 1rem)` } : undefined}
             className={cn(
-              "relative flex max-h-[92dvh] w-full flex-col overflow-hidden bg-surface/88 backdrop-blur-[40px] backdrop-saturate-[180%] outline-none dark:bg-[#1C1C1E]/[0.72]",
-              "shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_32px_90px_-18px_rgba(0,0,0,0.42)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_36px_96px_-16px_rgba(0,0,0,0.82)]",
+              "relative flex max-h-[92dvh] w-full flex-col overflow-hidden bg-surface outline-none dark:bg-surface/92 dark:backdrop-blur-[40px] dark:backdrop-saturate-[180%]",
+              "border border-line shadow-[0_24px_64px_-24px_rgba(48,40,24,0.28)] dark:border-white/[0.08] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_36px_96px_-16px_rgba(0,0,0,0.82)]",
               "rounded-t-[28px] pb-[var(--safe-bottom)] sm:rounded-[28px] sm:pb-0",
               sizes[size],
             )}

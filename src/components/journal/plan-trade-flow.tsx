@@ -59,20 +59,6 @@ import {
   subscribeEmbedTvSnapshot,
 } from "@/lib/embed-bridge";
 import {
-  LIVE_SYNC_CHANNEL,
-  flushQueuedLiveEnvelopes,
-  mergeLiveDraftEnvelope,
-  publishLiveDraftEnvelope,
-  readStoredLiveEnvelope,
-  resolvePendingOnBlur,
-  valuesEqual,
-  type FieldConflict,
-  type LiveDraftEnvelope,
-  type LivePlanFieldKey,
-  type LivePlanFieldMap,
-  type PendingRemoteField,
-} from "@/lib/live-plan-sync";
-import {
   formatHoldDurationMs,
   inferExitReason,
   mergeTvStopHistory,
@@ -84,17 +70,14 @@ import {
   summarizeStopTrail,
   type TradingViewSnapshot,
 } from "@/lib/stop-trail";
-import { PeakProfitLinkCard, StopTrailInteractive } from "./stop-trail-card";
-import {
-  computeTradeLifecycleMetrics,
-  mergeLifecycleEvents,
-  mergePriceSamples,
-  type PriceSample,
-  type TradeLifecycleEvent,
-} from "@/lib/trade-lifecycle";
+import { computePartialsNetPnl } from "@/lib/partial-exits";
 import { toast } from "@/components/ui/toast";
 import { ImageUploader, type UploadItem } from "./image-uploader";
-import { AutopsyBody, useAutopsy } from "./autopsy";
+import { useAutopsy, type ReviewFieldKey } from "./autopsy";
+import { LogTradeStep } from "./log-review/LogTradeStep";
+import { SegmentedControl } from "@/components/ui/apple";
+import { ReviewStep } from "./log-review/ReviewStep";
+import { LrActionButton } from "./log-review/LrActionButton";
 import { RiskMeter } from "./risk-meter";
 import { WinOddsCard } from "./win-odds-card";
 import { WinOddsRing } from "./win-odds-ring";
@@ -104,45 +87,31 @@ import type { InterventionAction, PlanSnapshot } from "@/lib/minato/plan-interve
 import { PlanIntervention } from "./plan-intervention";
 import { usePlanIntervention } from "./use-plan-intervention";
 import { useMacroCalendar } from "./use-macro-calendar";
-import { getMacroEventsForDate } from "@/lib/macro-news";
+import { getMacroEventsForDate, groupMacroEventsByTime, type MacroTimeGroup } from "@/lib/macro-news";
 import {
   detectNyKillZone,
+  findPreviousDayPlan,
 } from "@/lib/trade-timing";
 import { useMinatoReminders } from "@/lib/minato/reminders";
 import { ruleStats, statFor } from "@/lib/rule-stats";
 import { MISTAKE_CATEGORIES } from "@/lib/mistakes";
 import {
-  BinaryChoice,
   CheckRow,
   Collapse,
-  Stepper,
   ChoiceCard,
-  Disclosure,
+  GlassCard,
   Hint,
   IconCheck,
-  Label,
   PrimaryButton,
   QuietButton,
   Segmented,
-  Reveal,
   SheetFrame,
   StepTitle,
   StepTransition,
-  TextBox,
   useIsDesktop,
   type Rail,
-  GlyphArrowIn,
-  GlyphArrowOut,
-  GlyphStop,
-  GlyphTarget,
   IconTile,
-  StatStrip,
 } from "./flow-ui";
-import {
-  ExecutionPriceCard,
-  LivePnlHero,
-  computeAutoPnl,
-} from "./trade-execution-fields";
 
 /**
  * PLAN & RECORD — calm, continuous ritual with offline-first browser caching.
@@ -161,11 +130,6 @@ const RAIL_LABEL: Record<StepId, string> = {
   done: "Done",
 };
 
-const IconPlus = () => (
-  <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
-    <path d="M12 5v14M5 12h14" />
-  </svg>
-);
 const GlyphCamera = () => (
   <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.3-1.8a1.5 1.5 0 0 1 1.2-.6h2a1.5 1.5 0 0 1 1.2.6L15.5 6h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-9Z" />
@@ -173,6 +137,7 @@ const GlyphCamera = () => (
   </svg>
 );
 
+const MONO_TILE = "bg-ink/[0.07] !text-ink dark:bg-white/[0.08] dark:!text-white/85";
 const stripAutoThesis = (raw?: string | null) => (!raw || /^Daily Bias:\s/i.test(raw.trim()) ? "" : raw);
 
 const cleanNumber = (v: string) => v.replace(/[^\d.\-−]/g, "").replace("−", "-");
@@ -188,17 +153,144 @@ const parsePrice = (v: string): number | null => {
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
 };
+const formatPriceOnBlur = (v: string): string => {
+  const n = parsePrice(v);
+  if (n === null) return "";
+  const raw = v.trim();
+  if (raw.includes(".")) {
+    const decimals = raw.split(".")[1]?.length ?? 0;
+    if (decimals > 2) return String(Number(n.toFixed(5)));
+  }
+  return n.toFixed(2);
+};
 const fmtPts = (n: number) => String(Math.round(n * 100) / 100);
 const minutesBetween = (a: string, b: string): number | null => {
   const m = (t: string) => {
-    const x = /^(\d{2}):(\d{2})/.exec(t);
+    const x = /^(\d{1,2}):(\d{2})/.exec(t.trim());
     return x ? Number(x[1]) * 60 + Number(x[2]) : null;
   };
   const s1 = m(a),
     s2 = m(b);
-  return s1 === null || s2 === null || s2 < s1 ? null : s2 - s1;
+  if (s1 === null || s2 === null) return null;
+  return s2 >= s1 ? s2 - s1 : 1440 - s1 + s2;
 };
 const fmtHeld = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ""}`);
+
+const impactDotTone = (impact: string | undefined) => {
+  const norm = (impact ?? "").toLowerCase();
+  if (norm === "high") return "bg-loss";
+  if (norm === "medium") return "bg-gold-strong";
+  return "bg-amber-300/80";
+};
+
+/** Minimal horizontally scrollable news strip with grouped same-time pills + Liquid Glass popover. */
+function CompactNewsStrip({ groups }: { groups: MacroTimeGroup[] }) {
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!openKey) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpenKey(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenKey(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [openKey]);
+
+  if (groups.length === 0) return null;
+  const activeGroup = openKey ? groups.find((g) => g.time === openKey) ?? null : null;
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <div
+        role="region"
+        aria-label="Macro events"
+        className="flex items-center gap-2 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {groups.map((g) => {
+          const groupKey = g.time || "all-day";
+          const isOpen = openKey === groupKey;
+          const single = g.events.length === 1 ? g.events[0]! : null;
+          const label = single
+            ? `${single.currency ? `${single.currency} ` : ""}${single.name}`
+            : `${g.events.length} events`;
+          return (
+            <button
+              key={groupKey}
+              type="button"
+              aria-expanded={isOpen}
+              onClick={() => {
+                haptic.selection();
+                setOpenKey((cur) => (cur === groupKey ? null : groupKey));
+              }}
+              className={cn(
+                "inline-flex min-h-9 shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[12px] font-medium leading-none backdrop-blur-xl transition-all duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50",
+                isOpen
+                  ? "border-gold/45 bg-gold/[0.1] text-ink"
+                  : "border-line bg-well text-ink/90 hover:border-line-strong hover:bg-well-hover",
+              )}
+            >
+              <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", impactDotTone(g.impact))} aria-hidden />
+              <span className="max-w-[14rem] truncate">{label}</span>
+              {g.time && g.time !== "all-day" && (
+                <>
+                  <span className="text-faint/60" aria-hidden>·</span>
+                  <span className="tabular-nums text-muted">{g.time}</span>
+                </>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <AnimatePresence>
+        {activeGroup && (
+          <motion.div
+            initial={{ opacity: 0, y: -4, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            role="dialog"
+            aria-label="Scheduled macro events"
+            className="mt-2 overflow-hidden rounded-[18px] border border-line-strong bg-surface/95 p-3 shadow-[0_18px_40px_-14px_rgba(24,18,8,0.18),inset_0_1px_0_var(--edge-top)] dark:shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_var(--edge-top)] backdrop-blur-2xl"
+          >
+            <div className="mb-2 flex items-center justify-between px-1">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-faint">
+                {activeGroup.time && activeGroup.time !== "all-day" ? `${activeGroup.time} NY` : "All day"}
+              </span>
+              <span className="text-[11px] tabular-nums text-faint">
+                {activeGroup.events.length} {activeGroup.events.length === 1 ? "event" : "events"}
+              </span>
+            </div>
+            <ul className="divide-y divide-line/60">
+              {activeGroup.events.map((ev) => (
+                <li key={ev.id} className="flex items-center justify-between gap-3 px-1 py-2 text-[12.5px]">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", impactDotTone(ev.impact))} aria-hidden />
+                    {ev.currency && <span className="shrink-0 font-semibold text-muted">{ev.currency}</span>}
+                    <span className="truncate text-ink">{ev.name}</span>
+                  </span>
+                  {ev.forecast && (
+                    <span className="shrink-0 tabular-nums text-[11.5px] text-faint">{ev.forecast}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
 
 const DEFAULT_SYNC_STATUS = { phase: "synced" as SyncPhase, message: null, pendingCount: 0, lastSyncedAt: null };
 const getSyncSnapshotServer = () => DEFAULT_SYNC_STATUS;
@@ -234,6 +326,15 @@ export function PlanTradeFlow({
   const [dir, setDir] = useState<1 | -1>(1);
   const [resetSeq, setResetSeq] = useState(0);
   const [restoredFromCache, setRestoredFromCache] = useState(false);
+  const [copiedYesterday, setCopiedYesterday] = useState(false);
+  const [pnlPulseSeq, setPnlPulseSeq] = useState(0);
+  const [dirPulseSeq, setDirPulseSeq] = useState(0);
+  const [reviewHighlight, setReviewHighlight] = useState<{ field: ReviewFieldKey | null; seq: number }>({ field: null, seq: 0 });
+  const [tvSnapshot, setTvSnapshot] = useState<TradingViewSnapshot | null>(null);
+  const [brokerSource, setBrokerSource] = useState<"tradingview" | "vest" | undefined>(undefined);
+  const [brokerFees, setBrokerFees] = useState<number | null>(null);
+  const [railMenuOpen, setRailMenuOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const carriedPlanRef = useRef(false);
   const discardingRef = useRef(false);
   const draftSaveTimerRef = useRef<number | null>(null);
@@ -243,6 +344,10 @@ export function PlanTradeFlow({
   // Discipline gate: planning a 2nd (or later) trade after a loss stops at the plan until it is acknowledged.
   const today = todayKey();
   const todaysPlan = dailyPlans[today] ?? null;
+  const previousDayPlan = useMemo(
+    () => (todaysPlan ? null : findPreviousDayPlan(today, dailyPlans, plans)),
+    [today, todaysPlan, dailyPlans, plans],
+  );
   const lossesToday = useMemo(() => entries.filter((e) => e.date === today && e.pnl < 0).length, [entries, today]);
   const [lockChecked, setLockChecked] = useState(false);
   const [lockAck, setLockAck] = useState(false);
@@ -288,6 +393,7 @@ export function PlanTradeFlow({
   const [rr, setRr] = useState("");
   const [entryTime, setEntryTime] = useState("");
   const [exitTime, setExitTime] = useState("");
+  const [manualHoldMin, setManualHoldMin] = useState("");
   const [entryPrice, setEntryPrice] = useState("");
   const [exitPrice, setExitPrice] = useState("");
   const [entryAt, setEntryAt] = useState<number | null>(null);
@@ -299,10 +405,6 @@ export function PlanTradeFlow({
   const [stopLoss, setStopLoss] = useState("");
   const [takeProfit, setTakeProfit] = useState("");
   const [stopAdjustments, setStopAdjustments] = useState<StopAdjustment[]>([]);
-  const [tradeEvents, setTradeEvents] = useState<TradeLifecycleEvent[]>([]);
-  const [pricePath, setPricePath] = useState<PriceSample[]>([]);
-  const [postExitPath, setPostExitPath] = useState<PriceSample[]>([]);
-  const [postExitWindowMinutes, setPostExitWindowMinutes] = useState<number>(30);
   const [maxProfit, setMaxProfit] = useState("");
   const [maxProfitPrice, setMaxProfitPrice] = useState("");
   const [maxProfitAt, setMaxProfitAt] = useState<number | null>(null);
@@ -313,10 +415,10 @@ export function PlanTradeFlow({
   const [exitLinkedStopId, setExitLinkedStopId] = useState<string | null>(null);
   const [profitLeftReasonKey, setProfitLeftReasonKey] = useState<ProfitLeftReason | null>(null);
   const [profitLeftReason, setProfitLeftReason] = useState("");
-  const [levelsOpen, setLevelsOpen] = useState(false);
   const [quantity, setQuantity] = useState("1");
-  const [pnlDone, setPnlDone] = useState(false);
+  const [pnlManualOverride, setPnlManualOverride] = useState(false);
   const pnlEditedManuallyRef = useRef(false);
+  const pnlSignManuallySetRef = useRef(false);
   const manualFieldEditsRef = useRef<{
     instrument?: boolean;
     direction?: boolean;
@@ -339,6 +441,7 @@ export function PlanTradeFlow({
   createdIdRef.current = createdId;
   const [images, setImages] = useState<UploadItem[]>([]);
   const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const autopsy = useAutopsy(createdId, open && createdId !== null);
@@ -352,6 +455,18 @@ export function PlanTradeFlow({
   const history = useMemo(() => ruleStats(plans, entries), [plans, entries]);
 
   const finalInstrument = instrument.trim().toUpperCase() || DEFAULT_INSTRUMENT;
+  const suggestedInstruments = useMemo(() => {
+    const seen = new Set<string>([DEFAULT_INSTRUMENT]);
+    const list = [DEFAULT_INSTRUMENT];
+    for (const e of entries) {
+      const raw = e.instrument?.trim().toUpperCase();
+      if (!raw || raw === "—" || seen.has(raw)) continue;
+      seen.add(raw);
+      list.push(raw);
+      if (list.length >= 4) break;
+    }
+    return list;
+  }, [entries]);
 
   const hasBiasInput = useMemo(() => hasDailyBiasContent(dailyBias.current), [dailyBias.current]);
   const effectiveThesis = useMemo(
@@ -369,6 +484,10 @@ export function PlanTradeFlow({
   const tradeDateHighImpactMacro = useMemo(
     () => getMacroEventsForDate(macroCalendar.events, tradeDate, finalInstrument, false),
     [macroCalendar.events, tradeDate, finalInstrument],
+  );
+  const groupedTradeNews = useMemo(
+    () => groupMacroEventsByTime(tradeDateHighImpactMacro),
+    [tradeDateHighImpactMacro],
   );
   const autoPlanNewsEvents = useMemo(
     () =>
@@ -526,6 +645,8 @@ export function PlanTradeFlow({
     setRr("");
     setEntryTime("");
     setExitTime("");
+    setManualHoldMin("");
+    setReviewHighlight({ field: null, seq: 0 });
     setEntryAt(null);
     setClosedAt(null);
     setPartialExits([]);
@@ -533,7 +654,7 @@ export function PlanTradeFlow({
     setRealizedPnl(null);
     setUnrealizedPnl(null);
     setQuantity("1");
-    setPnlDone(false);
+    setPnlManualOverride(false);
     pnlEditedManuallyRef.current = false;
     manualFieldEditsRef.current = {};
     activeTvTradeKeyRef.current = null;
@@ -542,15 +663,14 @@ export function PlanTradeFlow({
     brokerTradeIdRef.current = null;
     brokerSourceRef.current = undefined;
     brokerFeesRef.current = null;
+    setTvSnapshot(null);
+    setBrokerSource(undefined);
+    setBrokerFees(null);
     setEntryPrice("");
     setExitPrice("");
     setStopLoss("");
     setTakeProfit("");
     setStopAdjustments([]);
-    setTradeEvents([]);
-    setPricePath([]);
-    setPostExitPath([]);
-    setPostExitWindowMinutes(30);
     setMaxProfit("");
     setMaxProfitPrice("");
     setMaxProfitAt(null);
@@ -561,13 +681,13 @@ export function PlanTradeFlow({
     setExitLinkedStopId(null);
     setProfitLeftReasonKey(null);
     setProfitLeftReason("");
-    setLevelsOpen(false);
     setImportRows(null);
     setImportError(null);
     setCreatedId(null);
     imagesRef.current = [];
     setImages([]);
     setSaving(false);
+    setJustSaved(false);
     setSaveError(null);
     planIdRef.current = null;
     planCreatedAtRef.current = null;
@@ -645,6 +765,7 @@ export function PlanTradeFlow({
   useEffect(() => {
     if (!open) return;
     discardingRef.current = false;
+    setCopiedYesterday(false);
     const cached = loadPlanDraftCache(todayKey());
     if (cached) {
       const validStep: StepId =
@@ -679,6 +800,7 @@ export function PlanTradeFlow({
       setEntryAt(null);
       setClosedAt(null);
       setPartialExits([]);
+      setPnlManualOverride(false);
       setLinkedHedges([]);
       setRealizedPnl(null);
       setUnrealizedPnl(null);
@@ -697,23 +819,11 @@ export function PlanTradeFlow({
       setExitLinkedStopId(cached.exitLinkedStopId ?? null);
       setProfitLeftReasonKey(cached.profitLeftReasonKey ?? null);
       setProfitLeftReason(cached.profitLeftReason ?? "");
-      setLevelsOpen(
-        Boolean(
-          cached.entryPrice ||
-            cached.exitPrice ||
-            cached.stopLoss ||
-            cached.takeProfit ||
-            cached.maxProfit ||
-            cached.maxLoss ||
-            cached.stopAdjustments?.length ||
-            cached.profitLeftReasonKey,
-        ),
-      );
       setQuantity(cached.quantity || "1");
-      setPnlDone(Boolean(cached.pnl));
       setImages((cached.images ?? []).map((meta) => ({ meta, blob: null })));
       setCreatedId(null);
       setSaving(false);
+      setJustSaved(false);
       setSaveError(null);
       setRestoredFromCache(true);
       return;
@@ -851,6 +961,9 @@ export function PlanTradeFlow({
       brokerTradeIdRef.current = null;
       brokerSourceRef.current = undefined;
       brokerFeesRef.current = null;
+      setTvSnapshot(null);
+      setBrokerSource(undefined);
+      setBrokerFees(null);
       if (shouldApplyLiveFieldUpdate({ activeElementId: activeElId, fieldId: "flow-pnl", editedManually: pnlEditedManuallyRef.current })) {
         setPnl("");
       }
@@ -894,9 +1007,6 @@ export function PlanTradeFlow({
       setMaxLossPrice("");
       setMaxLossAt(null);
       setStopAdjustments((prev) => prev.filter((a) => a.source !== "tradingview"));
-      setTradeEvents([]);
-      setPricePath([]);
-      setPostExitPath([]);
       return;
     }
 
@@ -921,9 +1031,6 @@ export function PlanTradeFlow({
       setStopLoss("");
       setTakeProfit("");
       setStopAdjustments([]);
-      setTradeEvents([]);
-      setPricePath([]);
-      setPostExitPath([]);
       setMaxProfit("");
       setMaxProfitPrice("");
       setMaxProfitAt(null);
@@ -937,9 +1044,16 @@ export function PlanTradeFlow({
     }
     if (nextTradeKey) activeTvTradeKeyRef.current = nextTradeKey;
     if (isCurrentSessionClose) closedSessionTradeRef.current = true;
+    setTvSnapshot(snap);
     if (resolved.brokerTradeId) brokerTradeIdRef.current = resolved.brokerTradeId;
-    if (resolved.brokerSource) brokerSourceRef.current = resolved.brokerSource;
-    if (resolved.fees != null) brokerFeesRef.current = resolved.fees;
+    if (resolved.brokerSource) {
+      brokerSourceRef.current = resolved.brokerSource;
+      setBrokerSource(resolved.brokerSource);
+    }
+    if (resolved.fees != null) {
+      brokerFeesRef.current = resolved.fees;
+      setBrokerFees(resolved.fees);
+    }
 
     const cur = tvSyncStateRef.current;
     if (force) {
@@ -1027,18 +1141,6 @@ export function PlanTradeFlow({
         }),
       );
     }
-    if (resolved.tradeEvents.length > 0) {
-      setTradeEvents((prev) => mergeLifecycleEvents(prev, resolved.tradeEvents));
-    }
-    if (resolved.pricePath.length > 0) {
-      setPricePath((prev) => mergePriceSamples(prev, resolved.pricePath));
-    }
-    if (resolved.postExitPath.length > 0) {
-      setPostExitPath((prev) => mergePriceSamples(prev, resolved.postExitPath));
-    }
-    if (resolved.postExitWindowMinutes != null) {
-      setPostExitWindowMinutes(resolved.postExitWindowMinutes);
-    }
     if (resolved.exitPrice !== null && (force || !ed.exitReason)) {
       const inferred = inferExitReason({
         exitPrice: resolved.exitPrice,
@@ -1084,330 +1186,12 @@ export function PlanTradeFlow({
       if (forced) pendingForceSyncRef.current = false;
       applyTvSnapshotToFields(snap, { force: forced });
       if (forced) {
-        if (isSessionTrade) toast.success("Synced from TradingView");
-        else if (action !== "preserve-closed") toast.info("No active trade on TradingView");
+        const brokerLabel = (snap.brokerSource ?? brokerSourceRef.current) === "vest" ? "Vest Markets" : "TradingView";
+        if (isSessionTrade) toast.success(`Synced from ${brokerLabel}`);
+        else if (action !== "preserve-closed") toast.info(`No active trade on ${brokerLabel}`);
       }
     });
   }, [embedded, open, step]);
-
-  /* ---------------- two-way live auto-sync (Plan & Record <-> Quick Plan overlay) ---------------- */
-  const liveSourceIdRef = useRef<string>(uid(embedded ? "qp" : "site"));
-  const liveRevRef = useRef<number>(0);
-  const fieldTimestampsRef = useRef<Partial<Record<LivePlanFieldKey, number>>>({});
-  const fieldWritersRef = useRef<Partial<Record<LivePlanFieldKey, string>>>({});
-  const focusedFieldRef = useRef<LivePlanFieldKey | null>(null);
-  const pendingRemoteRef = useRef<Partial<Record<LivePlanFieldKey, PendingRemoteField>>>({});
-  const prevFieldsRef = useRef<LivePlanFieldMap | null>(null);
-  const applyingRemoteRef = useRef<boolean>(false);
-  const livePublishTimerRef = useRef<number | null>(null);
-  const [activeConflicts, setActiveConflicts] = useState<FieldConflict[]>([]);
-  const [offlinePendingCount, setOfflinePendingCount] = useState<number>(0);
-
-  const liveFieldsSnapshot = useMemo<LivePlanFieldMap>(
-    () => ({
-      thesis,
-      dailyBias,
-      setupQuality,
-      emotion,
-      emotionReason,
-      watch,
-      instrument,
-      draw,
-      playbookId,
-      ruleStates,
-      pnl,
-      direction,
-      tradeDate,
-      rr,
-      entryTime,
-      exitTime,
-      entryPrice,
-      exitPrice,
-      stopLoss,
-      takeProfit,
-      quantity,
-      maxProfit,
-      maxLoss,
-      exitReason,
-      profitLeftReasonKey,
-      profitLeftReason,
-    }),
-    [
-      thesis,
-      dailyBias,
-      setupQuality,
-      emotion,
-      emotionReason,
-      watch,
-      instrument,
-      draw,
-      playbookId,
-      ruleStates,
-      pnl,
-      direction,
-      tradeDate,
-      rr,
-      entryTime,
-      exitTime,
-      entryPrice,
-      exitPrice,
-      stopLoss,
-      takeProfit,
-      quantity,
-      maxProfit,
-      maxLoss,
-      exitReason,
-      profitLeftReasonKey,
-      profitLeftReason,
-    ],
-  );
-  const liveFieldsRef = useRef<LivePlanFieldMap>(liveFieldsSnapshot);
-  liveFieldsRef.current = liveFieldsSnapshot;
-
-  const applyLiveFieldPatch = (patch: Partial<LivePlanFieldMap>) => {
-    const keys = Object.keys(patch) as LivePlanFieldKey[];
-    if (keys.length === 0) return;
-    applyingRemoteRef.current = true;
-    for (const k of keys) {
-      const v = patch[k];
-      switch (k) {
-        case "thesis": setThesis(String(v ?? "")); break;
-        case "dailyBias": if (v) setDailyBias(v as DailyBiasAnalysis); break;
-        case "setupQuality": setSetupQuality((v as SetupQuality | null) ?? null); break;
-        case "emotion": setEmotion((v as (typeof PLAN_EMOTIONS)[number] | "") ?? ""); break;
-        case "emotionReason": setEmotionReason(String(v ?? "")); break;
-        case "watch": if (Array.isArray(v)) setWatch(v as string[]); break;
-        case "instrument": setInstrument(String(v ?? DEFAULT_INSTRUMENT)); break;
-        case "draw": setDraw(String(v ?? "")); break;
-        case "playbookId": setPlaybookId(String(v ?? "")); break;
-        case "ruleStates": if (v && typeof v === "object") setRuleStates(v as Record<string, PlanRuleState>); break;
-        case "pnl": setPnl(String(v ?? "")); break;
-        case "direction": setDirection((v as TradeDirection | null) ?? null); break;
-        case "tradeDate": if (typeof v === "string" && v) setTradeDate(v); break;
-        case "rr": setRr(String(v ?? "")); break;
-        case "entryTime": setEntryTime(String(v ?? "")); break;
-        case "exitTime": setExitTime(String(v ?? "")); break;
-        case "entryPrice": setEntryPrice(String(v ?? "")); break;
-        case "exitPrice": setExitPrice(String(v ?? "")); break;
-        case "stopLoss": setStopLoss(String(v ?? "")); break;
-        case "takeProfit": setTakeProfit(String(v ?? "")); break;
-        case "quantity": setQuantity(String(v ?? "1")); break;
-        case "maxProfit": setMaxProfit(String(v ?? "")); break;
-        case "maxLoss": setMaxLoss(String(v ?? "")); break;
-        case "exitReason": setExitReason((v as JournalEntry["exitReason"]) ?? null); break;
-        case "profitLeftReasonKey": setProfitLeftReasonKey((v as ProfitLeftReason | null) ?? null); break;
-        case "profitLeftReason": setProfitLeftReason(String(v ?? "")); break;
-      }
-    }
-    window.setTimeout(() => {
-      applyingRemoteRef.current = false;
-    }, 0);
-  };
-
-  const handleIncomingLiveEnvelope = (incoming: LiveDraftEnvelope | null | undefined) => {
-    if (!incoming || incoming.v !== 1 || incoming.date !== todayKey()) return;
-    if (incoming.sourceId === liveSourceIdRef.current) return;
-    const merged = mergeLiveDraftEnvelope({
-      localFields: liveFieldsRef.current,
-      localTimestamps: fieldTimestampsRef.current,
-      localWriters: fieldWritersRef.current,
-      localSourceId: liveSourceIdRef.current,
-      focusedField: focusedFieldRef.current,
-      pendingRemote: pendingRemoteRef.current,
-      incoming,
-    });
-    fieldTimestampsRef.current = merged.nextTimestamps;
-    fieldWritersRef.current = merged.nextWriters;
-    pendingRemoteRef.current = merged.nextPending;
-    if (merged.conflicts.length > 0) {
-      setActiveConflicts((prev) => {
-        const byField = new Map<LivePlanFieldKey, FieldConflict>();
-        for (const c of prev) byField.set(c.field, c);
-        for (const c of merged.conflicts) byField.set(c.field, c);
-        return Array.from(byField.values());
-      });
-    }
-    if (Object.keys(merged.patch).length > 0) {
-      applyLiveFieldPatch(merged.patch);
-    }
-  };
-  const handleIncomingLiveEnvelopeRef = useRef(handleIncomingLiveEnvelope);
-  handleIncomingLiveEnvelopeRef.current = handleIncomingLiveEnvelope;
-
-  // Focus-lock: track active input field and merge deferred remote edits on blur
-  useEffect(() => {
-    if (!open) return;
-    const ID_TO_FIELD: Record<string, LivePlanFieldKey> = {
-      "flow-plan": "thesis",
-      "flow-instrument": "instrument",
-      "flow-pnl": "pnl",
-      "flow-entry-price": "entryPrice",
-      "flow-exit-price": "exitPrice",
-      "flow-in": "entryTime",
-      "flow-out": "exitTime",
-      "flow-sl": "stopLoss",
-      "flow-tp": "takeProfit",
-      "flow-qty": "quantity",
-      "flow-date": "tradeDate",
-      "flow-rr": "rr",
-    };
-    const resolveField = (el: EventTarget | null): LivePlanFieldKey | null => {
-      if (!(el instanceof HTMLElement)) return null;
-      const attr = el.getAttribute("data-sync-field") as LivePlanFieldKey | null;
-      if (attr) return attr;
-      if (el.id && ID_TO_FIELD[el.id]) return ID_TO_FIELD[el.id]!;
-      return null;
-    };
-    const onFocusIn = (e: FocusEvent) => {
-      const key = resolveField(e.target);
-      if (key) focusedFieldRef.current = key;
-    };
-    const onFocusOut = (e: FocusEvent) => {
-      const key = resolveField(e.target) ?? focusedFieldRef.current;
-      if (!key) return;
-      if (focusedFieldRef.current === key) focusedFieldRef.current = null;
-      const pending = pendingRemoteRef.current[key];
-      if (!pending) return;
-      delete pendingRemoteRef.current[key];
-      const res = resolvePendingOnBlur({
-        field: key,
-        localValue: liveFieldsRef.current[key],
-        localTs: fieldTimestampsRef.current[key] ?? 0,
-        localWriter: fieldWritersRef.current[key] ?? liveSourceIdRef.current,
-        pending,
-      });
-      if (res.nextTs !== undefined) fieldTimestampsRef.current[key] = res.nextTs;
-      if (res.nextWriter !== undefined) fieldWritersRef.current[key] = res.nextWriter;
-      if (res.conflict) {
-        setActiveConflicts((prev) => [...prev.filter((c) => c.field !== key), res.conflict!]);
-      }
-      if (res.applyValue !== undefined) {
-        applyLiveFieldPatch({ [key]: res.applyValue } as Partial<LivePlanFieldMap>);
-      }
-    };
-    document.addEventListener("focusin", onFocusIn, true);
-    document.addEventListener("focusout", onFocusOut, true);
-    return () => {
-      document.removeEventListener("focusin", onFocusIn, true);
-      document.removeEventListener("focusout", onFocusOut, true);
-      focusedFieldRef.current = null;
-    };
-  }, [open]);
-
-  // Subscribe to BroadcastChannel, storage, extension relay, and offline reconnect flush
-  useEffect(() => {
-    if (!open) return;
-    const stored = readStoredLiveEnvelope(todayKey());
-    if (stored) handleIncomingLiveEnvelopeRef.current(stored);
-
-    let channel: BroadcastChannel | null = null;
-    try {
-      if ("BroadcastChannel" in window) {
-        channel = new BroadcastChannel(LIVE_SYNC_CHANNEL);
-        channel.onmessage = (ev) => {
-          handleIncomingLiveEnvelopeRef.current(ev.data as LiveDraftEnvelope);
-        };
-      }
-    } catch {
-      /* ignore */
-    }
-
-    const onStorage = (ev: StorageEvent) => {
-      if (ev.key !== "edgebook:live-plan-envelope:v1" || !ev.newValue) return;
-      try {
-        handleIncomingLiveEnvelopeRef.current(JSON.parse(ev.newValue) as LiveDraftEnvelope);
-      } catch {
-        /* ignore */
-      }
-    };
-    const onRemote = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ envelope?: LiveDraftEnvelope }>).detail;
-      if (detail?.envelope) handleIncomingLiveEnvelopeRef.current(detail.envelope);
-    };
-    const doFlush = () => {
-      const remaining = flushQueuedLiveEnvelopes({ embedded, postToHost: postToEmbedHost });
-      setOfflinePendingCount(remaining);
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") doFlush();
-    };
-
-    window.addEventListener("storage", onStorage);
-    window.addEventListener("edgebook:live-draft-remote", onRemote);
-    window.addEventListener("online", doFlush);
-    window.addEventListener("edgebook:host-ready", doFlush);
-    document.addEventListener("visibilitychange", onVisibility);
-    doFlush();
-
-    return () => {
-      channel?.close();
-      window.removeEventListener("storage", onStorage);
-      window.removeEventListener("edgebook:live-draft-remote", onRemote);
-      window.removeEventListener("online", doFlush);
-      window.removeEventListener("edgebook:host-ready", doFlush);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [open, embedded]);
-
-  // Publish local field diffs with per-field timestamps (debounced 180ms)
-  useEffect(() => {
-    if (!open || discardingRef.current || createdId || step === "autopsy" || step === "done") {
-      prevFieldsRef.current = liveFieldsSnapshot;
-      return;
-    }
-    if (!prevFieldsRef.current) {
-      prevFieldsRef.current = liveFieldsSnapshot;
-      return;
-    }
-    if (applyingRemoteRef.current) {
-      prevFieldsRef.current = liveFieldsSnapshot;
-      return;
-    }
-    const prev = prevFieldsRef.current;
-    const changed: Partial<LivePlanFieldMap> = {};
-    const changedTs: Partial<Record<LivePlanFieldKey, number>> = {};
-    const changedWriters: Partial<Record<LivePlanFieldKey, string>> = {};
-    const now = Date.now();
-    for (const key of Object.keys(liveFieldsSnapshot) as LivePlanFieldKey[]) {
-      if (!valuesEqual(prev[key], liveFieldsSnapshot[key])) {
-        (changed as Record<string, unknown>)[key] = liveFieldsSnapshot[key];
-        fieldTimestampsRef.current[key] = now;
-        fieldWritersRef.current[key] = liveSourceIdRef.current;
-        changedTs[key] = now;
-        changedWriters[key] = liveSourceIdRef.current;
-      }
-    }
-    prevFieldsRef.current = liveFieldsSnapshot;
-    if (Object.keys(changed).length === 0) return;
-
-    if (livePublishTimerRef.current !== null) window.clearTimeout(livePublishTimerRef.current);
-    livePublishTimerRef.current = window.setTimeout(() => {
-      livePublishTimerRef.current = null;
-      if (discardingRef.current) return;
-      const rev = ++liveRevRef.current;
-      const env: LiveDraftEnvelope = {
-        v: 1,
-        opId: `${liveSourceIdRef.current}:${rev}:${Date.now()}`,
-        rev,
-        date: todayKey(),
-        sourceId: liveSourceIdRef.current,
-        origin: embedded ? "overlay" : "site",
-        sentAt: Date.now(),
-        fields: liveFieldsRef.current,
-        fieldTimestamps: { ...fieldTimestampsRef.current },
-        fieldWriters: { ...fieldWritersRef.current },
-      };
-      const ok = publishLiveDraftEnvelope(env, { embedded, postToHost: postToEmbedHost });
-      setOfflinePendingCount(ok ? 0 : 1);
-    }, 180);
-
-    return () => {
-      if (livePublishTimerRef.current !== null) {
-        window.clearTimeout(livePublishTimerRef.current);
-        livePublishTimerRef.current = null;
-      }
-    };
-  }, [open, embedded, createdId, step, liveFieldsSnapshot]);
 
   const effectivePhase: SyncPhase =
     saving || syncStatus.phase === "saving"
@@ -1422,28 +1206,8 @@ export function PlanTradeFlow({
 
   useEffect(() => {
     if (!embedded || !open) return;
-    postToEmbedHost("edgebook:state", {
-      step,
-      attachedCount: images.length,
-      syncPhase: effectivePhase,
-      syncMessage: syncStatus.message,
-      pendingCount: syncStatus.pendingCount + offlinePendingCount,
-      lastSyncedAt: syncStatus.lastSyncedAt,
-      conflictCount: activeConflicts.length,
-      conflictFields: activeConflicts.map((c) => c.field),
-    });
-  }, [
-    embedded,
-    open,
-    step,
-    images.length,
-    effectivePhase,
-    syncStatus.message,
-    syncStatus.pendingCount,
-    syncStatus.lastSyncedAt,
-    offlinePendingCount,
-    activeConflicts,
-  ]);
+    postToEmbedHost("edgebook:state", { step, attachedCount: images.length, syncPhase: effectivePhase });
+  }, [embedded, open, step, images.length, effectivePhase]);
 
   useEffect(() => {
     if (!open || discardingRef.current || createdId || step === "autopsy" || step === "done") return;
@@ -1537,7 +1301,20 @@ export function PlanTradeFlow({
   const pnlText = pnl.trim();
   const pnlValue = pnlText === "" ? NaN : Number(pnlText);
   const pnlInvalid = pnlText !== "" && !Number.isFinite(pnlValue);
-  const manualReady = Number.isFinite(pnlValue);
+  const isPnlNegative = pnlText.startsWith("-");
+  const setPnlSign = (neg: boolean) => {
+    haptic.selection();
+    pnlEditedManuallyRef.current = true;
+    pnlSignManuallySetRef.current = true;
+    setPnlManualOverride(true);
+    setPnl((prev) => {
+      const t = prev.trim();
+      const unsigned = t.replace(/^-/, "");
+      if (neg) return unsigned ? `-${unsigned}` : "-";
+      return unsigned;
+    });
+  };
+  const togglePnlSign = () => setPnlSign(!isPnlNegative);
   const quantityValue = quantity.trim() === "" ? NaN : Number(quantity);
   const quantityOk = Number.isFinite(quantityValue) && quantityValue > 0;
   const entryN = parsePrice(entryPrice),
@@ -1545,61 +1322,85 @@ export function PlanTradeFlow({
     stopN = parsePrice(stopLoss),
     targetN = parsePrice(takeProfit);
   const isLong = direction === "long";
+  const initialStopN = useMemo(() => {
+    const firstSl = stopAdjustments.find((a) => a.kind === "sl");
+    return firstSl ? firstSl.toPrice : stopN;
+  }, [stopAdjustments, stopN]);
+  const hasTrailedStop = stopAdjustments.filter((a) => a.kind === "sl").length >= 2;
+  const riskStopN = hasTrailedStop ? initialStopN : stopN;
   const levelNote = (() => {
     if (!direction || entryN === null) return null;
-    if (stopN !== null && (isLong ? stopN >= entryN : stopN <= entryN)) return `For a ${direction}, the stop sits ${isLong ? "below" : "above"} your entry.`;
-    if (targetN !== null && (isLong ? targetN <= entryN : targetN >= entryN)) return `For a ${direction}, the target sits ${isLong ? "above" : "below"} your entry.`;
+    if (riskStopN !== null && (isLong ? riskStopN >= entryN : riskStopN <= entryN)) return `Stop sits ${isLong ? "below" : "above"} entry.`;
+    if (targetN !== null && (isLong ? targetN <= entryN : targetN >= entryN)) return `Target sits ${isLong ? "above" : "below"} entry.`;
     return null;
   })();
-  const riskPts = entryN !== null && stopN !== null ? Math.abs(entryN - stopN) : null;
+  const riskPts = entryN !== null && riskStopN !== null ? Math.abs(entryN - riskStopN) : null;
   const rewardPts = entryN !== null && targetN !== null ? Math.abs(targetN - entryN) : null;
   const movePts = direction && entryN !== null && exitN !== null ? (isLong ? exitN - entryN : entryN - exitN) : null;
-  const realizedR = movePts !== null && riskPts !== null && riskPts > 0 ? movePts / riskPts : null;
-  const exactHold = exitN !== null ? formatHoldDurationMs(entryAt, closedAt) : null;
-  const heldMin =
-    exitN !== null
-      ? exactHold?.minutes ?? (entryTime.trim() && exitTime.trim() ? minutesBetween(entryTime, exitTime) : null)
-      : null;
-  const effectiveHoldMinutes = heldMin;
-  const holdDurationLabel = exactHold?.label ?? (heldMin !== null ? fmtHeld(heldMin) : null);
-  const timeChronologyInvalid = Boolean(entryTime.trim() && exitTime.trim() && minutesBetween(entryTime, exitTime) === null);
-  const autoPnl = useMemo(
+  const partialsBreakdown = useMemo(
     () =>
-      computeAutoPnl({
+      computePartialsNetPnl({
         direction,
         entryPrice: entryN,
-        exitPrice: exitN,
-        quantity: quantityOk ? quantityValue : null,
-        instrument: finalInstrument,
+        finalExitPrice: exitN,
+        totalQty: Number.isFinite(quantityValue) ? quantityValue : 1,
+        symbol: finalInstrument,
+        partialExits,
       }),
-    [direction, entryN, exitN, quantityOk, quantityValue, finalInstrument],
+    [direction, entryN, exitN, quantityValue, finalInstrument, partialExits],
   );
   useEffect(() => {
-    if (autoPnl !== null && !pnlEditedManuallyRef.current && !activeTvTradeKeyRef.current) {
-      setPnl(String(autoPnl));
+    if (partialExits.length === 0 || pnlManualOverride) return;
+    if (partialsBreakdown.totalNetPnl === null) return;
+    setPnl(String(partialsBreakdown.totalNetPnl));
+  }, [partialExits.length, partialsBreakdown.totalNetPnl, pnlManualOverride]);
+  useEffect(() => {
+    if (partialExits.length > 0 && !pnlManualOverride) return;
+    if (pnlSignManuallySetRef.current || movePts === null || movePts === 0) return;
+    const shouldBeNeg = movePts < 0;
+    setPnl((prev) => {
+      const t = prev.trim();
+      const unsigned = t.replace(/^-/, "");
+      if (!unsigned) return shouldBeNeg ? "-" : "";
+      return shouldBeNeg ? `-${unsigned}` : unsigned;
+    });
+  }, [movePts, partialExits.length, pnlManualOverride]);
+  const directionPnlMismatch = (() => {
+    if (!direction || movePts === null || !Number.isFinite(pnlValue) || pnlValue === 0 || movePts === 0) return null;
+    if (movePts > 0 && pnlValue < 0) {
+      return `${direction === "long" ? "Long" : "Short"} with +${fmtPts(Math.abs(movePts))} pts usually nets a profit — check P&L sign or fees.`;
     }
-  }, [autoPnl]);
-  const heroMetrics = useMemo(() => {
-    const out: { label: string; value: string; tone?: "profit" | "loss" | "gold" }[] = [];
-    if (movePts !== null) {
-      out.push({
-        label: "Move",
-        value: `${movePts > 0 ? "+" : movePts < 0 ? "−" : ""}${fmtPts(Math.abs(movePts))} pts`,
-        tone: movePts > 0 ? "profit" : movePts < 0 ? "loss" : undefined,
-      });
+    if (movePts < 0 && pnlValue > 0) {
+      return `${direction === "long" ? "Long" : "Short"} with \u2212${fmtPts(Math.abs(movePts))} pts usually nets a loss — check P&L sign or direction.`;
     }
-    if (realizedR !== null) {
-      out.push({
-        label: "R",
-        value: `${realizedR > 0 ? "+" : realizedR < 0 ? "−" : ""}${Math.abs(realizedR).toFixed(2)}R`,
-        tone: "gold",
-      });
-    }
-    if (holdDurationLabel) {
-      out.push({ label: "Held", value: holdDurationLabel });
-    }
-    return out;
-  }, [movePts, realizedR, holdDurationLabel]);
+    return null;
+  })();
+  const realizedR = movePts !== null && riskPts !== null && riskPts > 0 ? movePts / riskPts : null;
+  const exactHold = exitN !== null ? formatHoldDurationMs(entryAt, closedAt) : null;
+  const timeHeldMin = entryTime.trim() && exitTime.trim() ? minutesBetween(entryTime, exitTime) : null;
+  const autoHoldMin = exitN !== null ? exactHold?.minutes ?? timeHeldMin : timeHeldMin;
+  const parsedManualHold = manualHoldMin.trim() ? Number(manualHoldMin) : null;
+  const effectiveHoldMinutes =
+    parsedManualHold !== null && Number.isFinite(parsedManualHold) && parsedManualHold >= 0
+      ? Math.round(parsedManualHold)
+      : autoHoldMin;
+  const holdDurationLabel =
+    parsedManualHold !== null && Number.isFinite(parsedManualHold) && parsedManualHold >= 0
+      ? fmtHeld(Math.round(parsedManualHold))
+      : exactHold?.label ?? (autoHoldMin !== null ? fmtHeld(autoHoldMin) : null);
+  const isValidExitTime = (candidate: string): boolean => {
+    if (!entryTime.trim() || !candidate.trim()) return true;
+    const toSecs = (t: string) => {
+      const [h = 0, m = 0, s = 0] = t.split(":").map(Number);
+      return h * 3600 + m * 60 + s;
+    };
+    const a = toSecs(entryTime);
+    const b = toSecs(candidate);
+    if (b >= a) return true;
+    // Allow midnight crossing (e.g. 23:57 -> 00:03 or overnight sessions)
+    if (a >= 18 * 3600 && b <= 12 * 3600) return true;
+    return false;
+  };
   const levelStats = [
     riskPts !== null ? { k: "Risk", v: `${fmtPts(riskPts)} pts` } : null,
     rewardPts !== null ? { k: "Reward", v: `${fmtPts(rewardPts)} pts` } : null,
@@ -1621,12 +1422,6 @@ export function PlanTradeFlow({
       return String(Math.max(1, Math.round((base + delta) * 100) / 100));
     });
   };
-  useEffect(() => {
-    if (manualReady) setPnlDone(true);
-  }, [manualReady]);
-  useEffect(() => {
-    if (entryPrice || exitPrice || stopLoss || takeProfit || maxProfit || maxLoss || stopAdjustments.length > 0) setLevelsOpen(true);
-  }, [entryPrice, exitPrice, stopLoss, takeProfit, maxProfit, maxLoss, stopAdjustments.length]);
 
   const gate: { ok: boolean; hint: string | null } = (() => {
     switch (step) {
@@ -1725,11 +1520,6 @@ export function PlanTradeFlow({
     profitLeftReasonKey: live.profitLeftReasonKey,
     profitLeftReason: live.profitLeftReason,
     quantity: live.quantity,
-    tradeEvents: live.tradeEvents,
-    pricePath: live.pricePath,
-    postExitPath: live.postExitPath,
-    postExitWindowMinutes: live.postExitWindowMinutes,
-    lifecycleMetrics: live.lifecycleMetrics,
     ...patch,
   });
 
@@ -1799,27 +1589,12 @@ export function PlanTradeFlow({
           fees: brokerFeesRef.current,
           holdDuration: holdDurationLabel ?? live?.holdDuration ?? null,
           holdMinutes: effectiveHoldMinutes ?? live?.holdMinutes ?? null,
-          ...(tradeEvents.length > 0 || pricePath.length > 0 || postExitPath.length > 0
-            ? {
-                tradeEvents: tradeEvents.length ? tradeEvents : live?.tradeEvents,
-                pricePath: pricePath.length ? pricePath : live?.pricePath,
-                postExitPath: postExitPath.length ? postExitPath : live?.postExitPath,
-                postExitWindowMinutes,
-                lifecycleMetrics: computeTradeLifecycleMetrics({
-                  instrument: finalInstrument,
-                  direction,
-                  entryPrice: entryN,
-                  exitPrice: exitN,
-                  quantity: quantityValue,
-                  initialSl: trail.initialSl ?? stopN,
-                  initialTp: targetN,
-                  events: tradeEvents.length ? tradeEvents : live?.tradeEvents,
-                  pricePath: pricePath.length ? pricePath : live?.pricePath,
-                  postExitPath: postExitPath.length ? postExitPath : live?.postExitPath,
-                  postExitWindowMinutes,
-                }),
-              }
-            : {}),
+          holdTimeSource:
+            manualHoldMin.trim()
+              ? "manual"
+              : effectiveHoldMinutes !== null
+                ? "auto"
+                : live?.holdTimeSource ?? null,
           ...(trail.movedCount > 0 || leftCombinedReason
             ? {
                 review: {
@@ -1881,6 +1656,10 @@ export function PlanTradeFlow({
       setActiveEmbedJournalSession(nextSession);
       postToEmbedHost("edgebook:trade-saved");
       setRestoredFromCache(false);
+      haptic.success();
+      setJustSaved(true);
+      await new Promise((r) => window.setTimeout(r, 420));
+      setJustSaved(false);
       go("chart");
     } catch {
       setSaveError("Couldn't save — try again.");
@@ -2008,14 +1787,63 @@ export function PlanTradeFlow({
           : "Continue";
   const back = step === "plan" || step === "done" ? null : step === "chart" ? (mode === "manual" ? "trade" : null) : step === "autopsy" ? "chart" : prev(step);
 
+  const triggerMissingFieldPulse = () => {
+    if (step === "autopsy") {
+      if (autopsy.firstUnanswered) {
+        haptic.error();
+        setReviewHighlight((prev) => ({ field: autopsy.firstUnanswered, seq: prev.seq + 1 }));
+      }
+      return;
+    }
+    if (step !== "trade" || mode !== "manual") return;
+    if (!pnlText || pnlInvalid) {
+      haptic.error();
+      setPnlPulseSeq((n) => n + 1);
+      document.getElementById("flow-pnl")?.focus();
+    } else if (!direction) {
+      haptic.error();
+      setDirPulseSeq((n) => n + 1);
+      const dirBtn = document.querySelector<HTMLButtonElement>("#flow-direction-control button");
+      dirBtn?.focus();
+    }
+  };
+
   const continueRef = useRef(onContinue);
   continueRef.current = onContinue;
+  const pulseRef = useRef(triggerMissingFieldPulse);
+  pulseRef.current = triggerMissingFieldPulse;
+  const gateOkRef = useRef(gate.ok);
+  gateOkRef.current = gate.ok;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   useEffect(() => {
     if (!open || lockOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
-        continueRef.current();
+        if (!gateOkRef.current && (stepRef.current === "trade" || stepRef.current === "autopsy")) {
+          pulseRef.current();
+        } else {
+          continueRef.current();
+        }
+        return;
+      }
+      if (stepRef.current === "trade" && modeRef.current === "manual" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const t = e.target as HTMLElement | null;
+        const editing = Boolean(t && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT"));
+        if (!editing) {
+          if (e.key === "l" || e.key === "L") {
+            e.preventDefault();
+            haptic.selection();
+            manualFieldEditsRef.current.direction = true;
+            setDirection("long");
+          } else if (e.key === "s" || e.key === "S") {
+            e.preventDefault();
+            haptic.selection();
+            manualFieldEditsRef.current.direction = true;
+            setDirection("short");
+          }
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -2028,64 +1856,66 @@ export function PlanTradeFlow({
     steps: order.filter((s) => s !== "done").map((id) => ({ id, label: RAIL_LABEL[id] })),
     current: step,
     aside: (
-      <div className="space-y-2.5">
-        <div>
-          <p className="text-[14px] font-semibold tracking-[-0.01em] text-ink">{weekdayLong(today)}</p>
-          <p className="mt-0.5 text-[12.5px] text-faint">{formatDateMedium(today)}</p>
+      <div className="relative flex items-end justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium tracking-[-0.01em] text-ink/75 dark:text-white/70">{weekdayLong(today)}</p>
+          <p className="mt-0.5 text-[12px] text-ink/45 dark:text-white/40">{formatDateMedium(today)}</p>
         </div>
-        <div
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium",
-            activeConflicts.length > 0
-              ? "bg-loss/15 text-loss"
-              : isOffline
-                ? "bg-ink/10 text-muted"
-                : "bg-gold/14 text-gold",
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!createdId && (
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="Draft options"
+                aria-expanded={railMenuOpen}
+                title="Draft options"
+                onClick={() => {
+                  haptic.selection();
+                  setRailMenuOpen((v) => !v);
+                  setConfirmReset(false);
+                }}
+                className="grid h-7 w-7 place-items-center rounded-full border border-line bg-well text-muted transition-colors hover:border-line-strong hover:bg-well-hover hover:text-ink"
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+                  <circle cx="3.5" cy="8" r="1.3" />
+                  <circle cx="8" cy="8" r="1.3" />
+                  <circle cx="12.5" cy="8" r="1.3" />
+                </svg>
+              </button>
+              {railMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute bottom-9 right-0 z-30 min-w-[136px] rounded-[14px] border border-line-strong bg-surface/95 p-1 shadow-[0_14px_32px_-8px_rgba(24,18,8,0.16)] dark:shadow-[0_14px_32px_-8px_rgba(0,0,0,0.7)] backdrop-blur-xl"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      if (!confirmReset) {
+                        setConfirmReset(true);
+                        return;
+                      }
+                      for (const item of images) {
+                        void dataStore.deleteImage(item.meta.id).catch(() => undefined);
+                      }
+                      setRailMenuOpen(false);
+                      setConfirmReset(false);
+                      resetFresh();
+                    }}
+                    className={cn(
+                      "flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-left text-[12px] font-medium transition-colors",
+                      confirmReset
+                        ? "bg-loss/15 text-loss"
+                        : "text-muted hover:bg-well-hover hover:text-ink",
+                    )}
+                  >
+                    <span>{confirmReset ? "Confirm reset" : "Reset draft"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
-          title={
-            activeConflicts.length > 0
-              ? `Conflict resolved by timestamp on: ${activeConflicts.map((c) => c.field).join(", ")}`
-              : isOffline
-                ? "Offline mode: your plan and charts are saved in browser cache and will sync automatically when internet returns."
-                : "Every step is synced locally and with Google Drive."
-          }
-        >
-          <span
-            className={cn(
-              "h-1.5 w-1.5 rounded-full",
-              activeConflicts.length > 0
-                ? "animate-pulse bg-loss"
-                : isOffline
-                  ? "bg-faint"
-                  : "bg-gold-strong",
-            )}
-            aria-hidden
-          />
-          <span>
-            {activeConflicts.length > 0
-              ? `Conflict (${activeConflicts.length})`
-              : isOffline
-                ? "Offline · Queued"
-                : "Synced"}
-          </span>
         </div>
-        {restoredFromCache && !createdId && (
-          <div className="flex items-center justify-between text-[11.5px] text-muted">
-            <span>Draft restored</span>
-            <button
-              type="button"
-              onClick={() => {
-                for (const item of images) {
-                  void dataStore.deleteImage(item.meta.id).catch(() => undefined);
-                }
-                resetFresh();
-              }}
-              className="font-medium text-gold hover:underline"
-            >
-              Reset
-            </button>
-          </div>
-        )}
       </div>
     ),
   };
@@ -2099,7 +1929,7 @@ export function PlanTradeFlow({
     saved: "Saved",
     syncing: "Syncing",
     synced: "Synced",
-    failed: "Sync failed",
+    failed: "Failed",
   };
 
   const syncDotClass =
@@ -2122,7 +1952,7 @@ export function PlanTradeFlow({
           setSaveError(null);
           void useApp.getState().retryDriveSync();
         }}
-        title={syncStatus.message ? `${syncStatus.message} — Click to retry` : "Sync failed — Click to retry Google Drive sync"}
+        title={syncStatus.message ? `${syncStatus.message} — Click to retry` : "Sync failed — Click to retry"}
         className="inline-flex h-6 items-center gap-1.5 rounded-full border border-loss/35 bg-loss/10 px-2 text-[10.5px] font-semibold text-loss transition-colors hover:bg-loss/16 active:scale-95"
       >
         <span className={cn("h-1.5 w-1.5 rounded-full", syncDotClass)} aria-hidden />
@@ -2150,31 +1980,56 @@ export function PlanTradeFlow({
     )
   ) : null;
 
+  const tradeModeControl =
+    step === "trade" && !createdId && !inlineLock ? (
+      <SegmentedControl
+        layoutId="trade-mode-seg"
+        size="slim"
+        label="Entry mode"
+        value={mode}
+        onChange={(m) => {
+          setMode(m);
+          setSaveError(null);
+        }}
+        options={[
+          { id: "manual", label: "Manual" },
+          { id: "import", label: "Import" },
+        ]}
+      />
+    ) : null;
+
   const sheet = (
     <SheetFrame
       embedded={embedded}
       rail={rail}
       onClose={handleAbortAndClose}
       onBack={inlineLock ? undefined : back ? () => go(back) : undefined}
-      headerRight={embedded ? null : syncBadge}
-      hint={
-        inlineLock ? (
-          <Hint text={thirdTrade ? "Third trade lockout" : "Discipline pause"} tone="muted" />
-        ) : step === "done" ? null : (
-          <div className="flex items-center gap-2 min-w-0">
-            <Hint text={hintText} tone={hintTone} />
-            {embedded && images.length > 0 && step !== "chart" && (
-              <span className="shrink-0 rounded-full bg-gold/15 px-2 py-0.5 text-[10.5px] font-semibold text-gold">
-                {images.length}/2 img
-              </span>
-            )}
+      headerRight={
+        tradeModeControl || syncBadge ? (
+          <div className="flex items-center gap-2">
+            {tradeModeControl}
+            {syncBadge}
           </div>
+        ) : undefined
+      }
+      hint={
+        inlineLock ? null : step === "done" ? null : (
+          (saveError || autopsy.error || (embedded && images.length > 0 && step !== "chart")) ? (
+            <div className="flex min-w-0 items-center gap-2">
+              {(saveError || autopsy.error) && <Hint text={saveError ?? autopsy.error} tone="warn" />}
+              {embedded && images.length > 0 && step !== "chart" && (
+                <span className="shrink-0 rounded-full bg-profit/14 px-2 py-0.5 text-[10.5px] font-semibold text-profit">
+                  {images.length}/2
+                </span>
+              )}
+            </div>
+          ) : null
         )
       }
       actions={
         inlineLock ? (
           <>
-            <QuietButton onClick={handleAbortAndClose}>Done for today</QuietButton>
+            <QuietButton onClick={handleAbortAndClose}>Done</QuietButton>
             <PrimaryButton shortcut={false} disabled={!lockChecked} onClick={() => setLockAck(true)}>
               {thirdTrade ? "Proceed" : "Continue"}
             </PrimaryButton>
@@ -2191,32 +2046,51 @@ export function PlanTradeFlow({
                 Complete later
               </QuietButton>
             )}
-            <PrimaryButton shortcut={!embedded} disabled={!gate.ok} loading={saving || (step === "autopsy" && autopsy.saving)} onClick={onContinue}>
-              {continueLabel}
-            </PrimaryButton>
+            {step === "trade" || step === "autopsy" ? (
+              <LrActionButton
+                shortcut={!embedded}
+                disabled={!gate.ok}
+                loading={saving || (step === "autopsy" && autopsy.saving)}
+                success={step === "trade" && justSaved}
+                onClick={onContinue}
+                onDisabledClick={triggerMissingFieldPulse}
+              >
+                {continueLabel}
+              </LrActionButton>
+            ) : (
+              <PrimaryButton
+                shortcut={!embedded}
+                disabled={!gate.ok}
+                loading={saving}
+                onClick={onContinue}
+                onDisabledClick={triggerMissingFieldPulse}
+              >
+                {continueLabel}
+              </PrimaryButton>
+            )}
           </>
         )
       }
     >
       {inlineLock ? (
         <div className="py-2">
-          <div className="rounded-[20px] border border-loss/25 bg-raised p-4 shadow-panel">
+          <GlassCard className="border-loss/25 p-4">
             <div className="flex items-start gap-3">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-loss/30 bg-loss/[0.08] text-loss">
                 <ShieldIcon className="h-5 w-5" />
               </span>
               <div className="min-w-0 flex-1">
                 <h2 className="text-[19px] font-semibold leading-tight tracking-[-0.02em] text-ink">
-                  {thirdTrade ? "Time to stop for today" : "Pause before trade #2"}
+                  {thirdTrade ? "Stop for today" : "Pause before trade #2"}
                 </h2>
                 <p className="mt-1.5 text-[13px] leading-snug text-muted">
                   {thirdTrade ? (
                     <>
-                      That&apos;s <strong className="text-loss">{lossesToday} losses</strong> today. A third trade is where tilt takes over. Step away and come back fresh tomorrow.
+                      <strong className="text-loss">{lossesToday} losses</strong> today. Step away and return fresh tomorrow.
                     </>
                   ) : (
                     <>
-                      You have <strong className="text-loss">1 loss</strong> today. Reset and review it first. Continue only if this is a fresh, planned setup.
+                      <strong className="text-loss">1 loss</strong> today. Continue only if this is a fresh, planned setup.
                     </>
                   )}
                 </p>
@@ -2228,12 +2102,12 @@ export function PlanTradeFlow({
                 onClick={() => setLockChecked((v) => !v)}
                 title={
                   thirdTrade
-                    ? "I'm trading beyond my 2-trade plan and I take responsibility."
-                    : "I've reset and this trade follows my plan."
+                    ? "I'm trading beyond my 2-trade limit."
+                    : "I've reset and this follows my plan."
                 }
               />
             </div>
-          </div>
+          </GlassCard>
         </div>
       ) : (
         <StepTransition stepKey={step} dir={dir}>
@@ -2248,9 +2122,38 @@ export function PlanTradeFlow({
               >
                 <div className="flex items-center justify-between gap-3">
                   <StepTitle title="Plan" />
+                  {previousDayPlan && (
+                    <button
+                      type="button"
+                      aria-label={copiedYesterday ? "Copied yesterday's plan" : "Copy yesterday's plan"}
+                      title={copiedYesterday ? "Copied yesterday's plan" : "Copy yesterday's plan"}
+                      onClick={() => {
+                        haptic.selection();
+                        hydrateFromDailyPlan(previousDayPlan, { copyOnly: true });
+                        setCopiedYesterday(true);
+                        window.setTimeout(() => setCopiedYesterday(false), 1800);
+                      }}
+                      className={cn(
+                        "grid h-9 w-9 shrink-0 place-items-center rounded-full border backdrop-blur-xl transition-all active:scale-[0.95]",
+                        copiedYesterday
+                          ? "border-profit/40 bg-profit/[0.14] text-profit"
+                          : "border-line bg-well text-muted hover:border-gold/45 hover:bg-well-hover hover:text-ink",
+                      )}
+                    >
+                      {copiedYesterday ? (
+                        <IconCheck className="h-4 w-4" />
+                      ) : (
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                          <path d="M3 3v5h5" />
+                          <path d="M12 7v5l3 2" />
+                        </svg>
+                      )}
+                    </button>
+                  )}
                 </div>
               </motion.div>
-              <div className={cn("space-y-4 transition-[padding] duration-200", planFocusActive ? "pt-1" : "pt-4")}>
+              <div className={cn("space-y-6 transition-[padding] duration-200", planFocusActive ? "pt-1" : "pt-5")}>
                 <DailyBiasPanel
                   analysis={dailyBias}
                   onChangeAnalysis={setDailyBias}
@@ -2266,75 +2169,6 @@ export function PlanTradeFlow({
                   onChangeExecutionStateNote={setEmotionReason}
                   onFocusModeChange={setPlanFocusActive}
                 />
-                {!planFocusActive && (
-                  <div className="rounded-[18px] border border-line bg-raised/90 p-3.5 space-y-3 sm:p-3 sm:space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="flow-instrument" className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted">
-                        Instrument
-                      </label>
-                      <input
-                        id="flow-instrument"
-                        data-sync-field="instrument"
-                        value={instrument}
-                        onChange={(e) => {
-                          manualFieldEditsRef.current.instrument = true;
-                          setInstrument(e.target.value.toUpperCase());
-                        }}
-                        placeholder="MNQ"
-                        maxLength={16}
-                        className="h-10 w-28 rounded-xl border border-line bg-canvas px-3 text-right text-[16px] font-semibold uppercase tracking-wide text-ink tabular-nums outline-none focus:border-gold/60 sm:h-7 sm:w-24 sm:rounded-lg sm:px-2 sm:text-[12.5px]"
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 sm:gap-1.5">
-                      {(["MNQ", "NQ", "MES", "ES", "GC", "CL"] as const).map((symOpt) => (
-                        <button
-                          key={symOpt}
-                          type="button"
-                          onClick={() => {
-                            haptic.selection();
-                            manualFieldEditsRef.current.instrument = true;
-                            setInstrument(symOpt);
-                          }}
-                          className={cn(
-                            "h-10 min-w-[48px] rounded-full border px-3.5 text-[13px] font-semibold transition-colors sm:h-7 sm:min-w-0 sm:px-2.5 sm:text-[11.5px]",
-                            finalInstrument === symOpt
-                              ? "border-gold bg-gold text-on-gold"
-                              : "border-line bg-canvas text-muted hover:border-line-strong hover:text-ink",
-                          )}
-                        >
-                          {symOpt}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex items-center justify-between gap-2 border-t border-line-soft pt-3 sm:pt-2.5">
-                      <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted">
-                        Quality
-                      </span>
-                      <div className="flex items-center gap-2 sm:gap-1.5" role="radiogroup" aria-label="Setup quality">
-                        {(["A+", "A", "B", "C"] as SetupQuality[]).map((q) => (
-                          <button
-                            key={q}
-                            type="button"
-                            role="radio"
-                            aria-checked={setupQuality === q}
-                            onClick={() => {
-                              haptic.selection();
-                              setSetupQuality(setupQuality === q ? null : q);
-                            }}
-                            className={cn(
-                              "h-10 min-w-[44px] rounded-full border px-3 text-[13px] font-semibold transition-colors sm:h-7 sm:min-w-[34px] sm:px-2.5 sm:text-[11.5px]",
-                              setupQuality === q
-                                ? "border-gold bg-gold text-on-gold"
-                                : "border-line bg-canvas text-muted hover:border-line-strong hover:text-ink",
-                            )}
-                          >
-                            {q}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
           )}
@@ -2349,7 +2183,7 @@ export function PlanTradeFlow({
                       haptic.selection();
                       go("plan");
                     }}
-                    className="inline-flex min-h-8 items-center gap-2 rounded-full border border-line bg-raised px-3 py-1 text-[12px] font-medium text-ink transition-colors hover:border-gold/45 hover:bg-overlay active:scale-[0.97]"
+                    className="inline-flex min-h-8 items-center gap-2 rounded-full border border-line bg-well px-3 py-1 text-[12px] font-medium text-ink backdrop-blur-xl transition-colors hover:border-gold/45 hover:bg-well-hover active:scale-[0.97]"
                   >
                     <span
                       className={cn(
@@ -2381,7 +2215,7 @@ export function PlanTradeFlow({
                     <button
                       type="button"
                       onClick={() => setPickingSetup(true)}
-                      className="min-h-9 rounded-full border border-line bg-raised px-3.5 py-1 text-[12.5px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
+                      className="min-h-9 rounded-full border border-line bg-well px-3.5 py-1 text-[12.5px] font-medium text-muted backdrop-blur-xl transition-colors hover:border-line-strong hover:bg-well-hover hover:text-ink"
                     >
                       Change
                     </button>
@@ -2417,10 +2251,10 @@ export function PlanTradeFlow({
                 {selectedPlaybook && rules.length > 0 && (
                   <Collapse key={selectedPlaybook.id}>
                     <div className="space-y-2.5 pb-1">
-                      <div className="h-[3px] overflow-hidden rounded-full bg-line-soft">
-                        <div className="h-full rounded-full bg-gold-strong transition-[width] duration-300" style={{ width: `${(confirmedRules / rules.length) * 100}%` }} />
+                      <div className="h-[3px] overflow-hidden rounded-full bg-line">
+                        <div className="h-full rounded-full bg-profit transition-[width] duration-300" style={{ width: `${(confirmedRules / rules.length) * 100}%` }} />
                       </div>
-                      <div className="divide-y divide-line-soft overflow-hidden rounded-[22px] border border-line bg-raised shadow-panel">
+                      <GlassCard className="divide-y divide-line/70">
                         {rules.map((r, i) => {
                           const checked = ruleStates[String(i)] === "ready";
                           const h = statFor(history, playbookId, r.text || `Rule ${i + 1}`);
@@ -2436,15 +2270,15 @@ export function PlanTradeFlow({
                                 setRuleStates({ ...ruleStates, [String(i)]: checked ? "waiting" : "ready" });
                               }}
                               className={cn(
-                                "flex w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-ink/[0.025] active:bg-ink/[0.05]",
-                                checked && "bg-gold/[0.07]",
+                                "flex min-h-[52px] w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-well active:bg-well-hover",
+                                checked && "bg-profit/[0.06]",
                               )}
                             >
                               <div className="flex min-w-0 flex-1 items-start gap-3">
                                 <span
                                   className={cn(
                                     "mt-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full border transition-all duration-200",
-                                    checked ? "border-gold-strong bg-gold-strong text-on-gold" : "border-line-strong text-transparent",
+                                    checked ? "border-profit bg-profit text-canvas" : "border-line-strong text-transparent",
                                   )}
                                 >
                                   <IconCheck className="h-3 w-3" />
@@ -2461,14 +2295,14 @@ export function PlanTradeFlow({
                                 </span>
                               </div>
                               {keptPct !== null && (
-                                <span className="mt-0.5 shrink-0 self-start rounded-full bg-ink/[0.05] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-faint">
-                                  {keptPct}% kept
+                                <span className="mt-0.5 shrink-0 self-start rounded-full border border-line/70 bg-well px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+                                  {keptPct}%
                                 </span>
                               )}
                             </button>
                           );
                         })}
-                      </div>
+                      </GlassCard>
                     </div>
                   </Collapse>
                 )}
@@ -2477,397 +2311,197 @@ export function PlanTradeFlow({
           )}
 
           {step === "trade" && (
-            <div className="space-y-6">
-              {playbook.length === 0 && !createdId && <WinOddsCard draft={draftPlan} entries={entries} plans={plans} />}
-              {!createdId && (
-                <Segmented
-                  value={mode}
-                  onChange={(m) => {
-                    setMode(m);
-                    setSaveError(null);
-                  }}
-                  options={[
-                    { id: "manual", label: "Manual" },
-                    { id: "import", label: "Import CSV" },
-                  ]}
-                />
-              )}
-
-              {mode === "manual" && (
-                <div className="space-y-6">
-                  <LivePnlHero
-                    id="flow-pnl"
-                    sym={sym}
-                    value={pnl}
-                    onChange={(raw) => {
-                      const cleaned = cleanNumber(raw);
-                      pnlEditedManuallyRef.current = cleaned.trim() !== "";
-                      setPnl(cleaned);
-                    }}
-                    autoFocus
-                    invalid={pnlInvalid}
-                    autoPnl={autoPnl}
-                    isAutoSynced={autoPnl !== null && !pnlEditedManuallyRef.current}
-                    onResetAuto={() => {
-                      if (autoPnl !== null) {
-                        pnlEditedManuallyRef.current = false;
-                        setPnl(String(autoPnl));
-                      }
-                    }}
-                    metrics={heroMetrics}
-                  />
-
-                  <div className="space-y-2.5">
-                    <Label done={direction !== null}>Direction</Label>
-                    <BinaryChoice
-                      value={direction === null ? null : direction === "long"}
-                      onChange={(v) => {
-                        manualFieldEditsRef.current.direction = true;
-                        setDirection(v ? "long" : "short");
-                      }}
-                      options={["Long", "Short"]}
-                    />
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <Label done={entryN !== null && exitN !== null}>Entry &amp; exit</Label>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <ExecutionPriceCard
-                        id="flow-entry-price"
-                        title="Entry"
-                        tone="gold"
-                        glyph={<GlyphArrowIn />}
-                        instrument={finalInstrument}
-                        price={entryPrice}
-                        onPrice={(v) => {
-                          manualFieldEditsRef.current.entryPrice = Boolean(v.trim());
-                          setEntryPrice(cleanPrice(v));
-                        }}
-                        time={entryTime}
-                        onTime={(t) => {
-                          manualFieldEditsRef.current.entryTime = true;
-                          setEntryTime(t);
-                        }}
-                        timeId="flow-in"
-                        timeInvalid={timeChronologyInvalid}
-                      />
-                      <ExecutionPriceCard
-                        id="flow-exit-price"
-                        title="Exit"
-                        tone="neutral"
-                        glyph={<GlyphArrowOut />}
-                        instrument={finalInstrument}
-                        price={exitPrice}
-                        placeholder="—"
-                        onPrice={(v) => {
-                          manualFieldEditsRef.current.exitPrice = Boolean(v.trim());
-                          setExitPrice(cleanPrice(v));
-                        }}
-                        onBlur={() => {
-                          if (exitN !== null && !exitReason) {
-                            const inf = inferExitReason({
-                              exitPrice: exitN,
-                              entryPrice: entryN,
-                              stopLoss: stopN,
-                              takeProfit: targetN,
-                              stopAdjustments,
-                            });
-                            if (inf) {
-                              setExitReason(inf.exitReason);
-                              setExitLinkedStopId(inf.exitLinkedStopId);
-                            }
-                          }
-                        }}
-                        time={exitTime}
-                        onTime={(t) => {
-                          manualFieldEditsRef.current.exitTime = true;
-                          setExitTime(t);
-                        }}
-                        timeId="flow-out"
-                        timeInvalid={timeChronologyInvalid}
-                        foot={
-                          movePts !== null || heldMin !== null || exitReason ? (
-                            <>
-                              {movePts !== null && (
-                                <span className={cn("font-medium", movePts > 0 && "text-profit", movePts < 0 && "text-loss")}>
-                                  {movePts > 0 ? "+" : movePts < 0 ? "−" : ""}
-                                  {fmtPts(Math.abs(movePts))} pts
-                                </span>
-                              )}
-                              {movePts !== null && holdDurationLabel !== null && " · "}
-                              {holdDurationLabel !== null && `held ${holdDurationLabel}`}
-                              {exitReason && (
-                                <>
-                                  {(movePts !== null || holdDurationLabel !== null) && " · "}
-                                  <span className="font-semibold uppercase tracking-[0.04em] text-muted">
-                                    {exitReason === "sl"
-                                      ? "STOP LOSS"
-                                      : exitReason === "trailed-sl"
-                                        ? "TRAILED SL"
-                                        : exitReason === "tp"
-                                          ? "TAKE PROFIT"
-                                          : exitReason === "breakeven"
-                                            ? "BREAKEVEN"
-                                            : "MANUAL"}
-                                  </span>
-                                </>
-                              )}
-                            </>
-                          ) : undefined
-                        }
-                      />
-                    </div>
-                    {timeChronologyInvalid && (
-                      <p role="status" className="px-1 text-[12.5px] text-loss">
-                        Exit time must be at or after entry time.
-                      </p>
-                    )}
-
-                    {tradeDateHighImpactMacro.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        {tradeDateHighImpactMacro.map((ev) => (
-                          <span
-                            key={ev.id}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-loss/[0.08] px-2.5 py-1 text-[12px] font-medium leading-none text-ink"
-                          >
-                            <span className="h-1.5 w-1.5 rounded-full bg-loss" aria-hidden />
-                            <span>{ev.name}</span>
-                            {ev.time && <span className="text-[11.5px] tabular-nums text-muted">{ev.time}</span>}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="space-y-3">
-                    <div className="space-y-2.5">
-                      <Label done={quantityOk} htmlFor="flow-qty">
-                        Quantity
-                      </Label>
-                      <div className="flex items-center gap-3">
-                        <div
-                          onClick={() => document.getElementById("flow-qty")?.focus()}
-                          className="flex h-14 min-w-0 flex-1 cursor-text items-center rounded-2xl border border-line bg-raised px-5 transition-colors duration-150 focus-within:border-gold/60"
-                        >
-                          <input
-                            id="flow-qty"
-                            inputMode="decimal"
-                            enterKeyHint="done"
-                            autoComplete="off"
-                            value={quantity}
-                            onChange={(e) => {
-                              manualFieldEditsRef.current.quantity = true;
-                              setQuantity(e.target.value.replace(/[^\d.]/g, ""));
-                            }}
-                            placeholder="1"
-                            className="w-full min-w-0 border-0 bg-transparent p-0 text-[24px] font-semibold tracking-tight text-ink tabular-nums !shadow-none !outline-none !ring-0 placeholder:text-muted/50"
-                          />
-                        </div>
-                        <Stepper label="Quantity" onStep={stepQuantity} canDecrement={!(quantityValue <= 1)} />
-                      </div>
-                    </div>
-
-                    {!levelsOpen ? (
-                      <button
-                        type="button"
-                        onClick={() => setLevelsOpen(true)}
-                        className="flex min-h-10 items-center gap-1.5 text-[14px] font-medium text-gold transition-opacity hover:opacity-80"
-                      >
-                        <IconPlus /> Add stop loss &amp; take profit
-                      </button>
-                    ) : (
-                      <div className="space-y-3 pt-1">
-                        <Label done={stopN !== null && targetN !== null}>Stop loss &amp; take profit</Label>
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <ExecutionPriceCard
-                            id="flow-sl"
-                            title="Stop loss"
-                            tone="loss"
-                            glyph={<GlyphStop />}
-                            instrument={finalInstrument}
-                            price={stopLoss}
-                            onPrice={(v) => {
-                              manualFieldEditsRef.current.stopLoss = Boolean(v.trim());
-                              setStopLoss(cleanPrice(v));
-                            }}
-                            onBlur={() => {
-                              if (stopN !== null && stopN > 0) {
-                                setStopAdjustments((prev) =>
-                                  recordPriceAdjustment(prev, {
-                                    kind: "sl",
-                                    toPrice: stopN,
-                                    direction,
-                                    entryPrice: entryN,
-                                    source: "manual",
-                                  }),
-                                );
-                              }
-                            }}
-                            invalid={levelNote !== null && stopN !== null && entryN !== null && (isLong ? stopN >= entryN : stopN <= entryN)}
-                            foot={riskPts !== null ? `${fmtPts(riskPts)} pts from entry` : undefined}
-                          />
-                          <ExecutionPriceCard
-                            id="flow-tp"
-                            title="Take profit"
-                            tone="profit"
-                            glyph={<GlyphTarget />}
-                            instrument={finalInstrument}
-                            price={takeProfit}
-                            onPrice={(v) => {
-                              manualFieldEditsRef.current.takeProfit = Boolean(v.trim());
-                              setTakeProfit(cleanPrice(v));
-                            }}
-                            invalid={levelNote !== null && targetN !== null && entryN !== null && (isLong ? targetN <= entryN : targetN >= entryN)}
-                            foot={rewardPts !== null ? `${fmtPts(rewardPts)} pts from entry` : undefined}
-                          />
-                        </div>
-                        {levelNote && (
-                          <p role="status" className="px-1 text-[12.5px] text-loss">
-                            {levelNote}
-                          </p>
-                        )}
-                        {levelStats.length > 0 && <StatStrip stats={levelStats} />}
-                        <StopTrailInteractive
-                          adjustments={stopAdjustments}
-                          onChange={setStopAdjustments}
-                          direction={direction}
-                          entryPrice={entryN}
-                          currentStopPrice={stopN}
-                          onCurrentStopChange={(s) => {
-                            manualFieldEditsRef.current.stopLoss = Boolean(s.trim());
-                            setStopLoss(cleanPrice(s));
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {(pnlDone || maxProfit.trim() !== "" || maxLoss.trim() !== "" || exitN !== null) && (
-                    <PeakProfitLinkCard
-                      maxProfit={maxProfit}
-                      onMaxProfitChange={setMaxProfit}
-                      maxProfitPrice={maxProfitPrice}
-                      onMaxProfitPriceChange={setMaxProfitPrice}
-                      maxLoss={maxLoss}
-                      onMaxLossChange={setMaxLoss}
-                      maxLossPrice={maxLossPrice}
-                      onMaxLossPriceChange={setMaxLossPrice}
-                      closedPnl={Number.isFinite(pnlValue) ? pnlValue : null}
-                      exitPrice={exitN}
-                      exitReason={exitReason}
-                      onExitReasonChange={(r) => {
-                        manualFieldEditsRef.current.exitReason = true;
-                        setExitReason(r);
-                      }}
-                      exitLinkedStopId={exitLinkedStopId}
-                      onExitLinkedStopIdChange={setExitLinkedStopId}
-                      profitLeftReasonKey={profitLeftReasonKey}
-                      onProfitLeftReasonKeyChange={setProfitLeftReasonKey}
-                      profitLeftReason={profitLeftReason}
-                      onProfitLeftReasonChange={setProfitLeftReason}
-                      stopAdjustments={stopAdjustments}
-                      sym={sym}
-                    />
-                  )}
-
-                  <div className="pt-7">
-                    <Disclosure key={`more-detail-${resetSeq}`} label="More detail" defaultOpen={false}>
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-2.5">
-                          <Label htmlFor="flow-date">Day</Label>
-                          <TextBox id="flow-date" type="date" max={todayKey()} value={tradeDate} onChange={(e) => setTradeDate(e.target.value)} />
-                        </div>
-                        <div className="space-y-2.5">
-                          <Label htmlFor="flow-rr" hint={manualR === null && realizedR !== null ? "auto from your prices" : undefined}>
-                            R multiple
-                          </Label>
-                          <TextBox
-                            id="flow-rr"
-                            inputMode="decimal"
-                            placeholder={realizedR !== null ? realizedR.toFixed(2) : "2.5"}
-                            value={rr}
-                            onChange={(e) => setRr(cleanNumber(e.target.value))}
-                            className="tabular-nums font-medium"
-                          />
-                        </div>
-                      </div>
-                    </Disclosure>
-                  </div>
-                </div>
-              )}
-
-              {mode === "import" && (
-                <div className="space-y-4">
-                  <input
-                    ref={importRef}
-                    type="file"
-                    accept=".csv,.txt,.tsv,text/csv,text/plain"
-                    hidden
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void loadImportFile(f);
-                      e.target.value = "";
-                    }}
-                  />
-                  {!importRows ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => importRef.current?.click()}
-                        className="flex w-full flex-col items-center gap-1.5 rounded-[26px] border border-dashed border-line-strong bg-raised px-6 py-12 transition-colors hover:border-gold/60"
-                      >
-                        <span className="text-[16px] font-semibold text-ink">Choose a CSV</span>
-                        <span className="text-[13px] text-muted">Broker or spreadsheet export</span>
-                      </button>
-                      {importError && <p className="px-1 text-[13px] text-loss">{importError}</p>}
-                    </>
-                  ) : (
-                    <div className="space-y-3">
-                      <p className="flex items-center gap-2 text-[14px] text-ink">
-                        <span className="grid h-5 w-5 place-items-center rounded-full bg-gold/15 text-gold">
-                          <IconCheck className="h-3 w-3" />
-                        </span>
-                        {importRows.length} {importRows.length === 1 ? "trade" : "trades"} ready
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setImportRows(null);
-                            setImportError(null);
-                          }}
-                          className="ml-auto text-[13px] font-medium text-gold hover:underline"
-                        >
-                          Change file
-                        </button>
-                      </p>
-                      <ul className="divide-y divide-line-soft overflow-hidden rounded-2xl border border-line bg-raised">
-                        {importRows.slice(0, 4).map((r, i) => (
-                          <li key={i} className="flex items-center justify-between px-4 py-2.5 text-[14px]">
-                            <span className="text-muted">
-                              {r.date} · <span className="text-ink">{r.instrument}</span>
-                            </span>
-                            <span className={cn("tabular-nums font-semibold", r.pnl > 0 ? "text-profit" : r.pnl < 0 ? "text-loss" : "text-muted")}>
-                              {r.pnl}
-                            </span>
-                          </li>
-                        ))}
-                        {importRows.length > 4 && <li className="px-4 py-2.5 text-[13px] text-faint">+{importRows.length - 4} more</li>}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            <LogTradeStep
+              embedded={embedded}
+              createdId={createdId}
+              mode={mode}
+              sym={sym}
+              currency={settings.currency}
+              tradeDate={tradeDate}
+              onTradeDateChange={setTradeDate}
+              instrument={instrument}
+              finalInstrument={finalInstrument}
+              suggestedInstruments={suggestedInstruments}
+              onInstrumentChange={(v) => {
+                manualFieldEditsRef.current.instrument = true;
+                setInstrument(v);
+              }}
+              pnl={pnl}
+              pnlValue={pnlValue}
+              pnlInvalid={pnlInvalid}
+              isPnlNegative={isPnlNegative}
+              pnlPulseSeq={pnlPulseSeq}
+              onPnlChange={(nextPnl) => {
+                pnlEditedManuallyRef.current = true;
+                setPnlManualOverride(true);
+                setPnl(nextPnl);
+              }}
+              onTogglePnlSign={togglePnlSign}
+              onSetPnlSign={setPnlSign}
+              pnlManualOverride={pnlManualOverride}
+              partialsBreakdown={partialsBreakdown}
+              onRecalculatePnlFromPartials={() => {
+                setPnlManualOverride(false);
+                pnlEditedManuallyRef.current = false;
+                pnlSignManuallySetRef.current = false;
+                if (partialsBreakdown.totalNetPnl !== null) {
+                  setPnl(String(partialsBreakdown.totalNetPnl));
+                }
+              }}
+              direction={direction}
+              dirPulseSeq={dirPulseSeq}
+              onDirectionChange={(v) => {
+                manualFieldEditsRef.current.direction = true;
+                setDirection(v);
+              }}
+              directionPnlMismatch={directionPnlMismatch}
+              entryPrice={entryPrice}
+              onEntryPriceChange={(v) => {
+                manualFieldEditsRef.current.entryPrice = Boolean(v.trim());
+                setEntryPrice(cleanPrice(v));
+              }}
+              onEntryPriceBlur={() => {
+                if (entryPrice.trim()) setEntryPrice(formatPriceOnBlur(entryPrice));
+              }}
+              entryTime={entryTime}
+              onEntryTimeChange={(t) => {
+                manualFieldEditsRef.current.entryTime = true;
+                setEntryTime(t);
+              }}
+              exitPrice={exitPrice}
+              onExitPriceChange={(v) => {
+                manualFieldEditsRef.current.exitPrice = Boolean(v.trim());
+                setExitPrice(cleanPrice(v));
+              }}
+              onExitPriceBlur={() => {
+                const formatted = exitPrice.trim() ? formatPriceOnBlur(exitPrice) : "";
+                if (formatted) setExitPrice(formatted);
+                const parsedExit = parsePrice(formatted || exitPrice);
+                if (parsedExit !== null && !exitReason) {
+                  const inf = inferExitReason({
+                    exitPrice: parsedExit,
+                    entryPrice: entryN,
+                    stopLoss: stopN,
+                    takeProfit: targetN,
+                    stopAdjustments,
+                  });
+                  if (inf) {
+                    setExitReason(inf.exitReason);
+                    setExitLinkedStopId(inf.exitLinkedStopId);
+                  }
+                }
+              }}
+              exitTime={exitTime}
+              onExitTimeChange={(t) => {
+                manualFieldEditsRef.current.exitTime = true;
+                setExitTime(t);
+              }}
+              isValidExitTime={isValidExitTime}
+              movePts={movePts}
+              holdDurationLabel={holdDurationLabel}
+              autoHoldMin={autoHoldMin}
+              manualHoldMin={manualHoldMin}
+              onManualHoldMinChange={setManualHoldMin}
+              stopLoss={stopLoss}
+              onStopLossChange={(v) => {
+                manualFieldEditsRef.current.stopLoss = Boolean(v.trim());
+                setStopLoss(cleanPrice(v));
+              }}
+              onStopLossBlur={() => {
+                const formatted = stopLoss.trim() ? formatPriceOnBlur(stopLoss) : "";
+                if (formatted) setStopLoss(formatted);
+                const parsedStop = parsePrice(formatted || stopLoss);
+                if (parsedStop !== null && parsedStop > 0) {
+                  setStopAdjustments((prev) =>
+                    recordPriceAdjustment(prev, {
+                      kind: "sl",
+                      toPrice: parsedStop,
+                      direction,
+                      entryPrice: entryN,
+                      source: "manual",
+                    }),
+                  );
+                }
+              }}
+              takeProfit={takeProfit}
+              onTakeProfitChange={(v) => {
+                manualFieldEditsRef.current.takeProfit = Boolean(v.trim());
+                setTakeProfit(cleanPrice(v));
+              }}
+              onTakeProfitBlur={() => {
+                if (takeProfit.trim()) setTakeProfit(formatPriceOnBlur(takeProfit));
+              }}
+              riskPts={riskPts}
+              rewardPts={rewardPts}
+              realizedR={realizedR}
+              levelNote={levelNote}
+              stopAdjustments={stopAdjustments}
+              onStopAdjustmentsChange={setStopAdjustments}
+              onCurrentStopChange={(s) => {
+                manualFieldEditsRef.current.stopLoss = Boolean(s.trim());
+                setStopLoss(cleanPrice(s));
+              }}
+              maxProfit={maxProfit}
+              onMaxProfitChange={setMaxProfit}
+              maxLoss={maxLoss}
+              onMaxLossChange={setMaxLoss}
+              exitReason={exitReason}
+              onExitReasonChange={(r) => {
+                manualFieldEditsRef.current.exitReason = true;
+                setExitReason(r);
+              }}
+              exitLinkedStopId={exitLinkedStopId}
+              onExitLinkedStopIdChange={setExitLinkedStopId}
+              profitLeftReasonKey={profitLeftReasonKey}
+              onProfitLeftReasonKeyChange={setProfitLeftReasonKey}
+              profitLeftReason={profitLeftReason}
+              onProfitLeftReasonChange={setProfitLeftReason}
+              quantity={quantity}
+              quantityValue={quantityValue}
+              onQuantityChange={(v) => {
+                manualFieldEditsRef.current.quantity = true;
+                setQuantity(v);
+              }}
+              onStepQuantity={stepQuantity}
+              rr={rr}
+              onRrChange={setRr}
+              brokerSource={brokerSource}
+              brokerFees={brokerFees}
+              tvSnapshot={tvSnapshot}
+              partialExits={partialExits}
+              onPartialExitsChange={(nextPartials) => {
+                setPnlManualOverride(false);
+                pnlEditedManuallyRef.current = false;
+                pnlSignManuallySetRef.current = false;
+                setPartialExits(nextPartials);
+              }}
+              linkedHedges={linkedHedges}
+              onSyncBroker={() => {
+                haptic.selection();
+                pendingForceSyncRef.current = true;
+                postToEmbedHost("edgebook:request-tv-state", { force: true, sessionId: journalSessionRef.current });
+              }}
+              newsSlot={groupedTradeNews.length > 0 ? <CompactNewsStrip groups={groupedTradeNews} /> : undefined}
+              winOddsSlot={playbook.length === 0 && !createdId ? <WinOddsCard draft={draftPlan} entries={entries} plans={plans} /> : undefined}
+              importRows={importRows}
+              importError={importError}
+              onLoadImportFile={(f) => {
+                void loadImportFile(f);
+              }}
+              onClearImport={() => {
+                setImportRows(null);
+                setImportError(null);
+              }}
+            />
           )}
 
           {step === "chart" && (
-            <div className="space-y-8">
-              <StepTitle
-                title="Add your chart"
-                subtitle={importRows && importRows.length > 1 ? "Up to two screenshots, attached to the first trade." : "Screenshots & trade screen recording."}
-              />
+            <div className="space-y-6">
+              <StepTitle title="Chart" />
               {embedded && (
                 <button
                   type="button"
+                  aria-label="Capture TradingView chart"
                   onClick={() => {
                     haptic.selection();
                     postToEmbedHost("edgebook:capture-request");
@@ -2875,13 +2509,10 @@ export function PlanTradeFlow({
                   className="flex w-full items-center justify-between gap-3 rounded-2xl border border-gold/40 bg-gold/[0.08] px-3.5 py-2.5 text-left transition-all hover:bg-gold/[0.14] active:scale-[0.99]"
                 >
                   <span className="flex items-center gap-2.5">
-                    <IconTile tile="bg-gradient-to-b from-gold-strong to-gold-deep" className="h-7 w-7 rounded-[8px]">
+                    <IconTile tile={MONO_TILE} className="h-7 w-7 rounded-[8px]">
                       <GlyphCamera />
                     </IconTile>
-                    <span>
-                      <span className="block text-[13px] font-semibold text-ink">Capture TradingView chart</span>
-                      <span className="block text-[11px] text-muted">Temporarily hides Quick Plan cleanly</span>
-                    </span>
+                    <span className="text-[13px] font-semibold text-ink">Capture chart</span>
                   </span>
                   <kbd className="shrink-0 rounded-md border border-line-strong bg-surface/80 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted">
                     ⌥⇧E
@@ -2892,7 +2523,15 @@ export function PlanTradeFlow({
             </div>
           )}
 
-          {step === "autopsy" && <AutopsyBody a={autopsy} onAddChart={() => go("chart")} />}
+          {step === "autopsy" && (
+            <ReviewStep
+              a={autopsy}
+              embedded={embedded}
+              highlightField={reviewHighlight.field}
+              highlightSeq={reviewHighlight.seq}
+              onAddChart={() => go("chart")}
+            />
+          )}
 
           {step === "done" && (
             <div className="flex min-h-[20rem] flex-col items-center justify-center text-center">
@@ -2900,7 +2539,7 @@ export function PlanTradeFlow({
                 initial={{ scale: 0.6, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
                 transition={{ type: "spring", stiffness: 380, damping: 22 }}
-                className="grid h-16 w-16 place-items-center rounded-full bg-gold text-on-gold"
+                className="grid h-16 w-16 place-items-center rounded-full bg-gradient-to-b from-gold-strong to-gold-deep text-on-gold shadow-[0_12px_28px_-10px_var(--gold-strong)]"
               >
                 <IconCheck className="h-7 w-7" />
               </motion.div>

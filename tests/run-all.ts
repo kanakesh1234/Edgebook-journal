@@ -60,3 +60,4 @@ import "./journal/silent-trade-capture.test.ts";
 import "./journal/discipline-rules.test.ts";
 import "./journal/edge-score.test.ts";
 import "./journal/playbook-pro.test.ts";
+import "./journal/partial-exits.test.ts";

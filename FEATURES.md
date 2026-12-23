@@ -1,70 +1,121 @@
-# Production Baseline Feature Inventory (`ce2537c`)
+# Feature Inventory — Plan & Record: Log Trade & Review
 
-Baseline commit: `ce2537c` (`"Fix Pass Odds persistence and primary challenge integration"` — `main` / Vercel production).
+Complete inventory of every field, control, toggle, auto-calculation, validation, keyboard shortcut, default, data binding, and persisted key in the **Log trade** (`step === "trade"`) and **Review** (`step === "autopsy"`) steps of `PlanTradeFlow` (`src/components/journal/plan-trade-flow.tsx`), including features restored from git history (see `RESTORE.md`).
 
 ---
 
-## 1. Log Trade Step (`step === "trade"` in `src/components/journal/plan-trade-flow.tsx`)
+## 1. Log Trade Step (`step === "trade"`)
 
-### Mode & Live Sync Controls
-| Control | Element / Component | Behavior & State | Saved Key / Effect |
+### 1.1 Header, Mode & Broker Sync
+| Item | Control / Behavior | Default | Binding / Persistence |
 |---|---|---|---|
-| Entry mode switch | `Segmented` (`Manual` / `Import CSV`) | Toggles `mode` (`"manual"` \| `"import"`). Hidden once `createdId` exists. | Determines single-entry save vs. CSV bulk import (`createEntries`). |
-| TradingView Sync button (embedded) | Button (`Sync`, `aria-label="Sync with TradingView"`) | Dispatches `edgebook:request-tv-state` with `{ force: true, sessionId }` via `postToEmbedHost`. | Hydrates live/closed TV snapshot into all execution fields, MFE/MAE, partials, hedges, and stop-trail history. |
-| Win Odds Card (no playbook) | `<WinOddsCard />` | Shown when `playbook.length === 0 && !createdId`. | Read-only pre-trade odds context. |
+| Title & context | `Log trade` + `{formatDateMedium(tradeDate)} · {finalInstrument}` | Today · `MNQ` | Display only |
+| Entry mode toggle | `Manual` \| `Import` segmented control (`mode`) | `"manual"` | Hidden once `createdId` exists |
+| Broker Sync button | Embedded-mode `Sync` button (`edgebook:request-tv-state`, `{ force: true, sessionId }`) | Shown when `embedded && mode === "manual" && !createdId` | Triggers live snapshot fill from **Vest Markets** or **TradingView** extension |
+| Live Broker Sync Banner *(restored)* | Shows connected broker (`Vest Markets` / `TradingView`), fees, partial exits / hedges when snapshot arrives | Hidden when manual-only | `brokerSource`, `brokerTradeId`, `fees`, `partialExits`, `linkedHedges`, `realizedPnl`, `unrealizedPnl` |
+| Macro News Strip | `CompactNewsStrip` grouped by time (`groupedTradeNews`), expandable popover listing events + forecast | Shown when `tradeDateHighImpactMacro.length > 0` | Read from `macroCalendar.events` |
+| Win Odds Card | `WinOddsCard` | Shown only when `playbook.length === 0 && !createdId` | Computed from `draftPlan`, `entries`, `plans` |
 
-### Manual Mode Fields & Progressive Reveals
-| Section | Field / Control | ID / Component | Validation / Auto-Calc | Saved Key (`JournalEntry` / `EntryDraft`) |
+### 1.2 Hero Result (Net P&L) & Direction
+| Item | Control / Behavior | Default | Validation / Shortcut | Persisted Key |
 |---|---|---|---|---|
-| **Net P&L** | Net P&L input | `#flow-pnl` inside centered `rounded-[26px] border border-line bg-raised` card | `cleanNumber` (digits, `.`, `-`, `−` → `-`). Required; positive = `text-profit`, negative = `text-loss`. Helper: `"Negative for a loss"` / `"Numbers only — negative for a loss"`. Sets `pnlDone = true` when valid. | `pnl` (rounded to 2 decimals) |
-| **Direction** | Long / Short toggle | `BinaryChoice` inside `<Reveal>` (appears once `pnlDone` or `direction !== null`) | Required (`"long"` \| `"short"`). | `direction` |
-| **Entry & exit** | Entry price | `#flow-entry-price` in `TicketCard` (`bg-gradient-to-b from-gold-strong to-gold-deep`, `GlyphArrowIn`) | `cleanPrice` (up to 5 decimals). | `entryPrice` |
-| | Entry time (NY) | `#flow-in` (`TimeField` inside Entry `TicketCard`) | Native `type="time"` + clear `×` button. | `entryTime` |
-| | Exit price | `#flow-exit-price` in `TicketCard` (`bg-gradient-to-b from-[#8f99a8] to-[#667085]`, `GlyphArrowOut`) | `cleanPrice`. On blur, if `exitN !== null && !exitReason`, auto-infers `exitReason` & `exitLinkedStopId` via `inferExitReason`. | `exitPrice` |
-| | Exit time (NY) | `#flow-out` (`TimeField` inside Exit `TicketCard`) | Native `type="time"` + clear `×` button. | `exitTime` |
-| | Exit foot summary | Live calculated footer in Exit `TicketCard` | Shows `movePts` (`+`/`−` pts), `holdDurationLabel` (`exactHold` from `entryAt`/`closedAt` or `minutesBetween(entryTime, exitTime)`), and `exitReason` badge (`STOP LOSS` / `TRAILED SL` / `TAKE PROFIT` / `BREAKEVEN` / `MANUAL`). | `holdDuration`, `holdMinutes`, `exitReason`, `exitLinkedStopId` |
-| | Major-impact news pills | Red-dot pills below Entry & Exit cards | Displays high-impact macro news for `tradeDate` (event name + time). | Plan `newsEvents` |
-| | Expand SL/TP trigger | `+ Add stop loss & take profit` button | Sets `levelsOpen = true` (also auto-opens if any price/level/trail/MFE/MAE exists). | UI state (`levelsOpen`) |
-| **Stop loss & take profit** (`levelsOpen`) | Stop loss price | `#flow-sl` in `TicketCard` (`bg-loss`, `GlyphStop`) | `cleanPrice`. Validates side vs. `entryN` (`levelNote`). Foot shows `riskPts` (`pts from entry`). On blur, records SL step via `recordPriceAdjustment` into `stopAdjustments`. | `stopLoss`, `initialStopLoss`, `stopAdjustments` |
-| | Take profit price | `#flow-tp` in `TicketCard` (`bg-profit`, `GlyphTarget`) | `cleanPrice`. Validates side vs. `entryN` (`levelNote`). Foot shows `rewardPts` (`pts from entry`). | `takeProfit` |
-| | Level validation note | `levelNote` (`role="status"`) | Warns if SL is on wrong side of entry or TP is on wrong side of entry. | Advisory |
-| | Risk/Reward summary | `<StatStrip />` | Auto-calculates `Risk` (pts), `Reward` (pts), `R : R` (`1 : X.X`), and `Realized` (`+/-X.XXR`). | Feeds default `rr` when manual R is blank |
-| | Trailing Stop Trail | `<StopTrailInteractive />` (`src/components/journal/stop-trail-card.tsx`) | Tracks initial SL + every SL move (`SL1 → SL2 → …`), move count, direction (`tightened` / `to_breakeven` / `trailed_profit` / `widened`), points delta, elapsed time since previous move, preset reason pills + custom reason note, inline `+ Record SL move` form, edit/delete step, and `summarizeStopTrail` sync into `review.execution.movedStop` & `movedStopReason`. | `stopAdjustments[]`, `initialStopLoss`, `stopLoss`, `review.execution.movedStop`, `review.execution.movedStopReason` |
-| **Peak profit & exit link** | `<PeakProfitLinkCard />` (`src/components/journal/stop-trail-card.tsx`) | Shown when `direction !== null` and (`pnlDone` or MFE/MAE/`exitN` present) | Inputs for **MFE** (`maxProfit` $, `maxProfitPrice`), **MAE** (`maxLoss` $, `maxLossPrice`), **Exit reason** chips (`Stop loss`, `Trailed SL`, `Take profit`, `Breakeven`, `Manual`), linked stop step (`exitLinkedStopId`), and **Profit left on table** preset reason (`profitLeftReasonKey`) + freeform note (`profitLeftReason`). Auto-computes profit left on table (`maxProfit - closedPnl`) and syncs early-exit reason into `review.execution.exitedEarly` / `exitedEarlyReason`. | `maxProfit`, `maxProfitPrice`, `maxProfitAt`, `maxLoss`, `maxLossPrice`, `maxLossAt`, `exitReason`, `exitLinkedStopId`, `profitLeftReasonKey`, `profitLeftReason`, `review.execution.exitedEarly`, `review.execution.exitedEarlyReason` |
-| **Quantity** | Quantity input + Stepper | `#flow-qty` + `<Stepper />` (press-and-hold repeat `−` / `+`, min `1`) | Required (`> 0`). Default `"1"`. | `quantity` |
-| **More detail** (`<Disclosure>`) | Trade Day | `#flow-date` (`TextBox type="date"`, `max={todayKey()}`) | Defaults to `todayKey()`, clamped to `<= todayKey()`. | `date`, `planDate` |
-| | R multiple | `#flow-rr` (`TextBox inputMode="decimal"`) | Placeholder shows auto `realizedR` when available (`"auto from your prices"`). Overrides auto `realizedR` if entered. | `rr` |
-| **Live Extension / Broker Data** | Partials, Hedges, Fees, IDs | Hydrated from `TradingViewSnapshot` via `resolveSnapshotLevels` | Auto-preserved across sync & save without manual form clutter. | `partialExits`, `linkedHedges`, `realizedPnl`, `unrealizedPnl`, `brokerTradeId`, `brokerSource`, `fees` |
+| Net P&L input (`flow-pnl`) | Centered hero numeric input with currency symbol (`sym`), live comma formatting (`formatThousandsLive`), caret mapping (`mapCaretAfterCommas`), rAF tween on programmatic/sign changes | `""` (`$0` placeholder) | Required; `Numbers only` when non-finite; `-`/`−` toggles sign, `+` sets positive, `Enter` moves to Direction or Entry price; Backspace respects sign/currency prefix | `pnl` (rounded to 2 decimals) |
+| P&L Sign toggle (`flow-pnl-sign`) | `Loss` \| `Profit` segmented control | `"profit"` (or `"loss"` if `pnl` starts with `-`) | Syncs `-` prefix on `pnl` | Reflected in `pnl` sign |
+| Direction (`flow-direction-control`) | `Long` \| `Short` segmented control | `null` | Required; keyboard `L` / `S` when not in an input/textarea; pulses when Save attempted without direction | `direction` (`"long" \| "short"`) |
+| Contradiction warning | Non-blocking inline note when `movePts` and `pnlValue` have opposite signs | Hidden unless mismatch | Pure warning (never blocks save) | None |
 
-### Import CSV Mode
-- File picker (`.csv`, `.txt`, `.tsv`), parsed via `parseTradesCsv`.
-- Shows count ready (`N trades ready`), `Change file` button, and preview list of first 4 rows (`date · instrument` and `pnl`) plus `+N more`.
-- Primary action label switches to `Import N`.
+### 1.3 Execution Timing & Prices
+| Item | Control / Behavior | Default | Auto-Calculation / Validation | Persisted Key |
+|---|---|---|---|---|
+| Entry price (`flow-entry-price`) | Decimal price input (`cleanPrice`, formatted to 2+ decimals on blur) | `""` | `Enter` moves to Exit price | `entryPrice` |
+| Entry time (`flow-in`) | `TimeField` (NY time `HH:MM`) | `""` | `Enter` moves to Exit price | `entryTime` |
+| Exit price (`flow-exit-price`) | Decimal price input (`cleanPrice`, formatted on blur) | `""` | Computes `movePts` (`+/-X pts`) and auto-infers `exitReason` & `exitLinkedStopId` on blur via `inferExitReason` | `exitPrice` |
+| Exit time (`flow-out`) | `TimeField` (NY time `HH:MM`) | `""` | Validated by `isValidExitTime` (allows midnight crossing e.g. `23:57 -> 00:03`) | `exitTime` |
+| Hold time | Auto-derived from `entryAt`/`closedAt` (`formatHoldDurationMs`) or `entryTime`/`exitTime` (`minutesBetween`); click to expand manual minute override (`flow-hold-min`) + `Reset` | Auto / `""` | Non-negative integer minutes (`0–9999`) | `holdDuration`, `holdMinutes` |
 
-### Footer, Shortcuts & Persistence
-- Primary button: `Save trade` (or `Import N`), shortcut `⌘↵` / `Ctrl↵`.
-- Footer hint shows first blocking validation message (`"Enter the net P&L"`, `"Numbers only — negative for a loss"`, `"Choose long or short"`, `"Enter the quantity"`, `"Choose a file to import"`).
-- Draft auto-cached locally (`savePlanDraftCache`) every 150ms; cleared on save or close (`×` discards unsaved session).
+### 1.4 Risk Management — SL / TP & Trailing SL *(Restored to Visible)*
+| Item | Control / Behavior | Default | Auto-Calculation / Validation | Persisted Key |
+|---|---|---|---|---|
+| Stop loss (`flow-sl`) | Decimal price input | `""` | Shows `riskPts` (`pts from entry`); validates side relative to entry (`levelNote`); records SL step on blur via `recordPriceAdjustment` | `stopLoss`, `initialStopLoss` |
+| Take profit (`flow-tp`) | Decimal price input | `""` | Shows `rewardPts` (`pts from entry`); validates side relative to entry (`levelNote`) | `takeProfit` |
+| Risk/Reward metrics (`levelStats`) | Live strip: `Risk (pts)`, `Reward (pts)`, `R : R (1 : X.X)`, `Realized (+/-X.XXR)` | Shown when Entry + SL/TP exist | Auto-calculated | `rr` (fallback if manual `rr` empty) |
+| Trailing SL (`StopTrailInteractive`) | Interactive `SL1 → SL2 → SL3...` log; displays **adjustment count** (`trail.movedCount`: `"N moves"`) and net trailed points (`+/-X pts`); Initial → Final summary strip; `+ Trail SL2` / `+ SLn` inline price adder; middle-step collapse when > 4 steps; broker badge (`TV` / `Vest`) + NY timestamp + `fromPrice`; clickable per-step reason drawer with `STOP_REASON_OPTIONS` (`Moved to breakeven`, `Trailed behind structure`, `Locked in profit`, `Tightened out of fear`, `Widened stop for room`, `Other`) + free-text `note` | Always accessible in Risk section; auto-populated by Vest / TradingView `stopHistory` or manual edits | Auto-unfolds reason drawer when a new SL move lacks a reason | `stopAdjustments`, `initialStopLoss`, `review.execution.movedStop`, `review.execution.movedStopReason` |
+
+### 1.5 Excursion & Exit — MFE / MAE (`PeakProfitLinkCard`)
+| Item | Control / Behavior | Default | Auto-Calculation | Persisted Key |
+|---|---|---|---|---|
+| MFE (`maxProfit`) | Max favorable profit in account currency | `""` | Computes `capturePct` (`% kept`) and `gaveBack` (`Left $X`) | `maxProfit` |
+| Peak price (`maxProfitPrice`) | Best favorable price reached | `""` | Populated manually or by extension | `maxProfitPrice`, `maxProfitAt` |
+| MAE (`maxLoss`) | Max adverse drawdown in account currency | `""` | Populated manually or by extension | `maxLoss` |
+| Worst price (`maxLossPrice`) | Worst adverse price reached | `""` | Populated manually or by extension | `maxLossPrice`, `maxLossAt` |
+| Exit reason | 5 chips: `Hit TP`, `Trailed SL`, `Stop Loss`, `Breakeven`, `Manual close` | `null` (auto-inferred on exit blur or extension close) | Links to SL step when `trailed-sl` or `sl` | `exitReason` |
+| Linked SL step | Pill selector for `SL1`, `SL2`, ... when `exitReason` is `trailed-sl` or `sl` | Last SL step | Links exit directly to trailed stop | `exitLinkedStopId` |
+| Profit-left reason | Shown when `gaveBack > 0` or already set: `PROFIT_LEFT_REASON_OPTIONS` chips + free-text note | `null` / `""` | Writes combined reason to execution review | `profitLeftReasonKey`, `profitLeftReason`, `review.execution.exitedEarly`, `review.execution.exitedEarlyReason` |
+
+### 1.6 Trade Details (Instrument, Size, Date, R Multiple)
+| Item | Control / Behavior | Default | Validation / Behavior | Persisted Key |
+|---|---|---|---|---|
+| Instrument (`flow-instrument`) | Uppercase text input + recent-instrument quick-pick chips (`suggestedInstruments`, restored) | `"MNQ"` (or carried from daily plan) | Auto-uppercased | `instrument` |
+| Quantity (`flow-qty`) | Numeric input + `-`/`+` `Stepper` | `"1"` | Required, must be `> 0`; min step `1` | `quantity` |
+| Trade Date (`flow-date`) | Native date input (`max={todayKey()}`) | Today (`YYYY-MM-DD`) | Clamped to `<= todayKey()` on save | `date`, `planDate` |
+| R multiple (`flow-rr`) | Manual decimal override | `""` (placeholder shows auto `realizedR`) | Overrides auto `realizedR` when provided | `rr` |
+
+### 1.7 CSV Import Mode (`mode === "import"`)
+| Item | Control / Behavior | Persisted Behavior |
+|---|---|---|
+| File picker | Hidden `<input type="file" accept=".csv,.txt,.tsv,text/csv,text/plain">` + dropzone button | Parses via `parseTradesCsv` |
+| Preview & error | Displays count, first 4 rows (`date · instrument`, signed `pnl`), `+N more`, `Change` button, or inline error | `createEntries` for all rows + links first row to `plan.id` |
+
+### 1.8 Persistence, Draft Cache & Actions
+- **Auto-cache**: Debounced 150ms save to `savePlanDraftCache(...)` (IndexedDB + localStorage) for offline safety; restored on modal reopen.
+- **Draft menu (`...` in rail)**: `Reset draft` (2-tap confirm) clears cache & resets state.
+- **Primary action**: `Save trade` (`⌘↵` / `Ctrl+Enter`). When invalid, triggers missing-field pulse & focuses first missing required field (`flow-pnl` or `flow-direction-control`). On success: saves daily plan (`saveDailyPlan`), learns bias config, saves/updates entry (`createEntry` / `updateEntry` with `incomplete: true`, `preTradeChecklist`, `brokerTradeId`, `brokerSource`, `fees`, `partialExits`, `linkedHedges`, `realizedPnl`, `unrealizedPnl`), clears draft cache & TV snapshot, posts `edgebook:trade-saved`, plays 420ms checkmark state, advances to `chart`.
 
 ---
 
-## 2. Review / Autopsy Step (`step === "autopsy"` in `src/components/journal/autopsy.tsx` & `trade-review-flow.tsx`)
+## 2. Review Step (`step === "autopsy"`)
 
-### Progressive Questions & Controls (`AutopsyBody` + `useAutopsy`)
-| # | Prompt / Section | Controls | Behavior & Gating | Saved Key (`JournalEntry` / `TradeReview`) |
+Uses `useAutopsy(createdId, open && createdId !== null)` — reads the live `JournalEntry` from the Zustand store so newly attached charts/videos are always reflected.
+
+### 2.1 Header & Trade Facts Summary
+| Item | Data Source | Behavior |
+|---|---|---|
+| Title & context subtitle | `resolveTradePlan(entry, plans, dailyPlans)` + `detectKillZoneFromTime(entry.entryTime)` | `Review` + `Plan · {Bias} · {KillZone}` |
+| Hero P&L | `entry.pnl`, `a.currency` | Signed currency, semantic profit/loss color |
+| Compact facts | `entry.direction`, `entry.instrument`, `entry.holdDuration`/`holdMinutes`, `entry.entryPrice`/`exitPrice`, `entry.stopAdjustments` trail summary | Concise fact strip |
+| Excursion line | `entry.maxLoss`, `entry.maxProfit`, `computePeakCapture` | `MAE · MFE · % kept` when excursion > 0 |
+| Daily Risk Meter | `RiskMeter` (`a.risk`, `compact`) | Shown when daily loss limit exists |
+
+### 2.2 Core Judgment Inputs (Always Visible Upfront)
+| Item | Control | Required | Binding / Persistence |
+|---|---|---|---|
+| Setup quality | 4-option grade selector (`A+`, `A`, `B`, `C`) | Yes | Immediately persists `setupQuality` via `saveTradeReview` and in final `submit()` |
+| Followed plan? | Binary `Yes` \| `No` control | Yes | `review.outcome.followedPlan`, `reflection.followedSetup` / `followedRisk` |
+| Feeling | 6 inline pills (`INLINE_FEELINGS`: Calm, Focused, Confident, Anxious, FOMO, Frustrated) + selected overflow pill + `More ···` popover (`OVERFLOW_FEELINGS`) | Yes | `review.psychology.emotionAfter` + boolean flags (`fomo`, `revenge`, `fearExit`, `makeItBack`) |
+
+### 2.3 Progressive Autopsy Follow-ups
+| Item | Trigger | Control | Required | Binding / Persistence |
 |---|---|---|---|---|
-| 0 | **Header & Context** | `StepTitle` (`"Review this trade"`), trade summary pill (P&L, instrument, direction, R, date), optional `Add chart` link if no images | Read-only context for the trade being reviewed. | — |
-| 1 | **Did you follow your plan?** | `BinaryChoice` (`Yes` / `No`) | Required (`followedPlan !== null`). | `review.followedPlan`, `followedPlan` |
-| 2 | **How did it feel?** | `Chip` list (`PRIMARY_EMOTIONS` + `More…` expanding `MORE_EMOTIONS`) | Required (`emotion !== ""`). | `review.emotion`, `emotion` |
-| 3 | **Good process, whatever the P&L?** | `BinaryChoice` (`Yes` / `No`) | Required (`goodProcess !== null`). | `review.goodProcess` |
-| 4 | **Mistake of the day** | Mistake category chips (`None` + `MISTAKE_CATEGORIES` including `Other`), optional Minato `auditTrade` suggestion card (accept / dismiss) | Required (`mistake !== ""`). Selecting a preset collapses to an `AnswerList` summary row with `Change`. | `review.mistake`, `mistake` |
-| 4a | *If `mistake === "other"`* | `#autopsy-other` text input (`"What was the mistake?"`) + category picker (`Pick a category`, auto-sorted via AI/heuristic) | Required when `Other` is selected. | `review.mistakeOther`, `review.mistakeCategory` |
-| 4b | *If `mistake !== "none"`* | **Blunder level** (`Minor` / `Costly` / `Severe` chips) + `#autopsy-note` (`"What happened?"` / `"Why did it happen?"` `TextBlock`) | Blunder level required when a mistake is selected; note optional. | `review.blunderLevel`, `review.mistakeNote` |
-| 5 | **One lesson to carry forward** | `#autopsy-lesson` (`TextBlock`) | Optional (or quick-carry). | `review.lesson`, `lesson` |
-| 6 | **Tags** | `<TagPanel />` | Add/toggle custom and preset trade tags. | `tags` |
-| 7 | **Risk & Stop-Trail Summary** | `<RiskMeter />` + execution summary (`movedStop` / `exitedEarly` from Log Trade) | Displays daily risk usage vs. limit and preserves execution flags. | `review.execution`, `reviewStatus: "reviewed"`, `incomplete: false` |
+| Good process? | `emotion !== ""` | Binary `Yes` \| `Not really` | Yes | `review.outcome.processVerdict` (`"a-plus"` / `"process-failure"`), `goodTradeDespiteLoss`, `badTradeDespiteWin` |
+| AI Audit Suggestion | `a.audit && a.audit.key !== "none" && !a.auditDismissed` | Banner with `auditLabel`, `reason`, `Use` (`acceptAudit`) and `Dismiss` (`dismissAudit`) | Optional | Auto-populates mistake/category |
+| Mistake | `goodProcess !== null` (folds into `AnswerList` once answered unless editing) | 9 preset pills (`No mistake`, `Entered early`, `Chased price`, `No setup`, `Moved stop`, `Closed early`, `Oversized`, `Revenge`, `Other`) | Yes | `review.followUp.mistake`, `mistakeCategory` |
+| Custom mistake name (`autopsy-other`) | `mistake === "other"` | Text input (`maxLength={60}`) + `Continue` button (`Enter` confirms) | Yes when `other` | `review.followUp.mistakeOther` |
+| Category picker | Clicking Category row in `AnswerList` or `TagPanel` | All `MISTAKE_CATEGORIES` pills + category hint | Optional override | `review.followUp.mistakeCategory`, `mistakeCategorySource` |
+| Severity (Blunder level) | `mistake !== "" && mistake !== "none"` (folds into `AnswerList` once answered) | 3-level control: `Slip` (1), `Costly` (2), `Blunder` (3) + caption | Yes when mistake != `none` | `review.followUp.blunderLevel` (`0` when no mistake, `1–3` otherwise) |
+| Answered summary (`AnswerList`) | Shown once Mistake (+ Severity) answered | Compact clickable rows for `Mistake`, `Category` (with `Sorting…` state), `Severity` to re-open editing | Interactive | Opens respective editor |
+| What happened (`autopsy-note`) | Mistake != `none` and blunder answered | Textarea (`maxLength={400}`) | Yes when mistake != `none` | `review.followUp.mistakeNote` |
+| Lesson (`autopsy-lesson`) | Mistake answered & (no mistake OR blunder answered) | Textarea (`maxLength={280}`) | Yes | `review.followUp.biggestMistake`, `reflection.lesson` |
+| AI Tag Panel (`TagPanel`) | `!noMistake && mistake !== "" && (tagging || tagBusy)` | Shows AI tagging suggestions, mis-tap conflict, one-tap confirm (`pickTag`), dismiss (`dismissTags`), category picker trigger | Informational | `review.followUp.tags`, `review.followUp.tagging` |
 
-### Footer, Actions & Shortcuts
-- `Complete later` (`QuietButton`): closes/finishes leaving trade marked incomplete for later review.
-- `Finish` (`PrimaryButton`, `⌘↵` / `Ctrl↵`): calls `autopsy.submit()`, flushes offline images (`flushOfflineImages`), retries Drive sync, clears draft cache, and transitions to `done` (or collapses embedded Quick Plan).
-- Standalone **TradeReviewFlow** (`src/components/journal/trade-review-flow.tsx`): wraps the same `useAutopsy` + `AutopsyBody` inside `Modal` + `SheetFrame` when reviewing an existing trade from Journal or Trade Autopsy.
+### 2.4 Footer Actions & Shortcuts
+- **Complete later** (`finishIncomplete`): Clears draft cache, keeps entry as `incomplete: true`, finishes flow (or posts `edgebook:finish-and-collapse` in embedded mode).
+- **Finish** (`⌘↵` / `Ctrl+Enter`): Runs `autopsy.submit()` (runs AI tagger with 35s timeout + `auditTrade` + `saveTradeReview` clearing `incomplete: false`), flushes offline images, triggers silent Drive sync, navigates to `done` (or closes embed). Clicking while disabled highlights & scrolls to `autopsy.firstUnanswered`.
+
+---
+
+## 3. Removal Allow-List (ONLY These May Be Removed)
+- `"Optional"` labels
+- Helper / caveat filler text (e.g. `"Negative for a loss"`, `"Tap to set"`, `"Auto · tap to override"`, `"13h 34m since last"`, `"No chart"`, `"Add"`, `"1/6 rules"`)
+- Explicitly removed items: Thought step (already removed); Setup Quality exists **only** in Review (never duplicated in Log trade).
+
+**Everything else in this inventory must survive.**

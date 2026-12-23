@@ -283,13 +283,25 @@ export const HIG_RADII = {
   tile: 7,
 } as const;
 
+/** Edgebook unified surfaces & hairlines (warm obsidian Dark / warm ivory Light) */
 export const HIG_SURFACE = {
-  modal: "rounded-[28px] border border-line bg-surface shadow-modal",
-  group: "rounded-[20px] border border-line bg-raised overflow-hidden",
-  hairline: "border-line-soft",
-  hairlineBg: "bg-line-soft",
-  segmentTrack: "rounded-[12px] border border-line bg-raised p-1",
-  segmentThumb: "rounded-[9px] border border-line-strong bg-surface shadow-sm",
+  /** Translucent modal material in Dark Mode; warm paper surface in Light Mode */
+  modal:
+    "rounded-[28px] bg-surface dark:bg-surface/92 dark:backdrop-blur-[40px] dark:backdrop-saturate-[180%] " +
+    "border border-line shadow-[0_24px_64px_-24px_rgba(48,40,24,0.28)] " +
+    "dark:border-white/[0.08] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_36px_96px_-16px_rgba(0,0,0,0.82)]",
+  /** Grouped inset container: concentric 20px radius, warm paper card in Light Mode */
+  group:
+    "rounded-[20px] border border-line bg-raised shadow-panel dark:border-white/[0.07] dark:bg-raised/70 dark:shadow-none overflow-hidden",
+  /** 0.5px system hairline divider */
+  hairline: "border-line dark:border-white/[0.08]",
+  hairlineBg: "bg-line dark:bg-white/[0.08]",
+  /** Neutral segmented control track (36px, 10px radius) */
+  segmentTrack:
+    "rounded-[10px] border border-line bg-surface p-[2px] dark:border-white/[0.08] dark:bg-canvas/80",
+  /** Raised neutral segmented thumb */
+  segmentThumb:
+    "rounded-[8px] border border-line/70 bg-raised shadow-panel dark:border-transparent dark:bg-overlay dark:shadow-[0_1px_4px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.1)]",
 } as const;
 
 export type SettingsTileHue = "blue" | "orange" | "indigo" | "red" | "green" | "gray";

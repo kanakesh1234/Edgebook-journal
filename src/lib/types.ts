@@ -102,6 +102,7 @@ export interface PartialExitFill {
   at: number;
   time?: string | null;
   kind?: string | null;
+  reason?: string | null;
 }
 
 export interface LinkedHedgeFill {
@@ -210,6 +211,8 @@ export interface JournalEntry {
   holdDuration?: string | null;
   /** Numeric hold time in minutes (auto-computed from entry/exit including midnight crossing, or manually edited). */
   holdMinutes?: number | null;
+  /** Whether holdMinutes/holdDuration was auto-computed or manually entered. */
+  holdTimeSource?: "auto" | "manual" | null;
   /** Execution playbook checklist (6/6 first trade, 7/7 second trade). */
   checklist?: TradeChecklist;
   /**

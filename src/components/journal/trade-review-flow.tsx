@@ -9,7 +9,8 @@ import { formatDateMedium, formatSignedMoney, weekdayLong } from "@/lib/format";
 import { mistakeTagsOf } from "@/lib/mistakes";
 import { Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/utils";
-import { AutopsyBody, useAutopsy } from "./autopsy";
+import { useAutopsy } from "./autopsy";
+import { ReviewStep } from "./log-review/ReviewStep";
 import { RiskMeter } from "./risk-meter";
 import { FLOW_EASE, Hint, PrimaryButton, SheetFrame, StepTransition, useIsDesktop, type Rail } from "./flow-ui";
 
@@ -76,17 +77,16 @@ export function TradeReviewFlow({ open, entry, onClose }: { open: boolean; entry
         actions={<PrimaryButton shortcut disabled={step === "review" && !a.ready} loading={step === "review" && a.saving} onClick={() => finishRef.current()}>{step === "review" ? "Finish" : "Done"}</PrimaryButton>}
       >
         <StepTransition stepKey={step} dir={1}>
-          {step === "review" ? <AutopsyBody a={a} /> : <ReviewDone entry={live} before={before.current} currency={currency} risk={a.risk} onTalk={() => { useUi.getState().openMinatoWithTrade(live.id); onClose(); }} />}
+          {step === "review" ? <ReviewStep a={a} /> : <ReviewDone entry={live} before={before.current} currency={currency} risk={a.risk} onTalk={() => { useUi.getState().openMinatoWithTrade(live.id); onClose(); }} />}
         </StepTransition>
       </SheetFrame>
     </Modal>
   );
 }
 
-/** The green "complete" moment: a check that draws itself, a soft ripple, then the tags it settled on. */
+/** The champagne-gold "complete" moment: a check that draws itself, a soft ripple, then the tags it settled on. */
 function ReviewDone({ entry, before, currency, risk, onTalk }: { entry: JournalEntry; before: string[]; currency: ReturnType<typeof useApp.getState>["settings"]["currency"]; risk: ReturnType<typeof useAutopsy>["risk"]; onTalk: () => void }) {
   const tags = mistakeTagsOf(entry);
-  const tagging = entry.review?.followUp?.tagging;
   const noMistake = entry.review?.followUp?.mistake === "none";
   const after = tags.map((t) => t.label);
   const added = after.filter((l) => !before.includes(l));
@@ -96,9 +96,9 @@ function ReviewDone({ entry, before, currency, risk, onTalk }: { entry: JournalE
     <div className="flex min-h-[22rem] flex-col items-center justify-center text-center">
       <div className="relative grid h-20 w-20 place-items-center">
         {[0, 1].map((i) => (
-          <motion.span key={i} aria-hidden className="absolute inset-0 rounded-full border border-profit/40" initial={{ scale: 0.8, opacity: 0.7 }} animate={{ scale: 2.1, opacity: 0 }} transition={{ duration: 1.5, delay: 0.25 + i * 0.35, ease: FLOW_EASE }} />
+          <motion.span key={i} aria-hidden className="absolute inset-0 rounded-full border border-gold/40" initial={{ scale: 0.8, opacity: 0.7 }} animate={{ scale: 2.1, opacity: 0 }} transition={{ duration: 1.5, delay: 0.25 + i * 0.35, ease: FLOW_EASE }} />
         ))}
-        <motion.div initial={{ scale: 0.55, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 340, damping: 20 }} className="relative grid h-20 w-20 place-items-center rounded-full bg-gradient-to-b from-profit to-profit/75 text-white shadow-[0_16px_36px_-12px] shadow-profit/60 ring-4 ring-profit/15">
+        <motion.div initial={{ scale: 0.55, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 340, damping: 20 }} className="relative grid h-20 w-20 place-items-center rounded-full bg-gold text-gold-ink shadow-[0_16px_36px_-12px] shadow-gold/55 ring-4 ring-gold/20">
           <svg viewBox="0 0 24 24" className="h-9 w-9" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <motion.path d="M5 12.5l4.2 4.2L19 7.2" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.5, delay: 0.2, ease: FLOW_EASE }} />
           </svg>
@@ -107,8 +107,8 @@ function ReviewDone({ entry, before, currency, risk, onTalk }: { entry: JournalE
       <motion.h2 initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, delay: 0.3, ease: FLOW_EASE }} className="mt-7 text-[32px] font-semibold tracking-[-0.025em] text-ink">Review complete.</motion.h2>
       <motion.p initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, delay: 0.38, ease: FLOW_EASE }} className="mt-2 max-w-[24rem] text-[15px] leading-snug text-muted">Process noted — the outcome is just data.</motion.p>
 
-      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.5, ease: FLOW_EASE }} className="mt-7 w-full max-w-[26rem] rounded-2xl border border-profit/20 bg-profit/[0.05] p-4 text-left">
-        <p className="text-[11.5px] font-semibold uppercase tracking-[0.1em] text-profit">Tags</p>
+      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.5, ease: FLOW_EASE }} className="mt-7 w-full max-w-[26rem] rounded-2xl border border-gold/20 bg-gold/[0.05] p-4 text-left">
+        <p className="text-[11.5px] font-semibold uppercase tracking-[0.1em] text-gold">Tags</p>
         {noMistake ? (
           <p className="mt-1.5 text-[14.5px] leading-snug text-ink">No mistake filed — a clean process.</p>
         ) : tags.length > 0 ? (
