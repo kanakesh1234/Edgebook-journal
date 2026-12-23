@@ -784,3 +784,486 @@ function formatMoneySimple(n: number): string {
   const s = abs >= 1000 && abs % 1000 === 0 ? `${abs / 1000}K` : abs.toLocaleString("en-US", { maximumFractionDigits: 0 });
   return `${n < 0 ? "-" : ""}$${s}`;
 }
+
+/* ================================================================== */
+/*  Portfolio-Wide Best-Fit Prop Firm Recommendation                  */
+/* ================================================================== */
+
+export interface FirmFitCandidate {
+  firmId: string;
+  firmName: string;
+  planName: string;
+  sizeLabel: string;
+  presetId: string;
+  fitScore: number; // 0..100
+  sessionsTested: number;
+  passCount: number;
+  fundedReadyCount: number;
+  breachCount: number;
+  passRatePct: number;
+  survivalRatePct: number;
+  avgCostUsd: number;
+  avgEstPayoutUsd: number;
+  avgSpendToGain: number | null;
+  totalEdgeAfterSpendUsd: number;
+  drawdownLabel: string;
+  fundedSplitPct: number;
+  tags: string[];
+}
+
+export interface BestFirmRecommendation {
+  sessionsAnalyzed: number;
+  totalTradesAnalyzed: number;
+  topPick: FirmFitCandidate;
+  runnersUp: FirmFitCandidate[];
+  integrity: {
+    totalSessions: number;
+    cleanSessions: number;
+    rewindBlockedTotal: number;
+  };
+}
+
+/**
+ * Evaluate all user backtesting evaluations across compatible prop firms and
+ * recommend the single best-fit firm + plan for their actual trading profile.
+ */
+export function recommendBestPropFirm(
+  sessions: PersistedSession[],
+): BestFirmRecommendation | null {
+  const evalSessions = sessions.filter(
+    (s) =>
+      (s.trades?.length ?? 0) > 0 || (s.accountState?.totalTrades ?? 0) > 0,
+  );
+  if (evalSessions.length === 0) return null;
+
+  const agg = new Map<
+    string,
+    {
+      firmId: string;
+      firmName: string;
+      planName: string;
+      sizeLabel: string;
+      presetId: string;
+      sessionsTested: number;
+      passCount: number;
+      fundedReadyCount: number;
+      breachCount: number;
+      totalCostUsd: number;
+      totalEstPayoutUsd: number;
+      totalEdgeAfterSpendUsd: number;
+      spendToGainSum: number;
+      spendToGainCount: number;
+      drawdownLabel: string;
+      fundedSplitPct: number;
+      noEvalCons: boolean;
+      zeroBuffer: boolean;
+    }
+  >();
+
+  let totalTradesAnalyzed = 0;
+
+  for (const s of evalSessions) {
+    const cmp = compareSessionAcrossFirms(s, { exactSizeOnly: false });
+    totalTradesAnalyzed += cmp.tradeCountUsed;
+    const seenForSession = new Set<string>();
+    for (const r of cmp.rows) {
+      const key = `${r.firmId}::${normalizePlanFamily(r.planName)}`;
+      if (seenForSession.has(key)) continue;
+      seenForSession.add(key);
+
+      const prev = agg.get(key) ?? {
+        firmId: r.firmId,
+        firmName: r.firmName,
+        planName: r.planName,
+        sizeLabel: r.sizeLabel,
+        presetId: r.presetId,
+        sessionsTested: 0,
+        passCount: 0,
+        fundedReadyCount: 0,
+        breachCount: 0,
+        totalCostUsd: 0,
+        totalEstPayoutUsd: 0,
+        totalEdgeAfterSpendUsd: 0,
+        spendToGainSum: 0,
+        spendToGainCount: 0,
+        drawdownLabel: r.drawdownTypeLabel,
+        fundedSplitPct: r.fundedSplitPct,
+        noEvalCons: r.evalConsistencyPct == null,
+        zeroBuffer: r.bufferUsd === 0,
+      };
+      prev.sessionsTested += 1;
+      if (r.outcome === "passed" || r.outcome === "funded_ready") prev.passCount += 1;
+      if (r.outcome === "funded_ready") prev.fundedReadyCount += 1;
+      if (r.outcome === "breached") prev.breachCount += 1;
+      prev.totalCostUsd += r.totalCostUsd;
+      prev.totalEstPayoutUsd += r.estimatedWithdrawableNetUsd;
+      prev.totalEdgeAfterSpendUsd += r.estimatedEdgeAfterSpendUsd;
+      if (r.estimatedSpendToGain != null) {
+        prev.spendToGainSum += r.estimatedSpendToGain;
+        prev.spendToGainCount += 1;
+      }
+      agg.set(key, prev);
+    }
+  }
+
+  if (agg.size === 0) return null;
+
+  const candidates: FirmFitCandidate[] = [...agg.values()].map((a) => {
+    const passRatePct = (a.passCount / a.sessionsTested) * 100;
+    const survivalRatePct = ((a.sessionsTested - a.breachCount) / a.sessionsTested) * 100;
+    const avgCostUsd = a.totalCostUsd / a.sessionsTested;
+    const avgEstPayoutUsd = a.totalEstPayoutUsd / a.sessionsTested;
+    const avgSpendToGain =
+      a.spendToGainCount > 0 ? a.spendToGainSum / a.spendToGainCount : null;
+
+    const stgScore = avgSpendToGain != null ? Math.min(100, (avgSpendToGain / 5) * 100) : 35;
+    const splitScore = Math.min(100, Math.max(0, ((a.fundedSplitPct - 70) / 30) * 100));
+    const coverageBoost = Math.min(1, a.sessionsTested / Math.max(1, evalSessions.length));
+    const rawScore =
+      (passRatePct * 0.45 + survivalRatePct * 0.25 + stgScore * 0.2 + splitScore * 0.1) *
+      (0.75 + 0.25 * coverageBoost);
+    const fitScore = Math.round(Math.max(1, Math.min(99, rawScore)));
+
+    const tags: string[] = [];
+    tags.push(`${a.drawdownLabel} DD`);
+    tags.push(`${a.fundedSplitPct}% split`);
+    if (a.noEvalCons) tags.push("No cons");
+    else if (a.zeroBuffer) tags.push("$0 buffer");
+
+    return {
+      firmId: a.firmId,
+      firmName: a.firmName,
+      planName: a.planName,
+      sizeLabel: a.sizeLabel,
+      presetId: a.presetId,
+      fitScore,
+      sessionsTested: a.sessionsTested,
+      passCount: a.passCount,
+      fundedReadyCount: a.fundedReadyCount,
+      breachCount: a.breachCount,
+      passRatePct,
+      survivalRatePct,
+      avgCostUsd,
+      avgEstPayoutUsd,
+      avgSpendToGain,
+      totalEdgeAfterSpendUsd: a.totalEdgeAfterSpendUsd,
+      drawdownLabel: a.drawdownLabel,
+      fundedSplitPct: a.fundedSplitPct,
+      tags: tags.slice(0, 3),
+    };
+  });
+
+  candidates.sort(
+    (a, b) =>
+      b.fitScore - a.fitScore ||
+      b.totalEdgeAfterSpendUsd - a.totalEdgeAfterSpendUsd ||
+      (b.avgSpendToGain ?? 0) - (a.avgSpendToGain ?? 0),
+  );
+
+  const pickedByFirm: FirmFitCandidate[] = [];
+  const seenFirms = new Set<string>();
+  for (const c of candidates) {
+    if (seenFirms.has(c.firmId)) continue;
+    seenFirms.add(c.firmId);
+    pickedByFirm.push(c);
+    if (pickedByFirm.length >= 4) break;
+  }
+
+  const rewindBlockedTotal = sessions.reduce(
+    (sum, s) => sum + (s.rewindBlockedAttempts ?? 0),
+    0,
+  );
+  const cleanSessions = sessions.filter((s) => (s.rewindBlockedAttempts ?? 0) === 0).length;
+
+  return {
+    sessionsAnalyzed: evalSessions.length,
+    totalTradesAnalyzed,
+    topPick: pickedByFirm[0]!,
+    runnersUp: pickedByFirm.slice(1, 4),
+    integrity: {
+      totalSessions: sessions.length,
+      cleanSessions,
+      rewindBlockedTotal,
+    },
+  };
+}
+
+/* ================================================================== */
+/*  Monthly & Weekly Backtesting Setup Cadence Analytics              */
+/* ================================================================== */
+
+export interface WeekCadenceRow {
+  weekIndex: number;
+  label: string;
+  dateRange: string;
+  totalTrades: number;
+  goodSetups: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  netPnlUsd: number;
+}
+
+export type MonthPeriodGrade = "Prime" | "Strong" | "Mixed" | "Cold";
+
+export interface MonthCadenceRow {
+  monthKey: string;
+  label: string;
+  shortLabel: string;
+  year: number;
+  totalTrades: number;
+  goodSetups: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  netPnlUsd: number;
+  profitFactor: number | null;
+  activeDays: number;
+  activeWeeks: number;
+  goodSetupsPerWeek: number;
+  grade: MonthPeriodGrade;
+  weeks: WeekCadenceRow[];
+}
+
+export interface BacktestCadenceSummary {
+  totalTrades: number;
+  totalGoodSetups: number;
+  monthsActive: number;
+  avgGoodSetupsPerMonth: number;
+  avgGoodSetupsPerWeek: number;
+  bestMonth: MonthCadenceRow | null;
+  lastMonth: MonthCadenceRow | null;
+  months: MonthCadenceRow[];
+}
+
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function nyDateParts(epochSec: number): { year: number; month: number; day: number } {
+  const d = new Date(epochSec * 1000);
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const parts = fmt.formatToParts(d);
+  const year = Number(parts.find((p) => p.type === "year")?.value ?? d.getUTCFullYear());
+  const month = Number(parts.find((p) => p.type === "month")?.value ?? d.getUTCMonth() + 1);
+  const day = Number(parts.find((p) => p.type === "day")?.value ?? d.getUTCDate());
+  return { year, month, day };
+}
+
+function isGoodSetupTrade(t: SimTrade, medianWinUsd: number): boolean {
+  if (t.netPnl <= 0) return false;
+  if (
+    t.stopLoss != null &&
+    Number.isFinite(t.stopLoss) &&
+    t.entryPrice > 0 &&
+    t.exitPrice != null &&
+    t.exitPrice > 0
+  ) {
+    const risk = Math.abs(t.entryPrice - t.stopLoss);
+    if (risk > 0) {
+      const dir = t.side === "buy" ? 1 : -1;
+      const reward = (t.exitPrice - t.entryPrice) * dir;
+      return reward / risk >= 0.95;
+    }
+  }
+  if (medianWinUsd > 0) {
+    return t.netPnl >= medianWinUsd * 0.4;
+  }
+  return true;
+}
+
+export function computeMonthlyBacktestCadence(
+  sessions: PersistedSession[],
+): BacktestCadenceSummary {
+  const allTrades: Array<{ trade: SimTrade; ts: number }> = [];
+  const seenIds = new Set<string>();
+
+  for (const s of sessions) {
+    if (!s.trades?.length) continue;
+    for (const t of s.trades) {
+      const key = `${s.id}::${t.id || t.orderId}`;
+      if (seenIds.has(key)) continue;
+      seenIds.add(key);
+      const ts = t.entryTime || t.exitTime || 0;
+      if (ts > 0) allTrades.push({ trade: t, ts });
+    }
+  }
+
+  if (allTrades.length === 0) {
+    return {
+      totalTrades: 0,
+      totalGoodSetups: 0,
+      monthsActive: 0,
+      avgGoodSetupsPerMonth: 0,
+      avgGoodSetupsPerWeek: 0,
+      bestMonth: null,
+      lastMonth: null,
+      months: [],
+    };
+  }
+
+  const posPnls = allTrades
+    .map((x) => x.trade.netPnl)
+    .filter((v) => v > 0)
+    .sort((a, b) => a - b);
+  const medianWinUsd =
+    posPnls.length > 0 ? posPnls[Math.floor(posPnls.length / 2)]! : 0;
+
+  type MonthBucket = {
+    monthKey: string;
+    year: number;
+    month: number;
+    trades: number;
+    goodSetups: number;
+    wins: number;
+    losses: number;
+    grossWin: number;
+    grossLoss: number;
+    netPnl: number;
+    days: Set<number>;
+    weeks: Map<
+      number,
+      { trades: number; goodSetups: number; wins: number; losses: number; netPnl: number }
+    >;
+  };
+
+  const monthMap = new Map<string, MonthBucket>();
+
+  for (const { trade, ts } of allTrades) {
+    const { year, month, day } = nyDateParts(ts);
+    const monthKey = `${year}-${String(month).padStart(2, "0")}`;
+    const weekIdx = Math.min(5, Math.floor((day - 1) / 7) + 1);
+    const good = isGoodSetupTrade(trade, medianWinUsd);
+
+    let mb = monthMap.get(monthKey);
+    if (!mb) {
+      mb = {
+        monthKey,
+        year,
+        month,
+        trades: 0,
+        goodSetups: 0,
+        wins: 0,
+        losses: 0,
+        grossWin: 0,
+        grossLoss: 0,
+        netPnl: 0,
+        days: new Set(),
+        weeks: new Map(),
+      };
+      monthMap.set(monthKey, mb);
+    }
+
+    mb.trades += 1;
+    if (good) mb.goodSetups += 1;
+    if (trade.netPnl > 0) {
+      mb.wins += 1;
+      mb.grossWin += trade.netPnl;
+    } else if (trade.netPnl < 0) {
+      mb.losses += 1;
+      mb.grossLoss += Math.abs(trade.netPnl);
+    }
+    mb.netPnl += trade.netPnl;
+    mb.days.add(day);
+
+    const wb = mb.weeks.get(weekIdx) ?? {
+      trades: 0,
+      goodSetups: 0,
+      wins: 0,
+      losses: 0,
+      netPnl: 0,
+    };
+    wb.trades += 1;
+    if (good) wb.goodSetups += 1;
+    if (trade.netPnl > 0) wb.wins += 1;
+    else if (trade.netPnl < 0) wb.losses += 1;
+    wb.netPnl += trade.netPnl;
+    mb.weeks.set(weekIdx, wb);
+  }
+
+  const months: MonthCadenceRow[] = [...monthMap.values()]
+    .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+    .map((m) => {
+      const shortName = MONTH_SHORT[m.month - 1] ?? "—";
+      const daysInMonth = new Date(Date.UTC(m.year, m.month, 0)).getUTCDate();
+      const winRatePct = m.trades > 0 ? (m.wins / m.trades) * 100 : 0;
+      const profitFactor =
+        m.grossLoss > 0 ? m.grossWin / m.grossLoss : m.grossWin > 0 ? 9.9 : null;
+      const activeWeeks = Math.max(1, m.weeks.size);
+      const goodSetupsPerWeek = m.goodSetups / activeWeeks;
+
+      const grade: MonthPeriodGrade =
+        m.netPnl > 0 && winRatePct >= 55 && m.goodSetups >= 3
+          ? "Prime"
+          : m.netPnl > 0
+            ? "Strong"
+            : m.netPnl === 0 || winRatePct >= 40
+              ? "Mixed"
+              : "Cold";
+
+      const weeks: WeekCadenceRow[] = [1, 2, 3, 4, 5]
+        .filter((w) => m.weeks.has(w))
+        .map((w) => {
+          const wb = m.weeks.get(w)!;
+          const startDay = (w - 1) * 7 + 1;
+          const endDay = Math.min(daysInMonth, w * 7);
+          return {
+            weekIndex: w,
+            label: `W${w}`,
+            dateRange: `${shortName} ${startDay}–${endDay}`,
+            totalTrades: wb.trades,
+            goodSetups: wb.goodSetups,
+            wins: wb.wins,
+            losses: wb.losses,
+            winRatePct: wb.trades > 0 ? (wb.wins / wb.trades) * 100 : 0,
+            netPnlUsd: wb.netPnl,
+          };
+        });
+
+      return {
+        monthKey: m.monthKey,
+        label: `${shortName} ${m.year}`,
+        shortLabel: shortName,
+        year: m.year,
+        totalTrades: m.trades,
+        goodSetups: m.goodSetups,
+        wins: m.wins,
+        losses: m.losses,
+        winRatePct,
+        netPnlUsd: m.netPnl,
+        profitFactor,
+        activeDays: m.days.size,
+        activeWeeks,
+        goodSetupsPerWeek,
+        grade,
+        weeks,
+      };
+    });
+
+  const totalTrades = months.reduce((s, m) => s + m.totalTrades, 0);
+  const totalGoodSetups = months.reduce((s, m) => s + m.goodSetups, 0);
+  const totalActiveWeeks = months.reduce((s, m) => s + m.activeWeeks, 0);
+  const bestMonth =
+    [...months].sort(
+      (a, b) =>
+        b.netPnlUsd - a.netPnlUsd ||
+        b.goodSetups - a.goodSetups ||
+        b.winRatePct - a.winRatePct,
+    )[0] ?? null;
+  const lastMonth = months[0] ?? null;
+
+  return {
+    totalTrades,
+    totalGoodSetups,
+    monthsActive: months.length,
+    avgGoodSetupsPerMonth: months.length > 0 ? totalGoodSetups / months.length : 0,
+    avgGoodSetupsPerWeek: totalActiveWeeks > 0 ? totalGoodSetups / totalActiveWeeks : 0,
+    bestMonth,
+    lastMonth,
+    months,
+  };
+}
+

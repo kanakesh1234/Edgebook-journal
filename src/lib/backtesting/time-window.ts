@@ -20,14 +20,23 @@ export interface TimeZoneOption {
   city: string;
 }
 
-export const DEFAULT_DAILY_WINDOW: DailyTimeWindow = {
+export const FULL_DAY_WINDOW: DailyTimeWindow = {
   presetId: "full_day",
   startTime: "08:30",
-  endTime: "11:30",
+  endTime: "10:45",
   timeZone: TRADING_TZ,
   fullDay: true,
   flattenAtEnd: true,
   label: "Full day",
+};
+
+export const DEFAULT_DAILY_WINDOW: DailyTimeWindow = {
+  presetId: "custom",
+  startTime: "08:30",
+  endTime: "10:45",
+  timeZone: TRADING_TZ,
+  fullDay: false,
+  flattenAtEnd: true,
 };
 
 export const TIME_WINDOW_PRESETS: DailyTimeWindowPreset[] = [
@@ -222,7 +231,7 @@ export function resolveWindowFromConfig(
     };
   }
   // Migration: legacy Market-only sessions (or unset) open cleanly as Full day.
-  return { ...DEFAULT_DAILY_WINDOW };
+  return { ...FULL_DAY_WINDOW };
 }
 
 /**
@@ -501,7 +510,7 @@ export function formatWindowTransitionToast(nextBarUtc: number, w: DailyTimeWind
   return `Window closed · next session ${day}, ${time} ${shortZoneCode(tz)}`;
 }
 
-const DRAFT_WINDOW_KEY = "edgebook:bt-draft-window:v1";
+const DRAFT_WINDOW_KEY = "edgebook:bt-draft-window:v2";
 
 export function loadDraftDailyWindow(): DailyTimeWindow {
   if (typeof window === "undefined") return { ...DEFAULT_DAILY_WINDOW };

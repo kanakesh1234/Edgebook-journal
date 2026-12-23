@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
 import {
   getQuantityRules,
+  isCfdPropSession,
   isMicroFuturesSymbol,
   isVestMarketsPerpSession,
   resolveEffectiveMaxContracts,
@@ -21,6 +22,9 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
   const status = useBacktest((s) => s.status);
   const fundedContinuation = useBacktest((s) => s.fundedContinuation);
   const config = useBacktest((s) => s.config);
+  const currentTime = useBacktest((s) => s.currentTime);
+  const maxSeenTime = useBacktest((s) => s.maxSeenTime);
+  const jumpToLiveCandle = useBacktest((s) => s.jumpToLiveCandle);
   const orderViolation = useBacktest((s) => s.orderViolation);
   const clearOrderViolation = useBacktest((s) => s.clearOrderViolation);
   const qty = useBacktest((s) => s.orderQty);
@@ -40,10 +44,13 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
   const step = spec?.tickSize ?? 0.25;
   const parsedQty = qtyRules.fractional ? Number(qtyText) : Math.floor(Number(qtyText));
   const qtyOk = qtyText.trim() !== "" && Number.isFinite(parsedQty) && parsedQty >= qtyRules.minQty;
+  const isRewound =
+    !config?.journalReplay && !config?.replayTrade && maxSeenTime > 0 && currentTime < maxSeenTime;
   const canTrade =
-    status === "paused" || status === "running" || (status === "passed" && fundedContinuation);
+    !isRewound &&
+    (status === "paused" || status === "running" || (status === "passed" && fundedContinuation));
   const maxContractsCap =
-    config?.accountType === "prop" && !isVestMarketsPerpSession(config)
+    config?.accountType === "prop" && !isVestMarketsPerpSession(config) && !isCfdPropSession(config)
       ? resolveEffectiveMaxContracts(config.propRules, symbol)
       : null;
   const needsPrice = type !== "market";
@@ -162,10 +169,36 @@ export default function OrderTicket({ onClose }: { onClose: () => void }) {
         <label className="tv-field"><span>Stop loss</span><input type="number" inputMode="decimal" step={step} value={sl} onChange={(e) => setSl(e.target.value)} placeholder="Price" style={{ fontSize: 16 }} /></label>
         <label className="tv-field"><span>Take profit</span><input type="number" inputMode="decimal" step={step} value={tp} onChange={(e) => setTp(e.target.value)} placeholder="Price" style={{ fontSize: 16 }} /></label>
       </div>
-      <div className="tv-ticket-actions">
-        <button type="button" className="tv-btn-sell" style={{ touchAction: "manipulation" }} disabled={!canTrade || !priceOk || !qtyOk} onClick={() => submit("sell")}>Sell</button>
-        <button type="button" className="tv-btn-buy" style={{ touchAction: "manipulation" }} disabled={!canTrade || !priceOk || !qtyOk} onClick={() => submit("buy")}>Buy</button>
-      </div>
+      {isRewound ? (
+        <button
+          type="button"
+          onClick={jumpToLiveCandle}
+          style={{
+            marginTop: 8,
+            width: "100%",
+            height: 36,
+            borderRadius: 10,
+            border: "1px solid rgba(245,158,11,0.35)",
+            background: "rgba(245,158,11,0.14)",
+            color: "#FCD34D",
+            fontSize: 12.5,
+            fontWeight: 600,
+            cursor: "pointer",
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 6,
+            touchAction: "manipulation",
+          }}
+        >
+          <span>Rewound · Jump to live →</span>
+        </button>
+      ) : (
+        <div className="tv-ticket-actions">
+          <button type="button" className="tv-btn-sell" style={{ touchAction: "manipulation" }} disabled={!canTrade || !priceOk || !qtyOk} onClick={() => submit("sell")}>Sell</button>
+          <button type="button" className="tv-btn-buy" style={{ touchAction: "manipulation" }} disabled={!canTrade || !priceOk || !qtyOk} onClick={() => submit("buy")}>Buy</button>
+        </div>
+      )}
       {orderViolation && (
         <p role="alert" style={{ marginTop: 8, fontSize: 12, color: "var(--tv-down)", lineHeight: 1.35 }}>
           {orderViolation.message}

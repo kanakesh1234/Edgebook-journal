@@ -391,6 +391,9 @@ export default function BacktestChart({
   const timeframe = paneTimeframe ?? storeTimeframe;
   const selectingBar = useBacktest((s) => s.selectingBar);
   const status = useBacktest((s) => s.status);
+  const currentTime = useBacktest((s) => s.currentTime);
+  const maxSeenTime = useBacktest((s) => s.maxSeenTime);
+  const jumpToLiveCandle = useBacktest((s) => s.jumpToLiveCandle);
   const playing = useBacktest((s) => s.playing);
   const dailyWindow = useBacktest((s) => s.dailyWindow);
   const dataLoading = useBacktest((s) => s.dataLoading) || isLoading;
@@ -1615,7 +1618,9 @@ export default function BacktestChart({
   }, [candles, hoverTime]);
 
   const last = candles.length ? candles[candles.length - 1].close : null;
-  const canTrade = status === "paused" || status === "running";
+  const isRewound =
+    !config?.journalReplay && !config?.replayTrade && maxSeenTime > 0 && currentTime < maxSeenTime;
+  const canTrade = !isRewound && (status === "paused" || status === "running");
   const { up: upCol, down: dnCol } = candleColorsFor(theme, appearance);
   const legendColor = bar ? (bar.c.close >= bar.c.open ? upCol : dnCol) : pal.text;
   const tfLabel = timeframe.replace(/^(\d+)m$/, "$1").replace("1D", "D");
@@ -1713,42 +1718,69 @@ export default function BacktestChart({
 
             {appearance.showTradePill && last !== null && (
               <div className="tv-pill" onContextMenu={(e) => e.stopPropagation()}>
-                <button
-                  type="button" disabled={!canTrade || !qtyOk} className="tv-pill-sell"
-                  onClick={() => placeOrder("sell", orderQty, { symbol })} data-tip={`Sell ${orderQty} at market (Shift+S)`} aria-label={`Sell ${orderQty} at market`}
-                >
-                  <b ref={sellPxRef}>{fmtPrice(last)}</b><span>SELL</span>
-                </button>
-                <input
-                  aria-label={`Quantity (${qtyRules.unitLabel})`}
-                  title={qtyRules.sizingHint ?? `${qtyRules.unitLabel}`}
-                  className="tv-pill-qty"
-                  type="number"
-                  inputMode={qtyRules.fractional ? "decimal" : "numeric"}
-                  min={qtyRules.minQty}
-                  step={qtyRules.fractional ? "any" : 1}
-                  value={qtyText}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setQtyText(v);
-                    const n = qtyRules.fractional ? Number(v) : Math.floor(Number(v));
-                    if (v.trim() !== "" && Number.isFinite(n) && n >= qtyRules.minQty) {
-                      setOrderQty(sanitizeOrderQty(n, qtyRules));
-                    }
-                  }}
-                  onBlur={() => commitQty(qtyText)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") { commitQty(qtyText); e.currentTarget.blur(); }
-                  }}
-                />
-                <button
-                  type="button" disabled={!canTrade || !qtyOk} className="tv-pill-buy"
-                  onClick={() => placeOrder("buy", orderQty, { symbol })} data-tip={`Buy ${orderQty} at market (Shift+B)`} aria-label={`Buy ${orderQty} at market`}
-                >
-                  <b ref={buyPxRef}>{fmtPrice(last)}</b><span>BUY</span>
-                </button>
+                {isRewound ? (
+                  <button
+                    type="button"
+                    onClick={jumpToLiveCandle}
+                    data-tip="Rewound — jump to live candle to trade"
+                    style={{
+                      height: 30,
+                      padding: "0 12px",
+                      borderRadius: 8,
+                      border: "1px solid rgba(245,158,11,0.36)",
+                      background: "rgba(245,158,11,0.16)",
+                      color: "#FCD34D",
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                    }}
+                  >
+                    <span style={{ width: 6, height: 6, borderRadius: 999, backgroundColor: "#F59E0B" }} />
+                    <span>Rewound · Live →</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button" disabled={!canTrade || !qtyOk} className="tv-pill-sell"
+                      onClick={() => placeOrder("sell", orderQty, { symbol })} data-tip={`Sell ${orderQty} at market (Shift+S)`} aria-label={`Sell ${orderQty} at market`}
+                    >
+                      <b ref={sellPxRef}>{fmtPrice(last)}</b><span>SELL</span>
+                    </button>
+                    <input
+                      aria-label={`Quantity (${qtyRules.unitLabel})`}
+                      title={qtyRules.sizingHint ?? `${qtyRules.unitLabel}`}
+                      className="tv-pill-qty"
+                      type="number"
+                      inputMode={qtyRules.fractional ? "decimal" : "numeric"}
+                      min={qtyRules.minQty}
+                      step={qtyRules.fractional ? "any" : 1}
+                      value={qtyText}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setQtyText(v);
+                        const n = qtyRules.fractional ? Number(v) : Math.floor(Number(v));
+                        if (v.trim() !== "" && Number.isFinite(n) && n >= qtyRules.minQty) {
+                          setOrderQty(sanitizeOrderQty(n, qtyRules));
+                        }
+                      }}
+                      onBlur={() => commitQty(qtyText)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") { commitQty(qtyText); e.currentTarget.blur(); }
+                      }}
+                    />
+                    <button
+                      type="button" disabled={!canTrade || !qtyOk} className="tv-pill-buy"
+                      onClick={() => placeOrder("buy", orderQty, { symbol })} data-tip={`Buy ${orderQty} at market (Shift+B)`} aria-label={`Buy ${orderQty} at market`}
+                    >
+                      <b ref={buyPxRef}>{fmtPrice(last)}</b><span>BUY</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
             <IndicatorLegend candles={candles} onOpen={() => useIndicators.getState().setPanel(true)} />

@@ -34,6 +34,10 @@ export interface PersistedSession {
   config: BacktestConfig;
   status: BacktestStatus;
   clockPosition: number; // UTC epoch seconds
+  /** Furthest candle timestamp (UTC epoch seconds) ever revealed in this session — prevents rewind-and-trade hindsight. */
+  maxSeenTime?: number;
+  /** Number of blocked order attempts while rewound past maxSeenTime. */
+  rewindBlockedAttempts?: number;
   activeInstrument: string;
   trades: SimTrade[];
   openPositions?: SimPosition[];

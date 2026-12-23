@@ -10,10 +10,9 @@ import { cn } from "@/lib/utils";
 import { PlusIcon } from "@/components/ui/icons";
 import { LabProvider, useLab } from "@/components/lab/lab-overlays";
 import { BacktestsView } from "@/components/lab/backtesting";
-import {
-  FirmEdgeComparisonView,
-  PayoutsRoiView,
-} from "@/components/backtesting/backtesting-economics";
+import { PayoutsRoiView } from "@/components/backtesting/backtesting-economics";
+import { BacktestingInsightsView } from "@/components/backtesting/backtesting-insights";
+import { FirmEdgeView } from "@/components/backtesting/firm-edge-view";
 import { FilterSortMenu, SearchField, btnPrimary, type MenuGroup } from "@/components/lab/lab-ui";
 import {
   BT_FILTERS,
@@ -30,10 +29,11 @@ import "@/components/lab/lab.css";
 const EMPTY_SETUPS: SetupInfo[] = [];
 const EMPTY_CHALLENGES: ChallengeInfo[] = [];
 
-type BacktestingTab = "sessions" | "payouts" | "edge";
+type BacktestingTab = "sessions" | "insights" | "payouts" | "edge";
 
 const BACKTESTING_TABS: { id: BacktestingTab; label: string }[] = [
   { id: "sessions", label: "Sessions" },
+  { id: "insights", label: "Insights" },
   { id: "payouts", label: "Payouts & ROI" },
   { id: "edge", label: "Firm Edge" },
 ];
@@ -213,30 +213,34 @@ function BacktestingWorkspace() {
           <h1 className="font-display text-[26px] font-semibold tracking-[-0.02em] text-ink sm:text-3xl">
             {tab === "sessions"
               ? "Backtesting"
-              : tab === "payouts"
-                ? "Purchases & Payouts"
-                : "Firm Rule Edge"}
+              : tab === "insights"
+                ? "Insights"
+                : tab === "payouts"
+                  ? "Purchases & Payouts"
+                  : "Firm Edge"}
           </h1>
-          <p className="mt-1.5 max-w-xl text-[15px] leading-relaxed text-muted">
-            {tab === "sessions"
-              ? "Market replay and session testing — pick up where you left off or start a new run."
-              : tab === "payouts"
-                ? "Track account purchases, funded payouts, and real Spend-to-Gain ROI across runs."
-                : "Compare your exact trades across competing prop firms to see where rules give you more edge."}
-          </p>
+          {tab !== "insights" && tab !== "edge" && (
+            <p className="mt-1.5 max-w-xl text-[15px] leading-relaxed text-muted">
+              {tab === "sessions"
+                ? "Market replay and session testing — pick up where you left off or start a new run."
+                : "Track account purchases, funded payouts, and real Spend-to-Gain ROI across runs."}
+            </p>
+          )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            haptic.selection();
-            lab.newSession();
-          }}
-          className={cn(btnPrimary, "shrink-0 rounded-full px-5")}
-        >
-          <PlusIcon className="h-4 w-4" />
-          <span>New session</span>
-        </button>
+        {tab !== "edge" && (
+          <button
+            type="button"
+            onClick={() => {
+              haptic.selection();
+              lab.newSession();
+            }}
+            className={cn(btnPrimary, "shrink-0 rounded-full px-5")}
+          >
+            <PlusIcon className="h-4 w-4" />
+            <span>New session</span>
+          </button>
+        )}
       </header>
 
       {tab === "sessions" ? (
@@ -282,6 +286,11 @@ function BacktestingWorkspace() {
             />
           </div>
         </>
+      ) : tab === "insights" ? (
+        <BacktestingInsightsView
+          sessions={fullSessions}
+          onNewSession={() => lab.newSession()}
+        />
       ) : tab === "payouts" ? (
         <PayoutsRoiView
           sessions={fullSessions}
@@ -289,10 +298,7 @@ function BacktestingWorkspace() {
           onNewSession={() => lab.newSession()}
         />
       ) : (
-        <FirmEdgeComparisonView
-          sessions={fullSessions}
-          onNewSession={() => lab.newSession()}
-        />
+        <FirmEdgeView />
       )}
     </div>
   );

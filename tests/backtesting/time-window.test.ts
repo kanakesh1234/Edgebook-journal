@@ -5,6 +5,7 @@ import { sessionToSummary, type PersistedSession } from "../../src/lib/backtesti
 import { useBacktest } from "../../src/lib/backtesting/store.ts";
 import {
   DEFAULT_DAILY_WINDOW,
+  FULL_DAY_WINDOW,
   findAdjacentWindowSessionStart,
   findFirstWindowBar,
   findNextWindowBar,
@@ -354,7 +355,11 @@ function makeBar(unixSec: number, close: number): CandleData {
       lastModified: 2000,
     } as unknown as PersistedSession);
 
-  const sFull = mkSummary("full", { ...DEFAULT_DAILY_WINDOW });
+  assert.equal(DEFAULT_DAILY_WINDOW.fullDay, false);
+  assert.equal(DEFAULT_DAILY_WINDOW.startTime, "08:30");
+  assert.equal(DEFAULT_DAILY_WINDOW.endTime, "10:45");
+
+  const sFull = mkSummary("full", { ...FULL_DAY_WINDOW });
   const sKz = mkSummary("kz", {
     presetId: "ny_kz",
     startTime: "08:30",

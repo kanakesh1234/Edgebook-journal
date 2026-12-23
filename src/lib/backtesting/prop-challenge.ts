@@ -37,6 +37,20 @@ const VEST_MARKETS_INDEX_COMMODITY_SYMBOLS = [
 ];
 
 /**
+ * CFD prop firms (e.g. FundingPips, FTMO, The5ers) offer US indices and metals as CFDs
+ * alongside spot FX pairs, sized in fractional lots (0.001+) rather than CME futures contracts.
+ */
+const CFD_INDEX_COMMODITY_SYMBOLS = [
+  "NQ",
+  "ES",
+  "YM",
+  "RTY",
+  "GC",
+  "SI",
+  "CL",
+];
+
+/**
  * Resolve which instruments a prop firm (and optionally its active plan market) can trade.
  */
 export function instrumentScopeForPropFirm(
@@ -80,9 +94,13 @@ export function instrumentScopeForPropFirm(
 
   if (hasCfd && !hasFutures && !hasPerps) {
     return {
-      assetClasses: ["forex"],
+      assetClasses: ["futures", "forex"],
+      allowedSymbolsByClass: {
+        futures: CFD_INDEX_COMMODITY_SYMBOLS,
+      },
       allowMicroToggle: false,
-      summaryLabel: "Forex & Metals",
+      categoryLabels: { futures: "Indices & Metals" },
+      summaryLabel: "Indices, Forex & Metals",
     };
   }
 
@@ -101,8 +119,9 @@ export function instrumentScopeForPropFirm(
     labels.push("Futures");
   }
   if (hasCfd) {
+    if (!assetClasses.includes("futures")) assetClasses.push("futures");
     assetClasses.push("forex");
-    labels.push("Forex");
+    labels.push("CFD Indices & Forex");
   }
   if (hasPerps) {
     assetClasses.push("crypto");
@@ -177,7 +196,7 @@ export function reconcileSymbolsForFirmScope(
 
 export type SessionSpecContext = {
   accountType?: "personal" | "prop" | null;
-  propRules?: { firmId?: string | null } | null;
+  propRules?: { firmId?: string | null; presetId?: string | null } | null;
 } | null | undefined;
 
 export function isVestMarketsPerpSession(config?: SessionSpecContext): boolean {
@@ -185,9 +204,66 @@ export function isVestMarketsPerpSession(config?: SessionSpecContext): boolean {
 }
 
 /**
+ * True when the session belongs to a CFD prop firm (e.g. FundingPips, FTMO, The5ers)
+ * where indices trade as fractional CFD lots rather than integer CME futures contracts.
+ */
+export function isCfdPropSession(config?: SessionSpecContext): boolean {
+  if (config?.accountType !== "prop") return false;
+  const firmId = config.propRules?.firmId;
+  if (!firmId || firmId === "vest-markets") return false;
+  const preset = presetById(config.propRules?.presetId);
+  if (preset?.market === "cfd") return true;
+  const firm = firmMetaById(firmId);
+  return Boolean(firm && firm.markets.includes("cfd") && !firm.markets.includes("futures"));
+}
+
+/**
+ * CFD index & commodity point values under the 2 CFD lots = 1 futures micro rule
+ * (1 CFD lot = 0.5x futures micro pointValue):
+ *   NQ/MNQ ($2/pt micro)  → 1 lot = $1.00/pt  (2 lots = $2/pt = 1 MNQ)
+ *   ES/MES ($5/pt micro)  → 1 lot = $2.50/pt  (2 lots = $5/pt = 1 MES)
+ *   YM/MYM ($0.50/pt)     → 1 lot = $0.25/pt  (2 lots = $0.50/pt = 1 MYM)
+ *   RTY/M2K ($5/pt)       → 1 lot = $2.50/pt  (2 lots = $5/pt = 1 M2K)
+ *   GC/MGC ($10/pt)       → 1 lot = $5.00/pt  (2 lots = $10/pt = 1 MGC)
+ *   CL/MCL ($100/pt)      → 1 lot = $50.00/pt (2 lots = $100/pt = 1 MCL)
+ */
+const CFD_INDEX_POINT_VALUES: Record<string, number> = {
+  NQ: 1,
+  MNQ: 1,
+  ES: 2.5,
+  MES: 2.5,
+  YM: 0.25,
+  MYM: 0.25,
+  RTY: 2.5,
+  M2K: 2.5,
+  GC: 5,
+  MGC: 5,
+  SI: 5,
+  CL: 50,
+  MCL: 50,
+};
+
+const CFD_INDEX_MICRO_HINTS: Record<string, string> = {
+  NQ: "2 lots = 1 MNQ · $1/pt",
+  MNQ: "2 lots = 1 MNQ · $1/pt",
+  ES: "2 lots = 1 MES · $2.50/pt",
+  MES: "2 lots = 1 MES · $2.50/pt",
+  YM: "2 lots = 1 MYM · $0.25/pt",
+  MYM: "2 lots = 1 MYM · $0.25/pt",
+  RTY: "2 lots = 1 M2K · $2.50/pt",
+  M2K: "2 lots = 1 M2K · $2.50/pt",
+  GC: "2 lots = 1 MGC · $5/pt",
+  MGC: "2 lots = 1 MGC · $5/pt",
+  CL: "2 lots = 1 MCL · $50/pt",
+  MCL: "2 lots = 1 MCL · $50/pt",
+};
+
+/**
  * Resolve the effective contract specification for a symbol inside a backtest session.
  * - Vest Markets index/commodity perps (NQ, ES, YM, RTY, GC, CL, etc.) are 1:1 perpetual units
  *   ($1 per 1.00 point; e.g. 2 qty on Vest NQ = $2/pt = 1 MNQ micro) with zero CME contract fees.
+ * - CFD prop firms (FundingPips, FTMO, The5ers, etc.) size indices in fractional CFD lots where
+ *   1 lot = 0.5 futures micro (2 lots = 1 micro) with zero CME contract fees.
  * - CME Futures, Forex/Metals CFDs, Crypto Perps, and Stocks keep their canonical specs.
  */
 export function resolveSessionInstrumentSpec(
@@ -209,6 +285,25 @@ export function resolveSessionInstrumentSpec(
     return {
       ...base,
       exchange: "VEST",
+      commissionPerContract: 0,
+      feesPerContract: 0,
+    };
+  }
+  if (isCfdPropSession(config)) {
+    if (base.assetClass === "futures") {
+      const pv = CFD_INDEX_POINT_VALUES[base.symbol] ?? Math.max(0.25, base.pointValue / 20);
+      return {
+        ...base,
+        exchange: "CFD",
+        pointValue: pv,
+        tickValue: Math.round(base.tickSize * pv * 10000) / 10000,
+        commissionPerContract: 0,
+        feesPerContract: 0,
+      };
+    }
+    return {
+      ...base,
+      exchange: "CFD",
       commissionPerContract: 0,
       feesPerContract: 0,
     };
@@ -239,6 +334,7 @@ const VEST_INDEX_MICRO_HINTS: Record<string, string> = {
 /**
  * Return quantity input/step/min rules for the active symbol + session firm.
  * - CME Futures: integer contracts (1, 2, 3...)
+ * - CFD Prop Indices (FundingPips, FTMO, etc.): fractional lots from 0.001 (2 lots = 1 micro)
  * - Vest Markets Indices/Commodities: fractional perp units (0.01 / 0.1 / 1 / 2...)
  * - Forex & Metals CFDs: fractional lots (0.01 micro, 0.10 mini, 1.00 standard)
  * - Crypto Perps: fractional coin units (0.01 / 0.1 / 1...)
@@ -249,6 +345,19 @@ export function getQuantityRules(
 ): QuantityRules {
   const up = symbol.trim().toUpperCase();
   const base = resolveInstrumentSpec(up);
+
+  if (isCfdPropSession(config) && base.assetClass === "futures") {
+    return {
+      fractional: true,
+      minQty: 0.001,
+      step: 0.01,
+      defaultQty: 0.1,
+      decimals: 3,
+      unitLabel: "lots",
+      presets: [0.001, 0.01, 0.1, 0.5, 1, 2],
+      sizingHint: CFD_INDEX_MICRO_HINTS[base.symbol] ?? "2 lots = 1 micro · min 0.001",
+    };
+  }
 
   if (isVestMarketsPerpSession(config)) {
     if (base.assetClass === "futures") {

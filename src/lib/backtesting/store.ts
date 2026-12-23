@@ -71,6 +71,7 @@ import { clearAllLiveTicks, getLiveExecutionPrice, snapPriceToTick } from './liv
 import {
   contractMiniEquivalent,
   getQuantityRules,
+  isCfdPropSession,
   isMicroFuturesSymbol,
   isVestMarketsPerpSession,
   resolveEffectiveMaxContracts,
@@ -420,6 +421,10 @@ export interface BacktestStoreState {
 
   /* --- Clock --- */
   currentTime: number; // UTC epoch seconds
+  /** Furthest candle timestamp revealed in this session (prevents hindsight trading on rewind). */
+  maxSeenTime: number;
+  /** Number of blocked order attempts while rewound behind maxSeenTime. */
+  rewindBlockedAttempts: number;
   playing: boolean;
   speed: PlaybackSpeed;
   clockProgress: number; // 0..1
@@ -565,6 +570,8 @@ export interface BacktestStoreState {
   setCurrentTime: (time: number) => void;
   advanceClock: () => void;
   stepBack: () => void;
+  /** Jump back to the furthest seen candle so honest live trading resumes. */
+  jumpToLiveCandle: () => void;
 
   /** Set timeframe (with re-aggregation from base data). */
   setTimeframe: (tf: Timeframe) => void;
@@ -797,6 +804,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
   // Clock
   currentTime: 0,
+  maxSeenTime: 0,
+  rewindBlockedAttempts: 0,
   playing: false,
   speed: 1,
   clockProgress: 0,
@@ -919,6 +928,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       subCandles: {},
       symbolLoading: {},
       currentTime: 0,
+      maxSeenTime: 0,
+      rewindBlockedAttempts: 0,
       playing: false,
       speed: 1,
       clockProgress: 0,
@@ -1089,6 +1100,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       instruments,
       activeInstrument: activePane.symbol,
       currentTime: session.clockPosition,
+      maxSeenTime: Math.max(session.maxSeenTime ?? 0, session.clockPosition ?? 0),
+      rewindBlockedAttempts: session.rewindBlockedAttempts ?? 0,
       openPositions: savedPositions,
       pendingOrders: savedOrders,
       closedTrades: effectiveTrades,
@@ -1139,6 +1152,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       config: state.config,
       status: state.status,
       clockPosition: state.currentTime,
+      maxSeenTime: Math.max(state.maxSeenTime, state.currentTime),
+      rewindBlockedAttempts: state.rewindBlockedAttempts,
       activeInstrument: state.activeInstrument,
       trades: state.closedTrades,
       openPositions: state.openPositions,
@@ -1434,7 +1449,11 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     set({ playing });
   },
   setSpeed: (speed) => set({ speed }),
-  setCurrentTime: (time) => set({ currentTime: time }),
+  setCurrentTime: (time) =>
+    set((s) => ({
+      currentTime: time,
+      maxSeenTime: Math.max(s.maxSeenTime, time),
+    })),
 
   advanceClock: () => {
     const {
@@ -1522,8 +1541,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
           ? `${baseLabel} · skipped day with no data`
           : baseLabel;
 
-        set({
+        set((s) => ({
           currentTime: jumpUtc,
+          maxSeenTime: Math.max(s.maxSeenTime, jumpUtc),
           ...(shouldWarnSkipped ? { skippedWindowNoticeShown: true } : {}),
           killZoneTransition: {
             id: uid('kz'),
@@ -1533,7 +1553,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
               : getKillZoneLabel(killZone),
             color: isConfiguredWindow ? '#D8B36A' : getKillZoneColor(killZone),
           },
-        });
+        }));
         const jumpDateKey = sessionDateKeyForConfig(jumpUtc, get().config);
         engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, jumpUtc, jumpDateKey, anyOpen);
         get().updateVisibleCandles();
@@ -1567,7 +1587,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       }
       engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, nextCandle.time, barDateKey, anyOpen);
 
-      set({ currentTime: nextCandle.time });
+      set((s) => ({ currentTime: nextCandle.time, maxSeenTime: Math.max(s.maxSeenTime, nextCandle.time) }));
       get().updateVisibleCandles();
       runTradeScript(nextCandle.time, 'post');
       get().syncEngineState();
@@ -1614,9 +1634,19 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       clearAllLiveTicks();
       // Note: stepping back does not unwind engine fills — historical
       // order simulation is forward-only, same as a real replay tape.
-      set({ currentTime: prevTime });
+      // Keep maxSeenTime at the furthest candle seen to block hindsight trades.
+      set((s) => ({ currentTime: prevTime, maxSeenTime: Math.max(s.maxSeenTime, currentTime) }));
       get().updateVisibleCandles();
     }
+  },
+
+  jumpToLiveCandle: () => {
+    const { maxSeenTime, currentTime } = get();
+    if (maxSeenTime <= 0 || currentTime >= maxSeenTime) return;
+    clearAllLiveTicks();
+    set({ playing: false, currentTime: maxSeenTime, orderViolation: null });
+    get().updateVisibleCandles();
+    get().syncEngineState();
   },
 
   setTimeframe: (tf) => get().changeTimeframe(tf),
@@ -1637,6 +1667,18 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     const engine = engineRegistry.orderEngines[symbol];
     if (!engine || quantity <= 0) return;
 
+    const { maxSeenTime } = get();
+    if (!config?.journalReplay && !config?.replayTrade && maxSeenTime > 0 && currentTime < maxSeenTime) {
+      set((s) => ({
+        rewindBlockedAttempts: s.rewindBlockedAttempts + 1,
+        orderViolation: {
+          id: uid('viol'),
+          message: 'Rewound — jump to live candle to place orders',
+        },
+      }));
+      return;
+    }
+
     if (config?.accountType === 'prop' && engineRegistry.accountTracker?.state.dailyLossPaused) {
       set({
         orderViolation: {
@@ -1648,7 +1690,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     }
 
     // Enforce Prop max contracts rule on opening/adding orders (reducing opposite side is allowed).
-    if (config?.accountType === 'prop' && config.propRules) {
+    // CFD firms (e.g. FundingPips, FTMO) use fractional lot sizing rather than CME contract caps.
+    if (config?.accountType === 'prop' && config.propRules && !isCfdPropSession(config)) {
       const cap = resolveEffectiveMaxContracts(config.propRules, symbol);
       const miniCap = resolveEffectiveMaxContracts(config.propRules);
       if (cap !== null && cap > 0) {
@@ -1670,9 +1713,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         }
 
         // Also enforce combined mini-equivalent exposure across all CME futures instruments (10 micros = 1 mini).
-        // Vest Markets index perps use leverage rather than CME contract caps.
+        // Vest Markets index perps and CFD firms use leverage/lots rather than CME contract caps.
         const spec = resolveSessionInstrumentSpec(symbol, config);
-        if (!isVestMarketsPerpSession(config) && spec.assetClass === 'futures' && miniCap !== null && miniCap > 0) {
+        if (!isVestMarketsPerpSession(config) && !isCfdPropSession(config) && spec.assetClass === 'futures' && miniCap !== null && miniCap > 0) {
           const currentSymbolNet = Math.abs(sameSideQty - oppQty);
           const otherFuturesMinis = Object.entries(engineRegistry.orderEngines).reduce((sum, [sym, eng]) => {
             if (sym === symbol) return sum;
@@ -2114,7 +2157,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         totalOpenPnl += engine.openPositions.reduce((sum, p) => sum + p.unrealizedPnl, 0);
       }
       engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, curTime, barDateKey, anyOpen);
-      set({ currentTime: curTime });
+      set((s) => ({ currentTime: curTime, maxSeenTime: Math.max(s.maxSeenTime, curTime) }));
       runTradeScript(curTime, 'post');
 
       const pendingAlerts = alerts.filter((a) => !a.triggered);
@@ -2141,11 +2184,12 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       }
     }
 
-    set({
+    set((s) => ({
       currentTime: curTime,
+      maxSeenTime: Math.max(s.maxSeenTime, curTime),
       alerts,
       alertNotice,
-    });
+    }));
     get().updateVisibleCandles();
     get().syncEngineState();
   },
@@ -2304,16 +2348,17 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         if (state.dailyWindow.flattenAtEnd && state.currentTime > 0) {
           flattenOpenPositionsAtTime(state.instruments, state.allCandles, state.currentTime);
         }
-        set({
+        set((s) => ({
           playing: false,
           currentTime: nextStart,
+          maxSeenTime: Math.max(s.maxSeenTime, nextStart),
           killZoneTransition: {
             id: uid('kz'),
             label: formatWindowTransitionToast(nextStart, state.dailyWindow),
             zoneName: formatTimeWindowCompact(state.dailyWindow),
             color: '#D8B36A',
           },
-        });
+        }));
         get().updateVisibleCandles();
         get().syncEngineState();
         return;
@@ -2350,8 +2395,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     if (anchor) {
       // Replace every symbol (empty ones too) so no symbol shows another day's candles.
       for (const r of results) get().setCandleData(r.symbol, r.candles);
-      set({
+      set((s) => ({
         currentTime: anchor.candles[0].time,
+        maxSeenTime: Math.max(s.maxSeenTime, anchor.candles[0].time),
         dataLoading: false,
         dataError: null,
         dataWarning: failed.length ? failed.map((r) => r.error).join(' ') : (results.find((r) => r.warning)?.warning ?? null),
@@ -2363,7 +2409,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         historyExhausted: {},
         subCandles: {},
         tradeScript: get().tradeScript === 'done' ? 'done' : 'off',
-      });
+      }));
       get().updateVisibleCandles();
       for (const p of get().panes) {
         if (timeframeToSeconds(p.timeframe) < 60) void get().ensureSubCandles(p.symbol, p.timeframe);
@@ -2384,16 +2430,17 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       const prevStart = findAdjacentWindowSessionStart(candles, state.currentTime, -1, state.dailyWindow);
       if (prevStart !== null) {
         clearAllLiveTicks();
-        set({
+        set((s) => ({
           playing: false,
           currentTime: prevStart,
+          maxSeenTime: Math.max(s.maxSeenTime, state.currentTime),
           killZoneTransition: {
             id: uid('kz'),
             label: formatWindowTransitionToast(prevStart, state.dailyWindow),
             zoneName: formatTimeWindowCompact(state.dailyWindow),
             color: '#D8B36A',
           },
-        });
+        }));
         get().updateVisibleCandles();
         get().syncEngineState();
         return;
@@ -2427,8 +2474,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     const anchor = results.find((r) => r.candles.length > 0);
     if (anchor) {
       for (const r of results) get().setCandleData(r.symbol, r.candles);
-      set({
+      set((s) => ({
         currentTime: anchor.candles[0].time,
+        maxSeenTime: Math.max(s.maxSeenTime, state.currentTime),
         dataLoading: false,
         dataError: null,
         dataWarning: failed.length ? failed.map((r) => r.error).join(' ') : (results.find((r) => r.warning)?.warning ?? null),
@@ -2440,7 +2488,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         historyExhausted: {},
         subCandles: {},
         tradeScript: get().tradeScript === 'done' ? 'done' : 'off',
-      });
+      }));
       get().updateVisibleCandles();
       for (const p of get().panes) {
         if (timeframeToSeconds(p.timeframe) < 60) void get().ensureSubCandles(p.symbol, p.timeframe);
@@ -2617,6 +2665,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       status: 'paused',
       playing: false,
       currentTime: firstBarTime,
+      maxSeenTime: firstBarTime,
+      rewindBlockedAttempts: 0,
       pendingOrders: [],
       openPositions: [],
       closedTrades: [],
@@ -2660,15 +2710,16 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       const jumpUtc = findNextKillZoneStartUtc(candles, st.currentTime, next);
       if (jumpUtc !== null) {
         clearAllLiveTicks();
-        set({
+        set((s) => ({
           currentTime: jumpUtc,
+          maxSeenTime: Math.max(s.maxSeenTime, jumpUtc),
           killZoneTransition: {
             id: uid('kz'),
             label: formatKillZoneDayLabel(jumpUtc, next),
             zoneName: getKillZoneLabel(next),
             color: getKillZoneColor(next),
           },
-        });
+        }));
         get().updateVisibleCandles();
         get().syncEngineState();
       }
@@ -2691,6 +2742,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       config: null,
       status: 'ready',
       currentTime: 0,
+      maxSeenTime: 0,
+      rewindBlockedAttempts: 0,
       playing: false,
       speed: 1,
       clockProgress: 0,

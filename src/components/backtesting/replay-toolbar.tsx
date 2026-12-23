@@ -30,6 +30,10 @@ export default function ReplayToolbar({ shifted, onClose }: { shifted: boolean; 
   const playing = useBacktest((s) => s.playing);
   const speed = useBacktest((s) => s.speed);
   const status = useBacktest((s) => s.status);
+  const config = useBacktest((s) => s.config);
+  const currentTime = useBacktest((s) => s.currentTime);
+  const maxSeenTime = useBacktest((s) => s.maxSeenTime);
+  const jumpToLiveCandle = useBacktest((s) => s.jumpToLiveCandle);
   const fundedContinuation = useBacktest((s) => s.fundedContinuation);
   const selecting = useBacktest((s) => s.selectingBar);
   const setPlaying = useBacktest((s) => s.setPlaying);
@@ -74,6 +78,8 @@ export default function ReplayToolbar({ shifted, onClose }: { shifted: boolean; 
     status === "breached" ||
     status === "failed" ||
     (status === "passed" && !fundedContinuation);
+  const isRewound =
+    !config?.journalReplay && !config?.replayTrade && maxSeenTime > 0 && currentTime < maxSeenTime;
   const [moreOpen, setMoreOpen] = useState(false);
 
   const hasSessionWindow = !dailyWindow.fullDay;
@@ -123,6 +129,32 @@ export default function ReplayToolbar({ shifted, onClose }: { shifted: boolean; 
         </button>
         <button type="button" className="tv-tbtn" data-tip="Step forward (→)" aria-label="Step forward" disabled={playing || finished} style={{ touchAction: "manipulation" }} onClick={advanceClock}><I name="stepFwd" size={20} /></button>
         {!mobile && <button type="button" className="tv-tbtn" data-tip="Next day" aria-label="Next day" disabled={dataLoading} onClick={() => void nextDay()}><span>Day</span><I name="chevronRight" size={18} /></button>}
+        {isRewound && (
+          <>
+            <i className="tv-sep" />
+            <button
+              type="button"
+              className="tv-tbtn"
+              data-tip="Trading locked while rewound — jump to live candle"
+              aria-label="Jump to live candle"
+              onClick={jumpToLiveCandle}
+              style={{
+                color: "#FCD34D",
+                background: "rgba(245,158,11,0.14)",
+                border: "1px solid rgba(245,158,11,0.32)",
+                borderRadius: 999,
+                padding: "0 10px",
+                gap: 5,
+                fontSize: 12,
+                fontWeight: 600,
+                touchAction: "manipulation",
+              }}
+            >
+              <span style={{ width: 6, height: 6, borderRadius: 999, backgroundColor: "#F59E0B", boxShadow: "0 0 8px #F59E0B" }} />
+              <span>Live →</span>
+            </button>
+          </>
+        )}
         <i className="tv-sep" />
 
         {/* Kill Zone selector */}

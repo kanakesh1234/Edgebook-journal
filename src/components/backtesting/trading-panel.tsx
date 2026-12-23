@@ -20,6 +20,9 @@ export default function TradingPanel() {
   const activeInstrument = useBacktest((s) => s.activeInstrument);
   const config = useBacktest((s) => s.config);
   const status = useBacktest((s) => s.status);
+  const currentTime = useBacktest((s) => s.currentTime);
+  const maxSeenTime = useBacktest((s) => s.maxSeenTime);
+  const jumpToLiveCandle = useBacktest((s) => s.jumpToLiveCandle);
   const openPositions = useBacktest((s) => s.openPositions);
   const pendingOrders = useBacktest((s) => s.pendingOrders);
   const accountState = useBacktest((s) => s.accountState);
@@ -38,7 +41,9 @@ export default function TradingPanel() {
   const [stopLoss, setStopLoss] = useState<string>("");
   const [takeProfit, setTakeProfit] = useState<string>("");
   const activePosition = openPositions.find((p) => p.symbol === activeInstrument);
-  const canTrade = status === "paused" || status === "running";
+  const isRewound =
+    !config?.journalReplay && !config?.replayTrade && maxSeenTime > 0 && currentTime < maxSeenTime;
+  const canTrade = !isRewound && (status === "paused" || status === "running");
 
   const handlePlaceOrder = (side: "buy" | "sell") => {
     const opts: { type?: OrderType; price?: number; stopLoss?: number; takeProfit?: number } = {};
@@ -174,24 +179,35 @@ export default function TradingPanel() {
         </div>
 
         {/* Buy / Sell buttons */}
-        <div className="grid grid-cols-2 gap-1.5">
+        {isRewound ? (
           <button
             type="button"
-            disabled={!canTrade}
-            onClick={() => handlePlaceOrder("buy")}
-            className="rounded-lg bg-profit/90 py-2 text-[13px] font-semibold text-white transition-colors hover:bg-profit disabled:cursor-not-allowed disabled:opacity-30"
+            onClick={jumpToLiveCandle}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/15 py-2 text-[12px] font-semibold text-amber-300 transition-colors hover:bg-amber-500/25"
           >
-            Buy
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+            Rewound · Jump to live →
           </button>
-          <button
-            type="button"
-            disabled={!canTrade}
-            onClick={() => handlePlaceOrder("sell")}
-            className="rounded-lg bg-loss/90 py-2 text-[13px] font-semibold text-white transition-colors hover:bg-loss disabled:cursor-not-allowed disabled:opacity-30"
-          >
-            Sell
-          </button>
-        </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={!canTrade}
+              onClick={() => handlePlaceOrder("buy")}
+              className="rounded-lg bg-profit/90 py-2 text-[13px] font-semibold text-white transition-colors hover:bg-profit disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              Buy
+            </button>
+            <button
+              type="button"
+              disabled={!canTrade}
+              onClick={() => handlePlaceOrder("sell")}
+              className="rounded-lg bg-loss/90 py-2 text-[13px] font-semibold text-white transition-colors hover:bg-loss disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              Sell
+            </button>
+          </div>
+        )}
 
         {/* Flatten position */}
         {activePosition && (

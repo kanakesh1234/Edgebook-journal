@@ -7,7 +7,7 @@ import { haptic } from "@/lib/haptics";
 import { TRADING_TZ } from "@/lib/tz";
 import { Collapse } from "@/components/journal/flow-ui";
 import {
-  DEFAULT_DAILY_WINDOW,
+  FULL_DAY_WINDOW,
   minutesToHHMM,
   parseHHMMToMinutes,
   shortZoneCode,
@@ -84,10 +84,10 @@ export function TimeWindowEditor({ value, onChange }: TimeWindowEditorProps) {
 
   const clearToAllDay = useCallback(() => {
     haptic.selection();
-    setDraftStart(DEFAULT_DAILY_WINDOW.startTime);
-    setDraftEnd(DEFAULT_DAILY_WINDOW.endTime);
+    setDraftStart(FULL_DAY_WINDOW.startTime);
+    setDraftEnd(FULL_DAY_WINDOW.endTime);
     onChange({
-      ...DEFAULT_DAILY_WINDOW,
+      ...FULL_DAY_WINDOW,
       fullDay: true,
       timeZone: TRADING_TZ,
       flattenAtEnd: true,
