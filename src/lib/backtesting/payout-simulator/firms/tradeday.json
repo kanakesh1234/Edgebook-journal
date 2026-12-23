@@ -1,0 +1,47 @@
+{
+  "firmId": "tradeday",
+  "firmName": "TradeDay",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "Quick Pay",
+    "Fast Pass"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://www.tradeday.com/rules-and-fees"
+  ],
+  "rules": {
+    "minTradingDays": "Quick Pay: 1 day; Fast Pass: 5 profitable days",
+    "winningDays": "Quick Pay: None; Fast Pass: 5 days above $100-$250 depending on size",
+    "buffer": "None (both Quick Pay and Fast Pass)",
+    "consistency": "Quick Pay: None; Fast Pass (opened from Jul 26, 2026): <= 45% of gross profit",
+    "minAmount": "$250",
+    "maxAmount": "Quick Pay: No max; Fast Pass: 50% of balance capped at $750/$1,500/$1,875/$2,250 (25K/50K/100K/150K)",
+    "profitSplit": "Quick Pay: 50/50 up to $4K net profit then 80/20 (90/10 Live); Fast Pass: 80/20 Sim (90/10 Live)",
+    "payoutWindow": "Quick Pay: day 1 on request; Fast Pass: every 5 profitable days",
+    "processingTime": "Most requests processed within 24 hours on business days (cutoff 5:30 PM CT)",
+    "drawdownAfterPayout": "Quick Pay uses intraday trailing drawdown in Funded Sim; Fast Pass stays EOD; trailing stops at starting balance",
+    "denialReasons": [
+      "Below $250 minimum payout",
+      "Fewer than 5 profitable days (Fast Pass)",
+      "Consistency over 45% (Fast Pass)",
+      "Trading within 2 min of Tier 1 news (FOMC, CPI, NFP)",
+      "Holding past 3:50 PM CT close"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise / Bank Transfer (Simulated)",
+      "Wire Transfer (Simulated)"
+    ]
+  },
+  "notes": "Updated Dec 22, 2026 on official rules page.",
+  "unverifiedFields": []
+}

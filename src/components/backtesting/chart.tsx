@@ -807,6 +807,15 @@ export default function BacktestChart({
       sameSeries && prev !== null && n === prev.len && n > 0 &&
       candles[0].time === prev.first && candles[n - 1].time === prev.last;
     const prependedHistory = sameSeries && prev !== null && !appended && !updatedInPlace && n > prev.len && candles[0].time < prev.first;
+    const jumpedToBar =
+      sameSeries &&
+      prev !== null &&
+      !appended &&
+      !updatedInPlace &&
+      !prependedHistory &&
+      !symbolChanged &&
+      n > 0 &&
+      candles[n - 1].time !== prev.last;
     const prevRangeBefore = prependedHistory ? ts.getVisibleLogicalRange() : null;
     const addedBars = prependedHistory && prev ? n - prev.len : 0;
     const willReframe = !dataLoading && key !== dataKeyRef.current;
@@ -973,6 +982,15 @@ export default function BacktestChart({
       }
     } else if (prependedHistory && prevRangeBefore && addedBars > 0) {
       ts.setVisibleLogicalRange({ from: prevRangeBefore.from + addedBars, to: prevRangeBefore.to + addedBars });
+    } else if (jumpedToBar) {
+      const width = chart.paneSize().width || 900;
+      const defaultBars = Math.max(30, Math.floor(width / 8));
+      const span = baseRange && baseRange.to > baseRange.from ? baseRange.to - baseRange.from : defaultBars;
+      const rightOffset = Math.max(8, span * 0.28);
+      ts.setVisibleLogicalRange({
+        from: curTipIdx + rightOffset - span,
+        to: curTipIdx + rightOffset,
+      });
     } else if (savedRangeRef.current) {
       ts.setVisibleLogicalRange(savedRangeRef.current);
     }

@@ -1,0 +1,50 @@
+{
+  "firmId": "lark-funding",
+  "firmName": "Lark Funding",
+  "markets": [
+    "cfd"
+  ],
+  "accountTypes": [
+    "1-Step",
+    "1-Step Max",
+    "3-Step",
+    "Instant"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://helpdesk.larkfunding.com/en/articles/8117403-how-do-payouts-work"
+  ],
+  "rules": {
+    "minTradingDays": "0",
+    "winningDays": "None",
+    "buffer": "None",
+    "consistency": "None",
+    "minAmount": "$100 ($40 flat processing fee)",
+    "maxAmount": "unverified",
+    "profitSplit": "unverified (80% standard / 90% instant in codebase)",
+    "payoutWindow": "1/2/3-Step: 14 days (first & subsequent); Instant: 1st on-demand, then 30 days (Weekly add-on available)",
+    "processingTime": "Most under 6 hours (allow up to 3 business days)",
+    "drawdownAfterPayout": "unverified",
+    "denialReasons": [
+      "Below $100 minimum",
+      "Incomplete Riseworks onboarding",
+      "Trading rule breach"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Riseworks (Simulated, $40 flat fee)"
+    ]
+  },
+  "notes": "Official helpdesk verified Feb 24, 2026; exact split/cap not listed on that page.",
+  "unverifiedFields": [
+    "maxAmount",
+    "profitSplit",
+    "drawdownAfterPayout"
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "firmId": "fundingpips",
+  "firmName": "FundingPips",
+  "markets": [
+    "cfd"
+  ],
+  "accountTypes": [
+    "1-Step Flex",
+    "1-Step Labs 001",
+    "2-Step Flex",
+    "2-Step Funded",
+    "2-Step Pro",
+    "Zero"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://fundingpips.com/blog/prop-firm-profit-split",
+    "https://www.pipster.io/research/firms/fundingpips"
+  ],
+  "rules": {
+    "minTradingDays": "Bi-weekly: 0; On-Demand (100%): 7 profitable days; Zero: 7 profitable days per 30d",
+    "winningDays": "On-Demand: 7 days >= 0.5%; Zero: 7 days >= 0.25%",
+    "buffer": "Zero: first 3% profit held as buffer; others: None",
+    "consistency": "Bi-weekly: None; On-Demand (100%): 35%; Zero: 15%",
+    "minAmount": "1% of account size",
+    "maxAmount": "unverified",
+    "profitSplit": "2-Step Std/1-Step Flex: 80% bi-weekly / 60% weekly / 100% on-demand; Zero: 95% bi-weekly; 2-Step Pro: 80% weekly",
+    "payoutWindow": "Weekly (7d), Bi-weekly (14d), or On-Demand",
+    "processingTime": "unverified",
+    "drawdownAfterPayout": "unverified",
+    "denialReasons": [
+      "Below 1% minimum request",
+      "Consistency score exceeded (35% On-Demand / 15% Zero)",
+      "First 3% buffer not cleared (Zero)",
+      "Biggest loss exceeds biggest win (Zero)"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise / Bank Transfer (Simulated)",
+      "Crypto (Simulated)"
+    ]
+  },
+  "notes": "Payout cap and processing time SLA not verified in retrieved snippets.",
+  "unverifiedFields": [
+    "maxAmount",
+    "processingTime",
+    "drawdownAfterPayout"
+  ]
+}

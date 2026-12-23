@@ -1,0 +1,48 @@
+{
+  "firmId": "rebelsfunding",
+  "firmName": "RebelsFunding",
+  "markets": [
+    "cfd"
+  ],
+  "accountTypes": [
+    "RF Bronze",
+    "RF Silver",
+    "RF Gold",
+    "RF Diamond"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://www.rebelsfunding.com/faq/"
+  ],
+  "rules": {
+    "minTradingDays": "0 (Diamond Level 0 requires 5 real trades)",
+    "winningDays": "None",
+    "buffer": "None",
+    "consistency": "None",
+    "minAmount": "$50",
+    "maxAmount": "Uncapped",
+    "profitSplit": "75%-90% (program & progression dependent)",
+    "payoutWindow": "14 days after first trade on funded account",
+    "processingTime": "Official contract: within 14 calendar days of approval (marketing page claims 3-16h)",
+    "drawdownAfterPayout": "Fixed overall drawdown (10% Bronze/Silver, 6% Gold/Diamond)",
+    "denialReasons": [
+      "Incomplete accounting/tax/KYC docs",
+      "Prohibited conduct (martingale, arbitrage, artificial trade splitting)"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise (Simulated)",
+      "Bank Transfer (Simulated)",
+      "Crypto (Simulated)",
+      "Wise (Simulated)"
+    ]
+  },
+  "notes": "Official FAQ (Nov 17, 2026) cites up to 14 calendar days contract SLA vs 3-16h marketing claim.",
+  "unverifiedFields": []
+}

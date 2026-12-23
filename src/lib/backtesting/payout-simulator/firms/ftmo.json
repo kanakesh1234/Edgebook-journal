@@ -1,0 +1,55 @@
+{
+  "firmId": "ftmo",
+  "firmName": "FTMO",
+  "markets": [
+    "cfd",
+    "futures"
+  ],
+  "accountTypes": [
+    "1-Step",
+    "2-Step FTMO Account",
+    "Futures Growth",
+    "Futures Pro"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://www.fxempire.com/prop-firms/ftmo/rules",
+    "https://proea.app/en/blog/ftmo-payout-rules"
+  ],
+  "rules": {
+    "minTradingDays": "CFD: 0 (14 calendar days from first trade); Futures Growth: 4 qualifying days; Futures Pro: 5 qualifying days",
+    "winningDays": "CFD: None; Futures: 4 (Growth) / 5 (Pro) qualifying days",
+    "buffer": "None",
+    "consistency": "2-Step: None; 1-Step: <= 50%; Instant: <= 30%",
+    "minAmount": "$20 (bank wire), $50 (crypto)",
+    "maxAmount": "CFD: uncapped; Futures Growth: up to 50% of profit; Futures Pro: up to 100% of profit",
+    "profitSplit": "2-Step: 80% (90% scaled); 1-Step & Instant: 90%; Futures: 90/10",
+    "payoutWindow": "CFD: from day 14 after first trade; Futures: no 14-day wait",
+    "processingTime": "1-2 business days review + 1-2 business days transfer (~2-4 business days total; crypto same-day if before noon CE(S)T)",
+    "drawdownAfterPayout": "1-Step: resets to 90% of initial capital on new account; Instant: does not reset",
+    "denialReasons": [
+      "Open positions or pending orders remaining",
+      "Less than 14 days since first trade (CFD)",
+      "Best day > 50% (1-Step) or > 30% (Instant)",
+      "Identity verification incomplete",
+      "Gap/news trading violation"
+    ],
+    "requestFlowSteps": [
+      "eligibility_check",
+      "close_positions_check",
+      "kyc_gate_simulated",
+      "amount_entry",
+      "payout_method",
+      "review_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Bank Wire (Simulated)",
+      "Skrill (Simulated)",
+      "Visa Direct / Mastercard Send (Simulated)",
+      "Crypto (Simulated)"
+    ]
+  },
+  "notes": "2-Step refunds entry fee with 1st Reward; 1-Step fee is non-refundable.",
+  "unverifiedFields": []
+}

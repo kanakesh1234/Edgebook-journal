@@ -1,0 +1,57 @@
+{
+  "firmId": "top-one-futures",
+  "firmName": "Top One Futures",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "Elite Access",
+    "Elite Daily",
+    "Ignite",
+    "Instant Sim Funded"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://help.toponefutures.com/en/collections/12160307-payouts",
+    "https://help.toponefutures.com/en/articles/10907392-what-are-the-requirements-to-request-a-payout"
+  ],
+  "rules": {
+    "minTradingDays": "unverified (plan-specific)",
+    "winningDays": "unverified (plan-specific)",
+    "buffer": "unverified (plan-specific)",
+    "consistency": "unverified (plan-specific)",
+    "minAmount": "unverified (plan-specific)",
+    "maxAmount": "unverified (capped per size until Live)",
+    "profitSplit": "90/10 on all Sim Funded accounts",
+    "payoutWindow": "unverified",
+    "processingTime": "unverified",
+    "drawdownAfterPayout": "Payout locks maximum trailing drawdown at starting balance + $100",
+    "denialReasons": [
+      "Verified Rise account not linked",
+      "Plan-specific requirements not met"
+    ],
+    "requestFlowSteps": [
+      "eligibility_check",
+      "rise_verification_gate_simulated",
+      "amount_entry",
+      "payout_method",
+      "review_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise Bank Transfer (Simulated)",
+      "Rise Crypto (Simulated)"
+    ]
+  },
+  "notes": "Individual sub-plan help articles could not be fetched directly; marked unverified instead of guessing.",
+  "unverifiedFields": [
+    "minTradingDays",
+    "winningDays",
+    "buffer",
+    "consistency",
+    "minAmount",
+    "maxAmount",
+    "payoutWindow",
+    "processingTime"
+  ]
+}

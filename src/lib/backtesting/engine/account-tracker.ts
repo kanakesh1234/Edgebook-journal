@@ -530,9 +530,14 @@ export class AccountTracker {
     }
     const withdrawableGrossMax = Math.max(0, Math.floor(rawMax * 100) / 100);
 
-    const minPayoutUsd = Math.max(1, policy.minPayoutUsd ?? 1);
-    const minThresholdOk = withdrawableGrossMax >= minPayoutUsd - 1e-6;
-    const cyclePositiveOk = cycleProfit > 0 && fundedRealizedProfit > 0;
+    const minPayoutUsd = Math.max(0, policy.minPayoutUsd ?? 0);
+    const minThresholdOk =
+      minPayoutUsd > 0 ? withdrawableGrossMax >= minPayoutUsd - 1e-6 : withdrawableGrossMax > 0;
+    const isOnDemandNoCycle =
+      qualifyingDaysRequired === 0 && waitDaysRequired === 0 && consistencyLimitPct === null;
+    const cyclePositiveOk = isOnDemandNoCycle
+      ? fundedRealizedProfit > 0
+      : cycleProfit > 0 && fundedRealizedProfit > 0;
     const simCapOk = policy.maxSimPayouts == null || this._payouts.length < policy.maxSimPayouts;
     const splitPct = resolveEffectiveSplitPct(policy, this._totalWithdrawnGross, fundedRealizedProfit);
 
@@ -563,12 +568,13 @@ export class AccountTracker {
       });
     }
 
+    const profitCheckVal = isOnDemandNoCycle ? fundedRealizedProfit : cycleProfit;
     checks.push({
       id: 'cycle_profit',
-      label: 'Positive net profit in cycle',
+      label: isOnDemandNoCycle ? 'Positive withdrawable profit' : 'Positive net profit in cycle',
       passed: cyclePositiveOk,
       required: '> $0',
-      current: `${cycleProfit >= 0 ? '+' : '−'}${fmtUsd(Math.abs(cycleProfit))}`,
+      current: `${profitCheckVal >= 0 ? '+' : '−'}${fmtUsd(Math.abs(profitCheckVal))}`,
     });
 
     if (qualifyingDaysRequired > 0) {
@@ -617,9 +623,9 @@ export class AccountTracker {
 
     checks.push({
       id: 'min_threshold',
-      label: `Minimum withdrawal (${fmtUsd(minPayoutUsd)})`,
+      label: minPayoutUsd > 0 ? `Minimum withdrawal (${fmtUsd(minPayoutUsd)})` : 'Minimum withdrawal (No min)',
       passed: minThresholdOk,
-      required: fmtUsd(minPayoutUsd),
+      required: minPayoutUsd > 0 ? fmtUsd(minPayoutUsd) : 'No min',
       current: `${fmtUsd(withdrawableGrossMax)} available`,
     });
 

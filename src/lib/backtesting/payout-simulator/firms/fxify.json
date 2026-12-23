@@ -1,0 +1,52 @@
+{
+  "firmId": "fxify",
+  "firmName": "FXIFY",
+  "markets": [
+    "cfd"
+  ],
+  "accountTypes": [
+    "One Phase",
+    "Two Phase Standard",
+    "Three Phase",
+    "Lightning",
+    "Instant Standard",
+    "Instant Lite"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://fxify.com/blog/prop-firm-payout-process/",
+    "https://www.fxempire.com/prop-firms/fxify/rules"
+  ],
+  "rules": {
+    "minTradingDays": "1/2/3-Phase: on-demand after 1st profitable trade; Instant Lite: 5 days; 2-Phase Pro: 3 profitable days",
+    "winningDays": "Plan-dependent (see minTradingDays)",
+    "buffer": "None (except program-specific)",
+    "consistency": "Instant Lite: 20%; Lightning: 30%; 2-Phase Classic: 25%; 1/2-Phase Std: None",
+    "minAmount": "$50 ($100 on 2-Phase Pro)",
+    "maxAmount": "Uncapped on 1-Phase/2-Phase Std/3-Phase/Instant; 2-Phase Pro capped at 5% ($8K on 200K/250K) for first 2 payouts",
+    "profitSplit": "80% base (90% add-on); 2-Phase Classic 100% monthly option",
+    "payoutWindow": "1/2/3-Phase: 1st on-demand, then 30d (14d add-on); Lightning: 7d then 14d; Instant Std: 14d; Instant Lite: 10d",
+    "processingTime": "Usually processed within 3 business days after checks complete",
+    "drawdownAfterPayout": "Instant Lite trailing locks at initial balance after 4% profit or processed payout",
+    "denialReasons": [
+      "Open trades remaining",
+      "Consistency rule not met",
+      "KYC / Rise registration incomplete",
+      "Trading during 5-min high-impact news window (disregarded profit)"
+    ],
+    "requestFlowSteps": [
+      "eligibility_check",
+      "close_positions_check",
+      "kyc_gate_simulated",
+      "amount_entry",
+      "payout_method",
+      "review_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise (Simulated)"
+    ]
+  },
+  "notes": "Verified from FXIFY Sep 2026 blog & FXEmpire Dec 20, 2026 snapshot.",
+  "unverifiedFields": []
+}

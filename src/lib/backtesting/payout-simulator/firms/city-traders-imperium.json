@@ -1,0 +1,50 @@
+{
+  "firmId": "city-traders-imperium",
+  "firmName": "City Traders Imperium",
+  "markets": [
+    "cfd"
+  ],
+  "accountTypes": [
+    "1-Step Challenge",
+    "2-Step Challenge",
+    "Direct Funding"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://citytradersimperium.com/funded-account-payouts/",
+    "https://citytradersimperium.com/optimizing-payouts-scaling/",
+    "https://bestprops.com/payouts/city-traders-imperium-payouts/"
+  ],
+  "rules": {
+    "minTradingDays": "1st payout: 7 profitable trading days (0.5% closed profit/day)",
+    "winningDays": "7 PTDs for 1st payout (2% profit min)",
+    "buffer": "None",
+    "consistency": "None",
+    "minAmount": "$100 (or 2% profit for 1st request)",
+    "maxAmount": "Uncapped",
+    "profitSplit": "80% base (Bronze 90%, Silver+ 100%); Direct 70% base",
+    "payoutWindow": "1st payout on-demand after 7 PTDs + 2%; subsequent monthly (last 5 days) / Bronze weekly / Silver on-demand",
+    "processingTime": "~24 hours to 1-3 business days",
+    "drawdownAfterPayout": "SOL = (Highest Balance - Last Withdrawal) - MTD",
+    "denialReasons": [
+      "Missing 60-second visible stop-loss rule",
+      "KYC incomplete",
+      "Fewer than 7 PTDs or < 2% profit (1st request)",
+      "Prohibited strategy violation"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Bank Wire (Simulated)",
+      "E-Wallet (Simulated)",
+      "Crypto (Simulated)"
+    ]
+  },
+  "notes": "No payout caps; stop-out recalculation formula verified on official CTI article.",
+  "unverifiedFields": []
+}

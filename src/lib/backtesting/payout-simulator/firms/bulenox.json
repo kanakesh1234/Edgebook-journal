@@ -1,0 +1,49 @@
+{
+  "firmId": "bulenox",
+  "firmName": "Bulenox",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "Master Option 1 (Trailing)",
+    "Master Option 2 (EOD)"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://www.quantvps.com/blog/bulenox-payout-rules",
+    "https://proea.app/en/blog/bulenox-rules"
+  ],
+  "rules": {
+    "minTradingDays": "10 trading days per payout period",
+    "winningDays": "None specified (10 individual trading days)",
+    "buffer": "Safety Reserve: 25K $1,600 | 50K $2,600 | 100K $3,100 | 150K $4,600",
+    "consistency": "<= 40% Performance Rule (best day <= 40% of total profit)",
+    "minAmount": "$1,000",
+    "maxAmount": "Payouts 1-3: $1,000 (25K) | $1,500 (50K) | $1,750 (100K) | $2,000 (150K); 4+: <50% of profit",
+    "profitSplit": "90/10 (secondary sources note 100% first $10K on legacy)",
+    "payoutWindow": "Weekly on Wednesdays (submit by 11:59 PM CT Friday)",
+    "processingTime": "Processed Wednesdays (same-day only for Fast Track/Momentum)",
+    "drawdownAfterPayout": "Trailing drawdown locks at starting balance + $100; cannot withdraw below locked floor",
+    "denialReasons": [
+      "Fewer than 10 trading days in period",
+      "Best day exceeds 40% of total profit",
+      "Below Safety Threshold Reserve",
+      "Request under $1,000 or over per-payout cap"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "ACH / Wire (Simulated)",
+      "PayPal (Simulated)"
+    ]
+  },
+  "notes": "Rules corroborated via secondary aggregators; official help center pages should be double-checked when convenient.",
+  "unverifiedFields": [
+    "first100SplitCap (verify on official Bulenox page)"
+  ]
+}

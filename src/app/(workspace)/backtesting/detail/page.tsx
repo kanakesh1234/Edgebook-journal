@@ -446,7 +446,11 @@ function BacktestDetailInner() {
               Reset &amp; Retry
             </button>
           )}
-          <button type="button" onClick={openCharts} className={cn(btnPrimary, "px-5")}>
+          <button
+            type="button"
+            onClick={openCharts}
+            className={cn(isProp && activePropTab === "funded" ? btn : btnPrimary, "px-5")}
+          >
             {isFunded ? "Open Funded Charts" : "Open Charts"}
           </button>
         </div>

@@ -1,0 +1,52 @@
+{
+  "firmId": "alpha-futures",
+  "firmName": "Alpha Futures",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "Zero",
+    "Standard",
+    "Advanced",
+    "Direct"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://help.alpha-futures.com/en/articles/9492051-payout-policy",
+    "https://alpha-futures.com/posts/alpha-futures-payout-rules-2026"
+  ],
+  "rules": {
+    "minTradingDays": "Zero/Standard/Advanced: 5 winning days per request; Direct: Withdrawal Profit Target",
+    "winningDays": "Zero/Standard/Advanced: 5 days of $200+ profit (non-consecutive); Direct: N/A",
+    "buffer": "None (50% of profit remains in account as cushion on Zero/Standard/Advanced)",
+    "consistency": "Zero: 40%; Standard: 40%; Advanced: None; Direct: 20%",
+    "minAmount": "Zero: $200; Standard: $500; Advanced: $1,000; Direct: $500",
+    "maxAmount": "Up to 50% of profit. Zero: $1K/$1.5K/$2.5K; Standard: $3K/$4K/$5K; Advanced: $15K; Direct: $1K/$2K/$2.5K/$3K",
+    "profitSplit": "90/10",
+    "payoutWindow": "No fixed dates; up to 4 requests per month",
+    "processingTime": "unverified",
+    "drawdownAfterPayout": "MLL does NOT slide to $0 on first withdrawal; stays at prior level",
+    "denialReasons": [
+      "Fewer than 5 winning days of $200+ (Zero/Standard/Advanced)",
+      "Withdrawal Profit Target not reached (Direct)",
+      "Consistency exceeded (40% Zero/Standard, 20% Direct)",
+      "News trading policy violation or prohibited practice",
+      "Request exceeds 50% of profit or per-request cap"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise / Bank Transfer (Simulated)",
+      "Wire Transfer (Simulated)"
+    ]
+  },
+  "notes": "Exact payout processing time in business days not stated in retrieved snippet -> marked unverified.",
+  "unverifiedFields": [
+    "processingTime"
+  ]
+}

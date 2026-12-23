@@ -1,0 +1,54 @@
+{
+  "firmId": "brightfunded",
+  "firmName": "BrightFunded",
+  "markets": [
+    "cfd",
+    "futures"
+  ],
+  "accountTypes": [
+    "1-Step",
+    "2-Step Bright",
+    "2-Step Classic",
+    "BrightCore",
+    "BrightPlus",
+    "Instant"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://brightfunded.com/blog/how-brightfunded-structures-payouts",
+    "https://brightfunded.com/blog/24-hour-guaranteed-payout-processing-brightfunded-speed"
+  ],
+  "rules": {
+    "minTradingDays": "0 (1-Step Daily on-demand; 2-Step Bright 14 days)",
+    "winningDays": "None",
+    "buffer": "None",
+    "consistency": "None on challenges (Instant 15% unverified on retrieved snippets)",
+    "minAmount": "unverified ($100 in existing codebase)",
+    "maxAmount": "Uncapped",
+    "profitSplit": "80% base (scales up to 100% after 3rd scale-up)",
+    "payoutWindow": "1-Step Daily: on-demand; 2-Step Bright: every 14 days",
+    "processingTime": "24-hour guaranteed processing (17h median average)",
+    "drawdownAfterPayout": "unverified",
+    "denialReasons": [
+      "Daily/max loss breach",
+      "Rule violation during finance review"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "USDC / ERC-20 (Simulated)",
+      "Bank Transfer (Simulated)"
+    ]
+  },
+  "notes": "BrightFunded promises 24h guaranteed payout processing.",
+  "unverifiedFields": [
+    "minAmount",
+    "drawdownAfterPayout",
+    "Instant consistency %"
+  ]
+}

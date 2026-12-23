@@ -1,0 +1,47 @@
+{
+  "firmId": "alpha-capital-group",
+  "firmName": "Alpha Capital Group",
+  "markets": [
+    "cfd"
+  ],
+  "accountTypes": [
+    "Alpha Pro 6%",
+    "Alpha Pro 8%",
+    "Swing"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://alphacapitalgroup.uk/resources/prop-firms-with-daily-payouts-2026-whats-realistic",
+    "https://alphacapitalgroup.uk/posts/alpha-capital-rules-explained-drawdown-profit-targets-daily-loss-and-evaluation-rules-2026"
+  ],
+  "rules": {
+    "minTradingDays": "Bi-weekly (1st request): 5 trading days; On-demand: 0 (2% gross profit floor)",
+    "winningDays": "None",
+    "buffer": "On-demand: min 2% gross profit; Direct: 3% buffer + 1%",
+    "consistency": "On-demand: <= 40% Best Day Rule; Direct: <= 15%; Bi-weekly: None",
+    "minAmount": "Bi-weekly: $100 gross; On-demand: 2% gross profit",
+    "maxAmount": "Uncapped",
+    "profitSplit": "80% standard (90% add-on / Direct 90%)",
+    "payoutWindow": "Bi-weekly: every 14 days from 1st trade; On-demand: anytime when eligible",
+    "processingTime": "2 business days",
+    "drawdownAfterPayout": "Consistency resets on partial payout when next trade placed",
+    "denialReasons": [
+      "Open trades not closed",
+      "Best day > 40% (on-demand) or > 15% (Direct)",
+      "Average trade duration < 2 minutes",
+      "Weekend hold breach (Alpha Pro Qualified)"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise / Bank Transfer (Simulated)"
+    ]
+  },
+  "notes": "Verified from Alpha Capital Group official resources (Sep 2026).",
+  "unverifiedFields": []
+}

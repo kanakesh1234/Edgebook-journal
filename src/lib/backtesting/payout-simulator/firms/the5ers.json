@@ -1,0 +1,51 @@
+{
+  "firmId": "the5ers",
+  "firmName": "The5ers",
+  "markets": [
+    "cfd"
+  ],
+  "accountTypes": [
+    "Bootcamp Funded",
+    "High Stakes Classic",
+    "High Stakes New",
+    "Pro Growth"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://the5ers.com/faqs/withdrawals-everything-you-need-to-know/"
+  ],
+  "rules": {
+    "minTradingDays": "0 (14 calendar days after Pro activation)",
+    "winningDays": "None required for withdrawal window",
+    "buffer": "None",
+    "consistency": "None",
+    "minAmount": "$150",
+    "maxAmount": "Crypto capped at $1,500 per withdrawal; others uncapped",
+    "profitSplit": "High Stakes: 80% (scales to 100%); Bootcamp: 50% (scales to 100%)",
+    "payoutWindow": "14 days after Pro activation, then every 2 weeks (resets if scaled)",
+    "processingTime": "Pending approval review 24-48 business hours; approved withdrawals up to 3 business days",
+    "drawdownAfterPayout": "unverified",
+    "denialReasons": [
+      "Less than 14 days since activation/last payout/scaling",
+      "Profit below $150 minimum",
+      "Risk team review failure / rule violation"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise (3.5% fee, Simulated)",
+      "Crypto USDT/USDC/ETH/LTC (3.5% fee, max $1.5K, Simulated)",
+      "Bank Transfer (3.5% fee, Simulated)",
+      "Hub Credits (0% fee, Simulated)"
+    ]
+  },
+  "notes": "3.5% withdrawal commission on Rise/Crypto/Bank Transfer per Nov 3, 2026 official FAQ.",
+  "unverifiedFields": [
+    "drawdownAfterPayout"
+  ]
+}

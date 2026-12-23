@@ -1,0 +1,49 @@
+{
+  "firmId": "tradeify-perps",
+  "firmName": "Tradeify Perps",
+  "markets": [
+    "perps"
+  ],
+  "accountTypes": [
+    "Limitless"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://help.tradeifyperps.co/en/articles/18320690-payouts-and-rewards",
+    "https://help.tradeifyperps.co/en/articles/18320034-the-limitless-plan-guide"
+  ],
+  "rules": {
+    "minTradingDays": "0",
+    "winningDays": "None",
+    "buffer": "None",
+    "consistency": "None on funded (50% option is evaluation-only)",
+    "minAmount": "$50 (5K) | $100 (10K) | $200 (25K/50K) gross",
+    "maxAmount": "No per-request or lifetime cap",
+    "profitSplit": "80% Rewards to trader, 10% Live Fund collateral, 10% Tradeify Perps (90/10 once Live)",
+    "payoutWindow": "On-demand 24/7, multiple requests allowed",
+    "processingTime": "Typically reviewed within 24 hours",
+    "drawdownAfterPayout": "No payout lock; balance drops by gross payout, static 5% floor stays fixed",
+    "denialReasons": [
+      "Open positions or pending orders",
+      "Unresolved compliance review or trader check-in",
+      "KYC incomplete",
+      "7-day inactivity breach",
+      "Below account-size gross minimum"
+    ],
+    "requestFlowSteps": [
+      "eligibility_check",
+      "close_positions_check",
+      "kyc_gate_simulated",
+      "amount_entry",
+      "payout_method",
+      "review_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise (Simulated)",
+      "Plane (Simulated)"
+    ]
+  },
+  "notes": "Verified directly from official Tradeify Perps Help Center (Dec 4-7, 2026).",
+  "unverifiedFields": []
+}

@@ -775,7 +775,7 @@ export function resolveBasePayoutPolicy(input: PayoutPolicyInput): PropPayoutPol
       profitSplitPct: pl.includes("instant") ? 95 : 80,
       bufferUsd: 0,
       keepBufferOnWithdrawal: false,
-      minPayoutUsd: 1,
+      minPayoutUsd: 0,
       maxPayoutUsd: null,
       maxPayoutPctOfProfit: null,
       minQualifyingDays: 0,
@@ -784,6 +784,9 @@ export function resolveBasePayoutPolicy(input: PayoutPolicyInput): PropPayoutPol
       payoutConsistencyPct: null,
       payoutLocksFloor: false,
       lockLevelDeltaUsd: 0,
+      summary: pl.includes("instant")
+        ? "Vest Instant: 95% split, no minimum payout, no cap, static floor unchanged on claim (24h credit + 24h withdrawal)."
+        : "Vest 1-Step: split chosen at purchase (70/80/90/95%, default 80%), no minimum payout, no cap, static floor unchanged.",
     };
   } else if (f === "myfundedperps") {
     policy = {

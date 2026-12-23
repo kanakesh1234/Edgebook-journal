@@ -1,0 +1,48 @@
+{
+  "firmId": "hola-prime",
+  "firmName": "Hola Prime",
+  "markets": [
+    "cfd"
+  ],
+  "accountTypes": [
+    "1-Step Prime",
+    "2-Step Lite",
+    "2-Step Prime",
+    "Direct"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://holaprime.com/rulebook/payouts-profit-splits-rewards/"
+  ],
+  "rules": {
+    "minTradingDays": "Monthly: 7 profitable days; On-demand: 0 (2% min profit); Direct: 14d cycle",
+    "winningDays": "Monthly: 7 profitable days in 30d; Futures 1-Step Prime: 5 days ($100/$150/$200/$250)",
+    "buffer": "Fly Sim: 0.1% (2-Step/Direct) or 0.5% (1-Step) min profit buffer; others: None",
+    "consistency": "On-demand: <= 40%; Direct: <= 20%; 1-Step Prime Futures: <= 35%; 2-Step Fly Sim: None",
+    "minAmount": "$100 (Rise $500 min on Futures); 2.5% processing fee (min $25 Rise/bank, $5 crypto)",
+    "maxAmount": "Uncapped",
+    "profitSplit": "On-demand: 80%; Monthly: 95%; Direct: 80% (90% add-on)",
+    "payoutWindow": "Bi-weekly (14d), Monthly (30d), or On-demand",
+    "processingTime": "1-hour payout processing guarantee after compliance review",
+    "drawdownAfterPayout": "Partial payout resets consistency score to 0; next cycle starts on next trade",
+    "denialReasons": [
+      "Consistency ceiling exceeded",
+      "Breached account (forfeits all profits & pending rewards)",
+      "Below minimum profit/buffer threshold"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise (2.5% / min $25 fee, Simulated)",
+      "Bank Wire (Simulated)",
+      "Crypto (min $5 fee, Simulated)"
+    ]
+  },
+  "notes": "Verified directly from official Hola Prime Rulebook.",
+  "unverifiedFields": []
+}

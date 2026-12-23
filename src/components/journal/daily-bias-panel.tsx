@@ -228,6 +228,7 @@ type BiasTintId = "bullish" | "bearish" | "neutral" | "unclear";
 
 function getBiasTint(id: string): {
   id: BiasTintId;
+  icon: string;
   thumb: string;
   text: string;
   badge: string;
@@ -237,6 +238,7 @@ function getBiasTint(id: string): {
   if (key === "bullish" || key.includes("bull")) {
     return {
       id: "bullish",
+      icon: "text-profit",
       thumb: "border-profit/45 bg-profit/[0.14] shadow-sm",
       text: "text-profit",
       badge: "border-profit/40 bg-profit/[0.14] text-profit",
@@ -246,6 +248,7 @@ function getBiasTint(id: string): {
   if (key === "bearish" || key.includes("bear")) {
     return {
       id: "bearish",
+      icon: "text-loss",
       thumb: "border-loss/45 bg-loss/[0.14] shadow-sm",
       text: "text-loss",
       badge: "border-loss/40 bg-loss/[0.14] text-loss",
@@ -255,18 +258,20 @@ function getBiasTint(id: string): {
   if (key === "unclear" || key.includes("unclear")) {
     return {
       id: "unclear",
-      thumb: "border-gold/45 bg-gold/[0.14] shadow-sm",
-      text: "text-gold-deep dark:text-gold",
-      badge: "border-gold/40 bg-gold/[0.14] text-gold-deep dark:text-gold",
-      dot: "bg-gold-strong",
+      icon: "text-amber-600 dark:text-amber-400",
+      thumb: "border-amber-500/45 bg-amber-500/[0.14] shadow-sm",
+      text: "text-amber-600 dark:text-amber-400",
+      badge: "border-amber-500/40 bg-amber-500/[0.14] text-amber-600 dark:text-amber-400",
+      dot: "bg-amber-400",
     };
   }
   return {
     id: "neutral",
-    thumb: "border-line-strong bg-surface shadow-sm",
-    text: "text-ink",
-    badge: "border-line-strong bg-raised text-ink",
-    dot: "bg-faint",
+    icon: "text-sky-600 dark:text-sky-400",
+    thumb: "border-sky-500/40 bg-sky-500/[0.14] shadow-sm",
+    text: "text-sky-600 dark:text-sky-400",
+    badge: "border-sky-500/40 bg-sky-500/[0.14] text-sky-600 dark:text-sky-400",
+    dot: "bg-sky-400",
   };
 }
 
@@ -459,8 +464,9 @@ function BiasSegmentedControl({
             )}
             <span
               className={cn(
-                "shrink-0 transition-transform duration-150",
-                active ? "scale-105" : "opacity-70 group-hover:opacity-100",
+                "shrink-0 transition-all duration-150",
+                tint.icon,
+                active ? "scale-105" : "opacity-90 group-hover:opacity-100 group-hover:scale-105",
               )}
             >
               {o.icon}
@@ -4469,11 +4475,11 @@ export function DailyBiasPanel({
                     whileTap={reduce ? undefined : { scale: 0.93 }}
                     transition={SPRING_PRESS}
                     className={cn(
-                      "relative isolate grid shrink-0 place-items-center rounded-[11px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-gold",
+                      "relative isolate grid shrink-0 place-items-center rounded-[11px] outline-none transition-all focus-visible:ring-2 focus-visible:ring-gold",
                       isCompact ? "db-touch-44 h-11 w-11" : "h-9 w-9",
                       isCurrent
                         ? itemHue.accentText
-                        : "bg-ink/[0.04] text-muted hover:text-ink dark:bg-white/[0.04] dark:hover:bg-white/[0.08]",
+                        : cn("border opacity-85 hover:opacity-100", itemHue.tile),
                     )}
                   >
                     {isCurrent && (
