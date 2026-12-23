@@ -146,6 +146,50 @@ let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let pushing = false;
 const saveQueues = new Map<string, Promise<void>>();
 
+export interface BacktestSyncError {
+  message: string;
+  at: number;
+}
+
+let lastSyncError: BacktestSyncError | null = null;
+const syncErrorListeners = new Set<(err: BacktestSyncError | null) => void>();
+
+function setSyncError(err: BacktestSyncError | null) {
+  lastSyncError = err;
+  for (const fn of syncErrorListeners) {
+    try { fn(err); } catch { /* ignore listener error */ }
+  }
+}
+
+export function reportBacktestSyncError(message: string): void {
+  setSyncError({ message, at: Date.now() });
+}
+
+export function getBacktestSyncError(): BacktestSyncError | null {
+  return lastSyncError;
+}
+
+export function clearBacktestSyncError(): void {
+  setSyncError(null);
+}
+
+export function subscribeBacktestSyncError(fn: (err: BacktestSyncError | null) => void): () => void {
+  syncErrorListeners.add(fn);
+  fn(lastSyncError);
+  return () => { syncErrorListeners.delete(fn); };
+}
+
+export async function retryBacktestCloudSync(): Promise<boolean> {
+  clearBacktestSyncError();
+  return flushBacktestsToCloud();
+}
+
+/** Wait for any in-flight local IndexedDB writes (~5ms) before reading back. */
+export async function awaitPendingLocalSaves(): Promise<void> {
+  if (saveQueues.size === 0) return;
+  await Promise.allSettled([...saveQueues.values()]);
+}
+
 /** Strip temporary drawings (e.g., measure tool) before persisting. */
 export function sanitizeDrawingsForSave(
   drawings: Record<string, DrawingObject[]> | undefined,
@@ -162,9 +206,13 @@ export function sanitizeDrawingsForSave(
 /** Send every pending change to Drive. Safe to call any time; failures stay queued for next time. */
 export async function flushBacktestsToCloud(opts?: { keepalive?: boolean }): Promise<boolean> {
   if (typeof window === 'undefined' || pushing) return false;
+  await awaitPendingLocalSaves();
   const dirty = readSet(DIRTY_KEY);
   const deletes = readSet(DELETE_KEY);
-  if (dirty.size === 0 && deletes.size === 0) return true;
+  if (dirty.size === 0 && deletes.size === 0) {
+    if (lastSyncError) setSyncError(null);
+    return true;
+  }
   pushing = true;
   try {
     const upserts: PersistedSession[] = [];
@@ -184,7 +232,13 @@ export async function flushBacktestsToCloud(opts?: { keepalive?: boolean }): Pro
       ...(opts?.keepalive ? { keepalive: true } : {}),
     });
     if (res.status === 401) return false; // guest / Drive not connected — stay local, keep the queue
-    if (!res.ok) return false;
+    if (!res.ok) {
+      setSyncError({
+        message: 'Could not sync your latest session to cloud. Your trades and replay position are safely stored on this device.',
+        at: Date.now(),
+      });
+      return false;
+    }
 
     // Only clear IDs that were uploaded/deleted at their current version — preserve edits made mid-flight.
     const nextDirty = readSet(DIRTY_KEY);
@@ -196,9 +250,14 @@ export async function flushBacktestsToCloud(opts?: { keepalive?: boolean }): Pro
     for (const id of deletedIds) nextDeletes.delete(id);
     writeSet(DIRTY_KEY, nextDirty);
     writeSet(DELETE_KEY, nextDeletes);
+    setSyncError(null);
     if (nextDirty.size > 0 || nextDeletes.size > 0) schedulePush();
     return true;
   } catch {
+    setSyncError({
+      message: 'Could not sync your latest session to cloud. Your trades and replay position are safely stored on this device.',
+      at: Date.now(),
+    });
     return false;
   } finally {
     pushing = false;
@@ -310,6 +369,7 @@ export async function saveBacktestSession(session: PersistedSession): Promise<vo
 
 export async function loadBacktestSession(id: string): Promise<PersistedSession | null> {
   if (discarded.has(id) || readSet(DELETE_KEY).has(id)) return null;
+  await awaitPendingLocalSaves();
   const local = await idbGet(id);
   if (local) {
     if (isJournalReplay(local)) { void idbDelete(id).catch(() => undefined); return null; }
@@ -322,6 +382,7 @@ export async function loadBacktestSession(id: string): Promise<PersistedSession 
 
 /** Local sessions, newest first. Journal replays are never returned (and are cleaned out on the way). */
 export async function listBacktestSessions(): Promise<PersistedSession[]> {
+  await awaitPendingLocalSaves();
   const all = await idbAll();
   const keep: PersistedSession[] = [];
   for (const s of all) {

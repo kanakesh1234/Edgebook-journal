@@ -2,15 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
-import { useApp } from "@/lib/store";
-import { resolveReplayStrategy } from "@/lib/strategies";
-import { formatCompactSizeLabel, resolvePropMetaFromConfig } from "@/lib/backtesting/prop-challenge";
-import { FirmLogo } from "@/components/lab/firm-logo";
 import { resolveInstrumentSpec } from "@/lib/backtesting/instruments";
 import { CHART_LAYOUTS, type ChartLayoutId } from "@/lib/backtesting/layouts";
 import { setThemeChoice, useTheme } from "@/lib/theme";
 import { formatMoney } from "@/lib/format";
-import type { ChartType, Timeframe } from "@/lib/backtesting/types";
+import type { ChartType } from "@/lib/backtesting/types";
 import { QUICK_TF, TF_GROUPS, tfName } from "@/lib/backtesting/timeframes-ui";
 import { emitChartCommand } from "./chart-bus";
 import { fmtPrice } from "./drawings/render";
@@ -21,7 +17,6 @@ import AnimatedNumber from "./ej-number";
 import IndicatorsMenu from "./indicators-menu";
 import ConceptsMenu from "./concept-engine/concepts-menu";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
-import EJMark from "./ej-mark";
 import MobileSheet, { useCompactDock, useMobileUI } from "./mobile-sheet";
 
 const CHART_TYPES: Array<{ id: ChartType; label: string; icon: string }> = [
@@ -34,7 +29,13 @@ const CHART_TYPES: Array<{ id: ChartType; label: string; icon: string }> = [
 ];
 
 function Dropdown({
-  button, children, align = "left", title, active, sheetTitle, searchable,
+  button,
+  children,
+  align = "left",
+  title,
+  active,
+  sheetTitle,
+  searchable,
 }: {
   button: React.ReactNode;
   children: (close: () => void) => React.ReactNode;
@@ -50,27 +51,49 @@ function Dropdown({
   const close = useCallback(() => setOpen(false), []);
   const mobile = useMobileUI();
   useOutside(ref, open && !mobile, close);
-  useEffect(() => { if (open && !mobile) focusFirstItem(menuRef.current); }, [open, mobile]);
+  useEffect(() => {
+    if (open && !mobile) focusFirstItem(menuRef.current);
+  }, [open, mobile]);
   return (
     <div className="tv-dd" ref={ref}>
       <button
-        type="button" data-tip={title} aria-label={title} aria-haspopup="menu" aria-expanded={open}
+        type="button"
+        data-tip={title}
+        aria-label={title}
+        aria-haspopup="menu"
+        aria-expanded={open}
         className={`tv-tbtn${open || active ? " is-on" : ""}`}
         style={{ touchAction: "manipulation" }}
         onClick={() => setOpen((o) => !o)}
-      >{button}</button>
+      >
+        {button}
+      </button>
       {mobile ? (
         <MobileSheet open={open} onClose={close} title={sheetTitle ?? title} searchable={searchable}>
-          {(q) => <div className="ej-sheet-scroll" role="menu">{children(close)}</div>}
+          {() => (
+            <div className="ej-sheet-scroll" role="menu">
+              {children(close)}
+            </div>
+          )}
         </MobileSheet>
-      ) : open && (
-        <div
-          ref={menuRef} className="tv-menu" role="menu" aria-label={title}
-          style={align === "right" ? { left: "auto", right: 0 } : undefined}
-          onKeyDown={(e) => { onMenuKeyDown(e, menuRef.current, () => { close(); (ref.current?.querySelector("button") as HTMLElement | null)?.focus(); }); }}
-        >
-          {children(close)}
-        </div>
+      ) : (
+        open && (
+          <div
+            ref={menuRef}
+            className="tv-menu"
+            role="menu"
+            aria-label={title}
+            style={align === "right" ? { left: "auto", right: 0 } : undefined}
+            onKeyDown={(e) => {
+              onMenuKeyDown(e, menuRef.current, () => {
+                close();
+                (ref.current?.querySelector("button") as HTMLElement | null)?.focus();
+              });
+            }}
+          >
+            {children(close)}
+          </div>
+        )
       )}
     </div>
   );
@@ -82,12 +105,47 @@ function LayoutGlyph({ id, size = 18 }: { id: ChartLayoutId; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
       {id === "1" && <rect x="2.5" y="3.5" width="15" height="13" rx="2" />}
-      {id === "2v" && (<><rect x="2.5" y="3.5" width="6.7" height="13" rx="1.6" /><rect x="10.8" y="3.5" width="6.7" height="13" rx="1.6" /></>)}
-      {id === "2h" && (<><rect x="2.5" y="3.5" width="15" height="5.7" rx="1.6" /><rect x="2.5" y="10.8" width="15" height="5.7" rx="1.6" /></>)}
-      {id === "3l" && (<><rect x="2.5" y="3.5" width="6.7" height="13" rx="1.6" /><rect x="10.8" y="3.5" width="6.7" height="5.7" rx="1.6" /><rect x="10.8" y="10.8" width="6.7" height="5.7" rx="1.6" /></>)}
-      {id === "3t" && (<><rect x="2.5" y="3.5" width="15" height="5.7" rx="1.6" /><rect x="2.5" y="10.8" width="6.7" height="5.7" rx="1.6" /><rect x="10.8" y="10.8" width="6.7" height="5.7" rx="1.6" /></>)}
-      {id === "3v" && (<><rect x="2" y="3.5" width="4.4" height="13" rx="1.3" /><rect x="7.8" y="3.5" width="4.4" height="13" rx="1.3" /><rect x="13.6" y="3.5" width="4.4" height="13" rx="1.3" /></>)}
-      {id === "4" && (<><rect x="2.5" y="3.5" width="6.7" height="5.7" rx="1.5" /><rect x="10.8" y="3.5" width="6.7" height="5.7" rx="1.5" /><rect x="2.5" y="10.8" width="6.7" height="5.7" rx="1.5" /><rect x="10.8" y="10.8" width="6.7" height="5.7" rx="1.5" /></>)}
+      {id === "2v" && (
+        <>
+          <rect x="2.5" y="3.5" width="6.7" height="13" rx="1.6" />
+          <rect x="10.8" y="3.5" width="6.7" height="13" rx="1.6" />
+        </>
+      )}
+      {id === "2h" && (
+        <>
+          <rect x="2.5" y="3.5" width="15" height="5.7" rx="1.6" />
+          <rect x="2.5" y="10.8" width="15" height="5.7" rx="1.6" />
+        </>
+      )}
+      {id === "3l" && (
+        <>
+          <rect x="2.5" y="3.5" width="6.7" height="13" rx="1.6" />
+          <rect x="10.8" y="3.5" width="6.7" height="5.7" rx="1.6" />
+          <rect x="10.8" y="10.8" width="6.7" height="5.7" rx="1.6" />
+        </>
+      )}
+      {id === "3t" && (
+        <>
+          <rect x="2.5" y="3.5" width="15" height="5.7" rx="1.6" />
+          <rect x="2.5" y="10.8" width="6.7" height="5.7" rx="1.6" />
+          <rect x="10.8" y="10.8" width="6.7" height="5.7" rx="1.6" />
+        </>
+      )}
+      {id === "3v" && (
+        <>
+          <rect x="2" y="3.5" width="4.4" height="13" rx="1.3" />
+          <rect x="7.8" y="3.5" width="4.4" height="13" rx="1.3" />
+          <rect x="13.6" y="3.5" width="4.4" height="13" rx="1.3" />
+        </>
+      )}
+      {id === "4" && (
+        <>
+          <rect x="2.5" y="3.5" width="6.7" height="5.7" rx="1.5" />
+          <rect x="10.8" y="3.5" width="6.7" height="5.7" rx="1.5" />
+          <rect x="2.5" y="10.8" width="6.7" height="5.7" rx="1.5" />
+          <rect x="10.8" y="10.8" width="6.7" height="5.7" rx="1.5" />
+        </>
+      )}
     </svg>
   );
 }
@@ -99,15 +157,19 @@ interface Props {
   ticketOpen: boolean;
   onToggleTicket: () => void;
   onOpenSettings: () => void;
-  /** Hide / show all panels (TradingView fullscreen mode). */
   onToggleFocus: () => void;
 }
 
-export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketOpen, onToggleTicket, onOpenSettings, onToggleFocus }: Props) {
+export default function TopToolbar({
+  onBack,
+  replayOpen,
+  onToggleReplay,
+  ticketOpen,
+  onToggleTicket,
+  onOpenSettings,
+  onToggleFocus,
+}: Props) {
   const config = useBacktest((s) => s.config);
-  const setups = useApp((s) => s.settings.playbook ?? []);
-  const strategy = resolveReplayStrategy(config?.strategyId, config?.strategyName, setups);
-  const propMeta = resolvePropMetaFromConfig(config);
   const instruments = useBacktest((s) => s.instruments);
   const active = useBacktest((s) => s.activeInstrument);
   const switchInstrument = useBacktest((s) => s.switchInstrument);
@@ -129,6 +191,8 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
   const endSession = useBacktest((s) => s.endSession);
   const saveSession = useBacktest((s) => s.saveSession);
   const setShowResults = useBacktest((s) => s.setShowResults);
+  const tradePanelOpen = useBacktest((s) => s.tradePanelOpen);
+  const setTradePanelOpen = useBacktest((s) => s.setTradePanelOpen);
   const { resolved: theme } = useTheme();
 
   const lastClose = (candleData[active] || []).at(-1)?.close ?? null;
@@ -139,16 +203,28 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
 
   const mobile = useMobileUI();
   const compactDock = useCompactDock();
-  const [compactTf, setCompactTf] = useState(false);
+
+  // Measure actual toolbar width so End is ALWAYS fully visible — never clip, wrap, or scroll sideways.
+  const barRef = useRef<HTMLDivElement>(null);
+  const [barWidth, setBarWidth] = useState<number>(1440);
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 1180px)");
-    setCompactTf(mq.matches);
-    const onChange = () => setCompactTf(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
+    const el = barRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => setBarWidth(el.clientWidth || window.innerWidth);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
-  const tradePanelOpen = useBacktest((s) => s.tradePanelOpen);
-  const setTradePanelOpen = useBacktest((s) => s.setTradePanelOpen);
+
+  // Responsive collapse tiers (low-priority items move cleanly into "More" menu)
+  const showQuickTf = !mobile && barWidth >= 1320;
+  const showInlineReplayAndAlert = !mobile && !compactDock && barWidth >= 1060;
+  const showInlineChartType = !mobile && !compactDock && barWidth >= 960;
+  const showInlineUndoRedo = !mobile && barWidth >= 1220;
+  const showInlineUtilities = !mobile && barWidth >= 1380;
+  const showAccountNums = !mobile && barWidth >= 820;
+
   const conceptEnabled = useConceptEngineUI((s) => s.enabled);
   const cleanMode = useConceptEngineUI((s) => s.cleanMode);
   const setCleanMode = useConceptEngineUI((s) => s.setCleanMode);
@@ -165,43 +241,94 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
   };
 
   return (
-    <div className="tv-top">
-      <button type="button" className="tv-tbtn" onClick={onBack} data-tip="Back to sessions" aria-label="Back to sessions"><I name="back" size={20} /></button>
-      <EJMark size={22} />
+    <div ref={barRef} className="tv-top tv-top-clean">
+      {/* 1. Back */}
+      <button
+        type="button"
+        className="tv-tbtn"
+        onClick={onBack}
+        data-tip="Back to sessions"
+        aria-label="Back to sessions"
+      >
+        <I name="back" size={19} />
+      </button>
       <i className="tv-sep" />
 
-      {/* Symbol */}
-      <Dropdown title="Change symbol (active pane)" sheetTitle="Select symbol" searchable button={<span className="tv-symbol">{active || "—"}</span>}>
+      {/* 2. Instrument & Timeframe */}
+      <Dropdown
+        title="Change symbol"
+        sheetTitle="Select symbol"
+        searchable
+        button={<span className="tv-symbol">{active || "—"}</span>}
+      >
         {(close) => (
           <>
             <div className="tv-menu-head">Session</div>
             {instruments.map((sym) => {
               const sp = resolveInstrumentSpec(sym);
               return (
-                <button key={sym} type="button" role="menuitemradio" aria-checked={sym === active} className={`tv-menu-item${sym === active ? " is-active" : ""}`} onClick={() => { switchInstrument(sym); close(); }}>
-                  <span><b>{sym}</b> <span className="ej-dim">{sp.name}</span></span>
-                  <span className="ej-trail"><kbd>{sp.exchange}</kbd>{sym === active && <I name="check" size={16} />}</span>
+                <button
+                  key={sym}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={sym === active}
+                  className={`tv-menu-item${sym === active ? " is-active" : ""}`}
+                  onClick={() => {
+                    switchInstrument(sym);
+                    close();
+                  }}
+                >
+                  <span>
+                    <b>{sym}</b> <span className="ej-dim">{sp.name}</span>
+                  </span>
+                  <span className="ej-trail">
+                    <kbd>{sp.exchange}</kbd>
+                    {sym === active && <I name="check" size={16} />}
+                  </span>
                 </button>
               );
             })}
           </>
         )}
       </Dropdown>
-      <i className="tv-sep" />
 
-      {/* Timeframes: compact pill <=1180px (phone + tablet), quick strip + dropdown on desktop */}
-      {!compactTf && QUICK_TF.map((tf) => (
-        <button key={tf} type="button" data-tip={tfName(tf)} aria-label={tfName(tf)} aria-pressed={timeframe === tf} className={`tv-tbtn ej-num tv-tf-quick${timeframe === tf ? " tv-tf-active" : ""}`} onClick={() => changeTimeframe(tf)}>
-          {tf.replace("1D", "D")}
+      {showQuickTf &&
+        QUICK_TF.map((tf) => (
+          <button
+            key={tf}
+            type="button"
+            data-tip={tfName(tf)}
+            aria-label={tfName(tf)}
+            aria-pressed={timeframe === tf}
+            className={`tv-tbtn ej-num tv-tf-quick${timeframe === tf ? " tv-tf-active" : ""}`}
+            onClick={() => changeTimeframe(tf)}
+          >
+            {tf.replace("1D", "D")}
+          </button>
+        ))}
+      {showQuickTf && !QUICK_TF.includes(timeframe) && (
+        <button
+          type="button"
+          className="tv-tbtn ej-num tv-tf-active tv-tf-quick"
+          aria-pressed="true"
+          aria-label={tfName(timeframe)}
+        >
+          {timeframe.replace("1D", "D")}
         </button>
-      ))}
-      {!compactTf && !QUICK_TF.includes(timeframe) && (
-        <button type="button" className="tv-tbtn ej-num tv-tf-active tv-tf-quick" aria-pressed="true" aria-label={tfName(timeframe)}>{timeframe.replace("1D", "D")}</button>
       )}
       <Dropdown
         title="Time interval"
         sheetTitle="Select timeframe"
-        button={compactTf ? <span className="ej-num" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>{timeframe.replace("1D", "D")}<I name="chevronDown" size={14} /></span> : <I name="chevronDown" size={16} />}
+        button={
+          showQuickTf ? (
+            <I name="chevronDown" size={15} />
+          ) : (
+            <span className="ej-num" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+              {timeframe.replace("1D", "D")}
+              <I name="chevronDown" size={13} />
+            </span>
+          )
+        }
       >
         {(close) => (
           <>
@@ -209,8 +336,19 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
               <div key={g.title}>
                 <div className="tv-menu-head">{g.title}</div>
                 {g.items.map((tf) => (
-                  <button key={tf} type="button" role="menuitemradio" aria-checked={tf === timeframe} className={`tv-menu-item${tf === timeframe ? " is-active" : ""}`} onClick={() => { changeTimeframe(tf); close(); }}>
-                    <span>{tfName(tf)}</span>{tf === timeframe && <I name="check" size={16} />}
+                  <button
+                    key={tf}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={tf === timeframe}
+                    className={`tv-menu-item${tf === timeframe ? " is-active" : ""}`}
+                    onClick={() => {
+                      changeTimeframe(tf);
+                      close();
+                    }}
+                  >
+                    <span>{tfName(tf)}</span>
+                    {tf === timeframe && <I name="check" size={16} />}
                   </button>
                 ))}
               </div>
@@ -220,28 +358,39 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
       </Dropdown>
       <i className="tv-sep" />
 
-      {/* Chart type (moved inside ••• sheet on phone dock to keep top bar single-screen) */}
-      {!compactDock && (
-        <>
-          <Dropdown title={`Chart type: ${curType.label}`} button={<I name={curType.icon} size={20} />}>
-            {(close) => (
-              <>
-                {CHART_TYPES.map((c) => (
-                  <button key={c.id} type="button" role="menuitemradio" aria-checked={c.id === chartType} className={`tv-menu-item${c.id === chartType ? " is-active" : ""}`} onClick={() => { setChartType(c.id); close(); }}>
-                    <span><I name={c.icon} size={20} />{c.label}</span>{c.id === chartType && <I name="check" size={16} />}
-                  </button>
-                ))}
-              </>
-            )}
-          </Dropdown>
-          <i className="tv-sep" />
-        </>
+      {/* 3. Chart tools */}
+      {showInlineChartType && (
+        <Dropdown title={`Chart type: ${curType.label}`} button={<I name={curType.icon} size={18} />}>
+          {(close) => (
+            <>
+              {CHART_TYPES.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={c.id === chartType}
+                  className={`tv-menu-item${c.id === chartType ? " is-active" : ""}`}
+                  onClick={() => {
+                    setChartType(c.id);
+                    close();
+                  }}
+                >
+                  <span>
+                    <I name={c.icon} size={18} />
+                    {c.label}
+                  </span>
+                  {c.id === chartType && <I name="check" size={16} />}
+                </button>
+              ))}
+            </>
+          )}
+        </Dropdown>
       )}
 
-      {/* Indicators & ICT Concept Engine */}
       <IndicatorsMenu />
       <ConceptsMenu />
-      {conceptEnabled && (
+
+      {conceptEnabled && barWidth >= 1180 && (
         <div
           role="group"
           aria-label="Concept chart view mode"
@@ -258,7 +407,7 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
           <button
             type="button"
             aria-pressed={cleanMode === "clean"}
-            data-tip="Clean chart: anchors + SMT + top important HTF items only"
+            data-tip="Clean chart: anchors + SMT + top HTF items"
             onClick={() => setCleanMode("clean")}
             style={{
               padding: "2px 7px",
@@ -266,10 +415,9 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
               fontSize: 11,
               fontWeight: cleanMode === "clean" ? 600 : 500,
               border: "none",
-              background: cleanMode === "clean" ? "rgba(16, 185, 129, 0.2)" : "transparent",
-              color: cleanMode === "clean" ? "#10B981" : "var(--tv-muted)",
+              background: cleanMode === "clean" ? "rgba(229, 185, 107, 0.18)" : "transparent",
+              color: cleanMode === "clean" ? "#e5b96b" : "var(--tv-muted)",
               cursor: "pointer",
-              touchAction: "manipulation",
             }}
           >
             Clean
@@ -285,249 +433,527 @@ export default function TopToolbar({ onBack, replayOpen, onToggleReplay, ticketO
               fontSize: 11,
               fontWeight: cleanMode === "show_all" ? 600 : 500,
               border: "none",
-              background: cleanMode === "show_all" ? "rgba(41, 98, 255, 0.22)" : "transparent",
-              color: cleanMode === "show_all" ? "var(--tv-ink, currentColor)" : "var(--tv-muted)",
+              background: cleanMode === "show_all" ? "rgba(255, 255, 255, 0.1)" : "transparent",
+              color: cleanMode === "show_all" ? "var(--tv-text)" : "var(--tv-muted)",
               cursor: "pointer",
-              touchAction: "manipulation",
             }}
           >
             All
           </button>
         </div>
       )}
-      {conceptEnabled && !compactDock && (
-        <button
-          type="button"
-          className={`tv-tbtn${checklistOpen ? " is-on" : ""}`}
-          data-tip="Guided NY 9:30 Open Checklist & Coach"
-          aria-label="Guided NY 9:30 Open Checklist"
-          aria-pressed={checklistOpen}
-          onClick={toggleChecklist}
-        >
-          <span className="ej-num" style={{ fontSize: 12, fontWeight: 600 }}>NY 9:30</span>
-        </button>
-      )}
-      {!compactDock && <i className="tv-sep" />}
 
-      {/* Alert & Replay (moved inside ••• sheet on phone dock to keep all primary controls visible) */}
-      {!compactDock && (
+      {showInlineReplayAndAlert && (
         <>
-          <Dropdown title="Create alert" active={myAlerts.length > 0} button={<><I name="alert" size={20} filled={myAlerts.length > 0} /><span className="tv-hide-sm">Alert{myAlerts.length ? ` ${myAlerts.length}` : ""}</span></>}>
+          <Dropdown
+            title="Create alert"
+            active={myAlerts.length > 0}
+            button={
+              <>
+                <I name="alert" size={18} filled={myAlerts.length > 0} />
+                {barWidth >= 1280 && <span>Alert{myAlerts.length ? ` ${myAlerts.length}` : ""}</span>}
+              </>
+            }
+          >
             {(close) => (
               <div className="ej-alertpop">
                 <div className="tv-menu-head">{active} crossing</div>
                 <div className="tv-row ej-alertrow">
                   <input
-                    className="ej-input" aria-label="Alert price" onKeyDown={(e) => e.stopPropagation()}
-                    type="number" inputMode="decimal" step={spec?.tickSize ?? 0.25} placeholder={lastClose !== null ? fmtPrice(lastClose) : "Price"}
-                    value={alertPrice} onChange={(e) => setAlertPrice(e.target.value)} style={{ fontSize: 16 }}
+                    className="ej-input"
+                    aria-label="Alert price"
+                    onKeyDown={(e) => e.stopPropagation()}
+                    type="number"
+                    inputMode="decimal"
+                    step={spec?.tickSize ?? 0.25}
+                    placeholder={lastClose !== null ? fmtPrice(lastClose) : "Price"}
+                    value={alertPrice}
+                    onChange={(e) => setAlertPrice(e.target.value)}
+                    style={{ fontSize: 14 }}
                   />
                   <button
-                    type="button" className="tv-btn primary" style={{ flex: "none" }}
+                    type="button"
+                    className="tv-btn primary"
+                    style={{ flex: "none" }}
                     disabled={lastClose === null || !(parseFloat(alertPrice) > 0)}
                     onClick={() => {
                       const p = parseFloat(alertPrice);
                       if (lastClose === null || !(p > 0)) return;
                       addAlert(active, p, p >= lastClose ? "up" : "down");
                       toast({ text: `Alert set · ${active} ${p >= lastClose ? "above" : "below"} ${fmtPrice(p)}` });
-                      setAlertPrice(""); close();
+                      setAlertPrice("");
+                      close();
                     }}
                   >
                     Create
                   </button>
                 </div>
                 {myAlerts.length === 0 ? (
-                  <div className="ej-empty-inline"><EJMark size={18} />No active alerts. Replay pauses when one is hit.</div>
-                ) : myAlerts.map((a) => (
-                  <div key={a.id} className="tv-setrow">
-                    <span className="ej-num">{a.direction === "up" ? "▲" : "▼"} {fmtPrice(a.price)}</span>
-                    <button type="button" className="tv-linkbtn" onClick={() => { removeAlert(a.id); toast({ kind: "info", text: `Alert removed · ${fmtPrice(a.price)}`, action: { label: "Undo", run: () => addAlert(a.symbol, a.price, a.direction) } }); }}>Remove</button>
-                  </div>
-                ))}
+                  <div className="ej-empty-inline">No active alerts. Replay pauses when one is hit.</div>
+                ) : (
+                  myAlerts.map((a) => (
+                    <div key={a.id} className="tv-setrow">
+                      <span className="ej-num">
+                        {a.direction === "up" ? "▲" : "▼"} {fmtPrice(a.price)}
+                      </span>
+                      <button
+                        type="button"
+                        className="tv-linkbtn"
+                        onClick={() => {
+                          removeAlert(a.id);
+                          toast({
+                            kind: "info",
+                            text: `Alert removed · ${fmtPrice(a.price)}`,
+                            action: { label: "Undo", run: () => addAlert(a.symbol, a.price, a.direction) },
+                          });
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))
+                )}
               </div>
             )}
           </Dropdown>
 
-          <button type="button" className={`tv-tbtn${replayOpen ? " is-on" : ""}`} data-tip="Bar replay controls" aria-label="Bar replay controls" aria-pressed={replayOpen} onClick={onToggleReplay}>
-            <I name="replay" size={20} filled={replayOpen} /><span className="tv-hide-sm">Replay</span>
+          <button
+            type="button"
+            className={`tv-tbtn${replayOpen ? " is-on" : ""}`}
+            data-tip="Replay controls"
+            aria-label="Replay controls"
+            aria-pressed={replayOpen}
+            onClick={onToggleReplay}
+          >
+            <I name="replay" size={18} filled={replayOpen} />
+            {barWidth >= 1260 && <span>Replay</span>}
           </button>
-          {propMeta && (
-            <button
-              type="button"
-              className="tv-firm-pill"
-              data-tip={`${propMeta.firmName ?? "Prop firm"}${propMeta.planName ? ` · ${propMeta.planName}` : ""} (${propMeta.sizeLabel || formatCompactSizeLabel(config?.startingBalance ?? 0)})`}
-              onClick={() => useBacktest.getState().setShowResults(true)}
-            >
-              <FirmLogo firm={propMeta.firm} fallbackMonogram="PF" size="xs" />
-              <span className="tv-firm-pill-name">
-                {propMeta.firmName ?? "Prop"}{" "}
-                <em className="tv-firm-pill-size">
-                  {(propMeta.sizeLabel || formatCompactSizeLabel(config?.startingBalance ?? 0)).replace(/^\$/, "")}
-                </em>
-              </span>
-            </button>
-          )}
-          <i className="tv-sep" />
         </>
       )}
 
-      {!mobile && <button type="button" className="tv-tbtn" data-tip="Undo (Ctrl+Z)" aria-label="Undo" disabled={!canUndo} onClick={() => undo(active)}><I name="undo" size={20} /></button>}
-      {!mobile && <button type="button" className="tv-tbtn" data-tip="Redo (Ctrl+Y)" aria-label="Redo" disabled={!canRedo} onClick={() => redo(active)}><I name="redo" size={20} /></button>}
-
-      <span className="tv-grow" />
-
-      {/* Mobile: ••• overflow sheet */}
-      {(mobile || compactDock) && (
+      {showInlineUndoRedo && (
         <>
           <button
-            type="button" className="ej-more-btn tv-tbtn" aria-label="More options"
-            style={{ touchAction: "manipulation" }}
-            onClick={() => setMoreOpen(true)}
-          >•••</button>
-          <MobileSheet open={moreOpen} onClose={() => setMoreOpen(false)} title="Workspace options">
-            <div role="menu">
-              <button type="button" role="menuitem" className={`ej-sheet-row${tradePanelOpen ? " is-on" : ""}`} onClick={() => { setTradePanelOpen(!tradePanelOpen); setMoreOpen(false); }}>
-                <I name="wallet" size={20} />{tradePanelOpen ? "Hide Paper Trading" : "Paper Trading panel"}
-              </button>
-              <button type="button" role="menuitem" className={`ej-sheet-row${replayOpen ? " is-on" : ""}`} onClick={() => { onToggleReplay(); setMoreOpen(false); }}>
-                <I name="replay" size={20} filled={replayOpen} />{replayOpen ? "Hide replay bar" : "Show replay bar"}
-              </button>
-              {conceptEnabled && (
-                <button type="button" role="menuitem" className={`ej-sheet-row${checklistOpen ? " is-on" : ""}`} onClick={() => { toggleChecklist(); setMoreOpen(false); }}>
-                  <I name="check" size={20} />{checklistOpen ? "Hide NY 9:30 Checklist" : "NY 9:30 Checklist"}
-                </button>
-              )}
+            type="button"
+            className="tv-tbtn"
+            data-tip="Undo (Ctrl+Z)"
+            aria-label="Undo"
+            disabled={!canUndo}
+            onClick={() => undo(active)}
+          >
+            <I name="undo" size={18} />
+          </button>
+          <button
+            type="button"
+            className="tv-tbtn"
+            data-tip="Redo (Ctrl+Y)"
+            aria-label="Redo"
+            disabled={!canRedo}
+            onClick={() => redo(active)}
+          >
+            <I name="redo" size={18} />
+          </button>
+        </>
+      )}
 
-              <div style={{ padding: "8px 16px 4px", fontSize: 11.5, color: "var(--tv-muted)", textTransform: "uppercase", letterSpacing: "0.06em" }}>Chart style</div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, padding: "4px 14px 8px" }}>
-                {CHART_TYPES.map((c) => (
+      {showInlineUtilities && (
+        <>
+          <Dropdown
+            title="Chart layout"
+            align="right"
+            active={layout !== "1"}
+            button={<LayoutGlyph id={layout} size={17} />}
+          >
+            {(close) => (
+              <div className="ej-layout-grid" role="group" aria-label="Chart layout">
+                {CHART_LAYOUTS.map((l) => (
                   <button
-                    key={c.id}
+                    key={l.id}
                     type="button"
-                    className={`ej-sheet-row${c.id === chartType ? " is-on" : ""}`}
-                    style={{ justifyContent: "center", minHeight: 38, fontSize: 12.5, padding: "4px 8px", border: "0.5px solid var(--tv-hair)" }}
-                    onClick={() => { setChartType(c.id); setMoreOpen(false); }}
+                    data-tip={l.label}
+                    aria-label={l.label}
+                    aria-pressed={layout === l.id}
+                    className={`ej-layout-opt${layout === l.id ? " is-active" : ""}`}
+                    onClick={() => {
+                      setLayout(l.id);
+                      close();
+                    }}
                   >
-                    <I name={c.icon} size={16} />{c.label}
+                    <LayoutGlyph id={l.id} size={20} />
                   </button>
                 ))}
               </div>
+            )}
+          </Dropdown>
+          <button type="button" className="tv-tbtn" data-tip="Settings" aria-label="Settings" onClick={onOpenSettings}>
+            <I name="settings" size={17} />
+          </button>
+          <button
+            type="button"
+            className="tv-tbtn"
+            data-tip="Toggle light / dark"
+            aria-label="Toggle light or dark theme"
+            onClick={() => setThemeChoice(theme === "dark" ? "light" : "dark")}
+          >
+            <I name={theme === "dark" ? "sun" : "moon"} size={17} />
+          </button>
+          <button
+            type="button"
+            className="tv-tbtn"
+            data-tip="Fullscreen (Shift+F)"
+            aria-label="Hide panels"
+            onClick={onToggleFocus}
+          >
+            <I name="fullscreen" size={17} />
+          </button>
+        </>
+      )}
 
-              <div style={{ padding: "8px 16px 4px", fontSize: 11.5, color: "var(--tv-muted)", textTransform: "uppercase", letterSpacing: "0.06em" }}>Price alert ({active})</div>
-              <div style={{ display: "flex", gap: 8, padding: "4px 14px 8px" }}>
-                <input
-                  className="ej-input" aria-label="Alert price" onKeyDown={(e) => e.stopPropagation()}
-                  type="number" inputMode="decimal" step={spec?.tickSize ?? 0.25} placeholder={lastClose !== null ? fmtPrice(lastClose) : "Price"}
-                  value={alertPrice} onChange={(e) => setAlertPrice(e.target.value)} style={{ fontSize: 16, flex: 1 }}
-                />
+      {/* Desktop "More" overflow menu — holds all lower-priority items when width shrinks */}
+      {!mobile && (
+        <Dropdown
+          title="More tools"
+          align="right"
+          button={<span style={{ fontSize: 15, letterSpacing: "0.05em", lineHeight: 1 }}>•••</span>}
+        >
+          {(close) => (
+            <>
+              {!showInlineChartType && (
+                <>
+                  <div className="tv-menu-head">Chart style</div>
+                  {CHART_TYPES.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={c.id === chartType}
+                      className={`tv-menu-item${c.id === chartType ? " is-active" : ""}`}
+                      onClick={() => {
+                        setChartType(c.id);
+                        close();
+                      }}
+                    >
+                      <span>
+                        <I name={c.icon} size={17} />
+                        {c.label}
+                      </span>
+                      {c.id === chartType && <I name="check" size={15} />}
+                    </button>
+                  ))}
+                  <div className="tv-menu-sep" />
+                </>
+              )}
+
+              {!showInlineReplayAndAlert && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`tv-menu-item${replayOpen ? " is-active" : ""}`}
+                    onClick={() => {
+                      onToggleReplay();
+                      close();
+                    }}
+                  >
+                    <span>
+                      <I name="replay" size={17} />
+                      {replayOpen ? "Hide replay bar" : "Show replay bar"}
+                    </span>
+                  </button>
+                  <div className="tv-menu-sep" />
+                </>
+              )}
+
+              {!showInlineUndoRedo && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tv-menu-item"
+                    disabled={!canUndo}
+                    onClick={() => {
+                      undo(active);
+                      close();
+                    }}
+                  >
+                    <span>
+                      <I name="undo" size={17} />
+                      Undo
+                    </span>
+                    <kbd>Ctrl+Z</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tv-menu-item"
+                    disabled={!canRedo}
+                    onClick={() => {
+                      redo(active);
+                      close();
+                    }}
+                  >
+                    <span>
+                      <I name="redo" size={17} />
+                      Redo
+                    </span>
+                    <kbd>Ctrl+Y</kbd>
+                  </button>
+                  <div className="tv-menu-sep" />
+                </>
+              )}
+
+              {!showInlineUtilities && (
+                <>
+                  <div className="tv-menu-head">Layout</div>
+                  <div className="ej-layout-grid" role="group" aria-label="Chart layout">
+                    {CHART_LAYOUTS.map((l) => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        data-tip={l.label}
+                        aria-label={l.label}
+                        aria-pressed={layout === l.id}
+                        className={`ej-layout-opt${layout === l.id ? " is-active" : ""}`}
+                        onClick={() => {
+                          setLayout(l.id);
+                          close();
+                        }}
+                      >
+                        <LayoutGlyph id={l.id} size={18} />
+                      </button>
+                    ))}
+                  </div>
+                  <div className="tv-menu-sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tv-menu-item"
+                    onClick={() => {
+                      onOpenSettings();
+                      close();
+                    }}
+                  >
+                    <span>
+                      <I name="settings" size={17} />
+                      Chart settings
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tv-menu-item"
+                    onClick={() => {
+                      setThemeChoice(theme === "dark" ? "light" : "dark");
+                      close();
+                    }}
+                  >
+                    <span>
+                      <I name={theme === "dark" ? "sun" : "moon"} size={17} />
+                      {theme === "dark" ? "Light mode" : "Dark mode"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tv-menu-item"
+                    onClick={() => {
+                      onToggleFocus();
+                      close();
+                    }}
+                  >
+                    <span>
+                      <I name="fullscreen" size={17} />
+                      Focus mode
+                    </span>
+                    <kbd>Shift+F</kbd>
+                  </button>
+                  <div className="tv-menu-sep" />
+                </>
+              )}
+
+              {conceptEnabled && (
                 <button
-                  type="button" className="tv-btn primary" style={{ flex: "none", padding: "0 14px", height: 36 }}
-                  disabled={lastClose === null || !(parseFloat(alertPrice) > 0)}
+                  type="button"
+                  role="menuitem"
+                  className={`tv-menu-item${checklistOpen ? " is-active" : ""}`}
                   onClick={() => {
-                    const p = parseFloat(alertPrice);
-                    if (lastClose === null || !(p > 0)) return;
-                    addAlert(active, p, p >= lastClose ? "up" : "down");
-                    toast({ text: `Alert set · ${active} ${p >= lastClose ? "above" : "below"} ${fmtPrice(p)}` });
-                    setAlertPrice("");
+                    toggleChecklist();
+                    close();
                   }}
                 >
-                  Set
+                  <span>
+                    <I name="check" size={17} />
+                    NY 9:30 Checklist
+                  </span>
                 </button>
-              </div>
-              {myAlerts.map((a) => (
-                <div key={a.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 16px" }}>
-                  <span className="ej-num">{a.direction === "up" ? "▲" : "▼"} {fmtPrice(a.price)}</span>
-                  <button type="button" className="tv-linkbtn" onClick={() => removeAlert(a.id)}>Remove</button>
-                </div>
-              ))}
+              )}
 
+              <button
+                type="button"
+                role="menuitem"
+                className="tv-menu-item"
+                onClick={() => {
+                  emitChartCommand({ type: "screenshot", mode: "download" });
+                  toast({ text: "Chart image saved" });
+                  close();
+                }}
+              >
+                <span>
+                  <I name="camera" size={17} />
+                  Download snapshot
+                </span>
+                <kbd>Alt+S</kbd>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="tv-menu-item"
+                onClick={() => {
+                  emitChartCommand({ type: "screenshot", mode: "copy" });
+                  toast({ text: "Chart image copied" });
+                  close();
+                }}
+              >
+                <span>
+                  <I name="camera" size={17} />
+                  Copy snapshot
+                </span>
+              </button>
+            </>
+          )}
+        </Dropdown>
+      )}
+
+      {/* Mobile: ••• overflow sheet */}
+      {mobile && (
+        <>
+          <button
+            type="button"
+            className="ej-more-btn tv-tbtn"
+            aria-label="More options"
+            style={{ touchAction: "manipulation" }}
+            onClick={() => setMoreOpen(true)}
+          >
+            •••
+          </button>
+          <MobileSheet open={moreOpen} onClose={() => setMoreOpen(false)} title="Workspace options">
+            <div role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                className={`ej-sheet-row${tradePanelOpen ? " is-on" : ""}`}
+                onClick={() => {
+                  setTradePanelOpen(!tradePanelOpen);
+                  setMoreOpen(false);
+                }}
+              >
+                <I name="wallet" size={20} />
+                {tradePanelOpen ? "Hide Paper Trading" : "Paper Trading panel"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={`ej-sheet-row${replayOpen ? " is-on" : ""}`}
+                onClick={() => {
+                  onToggleReplay();
+                  setMoreOpen(false);
+                }}
+              >
+                <I name="replay" size={20} filled={replayOpen} />
+                {replayOpen ? "Hide replay bar" : "Show replay bar"}
+              </button>
               <div style={{ height: 1, background: "var(--tv-hair)", margin: "6px 0" }} />
-              <button type="button" role="menuitem" className="ej-sheet-row" onClick={() => { emitChartCommand({ type: "screenshot", mode: "download" }); toast({ text: "Chart image saved" }); setMoreOpen(false); }}>
-                <I name="camera" size={20} />Screenshot
+              <button
+                type="button"
+                role="menuitem"
+                className="ej-sheet-row"
+                onClick={() => {
+                  onOpenSettings();
+                  setMoreOpen(false);
+                }}
+              >
+                <I name="settings" size={20} />
+                Settings
               </button>
-              <button type="button" role="menuitem" className="ej-sheet-row" onClick={() => { undo(active); setMoreOpen(false); }} disabled={!canUndo}>
-                <I name="undo" size={20} />Undo
-              </button>
-              <button type="button" role="menuitem" className="ej-sheet-row" onClick={() => { redo(active); setMoreOpen(false); }} disabled={!canRedo}>
-                <I name="redo" size={20} />Redo
-              </button>
-              <button type="button" role="menuitem" className="ej-sheet-row" onClick={() => { setThemeChoice(theme === "dark" ? "light" : "dark"); setMoreOpen(false); }}>
-                <I name={theme === "dark" ? "sun" : "moon"} size={20} />{theme === "dark" ? "Light mode" : "Dark mode"}
-              </button>
-              <button type="button" role="menuitem" className="ej-sheet-row" onClick={() => { onOpenSettings(); setMoreOpen(false); }}>
-                <I name="settings" size={20} />Settings
-              </button>
-              <button type="button" role="menuitem" className="ej-sheet-row" onClick={() => { onToggleFocus(); setMoreOpen(false); }}>
-                <I name="fullscreen" size={20} />Focus mode
+              <button
+                type="button"
+                role="menuitem"
+                className="ej-sheet-row"
+                onClick={() => {
+                  setThemeChoice(theme === "dark" ? "light" : "dark");
+                  setMoreOpen(false);
+                }}
+              >
+                <I name={theme === "dark" ? "sun" : "moon"} size={20} />
+                {theme === "dark" ? "Light mode" : "Dark mode"}
               </button>
             </div>
           </MobileSheet>
         </>
       )}
 
-      {/* P&L chip on Phone ONLY (opens Paper Trading sheet); Desktop account stats live in the bottom Paper Trading panel */}
+      <span className="tv-grow" />
+
+      {/* 4. Account numbers */}
+      {account && showAccountNums && (
+        <button
+          type="button"
+          className="tv-top-acct"
+          data-tip="Toggle account panel"
+          aria-label="Account balance and net P&L"
+          onClick={() => setTradePanelOpen(!tradePanelOpen)}
+        >
+          <span className="tv-top-acct-item">
+            <small>Bal</small>
+            <b className="ej-num">{formatMoney(account.balance)}</b>
+          </span>
+          <span className="tv-top-acct-sep" aria-hidden />
+          <span className="tv-top-acct-item">
+            <small>P&amp;L</small>
+            <b
+              className={`ej-num${account.netPnl > 0 ? " tv-up" : account.netPnl < 0 ? " tv-down" : ""}`}
+            >
+              <AnimatedNumber tau={240} value={account.netPnl} format={fmtPnl} />
+            </b>
+          </span>
+        </button>
+      )}
+
       {account && mobile && (
         <button
           type="button"
-          className={`ej-pnl-chip${account.netPnl > 0 ? " is-up" : account.netPnl < 0 ? " is-dn" : ""}`}
-          aria-label={`Paper trading · Net P&L ${fmtPnl(account.netPnl)}`}
+          className={`ej-pnl-chip${account.netPnl > 0 ? " up" : account.netPnl < 0 ? " down" : ""}`}
+          aria-label={`Net P&L ${fmtPnl(account.netPnl)}`}
           aria-expanded={tradePanelOpen}
           style={{ touchAction: "manipulation" }}
           onClick={() => setTradePanelOpen(!tradePanelOpen)}
         >
-          <AnimatedNumber tau={320} value={account.netPnl} format={fmtPnl} />
+          <AnimatedNumber tau={240} value={account.netPnl} format={fmtPnl} />
         </button>
       )}
-      {mobile && <i className="tv-sep" />}
-      <span className="tv-session-name" data-tip={config?.sessionName ?? "Session"}>{config?.sessionName ?? "Session"}</span>
-      {strategy && (
-        <span className="tv-strategy-tag" title={strategy.name}>
-          <span className="tv-strategy-dot" style={{ backgroundColor: strategy.color }} />
-          <span>{strategy.name}</span>
-        </span>
-      )}
 
-      {!mobile && (
-        <Dropdown
-          title="Chart layout"
-          align="right"
-          active={layout !== "1"}
-          button={<LayoutGlyph id={layout} size={18} />}
-        >
-          {(close) => (
-            <div className="ej-layout-grid" role="group" aria-label="Chart layout">
-              {CHART_LAYOUTS.map((l) => (
-                <button
-                  key={l.id}
-                  type="button"
-                  data-tip={l.label}
-                  aria-label={l.label}
-                  aria-pressed={layout === l.id}
-                  className={`ej-layout-opt${layout === l.id ? " is-active" : ""}`}
-                  onClick={() => { setLayout(l.id); close(); }}
-                >
-                  <LayoutGlyph id={l.id} size={20} />
-                </button>
-              ))}
-            </div>
-          )}
-        </Dropdown>
-      )}
-      {!mobile && <button type="button" className="tv-tbtn" data-tip="Settings" aria-label="Settings" onClick={onOpenSettings}><I name="settings" size={18} /></button>}
-      {!mobile && <button type="button" className="tv-tbtn" data-tip="Toggle light / dark" aria-label="Toggle light or dark theme" onClick={() => setThemeChoice(theme === "dark" ? "light" : "dark")}>
-        <I name={theme === "dark" ? "sun" : "moon"} size={18} />
-      </button>}
-      {!mobile && <button type="button" className="tv-tbtn" data-tip="Fullscreen — hide panels (Shift+F)" aria-label="Hide panels" onClick={onToggleFocus}><I name="fullscreen" size={18} /></button>}
-      {!mobile && <Dropdown title="Take a snapshot (Alt+S)" align="right" button={<I name="camera" size={18} />}>
-        {(close) => (
-          <>
-            <button type="button" role="menuitem" className="tv-menu-item" onClick={() => { emitChartCommand({ type: "screenshot", mode: "download" }); toast({ text: "Chart image saved" }); close(); }}><span>Download image</span><kbd>Alt+S</kbd></button>
-            <button type="button" role="menuitem" className="tv-menu-item" onClick={() => { emitChartCommand({ type: "screenshot", mode: "copy" }); toast({ text: "Chart image copied" }); close(); }}><span>Copy image</span></button>
-          </>
-        )}
-      </Dropdown>}
-      <button type="button" className={`tv-trade-btn${ticketOpen ? " is-on" : ""}`} onClick={onToggleTicket} data-tip="Order ticket" aria-pressed={ticketOpen} style={{ touchAction: "manipulation" }}>Trade</button>
-      <button type="button" className="tv-end" onClick={handleEnd} style={{ touchAction: "manipulation" }}>{compactDock ? "End" : "End Session"}</button>
+      {/* 5. Trade */}
+      <button
+        type="button"
+        className={`tv-trade-btn${ticketOpen ? " is-on" : ""}`}
+        onClick={onToggleTicket}
+        data-tip="Order ticket"
+        aria-pressed={ticketOpen}
+        style={{ touchAction: "manipulation", flex: "none" }}
+      >
+        Trade
+      </button>
+
+      {/* 6. End — ALWAYS fully visible */}
+      <button
+        type="button"
+        className="tv-end"
+        onClick={handleEnd}
+        data-tip="End session and view results"
+        style={{ touchAction: "manipulation", flex: "none" }}
+      >
+        End
+      </button>
     </div>
   );
 }

@@ -421,20 +421,35 @@ function BacktestWorkspaceInner() {
     setQrSession(null);
   };
 
-  const leave = async () => {
+  // Prefetch /backtesting so Back navigation is instant (<100ms).
+  useEffect(() => {
+    router.prefetch("/backtesting");
+  }, [router]);
+
+  const leave = () => {
     endQrSession();
     const st = useBacktest.getState();
     if (st.config?.journalReplay || st.config?.replayTrade) {
-      const { discardReplaySession } = await import("@/lib/backtesting/persistence");
-      await discardReplaySession(st.sessionId);
+      const id = st.sessionId;
       try { sessionStorage.removeItem("edgebook.backtesting.pendingConfig"); } catch { /* ignore */ }
       st.reset();
       router.push("/journal");
+      void import("@/lib/backtesting/persistence").then(({ discardReplaySession }) =>
+        discardReplaySession(id),
+      );
       return;
     }
-    await saveSession();
-    const { flushBacktestsToCloud } = await import("@/lib/backtesting/persistence");
-    await flushBacktestsToCloud();
+    // Navigate immediately; finish IndexedDB save + cloud flush safely in the background.
+    // listBacktestSessions() awaits any in-flight local write (~5ms) so trades & replay position never drop.
+    void saveSession()
+      .then(() => import("@/lib/backtesting/persistence"))
+      .then(({ flushBacktestsToCloud }) => flushBacktestsToCloud({ keepalive: true }))
+      .catch(async () => {
+        const { reportBacktestSyncError } = await import("@/lib/backtesting/persistence");
+        reportBacktestSyncError(
+          "Could not save your latest session changes. Please retry from Backtesting.",
+        );
+      });
     router.push("/backtesting");
   };
   const [replayOpen, setReplayOpen] = useState(true);

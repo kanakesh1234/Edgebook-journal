@@ -3,7 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { useBacktest } from "@/lib/backtesting/store";
-import { listBacktestSessions, type PersistedSession } from "@/lib/backtesting/persistence";
+import {
+  clearBacktestSyncError,
+  listBacktestSessions,
+  retryBacktestCloudSync,
+  subscribeBacktestSyncError,
+  type BacktestSyncError,
+  type PersistedSession,
+} from "@/lib/backtesting/persistence";
 import { useApp } from "@/lib/store";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
@@ -34,7 +41,7 @@ type BacktestingTab = "sessions" | "insights" | "payouts" | "edge";
 const BACKTESTING_TABS: { id: BacktestingTab; label: string }[] = [
   { id: "sessions", label: "Sessions" },
   { id: "insights", label: "Insights" },
-  { id: "payouts", label: "Payouts & ROI" },
+  { id: "payouts", label: "ROI" },
   { id: "edge", label: "Firm Edge" },
 ];
 
@@ -68,10 +75,14 @@ function BacktestingWorkspace() {
 
   const [tab, setTabState] = useState<BacktestingTab>("sessions");
   const [fullSessions, setFullSessions] = useState<PersistedSession[]>([]);
+  const [syncError, setSyncError] = useState<BacktestSyncError | null>(null);
+  const [retryingSync, setRetryingSync] = useState(false);
 
   useEffect(() => {
     setTabState(parseBtTabParam());
   }, []);
+
+  useEffect(() => subscribeBacktestSyncError(setSyncError), []);
 
   const setTab = useCallback((next: BacktestingTab) => {
     haptic.selection();
@@ -179,7 +190,7 @@ function BacktestingWorkspace() {
 
   return (
     <div className="w-full space-y-5 pb-28 sm:pb-16">
-      {/* Apple Floating Top Rail — Sessions | Payouts & ROI | Firm Edge */}
+      {/* Floating Top Rail — Sessions | Insights | ROI | Firm Edge */}
       <div className="apple pt-1">
         <nav aria-label="Backtesting sections" className="ap-dock ap-glass no-scrollbar">
           {BACKTESTING_TABS.map((t) => {
@@ -196,7 +207,7 @@ function BacktestingWorkspace() {
                   <motion.span
                     layoutId="backtesting-top-rail-pill"
                     transition={
-                      reduce ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 36 }
+                      reduce ? { duration: 0 } : { duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }
                     }
                     className="ap-thumb"
                   />
@@ -208,6 +219,35 @@ function BacktestingWorkspace() {
         </nav>
       </div>
 
+      {syncError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-loss/35 bg-loss/[0.08] px-4 py-2.5 text-[13px] text-ink"
+        >
+          <span>{syncError.message}</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={retryingSync}
+              onClick={async () => {
+                setRetryingSync(true);
+                try { await retryBacktestCloudSync(); } finally { setRetryingSync(false); }
+              }}
+              className="rounded-full border border-gold/40 bg-gold/15 px-3 py-1 text-[12px] font-medium text-gold hover:bg-gold/25"
+            >
+              {retryingSync ? "Syncing…" : "Retry sync"}
+            </button>
+            <button
+              type="button"
+              onClick={() => clearBacktestSyncError()}
+              className="rounded-full border border-line px-2.5 py-1 text-[12px] text-muted hover:text-ink"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="font-display text-[26px] font-semibold tracking-[-0.02em] text-ink sm:text-3xl">
@@ -216,14 +256,12 @@ function BacktestingWorkspace() {
               : tab === "insights"
                 ? "Insights"
                 : tab === "payouts"
-                  ? "Purchases & Payouts"
+                  ? "ROI"
                   : "Firm Edge"}
           </h1>
-          {tab !== "insights" && tab !== "edge" && (
+          {tab === "sessions" && (
             <p className="mt-1.5 max-w-xl text-[15px] leading-relaxed text-muted">
-              {tab === "sessions"
-                ? "Market replay and session testing — pick up where you left off or start a new run."
-                : "Track account purchases, funded payouts, and real Spend-to-Gain ROI across runs."}
+              Market replay and session testing — pick up where you left off or start a new run.
             </p>
           )}
         </div>
