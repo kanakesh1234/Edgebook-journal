@@ -220,8 +220,8 @@ kbd, .tv-menu-item kbd {
 
 /* ---------------------------- replay bar ------------------------- */
 .tv-replay {
-  position: absolute !important;
-  top: 10px !important;
+  position: fixed !important;
+  top: 54px !important;
   bottom: auto !important;
   left: 50% !important;
   transform: translate(calc(-50% + var(--dx, 0px)), var(--dy, 0px)) !important;
@@ -232,12 +232,13 @@ kbd, .tv-menu-item kbd {
   gap: 2px;
   box-shadow: var(--ej-shadow-pop);
   cursor: grab;
+  touch-action: none;
   max-width: calc(100vw - 16px);
 }
 .tv-replay.is-shifted {
-  top: 54px !important;
+  top: 98px !important;
 }
-.tv-replay.is-dragging { cursor: grabbing; }
+.tv-replay.is-dragging { cursor: grabbing; user-select: none; }
 .tv-replay .tv-tbtn { height: 30px; min-width: 30px; padding: 0 7px; border-radius: 999px; }
 .tv-replay .tv-play {
   background: linear-gradient(135deg, #e5b96b, #c99a49);
@@ -1159,6 +1160,32 @@ kbd, .tv-menu-item kbd {
 }
 .ej-prop-result-btn:hover { background: rgba(255, 255, 255, 0.14); }
 .ej-prop-result-btn:active { transform: scale(0.97); }
+.tv-root:not([data-tv-theme="dark"]) .ej-prop-val.tv-up { color: #146c43; }
+.tv-root:not([data-tv-theme="dark"]) .ej-prop-val.tv-down { color: #b42336; }
+.tv-root:not([data-tv-theme="dark"]) .ej-prop-stat.is-warn .ej-prop-val { color: #8a5a00; }
+.tv-root:not([data-tv-theme="dark"]) .ej-prop-stat.is-crit .ej-prop-val { color: #b42336; }
+.tv-root:not([data-tv-theme="dark"]) .ej-prop-outcome-pill.is-fail {
+  background: rgba(180, 35, 54, 0.10);
+  color: #b42336;
+  border-color: rgba(180, 35, 54, 0.28);
+}
+.tv-root:not([data-tv-theme="dark"]) .ej-prop-outcome-pill.is-pass {
+  background: rgba(180, 116, 18, 0.12);
+  color: #8a5a00;
+  border-color: rgba(161, 98, 7, 0.32);
+}
+.tv-root:not([data-tv-theme="dark"]) .ej-prop-outcome-pill.is-warn {
+  background: rgba(180, 116, 18, 0.12);
+  color: #8a5a00;
+  border-color: rgba(161, 98, 7, 0.30);
+}
+.tv-root:not([data-tv-theme="dark"]) .ej-prop-result-btn {
+  color: rgba(17, 17, 20, 0.92);
+  background: rgba(17, 17, 20, 0.07);
+}
+.tv-root:not([data-tv-theme="dark"]) .ej-prop-result-btn:hover {
+  background: rgba(17, 17, 20, 0.12);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .ej-prop-stat.is-crit .ej-prop-fill,

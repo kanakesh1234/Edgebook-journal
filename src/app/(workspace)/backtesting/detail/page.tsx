@@ -45,7 +45,7 @@ function StatBox({
   tone?: "neutral" | "good" | "bad" | "gold";
 }) {
   return (
-    <div className="rounded-[14px] border border-line-soft bg-white/[0.03] p-3.5 in-[data-theme='light']:bg-black/[0.03]">
+    <div className="rounded-[14px] border border-line-soft bg-white/[0.03] p-3.5 in-[[data-theme='light']]:bg-black/[0.03]">
       <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-faint">
         {label}
       </span>
@@ -308,7 +308,7 @@ function BacktestDetailInner() {
     ? "border border-loss/30 bg-loss/[0.10] text-loss"
     : isFunded || isPassed
       ? "border border-gold/35 bg-gold/[0.12] text-gold"
-      : "border border-line bg-white/[0.05] text-ink in-[data-theme='light']:bg-black/[0.05]";
+      : "border border-line bg-white/[0.05] text-ink in-[[data-theme='light']]:bg-black/[0.05]";
 
   const promoIdx = fundedStage?.promotedTradeIndex ?? closedTrades.length;
   const evalTrades = isFunded ? closedTrades.slice(0, promoIdx) : closedTrades;

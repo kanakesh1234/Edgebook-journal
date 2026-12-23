@@ -598,7 +598,7 @@ export function CalendarView({
                             ) : isFrozen ? (
                               <span
                                 title="Streak freeze covered this weekday"
-                                className="text-sky-400 in-[data-theme='light']:text-sky-600"
+                                className="text-sky-400 in-[[data-theme='light']]:text-sky-600"
                               >
                                 <SnowflakeIcon className="h-3 w-3" />
                               </span>

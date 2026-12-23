@@ -83,7 +83,7 @@ export function StreakFreezePill({
           className={cn(
             "h-3.5 w-3.5 transition-transform duration-300 group-hover:rotate-45",
             summary.stored > 0
-              ? "text-sky-400 in-[data-theme='light']:text-sky-600"
+              ? "text-sky-400 in-[[data-theme='light']]:text-sky-600"
               : "text-faint",
           )}
         />
@@ -91,7 +91,7 @@ export function StreakFreezePill({
           className={cn(
             "num text-[12px] font-semibold",
             summary.stored > 0
-              ? "text-sky-400 in-[data-theme='light']:text-sky-600"
+              ? "text-sky-400 in-[[data-theme='light']]:text-sky-600"
               : "text-faint",
           )}
         >
@@ -140,7 +140,7 @@ export function StreakFreezeModal({
           exit={{ opacity: 0 }}
           transition={{ duration: reduce ? 0 : 0.2, ease: IOS_EASE }}
           onClick={onClose}
-          className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 backdrop-blur-md in-[data-theme='light']:bg-black/30"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 backdrop-blur-md in-[[data-theme='light']]:bg-black/30"
           role="dialog"
           aria-modal="true"
           aria-labelledby="streak-freeze-title"
@@ -156,10 +156,10 @@ export function StreakFreezeModal({
           >
             {/* Header badge */}
             <div className="flex items-center gap-3.5">
-              <div className="grid h-11 w-11 shrink-0 place-items-center rounded-[13px] border border-sky-400/25 bg-sky-400/[0.14] text-sky-400 shadow-[0_0_20px_-6px_rgba(56,189,248,0.45)] in-[data-theme='light']:border-sky-500/25 in-[data-theme='light']:bg-sky-500/[0.11] in-[data-theme='light']:text-sky-600">
+              <div className="grid h-11 w-11 shrink-0 place-items-center rounded-[13px] border border-sky-400/25 bg-sky-400/[0.14] text-sky-400 shadow-[0_0_20px_-6px_rgba(56,189,248,0.45)] in-[[data-theme='light']]:border-sky-500/25 in-[[data-theme='light']]:bg-sky-500/[0.11] in-[[data-theme='light']]:text-sky-600">
                 <SnowflakeIcon className="h-5 w-5" />
               </div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-sky-400 in-[data-theme='light']:text-sky-600">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-sky-400 in-[[data-theme='light']]:text-sky-600">
                 Streak Freeze
               </p>
             </div>
@@ -177,7 +177,7 @@ export function StreakFreezeModal({
 
             {/* Active protection note when a freeze saved the streak */}
             {summary.lastFrozenDate && (
-              <div className="mt-3.5 inline-flex items-center gap-2 rounded-full border border-sky-400/25 bg-sky-400/[0.08] px-3 py-1 text-[12px] font-medium text-sky-300 in-[data-theme='light']:border-sky-500/25 in-[data-theme='light']:bg-sky-500/[0.08] in-[data-theme='light']:text-sky-700">
+              <div className="mt-3.5 inline-flex items-center gap-2 rounded-full border border-sky-400/25 bg-sky-400/[0.08] px-3 py-1 text-[12px] font-medium text-sky-300 in-[[data-theme='light']]:border-sky-500/25 in-[[data-theme='light']]:bg-sky-500/[0.08] in-[[data-theme='light']]:text-sky-700">
                 <SnowflakeIcon className="h-3 w-3 shrink-0" />
                 <span>
                   Covered {formatDateMedium(summary.lastFrozenDate)} ·{" "}
@@ -187,7 +187,7 @@ export function StreakFreezeModal({
             )}
 
             {/* Inset Monthly Freeze Slots Card */}
-            <div className="mt-5 flex items-center justify-between gap-4 rounded-[16px] border border-line-soft bg-well/70 px-4 py-3.5 in-[data-theme='light']:bg-black/[0.025]">
+            <div className="mt-5 flex items-center justify-between gap-4 rounded-[16px] border border-line-soft bg-well/70 px-4 py-3.5 in-[[data-theme='light']]:bg-black/[0.025]">
               <div>
                 <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-faint">
                   Monthly Freeze
@@ -206,7 +206,7 @@ export function StreakFreezeModal({
                       className={cn(
                         "grid h-10 w-10 place-items-center rounded-[11px] border transition-colors",
                         filled
-                          ? "border-sky-400/40 bg-sky-400/[0.15] text-sky-400 shadow-[0_0_16px_-4px_rgba(56,189,248,0.38)] in-[data-theme='light']:border-sky-500/35 in-[data-theme='light']:bg-sky-500/[0.11] in-[data-theme='light']:text-sky-600"
+                          ? "border-sky-400/40 bg-sky-400/[0.15] text-sky-400 shadow-[0_0_16px_-4px_rgba(56,189,248,0.38)] in-[[data-theme='light']]:border-sky-500/35 in-[[data-theme='light']]:bg-sky-500/[0.11] in-[[data-theme='light']]:text-sky-600"
                           : "border-line bg-surface/50 text-transparent",
                       )}
                     >

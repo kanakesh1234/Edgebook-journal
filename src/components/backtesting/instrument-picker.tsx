@@ -539,7 +539,7 @@ export function InstrumentPicker({
                             "eb-interactive eb-focus-ring relative h-4 w-7 rounded-full transition-colors duration-200 after:absolute after:-inset-y-2 after:-inset-x-1",
                             isMicroOn
                               ? "bg-[var(--eb-accent)]"
-                              : "bg-white/[0.16] in-[data-theme='light']:bg-black/[0.16]",
+                              : "bg-white/[0.16] in-[[data-theme='light']]:bg-black/[0.16]",
                           )}
                         >
                           <span

@@ -1793,7 +1793,7 @@ export default function CreateBacktestPage() {
                                     onChange={setMaxDrawdown}
                                     edited={editedDrawdown}
                                   />
-                                  <div className="rounded-[12px] bg-white/[0.04] p-3 in-[data-theme='light']:bg-black/[0.04]">
+                                  <div className="rounded-[12px] bg-white/[0.04] p-3 in-[[data-theme='light']]:bg-black/[0.04]">
                                     <div className="mb-1.5 flex items-center gap-1.5">
                                       <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--eb-text-tertiary)]">
                                         Drawdown type
@@ -1865,7 +1865,7 @@ export default function CreateBacktestPage() {
                                     placeholder="0"
                                     edited={editedMinDays}
                                   />
-                                  <div className="rounded-[12px] bg-white/[0.04] p-3 in-[data-theme='light']:bg-black/[0.04]">
+                                  <div className="rounded-[12px] bg-white/[0.04] p-3 in-[[data-theme='light']]:bg-black/[0.04]">
                                     <div className="flex items-center justify-between gap-2">
                                       <div className="flex items-center gap-1.5">
                                         <label
@@ -1889,7 +1889,7 @@ export default function CreateBacktestPage() {
                                           "eb-interactive eb-focus-ring relative h-4 w-7 rounded-full",
                                           consistencyEnabled
                                             ? "bg-[var(--eb-accent)]"
-                                            : "bg-white/[0.16] in-[data-theme='light']:bg-black/[0.16]",
+                                            : "bg-white/[0.16] in-[[data-theme='light']]:bg-black/[0.16]",
                                         )}
                                       >
                                         <span
@@ -2048,7 +2048,7 @@ function RuleTile({
   edited?: boolean;
 }) {
   return (
-    <div className="rounded-[12px] bg-white/[0.04] p-3.5 in-[data-theme='light']:bg-black/[0.04]">
+    <div className="rounded-[12px] bg-white/[0.04] p-3.5 in-[[data-theme='light']]:bg-black/[0.04]">
       <div className="flex items-center gap-1.5">
         <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--eb-text-tertiary)]">
           {label}
@@ -2083,7 +2083,7 @@ function EditableRuleTile({
   edited?: boolean;
 }) {
   return (
-    <div className="rounded-[12px] bg-white/[0.04] p-3 in-[data-theme='light']:bg-black/[0.04]">
+    <div className="rounded-[12px] bg-white/[0.04] p-3 in-[[data-theme='light']]:bg-black/[0.04]">
       <div className="flex items-center gap-1.5">
         <label
           htmlFor={id}

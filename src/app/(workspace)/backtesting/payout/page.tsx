@@ -382,7 +382,7 @@ function PayoutPageInner() {
             SIMULATED
           </span>
         </div>
-        <section className="mt-8 rounded-[28px] border border-white/[0.08] bg-[#141416]/90 p-8 text-center">
+        <section className="mt-8 rounded-[28px] border border-line bg-[var(--card-panel-bg)] p-8 text-center shadow-[var(--shadow-lift)] dark:border-white/[0.08]">
           <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-amber-400/[0.12] text-amber-300">
             <LockIcon className="h-6 w-6" />
           </div>
@@ -570,7 +570,7 @@ function PayoutPageInner() {
             transition={{ duration: 0.2 }}
             className="overflow-hidden"
           >
-            <div className="mt-4 rounded-[22px] border border-white/[0.08] bg-[#141416]/90 p-5">
+            <div className="mt-4 rounded-[22px] border border-line bg-[var(--card-panel-bg)] p-5 shadow-[var(--shadow-rest)] dark:border-white/[0.08]">
               <div className="flex items-center justify-between">
                 <span className="text-[12px] font-semibold text-ink">
                   {resolvedRules.firmName} · {resolvedRules.planName} · {resolvedRules.sizeLabel}
@@ -583,7 +583,7 @@ function PayoutPageInner() {
                   Close
                 </button>
               </div>
-              <ul className="mt-3 divide-y divide-white/[0.06] text-[12.5px]">
+              <ul className="mt-3 divide-y divide-line-soft text-[12.5px] dark:divide-white/[0.06]">
                 {eligibility.checks.map((chk) => (
                   <li key={chk.id} className="flex items-center justify-between gap-3 py-2">
                     <div className="flex items-center gap-2">
@@ -663,7 +663,7 @@ function PayoutPageInner() {
                     ? "w-7 bg-gold shadow-[0_0_10px_rgba(226,184,102,0.5)]"
                     : done
                       ? "w-2.5 bg-gold/55 hover:bg-gold cursor-pointer"
-                      : "w-2 bg-white/[0.12]",
+                      : "w-2 bg-line-strong dark:bg-white/[0.12]",
                 )}
               />
             );
@@ -680,7 +680,7 @@ function PayoutPageInner() {
             animate={{ opacity: 1, x: 0, scale: 1 }}
             exit={{ opacity: 0, x: stepDir * -18, scale: 0.99 }}
             transition={STEP_SPRING}
-            className="rounded-[28px] border border-white/[0.08] bg-[#141416]/90 p-7 shadow-[0_24px_64px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl sm:p-9"
+            className="rounded-[28px] border border-line bg-[var(--card-panel-bg)] p-7 shadow-[var(--shadow-lift)] backdrop-blur-xl dark:border-white/[0.08] dark:shadow-[0_24px_64px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-9"
           >
             {/* ==================== 1. AMOUNT ==================== */}
             {currentStep.id === "amount" && (
@@ -721,7 +721,7 @@ function PayoutPageInner() {
                 </p>
 
                 {amountError && (
-                  <p className="mt-4 text-[13px] text-rose-300">{amountError}</p>
+                  <p className="mt-4 text-[13px] text-[var(--tone-rose)]">{amountError}</p>
                 )}
 
                 <div className="mt-10 w-full">
@@ -735,7 +735,7 @@ function PayoutPageInner() {
                       "inline-flex h-12 w-full items-center justify-center rounded-full text-[14px] font-semibold transition",
                       isAmountValid
                         ? "bg-gold text-[#111] shadow-[0_8px_24px_rgba(226,184,102,0.28)] hover:brightness-105"
-                        : "cursor-not-allowed border border-white/[0.08] bg-white/[0.05] text-faint",
+                        : "cursor-not-allowed border border-line bg-[var(--inset-bg)] text-muted dark:border-white/[0.08] dark:bg-white/[0.05] dark:text-faint",
                     )}
                   >
                     Continue
@@ -761,7 +761,7 @@ function PayoutPageInner() {
                           "flex w-full items-center gap-3.5 rounded-[20px] border p-4 text-left transition-all",
                           active
                             ? "border-gold/55 bg-gold/[0.08]"
-                            : "border-white/[0.07] bg-white/[0.02] hover:border-white/[0.15] hover:bg-white/[0.04]",
+                            : "border-[var(--inset-border)] bg-[var(--inset-bg)] hover:border-gold/35 hover:bg-[var(--inset-bg-hover)]",
                         )}
                       >
                         <span
@@ -795,7 +795,7 @@ function PayoutPageInner() {
                             "grid h-5 w-5 shrink-0 place-items-center rounded-full border transition",
                             active
                               ? "border-gold bg-gold text-[#111]"
-                              : "border-white/[0.18] bg-transparent",
+                              : "border-line-strong bg-transparent dark:border-white/[0.18]",
                           )}
                         >
                           {active && <CheckIcon className="h-3 w-3" />}
@@ -831,7 +831,7 @@ function PayoutPageInner() {
                                   "flex items-center gap-2.5 rounded-[16px] border px-3 py-2.5 text-left transition-all",
                                   active
                                     ? "border-gold/60 bg-gold/[0.10]"
-                                    : "border-white/[0.07] bg-white/[0.025] hover:border-white/[0.16]",
+                                    : "border-[var(--inset-border)] bg-[var(--inset-bg)] hover:border-gold/35",
                                 )}
                               >
                                 <NetworkBadge id={c.id} size="md" />
@@ -858,7 +858,7 @@ function PayoutPageInner() {
                         placeholder="Simulated wallet address"
                         value={simAddress}
                         onChange={(e) => setSimAddress(e.target.value)}
-                        className="h-12 w-full rounded-[16px] border border-white/[0.09] bg-white/[0.035] pl-4 pr-24 font-mono text-[12.5px] text-ink outline-none transition placeholder:font-sans placeholder:text-faint focus:border-gold/60"
+                        className="h-12 w-full rounded-[16px] border border-line bg-[var(--inset-bg)] pl-4 pr-24 font-mono text-[12.5px] text-ink outline-none transition placeholder:font-sans placeholder:text-faint focus:border-gold/60"
                       />
                       {selectedCurrency && (
                         <button
@@ -892,7 +892,7 @@ function PayoutPageInner() {
                       "inline-flex h-11 items-center justify-center rounded-full px-7 text-[13.5px] font-semibold transition",
                       isMethodValid
                         ? "bg-gold text-[#111] shadow-[0_8px_24px_rgba(226,184,102,0.28)] hover:brightness-105"
-                        : "cursor-not-allowed border border-white/[0.08] bg-white/[0.05] text-faint",
+                        : "cursor-not-allowed border border-line bg-[var(--inset-bg)] text-muted dark:border-white/[0.08] dark:bg-white/[0.05] dark:text-faint",
                     )}
                   >
                     Continue
@@ -915,7 +915,7 @@ function PayoutPageInner() {
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4 border-t border-white/[0.07] pt-6">
+                  <div className="grid grid-cols-2 gap-4 border-t border-line-soft pt-6 dark:border-white/[0.07]">
                     <div>
                       <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
                         Balance after
@@ -932,9 +932,9 @@ function PayoutPageInner() {
                         className={cn(
                           "mt-1.5 text-[24px] font-semibold tracking-[-0.02em] tabular-nums",
                           mathPreview.wouldBreach
-                            ? "text-rose-300"
+                            ? "text-[var(--tone-rose)]"
                             : mathPreview.warnUnderUsualRisk
-                              ? "text-amber-300"
+                              ? "text-[var(--tone-amber)]"
                               : "text-ink",
                         )}
                       >
@@ -952,8 +952,8 @@ function PayoutPageInner() {
                     className={cn(
                       "mt-5 flex items-center gap-2.5 rounded-[16px] border px-4 py-3 text-[12.5px]",
                       mathPreview.wouldBreach
-                        ? "border-rose-400/40 bg-rose-400/[0.10] text-rose-200"
-                        : "border-amber-400/35 bg-amber-400/[0.08] text-amber-200",
+                        ? "border-[var(--tone-rose-border)] bg-[var(--tone-rose-bg)] text-[var(--tone-rose)]"
+                        : "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] text-[var(--tone-amber)]",
                     )}
                   >
                     <AlertIcon className="h-4 w-4 shrink-0" />
@@ -966,7 +966,7 @@ function PayoutPageInner() {
                 )}
 
                 {/* Minimal Psychology Check */}
-                <div className="mt-6 space-y-2.5 border-t border-white/[0.07] pt-5">
+                <div className="mt-6 space-y-2.5 border-t border-line-soft pt-5 dark:border-white/[0.07]">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {MOOD_LIST.map((mId) => {
                       const meta = MOOD_META[mId];
@@ -980,7 +980,7 @@ function PayoutPageInner() {
                             "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition",
                             active
                               ? `${meta.activeBorder} ${meta.activeBg} ${meta.activeText}`
-                              : "border-white/[0.07] bg-white/[0.02] text-muted hover:text-ink",
+                              : "border-[var(--inset-border)] bg-[var(--inset-bg)] text-muted hover:text-ink",
                           )}
                         >
                           <span className={cn("h-1.5 w-1.5 rounded-full", meta.dot)} />
@@ -994,7 +994,7 @@ function PayoutPageInner() {
                     placeholder="Why this amount? (optional)"
                     value={whyText}
                     onChange={(e) => setWhyText(e.target.value)}
-                    className="h-10 w-full rounded-[14px] border border-white/[0.08] bg-white/[0.03] px-3.5 text-[13px] text-ink outline-none transition placeholder:text-faint focus:border-gold/50"
+                    className="h-10 w-full rounded-[14px] border border-line bg-[var(--inset-bg)] px-3.5 text-[13px] text-ink outline-none transition placeholder:text-faint focus:border-gold/50"
                   />
                 </div>
 
@@ -1016,7 +1016,7 @@ function PayoutPageInner() {
                       "inline-flex h-11 items-center justify-center rounded-full px-8 text-[13.5px] font-semibold transition",
                       canConfirm
                         ? "bg-gold text-[#111] shadow-[0_8px_24px_rgba(226,184,102,0.28)] hover:brightness-105"
-                        : "cursor-not-allowed border border-white/[0.08] bg-white/[0.05] text-faint",
+                        : "cursor-not-allowed border border-line bg-[var(--inset-bg)] text-muted dark:border-white/[0.08] dark:bg-white/[0.05] dark:text-faint",
                     )}
                   >
                     Confirm
@@ -1068,7 +1068,7 @@ function PayoutPageInner() {
                         type="button"
                         aria-label="Simulation controls"
                         onClick={() => setMenuOpen((v) => !v)}
-                        className="grid h-9 w-9 place-items-center rounded-full border border-white/[0.09] bg-white/[0.04] text-[15px] text-muted transition hover:border-white/[0.18] hover:text-ink"
+                        className="grid h-9 w-9 place-items-center rounded-full border border-line bg-[var(--inset-bg)] text-[15px] text-muted transition hover:border-gold/40 hover:text-ink"
                       >
                         ⋯
                       </button>
@@ -1079,22 +1079,22 @@ function PayoutPageInner() {
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             exit={{ opacity: 0, y: -4, scale: 0.96 }}
                             transition={{ type: "spring", stiffness: 450, damping: 30 }}
-                            className="absolute right-0 top-11 z-30 w-56 rounded-[18px] border border-white/[0.12] bg-[#18181B]/95 p-2 shadow-[0_20px_50px_rgba(0,0,0,0.6)] backdrop-blur-xl"
+                            className="absolute right-0 top-11 z-30 w-56 rounded-[18px] border border-line bg-[var(--popover-bg)] p-2 shadow-[var(--popover-shadow)] backdrop-blur-xl dark:border-white/[0.12]"
                           >
                             <button
                               type="button"
                               onClick={handleFastForwardOne}
-                              className="flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-left text-[12.5px] font-medium text-ink transition hover:bg-white/[0.07]"
+                              className="flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-left text-[12.5px] font-medium text-ink transition hover:bg-[var(--inset-bg-hover)]"
                             >
                               <FastForwardIcon className="h-4 w-4 text-gold" />
                               Fast forward 1 step
                             </button>
-                            <div className="my-1.5 border-t border-white/[0.07]" />
+                            <div className="my-1.5 border-t border-line-soft dark:border-white/[0.07]" />
                             <div className="px-2 pb-1">
                               <select
                                 value={selectedBreachId || resolvedRules.denialOptions[0]?.id || ""}
                                 onChange={(e) => setSelectedBreachId(e.target.value)}
-                                className="h-8 w-full rounded-[10px] border border-white/[0.09] bg-white/[0.04] px-2 text-[11.5px] text-ink outline-none"
+                                className="h-8 w-full rounded-[10px] border border-line bg-[var(--inset-bg)] px-2 text-[11.5px] text-ink outline-none"
                               >
                                 {resolvedRules.denialOptions.map((d) => (
                                   <option key={d.id} value={d.id}>
@@ -1144,8 +1144,8 @@ function PayoutPageInner() {
                               : isPaidFinal
                                 ? "border-emerald-400/40 bg-emerald-400/[0.08]"
                                 : isPast
-                                  ? "border-white/[0.06] bg-white/[0.025]"
-                                  : "border-white/[0.04] bg-white/[0.01] opacity-40",
+                                  ? "border-[var(--inset-border)] bg-[var(--inset-bg)]"
+                                  : "border-line-soft bg-[var(--inset-bg)] opacity-55 dark:opacity-40",
                         )}
                       >
                         <div className="flex min-w-0 items-center gap-3">
@@ -1162,7 +1162,7 @@ function PayoutPageInner() {
                                     ? "bg-emerald-400/20 text-emerald-400"
                                     : isCurrent
                                       ? "bg-gold/25 text-gold"
-                                      : "border border-white/[0.12] text-faint",
+                                      : "border border-line-strong text-muted dark:border-white/[0.12] dark:text-faint",
                               )}
                             >
                               {isPast || isPaidFinal ? (

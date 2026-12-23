@@ -23,7 +23,7 @@ export function StrongestDayMark({
       </svg>
       <span
         className={cn(
-          "pointer-events-none absolute -top-8 z-20 hidden whitespace-nowrap rounded-full border border-gold/30 bg-raised/95 px-2.5 py-1 text-[10.5px] font-medium normal-case tracking-normal text-ink shadow-[0_6px_18px_rgba(0,0,0,0.22)] backdrop-blur-md group-hover:inline-flex in-[data-theme='light']:shadow-[0_4px_14px_rgba(0,0,0,0.08)]",
+          "pointer-events-none absolute -top-8 z-20 hidden whitespace-nowrap rounded-full border border-gold/30 bg-raised/95 px-2.5 py-1 text-[10.5px] font-medium normal-case tracking-normal text-ink shadow-[0_6px_18px_rgba(0,0,0,0.22)] backdrop-blur-md group-hover:inline-flex in-[[data-theme='light']]:shadow-[0_4px_14px_rgba(0,0,0,0.08)]",
           align === "center" ? "left-1/2 -translate-x-1/2" : "left-1",
         )}
       >

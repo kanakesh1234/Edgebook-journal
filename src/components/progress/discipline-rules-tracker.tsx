@@ -85,7 +85,7 @@ function GoldSwitch({
         "relative inline-flex h-[24px] w-[42px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-gold-strong/50",
         checked
           ? "border-gold-strong bg-gold-strong"
-          : "border-line bg-ink/[0.08] in-[data-theme='light']:bg-black/[0.08]",
+          : "border-line bg-ink/[0.08] in-[[data-theme='light']]:bg-black/[0.08]",
       )}
     >
       <span
@@ -107,7 +107,7 @@ function heatmapCellClass(day: HeatmapDay): string {
     return "border border-dashed border-line-soft/60 bg-transparent opacity-35";
   }
   if (!day.scheduled && !day.hasActivity) {
-    return "border border-line-soft/50 bg-ink/[0.02] in-[data-theme='light']:bg-black/[0.02]";
+    return "border border-line-soft/50 bg-ink/[0.02] in-[[data-theme='light']]:bg-black/[0.02]";
   }
   if (day.level === 4) {
     return "border border-gold-strong bg-gold-strong";
@@ -122,9 +122,9 @@ function heatmapCellClass(day: HeatmapDay): string {
     return "border border-gold/25 bg-gold/[0.20]";
   }
   if (day.rulesTotal > 0 && day.rulesFollowed === 0) {
-    return "border border-line bg-ink/[0.08] in-[data-theme='light']:bg-black/[0.08]";
+    return "border border-line bg-ink/[0.08] in-[[data-theme='light']]:bg-black/[0.08]";
   }
-  return "border border-line-soft bg-ink/[0.04] in-[data-theme='light']:bg-black/[0.035]";
+  return "border border-line-soft bg-ink/[0.04] in-[[data-theme='light']]:bg-black/[0.035]";
 }
 
 /* ------------------------------------------------------------------ */
@@ -355,7 +355,7 @@ export function DisciplineRulesTracker({
             {/* Quiet Gold intensity legend */}
             <div className="flex items-center gap-1.5 text-[11px] text-faint" aria-label="Compliance intensity scale">
               <span>Less</span>
-              <span className="h-2.5 w-2.5 rounded-[3px] border border-line-soft bg-ink/[0.04] in-[data-theme='light']:bg-black/[0.04]" />
+              <span className="h-2.5 w-2.5 rounded-[3px] border border-line-soft bg-ink/[0.04] in-[[data-theme='light']]:bg-black/[0.04]" />
               <span className="h-2.5 w-2.5 rounded-[3px] border border-gold/25 bg-gold/[0.20]" />
               <span className="h-2.5 w-2.5 rounded-[3px] border border-gold/40 bg-gold/[0.42]" />
               <span className="h-2.5 w-2.5 rounded-[3px] border border-gold/55 bg-gold/[0.68]" />
@@ -438,7 +438,7 @@ export function DisciplineRulesTracker({
             </div>
 
             {/* Quiet hover inspector bar */}
-            <div className="mt-3.5 flex min-h-[28px] flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line-soft bg-white/[0.02] px-3.5 py-1.5 text-[12px] in-[data-theme='light']:bg-black/[0.02]">
+            <div className="mt-3.5 flex min-h-[28px] flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line-soft bg-white/[0.02] px-3.5 py-1.5 text-[12px] in-[[data-theme='light']]:bg-black/[0.02]">
               {hoveredDay ? (
                 <>
                   <div className="flex flex-wrap items-center gap-2">
@@ -512,7 +512,7 @@ export function DisciplineRulesTracker({
                       role="checkbox"
                       aria-checked={checked}
                       onClick={() => void onToggleManualRule(progress.today, rule.id)}
-                      className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition-colors hover:bg-ink/[0.03] in-[data-theme='light']:hover:bg-black/[0.025]"
+                      className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition-colors hover:bg-ink/[0.03] in-[[data-theme='light']]:hover:bg-black/[0.025]"
                     >
                       <span
                         className={cn(
@@ -571,7 +571,7 @@ export function DisciplineRulesTracker({
         ) : (
           <>
             {/* Desktop column header */}
-            <div className="hidden border-b border-line-soft bg-white/[0.015] px-6 py-2.5 text-[11px] font-medium uppercase tracking-[0.08em] text-faint in-[data-theme='light']:bg-black/[0.015] md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(130px,1.2fr)_72px_minmax(108px,1fr)_minmax(108px,1fr)] md:gap-4">
+            <div className="hidden border-b border-line-soft bg-white/[0.015] px-6 py-2.5 text-[11px] font-medium uppercase tracking-[0.08em] text-faint in-[[data-theme='light']]:bg-black/[0.015] md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(130px,1.2fr)_72px_minmax(108px,1fr)_minmax(108px,1fr)] md:gap-4">
               <span>Rule &amp; condition</span>
               <span>Follow rate</span>
               <span className="text-right">Streak</span>
@@ -641,7 +641,7 @@ function RuleCoachingRow({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-3 px-5 py-4 transition-colors hover:bg-ink/[0.02] in-[data-theme='light']:hover:bg-black/[0.02] sm:px-6 md:grid-cols-[minmax(0,2.2fr)_minmax(130px,1.2fr)_72px_minmax(108px,1fr)_minmax(108px,1fr)] md:items-center md:gap-4">
+    <div className="grid grid-cols-1 gap-3 px-5 py-4 transition-colors hover:bg-ink/[0.02] in-[[data-theme='light']]:hover:bg-black/[0.02] sm:px-6 md:grid-cols-[minmax(0,2.2fr)_minmax(130px,1.2fr)_72px_minmax(108px,1fr)_minmax(108px,1fr)] md:items-center md:gap-4">
       {/* Rule & Condition */}
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
@@ -830,7 +830,7 @@ function EditRulesSheet({
             transition={{ duration: 0.2 }}
             onClick={onClose}
             aria-hidden="true"
-            className="fixed inset-0 bg-black/50 backdrop-blur-[3px] in-[data-theme='light']:bg-black/25"
+            className="fixed inset-0 bg-black/50 backdrop-blur-[3px] in-[[data-theme='light']]:bg-black/25"
           />
 
           {/* Slide-over Apple Sheet */}

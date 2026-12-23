@@ -170,7 +170,7 @@ const RULE_SECTIONS: {
   {
     id: "management",
     label: "Management",
-    tileClass: "border-sky-400/30 bg-sky-400/[0.12] text-sky-400 in-[data-theme='light']:border-sky-500/30 in-[data-theme='light']:bg-sky-500/[0.1] in-[data-theme='light']:text-sky-600",
+    tileClass: "border-sky-400/30 bg-sky-400/[0.12] text-sky-400 in-[[data-theme='light']]:border-sky-500/30 in-[[data-theme='light']]:bg-sky-500/[0.1] in-[[data-theme='light']]:text-sky-600",
     Icon: ShieldGlyph,
   },
   {
@@ -1029,7 +1029,7 @@ export function SetupBody({
                     className={cn(
                       "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-semibold transition-colors",
                       uploadKind === "missed"
-                        ? "bg-sky-400/[0.15] text-sky-400 in-[data-theme='light']:bg-sky-500/[0.12] in-[data-theme='light']:text-sky-600"
+                        ? "bg-sky-400/[0.15] text-sky-400 in-[[data-theme='light']]:bg-sky-500/[0.12] in-[[data-theme='light']]:text-sky-600"
                         : "text-muted hover:text-ink",
                     )}
                   >
@@ -1207,7 +1207,7 @@ export function SetupBody({
                       ? "border-gold/40 bg-gold/[0.14] text-gold-deep dark:text-gold"
                       : uploadKind === "trap"
                         ? "border-loss/35 bg-loss/[0.12] text-loss"
-                        : "border-sky-400/35 bg-sky-400/[0.12] text-sky-400 in-[data-theme='light']:text-sky-600",
+                        : "border-sky-400/35 bg-sky-400/[0.12] text-sky-400 in-[[data-theme='light']]:text-sky-600",
                   )}
                 >
                   {uploadKind === "a_plus" ? (
@@ -1342,7 +1342,7 @@ export function SetupBody({
                           ? "border-gold/35 bg-gold/[0.12] text-gold-deep dark:text-gold"
                           : uploadKind === "trap"
                             ? "border-loss/35 bg-loss/[0.1] text-loss"
-                            : "border-sky-400/35 bg-sky-400/[0.1] text-sky-400 in-[data-theme='light']:text-sky-600",
+                            : "border-sky-400/35 bg-sky-400/[0.1] text-sky-400 in-[[data-theme='light']]:text-sky-600",
                       )}
                     >
                       <PlusIcon className="h-4 w-4" />
@@ -1573,7 +1573,7 @@ export function SetupBody({
           {tradesMode === "executed" ? (
             sortedTrades.length === 0 ? (
               <div className="flex flex-col items-center rounded-[22px] border border-dashed border-line-strong bg-raised/40 px-5 py-9 text-center">
-                <span className="grid h-12 w-12 place-items-center rounded-[16px] border border-sky-400/30 bg-sky-400/[0.1] text-sky-400 in-[data-theme='light']:text-sky-600">
+                <span className="grid h-12 w-12 place-items-center rounded-[16px] border border-sky-400/30 bg-sky-400/[0.1] text-sky-400 in-[[data-theme='light']]:text-sky-600">
                   <TradesGlyph className="h-5 w-5" />
                 </span>
                 <p className="mt-3 text-[14.5px] font-semibold text-ink">No trades tagged yet</p>

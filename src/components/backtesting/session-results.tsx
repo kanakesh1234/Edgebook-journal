@@ -226,7 +226,7 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="relative flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-[24px] border border-white/[0.1] bg-[#141418]/95 text-white shadow-[0_28px_72px_rgba(0,0,0,0.75)] backdrop-blur-2xl sm:rounded-[24px]"
+        className="relative flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-[24px] border border-line bg-[var(--popover-bg)] text-ink shadow-[var(--shadow-overlay)] backdrop-blur-2xl dark:border-white/[0.1] dark:bg-[#141418]/95 dark:text-white dark:shadow-[0_28px_72px_rgba(0,0,0,0.75)] sm:rounded-[24px]"
       >
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-6 sm:px-8 sm:pt-7">
           {isPropChallenge ? (
@@ -238,8 +238,8 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
                     className={cn(
                       "grid h-11 w-11 shrink-0 place-items-center rounded-full",
                       isBreached
-                        ? "bg-[#f87171]/12 text-[#f87171]"
-                        : "bg-[#d8b36a]/14 text-[#d8b36a]",
+                        ? "bg-[var(--tone-rose-bg)] text-[var(--tone-rose)]"
+                        : "bg-[var(--tone-amber-bg)] text-[var(--tone-amber)] dark:bg-[#d8b36a]/14 dark:text-[#d8b36a]",
                     )}
                   >
                     {isBreached ? (
@@ -250,7 +250,7 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
                   </div>
                   <div className="min-w-0">
                     {propMeta && (
-                      <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] font-medium text-white/60">
+                      <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] font-medium text-muted dark:text-white/60">
                         <FirmLogo firm={propMeta.firm} fallbackMonogram="PF" size="xs" />
                         <span>
                           {[propMeta.firmName, propMeta.planName, propMeta.sizeLabel]
@@ -259,10 +259,10 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
                         </span>
                       </div>
                     )}
-                    <h2 className="font-display text-[24px] font-semibold leading-tight tracking-[-0.02em] text-white/95">
+                    <h2 className="font-display text-[24px] font-semibold leading-tight tracking-[-0.02em] text-ink dark:text-white/95">
                       {isBreached ? "Challenge failed" : "Challenge passed"}
                     </h2>
-                    <p className="mt-1 text-[13.5px] text-white/65">
+                    <p className="mt-1 text-[13.5px] text-muted dark:text-white/65">
                       {isBreached
                         ? accountState.breachInfo?.reason ?? "Max drawdown breached"
                         : `Target reached (${formatSignedMoney(net)}) across ${accountState.tradingDays} trading ${accountState.tradingDays === 1 ? "day" : "days"}`}
@@ -276,20 +276,20 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
 
               {/* Consistency warning banner if approaching/passing with high single-day share */}
               {isPassed && accountState.consistencyWarning && (
-                <div className="mt-4 rounded-[14px] bg-amber-400/12 px-4 py-3 text-[13px] text-amber-200 ring-1 ring-inset ring-amber-400/25">
+                <div className="mt-4 rounded-[14px] bg-[var(--tone-amber-bg)] px-4 py-3 text-[13px] text-[var(--tone-amber)] ring-1 ring-inset ring-[var(--tone-amber-border)]">
                   <strong className="font-medium">Consistency notice:</strong>{" "}
                   {accountState.consistencyWarning}. You may need additional profitable days for payout eligibility.
                 </div>
               )}
 
               {/* Key Stats Grid */}
-              <div className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-[16px] bg-white/[0.07] ring-1 ring-inset ring-white/[0.07] sm:grid-cols-3">
+              <div className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-[16px] bg-line ring-1 ring-inset ring-line dark:bg-white/[0.07] dark:ring-white/[0.07] sm:grid-cols-3">
                 {[
                   { label: "Final equity", value: formatMoney(accountState.equity) },
                   {
                     label: "Net P&L",
                     value: formatSignedMoney(net),
-                    tone: net > 0 ? "text-emerald-400" : net < 0 ? "text-[#f87171]" : "text-white/90",
+                    tone: net > 0 ? "text-profit" : net < 0 ? "text-loss" : "text-ink dark:text-white/90",
                   },
                   { label: "Trades", value: String(accountState.totalTrades) },
                   { label: "Win rate", value: hasTrades ? formatPct(accountState.winRate) : "—" },
@@ -299,9 +299,9 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
                     value: eventTimeLabel,
                   },
                 ].map((item) => (
-                  <div key={item.label} className="bg-[#18181d] px-4 py-3">
-                    <p className="text-[11px] font-medium text-white/45">{item.label}</p>
-                    <p className={cn("mt-1 text-[16px] font-semibold tracking-[-0.015em] tabular-nums", item.tone ?? "text-white/92")}>
+                  <div key={item.label} className="bg-[var(--card-bg)] px-4 py-3 dark:bg-[#18181d]">
+                    <p className="text-[11px] font-medium text-muted dark:text-white/45">{item.label}</p>
+                    <p className={cn("mt-1 text-[16px] font-semibold tracking-[-0.015em] tabular-nums", item.tone ?? "text-ink dark:text-white/92")}>
                       {item.value}
                     </p>
                   </div>
@@ -468,7 +468,7 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
         </div>
 
         {/* Clean Action Footer */}
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.07] bg-white/[0.02] px-6 py-4 pb-[max(1rem,var(--safe-bottom,0px))] sm:px-8">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line-soft bg-[var(--inset-bg)] px-6 py-4 pb-[max(1rem,var(--safe-bottom,0px))] dark:border-white/[0.07] dark:bg-white/[0.02] sm:px-8">
           <div className="mr-auto">
             <QuietButton onClick={handleExportCsv}>Export CSV</QuietButton>
           </div>
@@ -478,7 +478,7 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
               <button
                 type="button"
                 onClick={restartSession}
-                className="inline-flex min-h-[44px] items-center rounded-full bg-white/[0.08] px-4 text-[13.5px] font-medium text-white/92 transition hover:bg-white/[0.13]"
+                className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--inset-bg-hover)] px-4 text-[13.5px] font-medium text-ink transition hover:bg-well-hover dark:bg-white/[0.08] dark:text-white/92 dark:hover:bg-white/[0.13]"
               >
                 Retry from start
               </button>
@@ -518,7 +518,7 @@ export default function SessionResults({ onReturnToSessions }: SessionResultsPro
               <button
                 type="button"
                 onClick={() => setShowResults(false)}
-                className="inline-flex min-h-[44px] items-center rounded-full bg-white/[0.08] px-4 text-[13.5px] font-medium text-white/92 transition hover:bg-white/[0.13]"
+                className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--inset-bg-hover)] px-4 text-[13.5px] font-medium text-ink transition hover:bg-well-hover dark:bg-white/[0.08] dark:text-white/92 dark:hover:bg-white/[0.13]"
               >
                 Resume
               </button>

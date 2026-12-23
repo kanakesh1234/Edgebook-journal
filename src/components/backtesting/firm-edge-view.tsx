@@ -239,24 +239,24 @@ function difficultyStyle(level: DifficultyLevel): {
   if (level === "easy") {
     return {
       label: "Easy",
-      dot: "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]",
-      pill: "border-emerald-400/30 bg-emerald-400/12 text-emerald-300",
-      text: "text-emerald-400",
+      dot: "bg-[var(--tone-emerald)] dark:shadow-[0_0_8px_rgba(52,211,153,0.65)]",
+      pill: "border-[var(--tone-emerald-border)] bg-[var(--tone-emerald-bg)] text-[var(--tone-emerald)]",
+      text: "text-[var(--tone-emerald)]",
     };
   }
   if (level === "moderate") {
     return {
       label: "Moderate",
-      dot: "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.65)]",
-      pill: "border-amber-400/30 bg-amber-400/12 text-amber-300",
-      text: "text-amber-400",
+      dot: "bg-[var(--tone-amber)] dark:shadow-[0_0_8px_rgba(251,191,36,0.65)]",
+      pill: "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] text-[var(--tone-amber)]",
+      text: "text-[var(--tone-amber)]",
     };
   }
   return {
     label: "Hard",
-    dot: "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.65)]",
-    pill: "border-rose-400/30 bg-rose-400/12 text-rose-300",
-    text: "text-rose-400",
+    dot: "bg-[var(--tone-rose)] dark:shadow-[0_0_8px_rgba(251,113,133,0.65)]",
+    pill: "border-[var(--tone-rose-border)] bg-[var(--tone-rose-bg)] text-[var(--tone-rose)]",
+    text: "text-[var(--tone-rose)]",
   };
 }
 
@@ -266,9 +266,9 @@ const MARKET_TABS: {
   icon: typeof FuturesIcon;
   iconColor: string;
 }[] = [
-  { id: "futures", label: "Futures", icon: FuturesIcon, iconColor: "text-amber-400" },
-  { id: "cfd", label: "CFD", icon: CfdIcon, iconColor: "text-sky-400" },
-  { id: "perps", label: "Perps", icon: PerpsIcon, iconColor: "text-violet-400" },
+  { id: "futures", label: "Futures", icon: FuturesIcon, iconColor: "text-[var(--tone-amber)]" },
+  { id: "cfd", label: "CFD", icon: CfdIcon, iconColor: "text-[var(--tone-blue)]" },
+  { id: "perps", label: "Perps", icon: PerpsIcon, iconColor: "text-[var(--tone-violet)]" },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -306,9 +306,8 @@ function ScoreRing({
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="currentColor"
+          stroke="var(--track-bg)"
           strokeWidth={stroke}
-          className="text-white/[0.08] in-[data-theme='light']:text-black/[0.08]"
         />
         <motion.circle
           cx={size / 2}
@@ -438,10 +437,10 @@ function PlanDetailPopover({
   const isLiveDd = !isStaticDd && firstPhase?.trailingBasis === "live";
   const ddTypeLabel = isStaticDd ? "Static" : isLiveDd ? "Intraday" : "EOD Trail";
   const ddColorClass = isStaticDd
-    ? "text-emerald-400"
+    ? "text-[var(--tone-emerald)]"
     : isLiveDd
-      ? "text-rose-400"
-      : "text-amber-300";
+      ? "text-[var(--tone-rose)]"
+      : "text-[var(--tone-amber)]";
 
   const winDays = policy.minQualifyingDays;
   const winDaysLabel =
@@ -455,7 +454,7 @@ function PlanDetailPopover({
       ? `${fmtUsd(policy.minDayProfitUsd)}+/day`
       : null;
   const winDaysColor =
-    winDays >= 5 ? "text-rose-400" : winDays > 0 ? "text-amber-300" : "text-emerald-400";
+    winDays >= 5 ? "text-[var(--tone-rose)]" : winDays > 0 ? "text-[var(--tone-amber)]" : "text-[var(--tone-emerald)]";
 
   const hasBuffer = policy.bufferUsd > 0;
   const bufferLabel = hasBuffer ? fmtUsd(policy.bufferUsd) : "None";
@@ -466,9 +465,9 @@ function PlanDetailPopover({
     : null;
   const bufferColor = hasBuffer
     ? policy.keepBufferOnWithdrawal
-      ? "text-rose-400"
-      : "text-amber-300"
-    : "text-emerald-400";
+      ? "text-[var(--tone-rose)]"
+      : "text-[var(--tone-amber)]"
+    : "text-[var(--tone-emerald)]";
 
   const phaseTag = plan.isInstantFunded ? "Instant" : `${plan.evalPhases.length}-Step`;
   const subtitle = plan.planName.toLowerCase().includes(phaseTag.toLowerCase())
@@ -487,7 +486,7 @@ function PlanDetailPopover({
       exit={reduced ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.98 }}
       transition={reduced ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
       style={{ top: coords.top, left: coords.left, width: coords.width }}
-      className="fixed z-[90] max-h-[78vh] overflow-y-auto rounded-[22px] border border-gold/25 bg-[#101115]/96 p-4 shadow-[0_24px_64px_rgba(0,0,0,0.72)] backdrop-blur-2xl in-[data-theme='light']:bg-white/96"
+      className="fixed z-[90] max-h-[78vh] overflow-y-auto rounded-[22px] border border-[var(--hero-border)] bg-[var(--popover-bg)] p-4 shadow-[var(--popover-shadow)] backdrop-blur-2xl"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-3">
@@ -498,7 +497,7 @@ function PlanDetailPopover({
               <span className="truncate text-[15px] font-semibold tracking-tight text-ink">
                 {plan.firmName}
               </span>
-              <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10.5px] font-medium text-muted tabular-nums">
+              <span className="rounded-full bg-[var(--inset-bg)] px-2 py-0.5 text-[10.5px] font-medium text-muted tabular-nums">
                 {plan.sizeLabel}
               </span>
             </div>
@@ -546,7 +545,7 @@ function PlanDetailPopover({
                   "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition",
                   isSel
                     ? "bg-gold/[0.16] text-gold ring-1 ring-gold/40"
-                    : "bg-white/[0.04] text-muted hover:bg-white/[0.08] hover:text-ink",
+                    : "bg-[var(--inset-bg)] text-muted hover:bg-[var(--inset-bg-hover)] hover:text-ink",
                 )}
               >
                 <span className="max-w-[140px] truncate">{cand.plan.planName}</span>
@@ -561,7 +560,7 @@ function PlanDetailPopover({
       {basis === "monte_carlo" && simulation ? (
         <div className="mt-3.5 space-y-2">
           <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-[14px] border border-white/[0.06] bg-white/[0.025] px-3 py-2.5">
+            <div className="rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3 py-2.5">
               <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-faint">
                 <CheckCircleIcon className="h-3 w-3 text-emerald-400" />
                 <span>Pass</span>
@@ -570,7 +569,7 @@ function PlanDetailPopover({
                 {Math.round(simulation.passRatePct)}%
               </p>
             </div>
-            <div className="rounded-[14px] border border-white/[0.06] bg-white/[0.025] px-3 py-2.5">
+            <div className="rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3 py-2.5">
               <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-faint">
                 <PayoutIcon className="h-3 w-3 text-gold" />
                 <span>First Payout</span>
@@ -579,7 +578,7 @@ function PlanDetailPopover({
                 {Math.round(simulation.firstPayoutRatePct)}%
               </p>
             </div>
-            <div className="rounded-[14px] border border-white/[0.06] bg-white/[0.025] px-3 py-2.5">
+            <div className="rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3 py-2.5">
               <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-faint">
                 <ClockIcon className="h-3 w-3 text-sky-400" />
                 <span>Median Days</span>
@@ -615,7 +614,7 @@ function PlanDetailPopover({
         </div>
       ) : (
         <div className="mt-3.5 grid grid-cols-2 gap-2">
-          <div className="rounded-[14px] border border-white/[0.06] bg-white/[0.025] px-3 py-2.5">
+          <div className="rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3 py-2.5">
             <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-faint">
               <ShieldIcon className={cn("h-3 w-3", ddColorClass)} />
               <span>Drawdown</span>
@@ -625,7 +624,7 @@ function PlanDetailPopover({
             </p>
           </div>
 
-          <div className="rounded-[14px] border border-white/[0.06] bg-white/[0.025] px-3 py-2.5">
+          <div className="rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3 py-2.5">
             <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-faint">
               <ClockIcon className={cn("h-3 w-3", winDaysColor)} />
               <span>Payout Rule</span>
@@ -638,7 +637,7 @@ function PlanDetailPopover({
             </p>
           </div>
 
-          <div className="rounded-[14px] border border-white/[0.06] bg-white/[0.025] px-3 py-2.5">
+          <div className="rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3 py-2.5">
             <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-faint">
               <ShieldAlertIcon className={cn("h-3 w-3", bufferColor)} />
               <span>Buffer</span>
@@ -651,7 +650,7 @@ function PlanDetailPopover({
             </p>
           </div>
 
-          <div className="rounded-[14px] border border-white/[0.06] bg-white/[0.025] px-3 py-2.5">
+          <div className="rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3 py-2.5">
             <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-faint">
               <PayoutIcon className="h-3 w-3 text-gold" />
               <span>Split · Fee</span>
@@ -673,22 +672,22 @@ function PlanDetailPopover({
         (firstPhase?.consistencyLimitPct ?? policy.payoutConsistencyPct) != null) && (
         <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10.5px] text-muted tabular-nums">
           {!plan.isInstantFunded && firstPhase?.profitTarget != null && (
-            <span className="rounded-full bg-white/[0.04] px-2.5 py-0.5">
+            <span className="rounded-full bg-[var(--inset-bg)] px-2.5 py-0.5">
               Target <b className="text-ink">{fmtUsd(firstPhase.profitTarget)}</b>
             </span>
           )}
           {plan.activationFeeUsd > 0 && (
-            <span className="rounded-full bg-white/[0.04] px-2.5 py-0.5">
+            <span className="rounded-full bg-[var(--inset-bg)] px-2.5 py-0.5">
               Act <b className="text-ink">{fmtUsd(plan.activationFeeUsd)}</b>
             </span>
           )}
           {policy.maxPayoutUsd != null && (
-            <span className="rounded-full bg-white/[0.04] px-2.5 py-0.5">
+            <span className="rounded-full bg-[var(--inset-bg)] px-2.5 py-0.5">
               Cap <b className="text-ink">{fmtUsd(policy.maxPayoutUsd)}</b>
             </span>
           )}
           {(firstPhase?.consistencyLimitPct ?? policy.payoutConsistencyPct) != null && (
-            <span className="rounded-full bg-amber-400/[0.08] px-2.5 py-0.5 text-amber-300">
+            <span className="rounded-full bg-[var(--tone-amber-bg)] px-2.5 py-0.5 text-[var(--tone-amber)]">
               {firstPhase?.consistencyLimitPct ?? policy.payoutConsistencyPct}% consistency
             </span>
           )}
@@ -696,7 +695,7 @@ function PlanDetailPopover({
       )}
 
       {/* Minimal Reviews & Links Strip */}
-      <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+      <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-line-soft pt-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {review.links.map((lnk) => (
             <a
@@ -704,7 +703,7 @@ function PlanDetailPopover({
               href={lnk.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 rounded-full bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-muted transition hover:bg-gold/[0.12] hover:text-gold"
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--inset-bg)] px-2.5 py-1 text-[11px] font-medium text-muted transition hover:bg-gold/[0.12] hover:text-gold"
             >
               <span>{lnk.name === "Payout Reports" ? "Payouts" : lnk.name}</span>
               <ExternalLinkIcon className="h-2.5 w-2.5 opacity-65" />
@@ -712,7 +711,7 @@ function PlanDetailPopover({
           ))}
         </div>
         {review.rating != null ? (
-          <span className="shrink-0 text-[11px] font-semibold text-emerald-400 tabular-nums">
+          <span className="shrink-0 text-[11px] font-semibold text-[var(--tone-emerald)] tabular-nums">
             {review.rating.toFixed(1)}★
             {trustScore != null ? ` · ${trustScore}` : ""}
           </span>
@@ -946,7 +945,7 @@ export function FirmEdgeView() {
         <div
           role="tablist"
           aria-label="Market category"
-          className="inline-flex items-center gap-1 rounded-full border border-line bg-surface/80 p-1 backdrop-blur-md"
+          className="inline-flex items-center gap-1 rounded-full border border-line bg-[var(--card-bg)] p-1 shadow-[var(--shadow-rest)] backdrop-blur-md"
         >
           {MARKET_TABS.map((t) => {
             const active = market === t.id;
@@ -987,7 +986,7 @@ export function FirmEdgeView() {
                 <span
                   className={cn(
                     "relative z-10 rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums",
-                    active ? "bg-black/15 text-on-gold" : "bg-white/[0.06] text-faint",
+                    active ? "bg-black/15 text-on-gold" : "bg-[var(--inset-bg)] text-muted dark:text-faint",
                   )}
                 >
                   {count}
@@ -1001,8 +1000,8 @@ export function FirmEdgeView() {
         <div className="flex flex-wrap items-center gap-2">
           {/* Under-30 Trades Rules-Only Badge */}
           {activeRanking.insufficientData && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-400/[0.10] px-3 py-1.5 text-[11.5px] font-semibold text-amber-300 tabular-nums">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] px-3 py-1.5 text-[11.5px] font-semibold text-[var(--tone-amber)] tabular-nums">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--tone-amber)]" />
               Not enough data · Rules-only ({activeRanking.tradeCount}/{MIN_JOURNAL_TRADES_FOR_SIM})
             </span>
           )}
@@ -1017,7 +1016,7 @@ export function FirmEdgeView() {
                   setShowPendingDrawer((v) => !v);
                   setShowFormula(false);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-amber-400/[0.14] px-3 py-1.5 text-[11.5px] font-semibold text-amber-200 transition hover:bg-amber-400/20"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] px-3 py-1.5 text-[11.5px] font-semibold text-[var(--tone-amber)] transition hover:brightness-95 dark:hover:brightness-110"
               >
                 <ShieldAlertIcon className="h-3.5 w-3.5 text-amber-400" />
                 <span>{pendingChanges.length} Rule Update</span>
@@ -1030,7 +1029,7 @@ export function FirmEdgeView() {
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={reduce ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.98 }}
                     transition={reduce ? { duration: 0 } : { duration: 0.15 }}
-                    className="absolute right-0 top-full z-50 mt-2 w-[340px] max-w-[calc(100vw-24px)] rounded-[18px] border border-amber-400/35 bg-[#121318]/98 p-4 shadow-[0_24px_60px_rgba(0,0,0,0.65)] backdrop-blur-xl in-[data-theme='light']:bg-white"
+                    className="absolute right-0 top-full z-50 mt-2 w-[340px] max-w-[calc(100vw-24px)] rounded-[18px] border border-[var(--tone-amber-border)] bg-[var(--popover-bg)] p-4 shadow-[var(--popover-shadow)] backdrop-blur-xl"
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-[12.5px] font-semibold text-ink">
@@ -1042,7 +1041,7 @@ export function FirmEdgeView() {
                       {pendingChanges.map((ch) => (
                         <div
                           key={ch.id}
-                          className="rounded-[12px] border border-line-soft bg-white/[0.03] p-2.5"
+                          className="rounded-[12px] border border-[var(--inset-border)] bg-[var(--inset-bg)] p-2.5"
                         >
                           <div className="flex items-center justify-between text-[12px] font-semibold text-ink">
                             <span>
@@ -1143,7 +1142,7 @@ export function FirmEdgeView() {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={reduce ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.98 }}
                   transition={reduce ? { duration: 0 } : { duration: 0.15 }}
-                  className="absolute right-0 top-full z-50 mt-2 w-[330px] max-w-[calc(100vw-24px)] rounded-[18px] border border-gold/30 bg-[#111216]/98 p-4 shadow-[0_24px_60px_rgba(0,0,0,0.68)] backdrop-blur-xl in-[data-theme='light']:bg-white"
+                  className="absolute right-0 top-full z-50 mt-2 w-[330px] max-w-[calc(100vw-24px)] rounded-[18px] border border-[var(--hero-border)] bg-[var(--popover-bg)] p-4 shadow-[var(--popover-shadow)] backdrop-blur-xl"
                 >
                   <div className="flex items-center gap-2 text-[12.5px] font-semibold text-gold">
                     <SparkIcon className="h-3.5 w-3.5" />
@@ -1151,7 +1150,7 @@ export function FirmEdgeView() {
                   </div>
 
                   <div className="mt-2.5 space-y-2 text-[11.5px] leading-relaxed text-muted">
-                    <div className="rounded-[12px] border border-line-soft bg-white/[0.03] px-3 py-2 font-mono text-[11px] text-ink">
+                    <div className="rounded-[12px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3 py-2 font-mono text-[11px] text-ink">
                       Score = {EV_SCORE_WEIGHT_PCT}% EV + {TRUST_SCORE_WEIGHT_PCT}% Trust
                     </div>
                     <p>
@@ -1186,7 +1185,7 @@ export function FirmEdgeView() {
           onMouseEnter={(e) => openHoverPopover(hero, e)}
           onMouseLeave={schedulePopoverClose}
           onClick={(e) => toggleTapPopover(hero, e)}
-          className="group relative cursor-pointer overflow-hidden rounded-[24px] border border-gold/35 bg-gradient-to-br from-[#161410] via-[#111216] to-[#0d0e12] p-5 shadow-[0_20px_56px_rgba(0,0,0,0.45)] transition-colors hover:border-gold/55 sm:p-6 in-[data-theme='light']:from-[#fffcf4] in-[data-theme='light']:via-white in-[data-theme='light']:to-[#faf6ec]"
+          className="group relative cursor-pointer overflow-hidden rounded-[24px] border border-[var(--hero-border)] [background:var(--hero-bg)] p-5 shadow-[var(--hero-shadow)] transition-colors hover:border-gold/55 dark:border-gold/35 dark:shadow-[0_20px_56px_rgba(0,0,0,0.45)] sm:p-6"
         >
           {/* Subtle gold radial aura */}
           <div
@@ -1248,9 +1247,9 @@ export function FirmEdgeView() {
 
             {/* Right: 4 Core Metric Tiles (Pass %, Payout %, Days, Expected Value) */}
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:min-w-[440px]">
-              <div className="rounded-[16px] border border-white/[0.07] bg-white/[0.03] px-3.5 py-3 in-[data-theme='light']:border-black/[0.07] in-[data-theme='light']:bg-black/[0.025]">
-                <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-faint">
-                  <CheckCircleIcon className="h-3.5 w-3.5 text-emerald-400" />
+              <div className="rounded-[16px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3.5 py-3">
+                <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted dark:text-faint">
+                  <CheckCircleIcon className="h-3.5 w-3.5 text-[var(--tone-emerald)]" />
                   <span>Pass</span>
                 </div>
                 <p className="mt-1.5 text-[20px] font-semibold text-ink tabular-nums">
@@ -1258,8 +1257,8 @@ export function FirmEdgeView() {
                 </p>
               </div>
 
-              <div className="rounded-[16px] border border-white/[0.07] bg-white/[0.03] px-3.5 py-3 in-[data-theme='light']:border-black/[0.07] in-[data-theme='light']:bg-black/[0.025]">
-                <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-faint">
+              <div className="rounded-[16px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3.5 py-3">
+                <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted dark:text-faint">
                   <PayoutIcon className="h-3.5 w-3.5 text-gold" />
                   <span>Payout</span>
                 </div>
@@ -1268,9 +1267,9 @@ export function FirmEdgeView() {
                 </p>
               </div>
 
-              <div className="rounded-[16px] border border-white/[0.07] bg-white/[0.03] px-3.5 py-3 in-[data-theme='light']:border-black/[0.07] in-[data-theme='light']:bg-black/[0.025]">
-                <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-faint">
-                  <ClockIcon className="h-3.5 w-3.5 text-sky-400" />
+              <div className="rounded-[16px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3.5 py-3">
+                <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted dark:text-faint">
+                  <ClockIcon className="h-3.5 w-3.5 text-[var(--tone-blue)]" />
                   <span>Days</span>
                 </div>
                 <p className="mt-1.5 text-[20px] font-semibold text-ink tabular-nums">
@@ -1280,7 +1279,7 @@ export function FirmEdgeView() {
                 </p>
               </div>
 
-              <div className="rounded-[16px] border border-gold/25 bg-gold/[0.07] px-3.5 py-3">
+              <div className="rounded-[16px] border border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] px-3.5 py-3 dark:border-gold/25 dark:bg-gold/[0.07]">
                 <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-gold">
                   <SparkIcon className="h-3.5 w-3.5 text-gold" />
                   <span>EV</span>
@@ -1291,9 +1290,9 @@ export function FirmEdgeView() {
                     hero.simulation == null
                       ? "text-muted"
                       : hero.simulation.expectedValueUsd > 0
-                        ? "text-emerald-400"
+                        ? "text-profit"
                         : hero.simulation.expectedValueUsd < 0
-                          ? "text-rose-400"
+                          ? "text-loss"
                           : "text-ink",
                   )}
                 >
@@ -1325,7 +1324,7 @@ export function FirmEdgeView() {
               onMouseEnter={(e) => openHoverPopover(item, e)}
               onMouseLeave={schedulePopoverClose}
               onClick={(e) => toggleTapPopover(item, e)}
-              className="group flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-[16px] border border-line-soft bg-surface/70 px-4 py-3 transition-colors hover:border-gold/40 hover:bg-surface/95 sm:flex-nowrap"
+              className="group flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-[16px] border border-line bg-[var(--card-bg)] px-4 py-3 shadow-[var(--shadow-rest)] transition-all hover:border-gold/40 hover:shadow-[var(--card-shadow-hover)] dark:border-line-soft dark:bg-surface/70 dark:shadow-none dark:hover:bg-surface/95 sm:flex-nowrap"
             >
               {/* Left: Rank + Difficulty + Firm & Plan */}
               <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -1348,13 +1347,13 @@ export function FirmEdgeView() {
                     <span className="truncate text-[12.5px] text-muted">
                       {item.plan.planName}
                     </span>
-                    <span className="shrink-0 rounded-full border border-line-soft bg-white/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-muted tabular-nums">
+                    <span className="shrink-0 rounded-full border border-[var(--inset-border)] bg-[var(--inset-bg)] px-2 py-0.5 text-[10.5px] font-medium text-muted tabular-nums">
                       {item.plan.sizeLabel}
                     </span>
                     {item.otherPlans.length > 0 && (
                       <span
                         title={`${item.otherPlans.length} more plan${item.otherPlans.length > 1 ? "s" : ""} — hover to switch`}
-                        className="shrink-0 rounded-full bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-faint tabular-nums"
+                        className="shrink-0 rounded-full bg-[var(--inset-bg)] px-2 py-0.5 text-[10px] font-medium text-muted dark:text-faint tabular-nums"
                       >
                         +{item.otherPlans.length}
                       </span>
@@ -1431,7 +1430,7 @@ export function FirmEdgeView() {
                     </div>
 
                     <div className="hidden items-center gap-1.5 sm:flex" title="Max drawdown">
-                      <ShieldIcon className="h-3.5 w-3.5 text-emerald-400" />
+                      <ShieldIcon className="h-3.5 w-3.5 text-[var(--tone-emerald)]" />
                       <span className="w-14 text-right text-ink">
                         {fmtUsd(
                           (item.plan.evalPhases[0] ?? item.plan.fundedPreset)?.maxLoss ?? 0,
@@ -1440,7 +1439,7 @@ export function FirmEdgeView() {
                     </div>
 
                     <div className="flex items-center gap-1.5" title="Evaluation fee">
-                      <FeeTagIcon className="h-3.5 w-3.5 text-sky-400" />
+                      <FeeTagIcon className="h-3.5 w-3.5 text-[var(--tone-blue)]" />
                       <span className="w-14 text-right text-muted">
                         {fmtUsd(item.plan.evalFeeUsd)}
                       </span>
@@ -1449,7 +1448,7 @@ export function FirmEdgeView() {
                 )}
 
                 {/* Score Pill */}
-                <span className="inline-flex w-11 items-center justify-center rounded-full border border-gold/30 bg-gold/[0.10] py-0.5 text-[12.5px] font-bold text-gold">
+                <span className="inline-flex w-11 items-center justify-center rounded-full border border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] py-0.5 text-[12.5px] font-bold text-[var(--tone-amber)] dark:border-gold/30 dark:bg-gold/[0.10] dark:text-gold">
                   {item.score}
                 </span>
               </div>

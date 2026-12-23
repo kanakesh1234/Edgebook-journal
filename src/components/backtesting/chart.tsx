@@ -186,6 +186,23 @@ function atr(candles: CandleData[], n = 14): number {
 
 const isPriceType = (t: ChartType) => t === "line" || t === "area" || t === "baseline";
 
+/** Extract real 1-second sub-candles inside [barStartSec, barStartSec + 60) via binary search. */
+function sliceSubBars(sub1s: readonly CandleData[] | undefined, barStartSec: number): CandleData[] | undefined {
+  if (!sub1s || sub1s.length === 0 || barStartSec <= 0) return undefined;
+  const endSec = barStartSec + 60;
+  let lo = 0;
+  let hi = sub1s.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sub1s[mid].time < barStartSec) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo >= sub1s.length || sub1s[lo].time >= endSec) return undefined;
+  const out: CandleData[] = [];
+  for (let i = lo; i < sub1s.length && sub1s[i].time < endSec; i++) out.push(sub1s[i]);
+  return out.length >= 2 ? out : undefined;
+}
+
 function toPoint(type: ChartType, c: CandleData) {
   const time = c.time as UTCTimestamp;
   return isPriceType(type)
@@ -428,7 +445,7 @@ export default function BacktestChart({
   const dragRef = useRef<{ id: string; kind: DraggableKind; dy: number } | null>(null);
   const savedRangeRef = useRef<{ from: number; to: number } | null>(null);
   const dataKeyRef = useRef("");
-  const lastSetRef = useRef<{ len: number; first: number; last: number; type: ChartType; symbol: string; timeframe: Timeframe } | null>(null);
+  const lastSetRef = useRef<{ len: number; first: number; last: number; lastBar: CandleData | null; type: ChartType; symbol: string; timeframe: Timeframe } | null>(null);
   const lastTipIdxRef = useRef(-1);
   const lastLogicalViewRef = useRef<{ span: number; rightOffset: number } | null>(null);
   const symbolViewRef = useRef<
@@ -865,7 +882,17 @@ export default function BacktestChart({
     }
 
     const fx = formationRef.current;
-    const animate = appended && fx !== "off" && typeof document !== "undefined" && !document.hidden &&
+    const stNow = useBacktest.getState();
+    const prevLastBar = prev?.lastBar ?? null;
+    const inPlaceChanged = Boolean(
+      updatedInPlace &&
+      prevLastBar &&
+      (prevLastBar.close !== candles[n - 1].close ||
+        prevLastBar.high !== candles[n - 1].high ||
+        prevLastBar.low !== candles[n - 1].low),
+    );
+    const animateInPlace = inPlaceChanged && stNow.playing && stNow.speed < 1;
+    const animate = (appended || animateInPlace) && fx !== "off" && typeof document !== "undefined" && !document.hidden &&
       !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
     // Was the previous tip bar in view? Measured against candles (NOT allTimes) so
@@ -891,11 +918,30 @@ export default function BacktestChart({
           if (buyPxRef.current) buyPxRef.current.textContent = t;
         });
       }
-      const st = useBacktest.getState();
-      const interval = st.playing ? 1000 / st.speed : 1600;
-      // Use (almost) the whole bar interval so one candle melts into the next, no dead gap.
-      const dur = Math.min(8000, Math.max(80, interval * 0.97));
-      animRef.current.start(series, candles[n - 1], isPriceType(chartType), dur, fx);
+      const interval = stNow.playing ? 1000 / stNow.speed : 1600;
+      // Use (almost) the whole bar interval so one candle melts into the next, up to 60s real-time.
+      const fillRatio = interval >= 4000 ? 0.99 : 0.97;
+      const dur = Math.min(60_000, Math.max(80, interval * fillRatio));
+      // Fetch real 1-second sub-candles on demand when playing at seconds-based speeds.
+      if (stNow.playing && stNow.speed < 1 && stNow.currentTime > 0) {
+        void stNow.ensureIntrabar1s(symbol, stNow.currentTime);
+      }
+      const subBars = interval >= 1500 && stNow.currentTime > 0
+        ? sliceSubBars(stNow.subCandles[`${symbol}:1s`], stNow.currentTime)
+        : undefined;
+      const minuteBar = animateInPlace && stNow.currentTime > 0
+        ? (() => {
+            const base1m = stNow.allCandles[symbol];
+            const idx = base1m ? candleIdxAtOrBefore(base1m, stNow.currentTime) : -1;
+            return idx >= 0 && base1m[idx].time === stNow.currentTime ? base1m[idx] : null;
+          })()
+        : null;
+      animRef.current.start(series, candles[n - 1], isPriceType(chartType), dur, fx, {
+        subBars,
+        barStartSec: stNow.currentTime || candles[n - 1].time,
+        baseBar: animateInPlace ? prevLastBar : null,
+        minuteBar,
+      });
       if (follow && baseRange) {
         const ms = Math.min(900, Math.max(0, dur * 0.7));
         const targetRange = { from: baseRange.from + barShift, to: baseRange.to + barShift };
@@ -962,7 +1008,7 @@ export default function BacktestChart({
         }
       }
     }
-    lastSetRef.current = { len: n, first: candles[0].time, last: candles[n - 1].time, type: chartType, symbol, timeframe };
+    lastSetRef.current = { len: n, first: candles[0].time, last: candles[n - 1].time, lastBar: candles[n - 1], type: chartType, symbol, timeframe };
     lastTipIdxRef.current = curTipIdx;
 
     // Frame the view: on a new replay window / timeframe / symbol; preserve scroll offset when older history prepends.

@@ -842,7 +842,7 @@ export function AccountSwitcher({
           </AnimatePresence>
 
           {showTriggerProgress && (
-            <div className="pointer-events-none absolute inset-x-3.5 bottom-0 h-[2.5px] overflow-hidden rounded-full bg-white/[0.06] in-[data-theme='light']:bg-black/[0.07]">
+            <div className="pointer-events-none absolute inset-x-3.5 bottom-0 h-[2.5px] overflow-hidden rounded-full bg-white/[0.06] in-[[data-theme='light']]:bg-black/[0.07]">
               <div
                 className={cn(
                   "h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.25,1,0.5,1)]",

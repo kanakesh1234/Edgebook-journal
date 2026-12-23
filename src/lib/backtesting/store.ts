@@ -473,6 +473,8 @@ export interface BacktestStoreState {
   historyExhausted: Record<string, boolean>;
   /** Sub-minute candle cache keyed by `${symbol}:${tf}` when a pane selects < 1m. */
   subCandles: Record<string, CandleData[]>;
+  /** Status of on-demand 1-second intrabar fetches keyed by `${symbol}:${utcDay}`. */
+  intrabar1sStatus: Record<string, 'loading' | 'ready' | 'unavailable'>;
   /** True while lazily loading a symbol added via pane picker or ArrowUp/Down. */
   symbolLoading: Record<string, boolean>;
 
@@ -563,6 +565,8 @@ export interface BacktestStoreState {
   ensureSymbolLoaded: (symbol: string) => Promise<void>;
   /** Lazy-load sub-minute candles (< 1m) for a pane when selected. */
   ensureSubCandles: (symbol: string, tf: Timeframe) => Promise<void>;
+  /** Lazy-load real 1-second candles for the UTC day around `atTimeSec` for live candle formation. */
+  ensureIntrabar1s: (symbol: string, atTimeSec: number) => Promise<void>;
 
   /** Clock controls. */
   setPlaying: (playing: boolean) => void;
@@ -845,6 +849,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   historyLoadingMore: {},
   historyExhausted: {},
   subCandles: {},
+  intrabar1sStatus: {},
   symbolLoading: {},
 
   // Drawings
@@ -926,6 +931,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       historyLoadingMore: {},
       historyExhausted: {},
       subCandles: {},
+      intrabar1sStatus: {},
       symbolLoading: {},
       currentTime: 0,
       maxSeenTime: 0,
@@ -1126,6 +1132,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       historyLoadingMore: {},
       historyExhausted: {},
       subCandles: {},
+      intrabar1sStatus: {},
       symbolLoading: {},
       layout: session.layout ?? '1',
       activePaneId,
@@ -1438,6 +1445,60 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       }));
     } catch {
       set((s) => ({ symbolLoading: { ...s.symbolLoading, [key]: false } }));
+    }
+  },
+
+  ensureIntrabar1s: async (symbol, atTimeSec) => {
+    const st = get();
+    if (!symbol || !Number.isFinite(atTimeSec) || atTimeSec <= 0) return;
+    if (!st.config?.periodStartUtc || !st.config?.periodEndUtc) return;
+    const dayStart = Math.floor(atTimeSec / 86400) * 86400;
+    const dayKey = `${symbol}:${dayStart}`;
+    const existingStatus = st.intrabar1sStatus[dayKey];
+    if (existingStatus === 'loading' || existingStatus === 'ready' || existingStatus === 'unavailable') return;
+
+    set((s) => ({ intrabar1sStatus: { ...s.intrabar1sStatus, [dayKey]: 'loading' } }));
+    try {
+      const { loadSymbolCandles } = await import('./data/loader');
+      const skipCache = Boolean(st.config.journalReplay || st.config.replayTrade);
+      const periodStartSec = Math.floor(Date.parse(st.config.periodStartUtc) / 1000);
+      const periodEndSec = Math.floor(Date.parse(st.config.periodEndUtc) / 1000);
+      const fetchStart = Math.max(dayStart, Number.isFinite(periodStartSec) ? periodStartSec : dayStart);
+      const fetchEnd = Math.min(dayStart + 86400, Number.isFinite(periodEndSec) ? periodEndSec : dayStart + 86400);
+      if (fetchEnd <= fetchStart) {
+        set((s) => ({ intrabar1sStatus: { ...s.intrabar1sStatus, [dayKey]: 'unavailable' } }));
+        return;
+      }
+      let r = await loadSymbolCandles(
+        symbol,
+        '1s',
+        new Date(fetchStart * 1000).toISOString(),
+        new Date(fetchEnd * 1000).toISOString(),
+        { skipCache },
+      );
+      if (r.candles.length === 0) {
+        r = await loadSymbolCandles(
+          symbol,
+          '5s',
+          new Date(fetchStart * 1000).toISOString(),
+          new Date(fetchEnd * 1000).toISOString(),
+          { skipCache },
+        );
+      }
+      const subKey = `${symbol}:1s`;
+      if (r.candles.length > 0) {
+        set((s) => ({
+          subCandles: {
+            ...s.subCandles,
+            [subKey]: mergeCandlesUnique(s.subCandles[subKey] || [], r.candles),
+          },
+          intrabar1sStatus: { ...s.intrabar1sStatus, [dayKey]: 'ready' },
+        }));
+      } else {
+        set((s) => ({ intrabar1sStatus: { ...s.intrabar1sStatus, [dayKey]: 'unavailable' } }));
+      }
+    } catch {
+      set((s) => ({ intrabar1sStatus: { ...s.intrabar1sStatus, [dayKey]: 'unavailable' } }));
     }
   },
 
@@ -2773,6 +2834,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       historyLoadingMore: {},
       historyExhausted: {},
       subCandles: {},
+      intrabar1sStatus: {},
       symbolLoading: {},
       layout: '1',
       activePaneId: 'pane-1',

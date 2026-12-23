@@ -100,33 +100,33 @@ export const ChevronRight = ({ className }: { className?: string }) => (
 export type InsightTone = "gold" | "violet" | "blue" | "teal" | "emerald" | "loss" | "neutral";
 
 export const ICON_CIRCLE_TONES: Record<InsightTone, string> = {
-  gold: "border-amber-400/30 bg-amber-400/12 text-amber-300",
-  violet: "border-violet-400/30 bg-violet-400/12 text-violet-300",
-  blue: "border-sky-400/30 bg-sky-400/12 text-sky-300",
-  teal: "border-teal-400/30 bg-teal-400/12 text-teal-300",
-  emerald: "border-emerald-400/30 bg-emerald-400/12 text-emerald-300",
-  loss: "border-rose-400/30 bg-rose-400/12 text-rose-300",
-  neutral: "border-line bg-white/[0.04] text-muted",
+  gold: "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] text-[var(--tone-amber)]",
+  violet: "border-[var(--tone-violet-border)] bg-[var(--tone-violet-bg)] text-[var(--tone-violet)]",
+  blue: "border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)] text-[var(--tone-blue)]",
+  teal: "border-[var(--tone-teal-border)] bg-[var(--tone-teal-bg)] text-[var(--tone-teal)]",
+  emerald: "border-[var(--tone-emerald-border)] bg-[var(--tone-emerald-bg)] text-[var(--tone-emerald)]",
+  loss: "border-[var(--tone-rose-border)] bg-[var(--tone-rose-bg)] text-[var(--tone-rose)]",
+  neutral: "border-line bg-[var(--inset-bg)] text-muted",
 };
 
 export const CHIP_TONES: Record<InsightTone, string> = {
-  gold: "border-gold/25 bg-gold/[0.09] text-gold",
-  violet: "border-violet-400/30 bg-violet-400/12 text-violet-300",
-  blue: "border-sky-400/25 bg-sky-400/10 text-sky-300",
-  teal: "border-teal-400/30 bg-teal-400/12 text-teal-300",
-  emerald: "border-emerald-400/30 bg-emerald-400/12 text-emerald-300",
-  loss: "border-rose-400/25 bg-rose-400/10 text-rose-300",
-  neutral: "border-line bg-white/[0.04] text-muted in-[data-theme='light']:bg-black/[0.04]",
+  gold: "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] text-[var(--tone-amber)] dark:border-gold/25 dark:bg-gold/[0.09] dark:text-gold",
+  violet: "border-[var(--tone-violet-border)] bg-[var(--tone-violet-bg)] text-[var(--tone-violet)]",
+  blue: "border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)] text-[var(--tone-blue)]",
+  teal: "border-[var(--tone-teal-border)] bg-[var(--tone-teal-bg)] text-[var(--tone-teal)]",
+  emerald: "border-[var(--tone-emerald-border)] bg-[var(--tone-emerald-bg)] text-[var(--tone-emerald)]",
+  loss: "border-[var(--tone-rose-border)] bg-[var(--tone-rose-bg)] text-[var(--tone-rose)]",
+  neutral: "border-line bg-[var(--inset-bg)] text-muted",
 };
 
 export const DOT_TONES: Record<InsightTone, string> = {
-  gold: "bg-gold shadow-[0_0_8px_rgba(216,179,106,0.65)]",
-  violet: "bg-violet-400 shadow-[0_0_8px_rgba(167,139,250,0.65)]",
-  blue: "bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.55)]",
-  teal: "bg-teal-400 shadow-[0_0_8px_rgba(45,212,191,0.65)]",
-  emerald: "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]",
-  loss: "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.6)]",
-  neutral: "bg-white/35",
+  gold: "bg-gold dark:shadow-[0_0_8px_rgba(216,179,106,0.65)]",
+  violet: "bg-[var(--tone-violet)] dark:shadow-[0_0_8px_rgba(167,139,250,0.65)]",
+  blue: "bg-[var(--tone-blue)] dark:shadow-[0_0_8px_rgba(56,189,248,0.55)]",
+  teal: "bg-[var(--tone-teal)] dark:shadow-[0_0_8px_rgba(45,212,191,0.65)]",
+  emerald: "bg-[var(--tone-emerald)] dark:shadow-[0_0_8px_rgba(52,211,153,0.65)]",
+  loss: "bg-[var(--tone-rose)] dark:shadow-[0_0_8px_rgba(251,113,133,0.6)]",
+  neutral: "bg-muted/50 dark:bg-white/35",
 };
 
 export function InsightIconCircle({
@@ -170,7 +170,7 @@ export function InsightHeroCard({
   return (
     <section
       className={cn(
-        "relative overflow-hidden rounded-[24px] border border-gold/30 bg-gradient-to-br from-gold/[0.09] via-surface/85 to-surface/75 p-5 shadow-[0_18px_48px_rgba(0,0,0,0.28)] backdrop-blur-2xl sm:p-6",
+        "relative overflow-hidden rounded-[24px] border border-[var(--hero-border)] [background:var(--hero-bg)] p-5 shadow-[var(--hero-shadow)] backdrop-blur-2xl dark:border-gold/30 dark:bg-gradient-to-br dark:from-gold/[0.09] dark:via-surface/85 dark:to-surface/75 dark:shadow-[0_18px_48px_rgba(0,0,0,0.28)] sm:p-6",
         className,
       )}
     >
@@ -252,10 +252,10 @@ export function InsightHeroStatBox({
       className={cn(
         "group rounded-[16px] border px-3.5 py-2.5 transition-all duration-200",
         highlight
-          ? "border-gold/30 bg-gold/[0.10]"
-          : "border-line-soft bg-white/[0.03] in-[data-theme='light']:bg-black/[0.03]",
+          ? "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] dark:border-gold/30 dark:bg-gold/[0.10]"
+          : "border-[var(--inset-border)] bg-[var(--inset-bg)]",
         rest.onClick || rest.tabIndex === 0
-          ? "cursor-pointer outline-none hover:-translate-y-0.5 hover:border-gold/45 hover:bg-white/[0.05] focus-visible:border-gold/60"
+          ? "cursor-pointer outline-none hover:-translate-y-0.5 hover:border-gold/45 hover:bg-[var(--inset-bg-hover)] focus-visible:border-gold/60"
           : "",
         className,
       )}
@@ -265,7 +265,7 @@ export function InsightHeroStatBox({
           <span
             className={cn(
               "text-[10px] font-medium uppercase tracking-[0.06em]",
-              highlight ? "text-gold/80" : "text-faint",
+              highlight ? "text-gold" : "text-muted dark:text-faint",
             )}
           >
             {label}
@@ -278,7 +278,7 @@ export function InsightHeroStatBox({
         <span
           className={cn(
             "block text-center text-[10px] font-medium uppercase tracking-[0.06em]",
-            highlight ? "text-gold/80" : "text-faint",
+            highlight ? "text-gold" : "text-muted dark:text-faint",
           )}
         >
           {label}
@@ -313,7 +313,7 @@ export function InsightSectionCard({
   return (
     <section
       className={cn(
-        "rounded-[24px] border border-line bg-surface/70 p-4 backdrop-blur-xl sm:p-5",
+        "rounded-[24px] border border-line bg-[var(--card-bg)] p-4 shadow-[var(--shadow-rest)] backdrop-blur-xl sm:p-5",
         className,
       )}
     >
@@ -356,7 +356,7 @@ export function InsightSubCard({
     <div
       {...rest}
       className={cn(
-        "group rounded-[18px] border border-line-soft bg-white/[0.025] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/35 hover:bg-white/[0.045] hover:shadow-[0_12px_32px_rgba(0,0,0,0.28)] in-[data-theme='light']:bg-black/[0.02]",
+        "group rounded-[18px] border border-[var(--inset-border)] bg-[var(--inset-bg)] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/35 hover:bg-[var(--inset-bg-hover)] hover:shadow-[var(--card-shadow-hover)]",
         className,
       )}
     >
@@ -381,8 +381,8 @@ export function InsightRowShell({
       className={cn(
         "group rounded-[18px] border transition-all duration-200",
         active
-          ? "border-gold/35 bg-white/[0.04] in-[data-theme='light']:bg-black/[0.03]"
-          : "border-line-soft bg-white/[0.015] hover:-translate-y-0.5 hover:border-gold/30 hover:bg-white/[0.03] in-[data-theme='light']:bg-black/[0.015]",
+          ? "border-gold/35 bg-[var(--inset-bg-hover)]"
+          : "border-[var(--inset-border)] bg-[var(--inset-bg)] hover:-translate-y-0.5 hover:border-gold/30 hover:bg-[var(--inset-bg-hover)]",
         className,
       )}
     >
@@ -420,7 +420,7 @@ export function InsightProgressBar({
   return (
     <div
       className={cn(
-        "relative flex-1 overflow-hidden rounded-full bg-white/[0.06] in-[data-theme='light']:bg-black/[0.06]",
+        "relative flex-1 overflow-hidden rounded-full bg-[var(--track-bg)]",
         heightClass,
       )}
     >
@@ -438,10 +438,10 @@ export function InsightProgressBar({
       ) : zeroDashed ? (
         <div
           aria-hidden="true"
-          className="h-full w-full rounded-full opacity-45"
+          className="h-full w-full rounded-full opacity-65 dark:opacity-45"
           style={{
             backgroundImage:
-              "repeating-linear-gradient(90deg, rgba(229,185,107,0.45) 0 6px, transparent 6px 12px)",
+              "repeating-linear-gradient(90deg, var(--ring-dash) 0 6px, transparent 6px 12px)",
           }}
         />
       ) : null}
@@ -503,7 +503,7 @@ function MetricTile({
   tone?: "neutral" | "gold" | "good" | "bad";
 }) {
   return (
-    <div className="group rounded-[20px] border border-line-soft bg-surface/70 p-4 backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/30 hover:shadow-[0_12px_32px_rgba(0,0,0,0.28)]">
+    <div className="group rounded-[20px] border border-line bg-[var(--card-bg)] p-4 shadow-[var(--shadow-rest)] backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/35 hover:shadow-[var(--card-shadow-hover)]">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium uppercase tracking-[0.07em] text-faint">
           {label}
@@ -574,7 +574,7 @@ export function BacktestingInsightsView({
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div className="min-w-0 flex-1">
               <InsightHeroBadge
-                icon={<Trophy className="h-3.5 w-3.5 text-amber-300" />}
+                icon={<Trophy className="h-3.5 w-3.5 text-[var(--tone-amber)]" />}
                 label="Best Fit"
                 meta={`${firmRec.sessionsAnalyzed} evals`}
               />
@@ -628,7 +628,7 @@ export function BacktestingInsightsView({
               {firmRec.runnersUp.map((r, i) => (
                 <div
                   key={r.presetId}
-                  className="flex items-center justify-between gap-2 rounded-[14px] border border-line-soft bg-white/[0.025] px-3.5 py-2.5 transition-colors hover:border-gold/25 hover:bg-white/[0.045] in-[data-theme='light']:bg-black/[0.02]"
+                  className="flex items-center justify-between gap-2 rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3.5 py-2.5 transition-colors hover:border-gold/30 hover:bg-[var(--inset-bg-hover)]"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
@@ -644,7 +644,7 @@ export function BacktestingInsightsView({
                     </p>
                   </div>
                   <div className="shrink-0 text-right tabular-nums">
-                    <span className="rounded-full border border-line bg-white/[0.04] px-2 py-0.5 text-[11px] font-semibold text-gold">
+                    <span className="rounded-full border border-line bg-[var(--card-bg)] px-2 py-0.5 text-[11px] font-semibold text-gold">
                       {r.fitScore}
                     </span>
                     <p className="mt-0.5 text-[10.5px] text-faint">

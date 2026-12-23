@@ -251,38 +251,38 @@ export const MOOD_META: Record<
 > = {
   calm: {
     label: "Calm",
-    dot: "bg-sky-400",
-    activeBg: "bg-sky-400/[0.14]",
-    activeBorder: "border-sky-400/50",
-    activeText: "text-sky-300",
+    dot: "bg-[var(--tone-blue)]",
+    activeBg: "bg-[var(--tone-blue-bg)]",
+    activeBorder: "border-[var(--tone-blue-border)]",
+    activeText: "text-[var(--tone-blue)]",
   },
   confident: {
     label: "Confident",
     dot: "bg-gold",
-    activeBg: "bg-gold/[0.16]",
-    activeBorder: "border-gold/55",
-    activeText: "text-gold",
+    activeBg: "bg-[var(--tone-amber-bg)]",
+    activeBorder: "border-[var(--tone-amber-border)]",
+    activeText: "text-[var(--tone-amber)]",
   },
   relieved: {
     label: "Relieved",
-    dot: "bg-emerald-400",
-    activeBg: "bg-emerald-400/[0.14]",
-    activeBorder: "border-emerald-400/50",
-    activeText: "text-emerald-300",
+    dot: "bg-[var(--tone-emerald)]",
+    activeBg: "bg-[var(--tone-emerald-bg)]",
+    activeBorder: "border-[var(--tone-emerald-border)]",
+    activeText: "text-[var(--tone-emerald)]",
   },
   anxious: {
     label: "Anxious",
-    dot: "bg-amber-400",
-    activeBg: "bg-amber-400/[0.14]",
-    activeBorder: "border-amber-400/50",
-    activeText: "text-amber-300",
+    dot: "bg-[var(--tone-amber)]",
+    activeBg: "bg-[var(--tone-amber-bg)]",
+    activeBorder: "border-[var(--tone-amber-border)]",
+    activeText: "text-[var(--tone-amber)]",
   },
   impatient: {
     label: "Impatient",
-    dot: "bg-rose-400",
-    activeBg: "bg-rose-400/[0.14]",
-    activeBorder: "border-rose-400/50",
-    activeText: "text-rose-300",
+    dot: "bg-[var(--tone-rose)]",
+    activeBg: "bg-[var(--tone-rose-bg)]",
+    activeBorder: "border-[var(--tone-rose-border)]",
+    activeText: "text-[var(--tone-rose)]",
   },
 };
 
@@ -315,7 +315,7 @@ export function HoverPopover({
             exit={{ opacity: 0, y: 4, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 460, damping: 32 }}
             className={cn(
-              "pointer-events-none absolute bottom-full z-30 mb-2 w-64 rounded-[16px] border border-white/[0.12] bg-[#161618]/95 p-3.5 text-[12px] leading-relaxed text-ink shadow-[0_18px_42px_rgba(0,0,0,0.55)] backdrop-blur-xl",
+              "pointer-events-none absolute bottom-full z-30 mb-2 w-64 rounded-[16px] border border-line bg-[var(--popover-bg)] p-3.5 text-[12px] leading-relaxed text-ink shadow-[var(--popover-shadow)] backdrop-blur-xl dark:border-white/[0.12]",
               align === "right" && "right-0",
               align === "left" && "left-0",
               align === "center" && "left-1/2 -translate-x-1/2",

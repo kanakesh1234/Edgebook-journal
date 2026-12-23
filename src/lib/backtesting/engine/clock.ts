@@ -6,7 +6,62 @@
 /*  clock and derive their state from it.                               */
 /* ------------------------------------------------------------------ */
 
-export type PlaybackSpeed = 0.25 | 0.5 | 1 | 2 | 5 | 10;
+/**
+ * Playback speed expressed in 1-minute bars per second.
+ * Values < 1 run slower than 1 bar/sec (seconds-based / real-time candle formation):
+ *   1/60 ≈ 0.01667 → Real 1:1 (60s per 1m bar, 1s = 1s)
+ *   1/30           → 30s per 1m bar (2× real-time)
+ *   1/15           → 15s per 1m bar (4× real-time)
+ *   1/10           → 10s per 1m bar (6× real-time)
+ *   1/5            → 5s per 1m bar (12× real-time)
+ *   0.5            → 2s per 1m bar
+ *   1, 2, 5, 10    → 1 to 10 bars/sec
+ */
+export type PlaybackSpeed = number;
+
+export interface PlaybackSpeedPreset {
+  value: PlaybackSpeed;
+  /** Compact label for the toolbar button (e.g. "Real", "15s", "2x"). */
+  badge: string;
+  /** Menu row label. */
+  label: string;
+  /** Secondary hint shown on the right of the menu row. */
+  hint: string;
+  group: 'seconds' | 'fast';
+}
+
+export const REALTIME_SPEED: PlaybackSpeed = 1 / 60;
+
+export const PLAYBACK_SPEED_PRESETS: readonly PlaybackSpeedPreset[] = [
+  { value: REALTIME_SPEED, badge: 'Real', label: 'Real (1:1)', hint: '60s / bar', group: 'seconds' },
+  { value: 1 / 30, badge: '30s', label: '30s / bar', hint: '2× real', group: 'seconds' },
+  { value: 1 / 15, badge: '15s', label: '15s / bar', hint: '4× real', group: 'seconds' },
+  { value: 1 / 10, badge: '10s', label: '10s / bar', hint: '6× real', group: 'seconds' },
+  { value: 1 / 5, badge: '5s', label: '5s / bar', hint: '12× real', group: 'seconds' },
+  { value: 0.5, badge: '2s', label: '2s / bar', hint: '0.5x', group: 'seconds' },
+  { value: 1, badge: '1x', label: '1x', hint: '1s / bar', group: 'fast' },
+  { value: 2, badge: '2x', label: '2x', hint: '2 bars/s', group: 'fast' },
+  { value: 5, badge: '5x', label: '5x', hint: '5 bars/s', group: 'fast' },
+  { value: 10, badge: '10x', label: '10x', hint: '10 bars/s', group: 'fast' },
+];
+
+export function isSameSpeed(a: number, b: number): boolean {
+  return Math.abs(a - b) < 1e-4;
+}
+
+export function isSecondsSpeed(speed: number): boolean {
+  return Number.isFinite(speed) && speed > 0 && speed < 1 - 1e-4;
+}
+
+export function formatSpeedBadge(speed: number): string {
+  const preset = PLAYBACK_SPEED_PRESETS.find((p) => isSameSpeed(p.value, speed));
+  if (preset) return preset.badge;
+  if (speed > 0 && speed < 1) {
+    const secs = Math.round(1 / speed);
+    return secs >= 60 ? 'Real' : `${secs}s`;
+  }
+  return `${speed}x`;
+}
 
 export type ClockEvent = 
   | { type: 'tick'; time: number }

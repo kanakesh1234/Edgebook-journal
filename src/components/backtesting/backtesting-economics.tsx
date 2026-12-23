@@ -181,9 +181,8 @@ function FirmDonut({
               cy={size / 2}
               r={r}
               fill="none"
-              stroke="currentColor"
+              stroke="var(--track-bg)"
               strokeWidth={stroke}
-              className="text-white/[0.08] in-[data-theme='light']:text-black/[0.08]"
             />
             <motion.circle
               cx={size / 2}
@@ -207,9 +206,8 @@ function FirmDonut({
               cy={size / 2}
               r={r - 4}
               fill="none"
-              stroke="currentColor"
+              stroke="var(--inset-border)"
               strokeWidth="1"
-              className="text-white/[0.07] in-[data-theme='light']:text-black/[0.08]"
             />
             {/* Designed dashed gold ring at 0% — intentional, never looks broken */}
             <motion.circle
@@ -217,7 +215,7 @@ function FirmDonut({
               cy={size / 2}
               r={r}
               fill="none"
-              stroke="rgba(229, 185, 107, 0.45)"
+              stroke="var(--ring-dash)"
               strokeWidth={stroke - 0.75}
               strokeDasharray="4.5 4.5"
               strokeLinecap="round"
@@ -231,7 +229,7 @@ function FirmDonut({
       <span
         className={cn(
           "pointer-events-none absolute text-[11px] font-semibold tabular-nums",
-          hasPayout ? "text-gold" : "text-gold/75",
+          "text-gold",
         )}
       >
         {hasPayout ? `${Math.round(payoutShare * 100)}%` : "0%"}
@@ -319,7 +317,7 @@ function RoiPortalPopover({
       exit={reduced ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.97 }}
       transition={reduced ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
       style={{ top: coords.top, left: coords.left, width: coords.width }}
-      className="fixed z-[90] rounded-[18px] border border-gold/25 bg-[#121318]/96 p-3.5 text-left shadow-[0_22px_54px_rgba(0,0,0,0.68)] backdrop-blur-2xl in-[data-theme='light']:bg-white/96 in-[data-theme='light']:shadow-[0_14px_34px_rgba(0,0,0,0.14)]"
+      className="fixed z-[90] rounded-[18px] border border-[var(--hero-border)] bg-[var(--popover-bg)] p-3.5 text-left shadow-[var(--popover-shadow)] backdrop-blur-2xl"
     >
       {anchor.content}
     </motion.div>,
@@ -712,11 +710,11 @@ export function PayoutsRoiView({
               <InsightHeroBadge
                 icon={
                   netState === "profit" ? (
-                    <TrendUpIcon className="h-3.5 w-3.5 text-emerald-300" />
+                    <TrendUpIcon className="h-3.5 w-3.5 text-[var(--tone-emerald)]" />
                   ) : netState === "loss" ? (
-                    <TrendDownIcon className="h-3.5 w-3.5 text-amber-300" />
+                    <TrendDownIcon className="h-3.5 w-3.5 text-[var(--tone-amber)]" />
                   ) : (
-                    <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--tone-amber)]" />
                   )
                 }
                 label="Net Gain"
@@ -818,7 +816,7 @@ export function PayoutsRoiView({
                   role="button"
                   aria-expanded={activePop?.id === node.id}
                   {...bindPop(node.id, node.popover)}
-                  className="group flex cursor-pointer items-center gap-3 rounded-[16px] border border-transparent px-2.5 py-1.5 outline-none transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/30 hover:bg-white/[0.03] focus-visible:border-gold/50"
+                  className="group flex cursor-pointer items-center gap-3 rounded-[16px] border border-transparent px-2.5 py-1.5 outline-none transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/30 hover:bg-[var(--inset-bg-hover)] focus-visible:border-gold/50"
                 >
                   <InsightIconCircle tone={node.tone} size="lg">
                     {node.icon}
@@ -907,7 +905,7 @@ export function PayoutsRoiView({
                     {...bindPop(popId, popover)}
                     className={cn(
                       "flex cursor-pointer items-center justify-between gap-4 outline-none focus-visible:border-gold/55",
-                      activePop?.id === popId && "border-gold/45 bg-white/[0.05]",
+                      activePop?.id === popId && "border-gold/45 bg-[var(--inset-bg-hover)]",
                     )}
                   >
                     <div className="flex min-w-0 items-center gap-3.5">
@@ -1077,7 +1075,7 @@ export function PayoutsRoiView({
                           min={0}
                           value={evalInput}
                           onChange={(e) => setEvalInput(e.target.value)}
-                          className="ml-1 h-7 w-16 rounded-lg border border-line bg-white/[0.05] px-1.5 text-right text-[12px] text-ink outline-none focus:border-gold in-[data-theme='light']:bg-black/[0.04]"
+                          className="ml-1 h-7 w-16 rounded-lg border border-line bg-[var(--inset-bg)] px-1.5 text-right text-[12px] text-ink outline-none focus:border-gold"
                         />
                       </label>
                       <label className="text-[11px] text-faint">
@@ -1087,7 +1085,7 @@ export function PayoutsRoiView({
                           min={0}
                           value={actInput}
                           onChange={(e) => setActInput(e.target.value)}
-                          className="ml-1 h-7 w-14 rounded-lg border border-line bg-white/[0.05] px-1.5 text-right text-[12px] text-ink outline-none focus:border-gold in-[data-theme='light']:bg-black/[0.04]"
+                          className="ml-1 h-7 w-14 rounded-lg border border-line bg-[var(--inset-bg)] px-1.5 text-right text-[12px] text-ink outline-none focus:border-gold"
                         />
                       </label>
                       <label className="text-[11px] text-faint">
@@ -1097,7 +1095,7 @@ export function PayoutsRoiView({
                           min={0}
                           value={resetsInput}
                           onChange={(e) => setResetsInput(e.target.value)}
-                          className="ml-1 h-7 w-12 rounded-lg border border-line bg-white/[0.05] px-1.5 text-right text-[12px] text-ink outline-none focus:border-gold in-[data-theme='light']:bg-black/[0.04]"
+                          className="ml-1 h-7 w-12 rounded-lg border border-line bg-[var(--inset-bg)] px-1.5 text-right text-[12px] text-ink outline-none focus:border-gold"
                         />
                       </label>
                       <button

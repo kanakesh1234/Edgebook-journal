@@ -46,7 +46,7 @@ function RuleBox({
   subValue?: string;
 }) {
   return (
-    <div className="rounded-[14px] border border-line-soft bg-white/[0.03] p-3.5 in-[data-theme='light']:bg-black/[0.03]">
+    <div className="rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] p-3.5">
       <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-faint">
         {label}
       </span>
@@ -289,7 +289,7 @@ export function FundedPayoutPanel({
 
     return (
       <div className="space-y-4">
-        <section className="rounded-[28px] border border-white/[0.08] bg-[#141416]/90 p-6 shadow-[0_24px_64px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl sm:p-8">
+        <section className="rounded-[28px] border border-line bg-[var(--card-panel-bg)] p-6 shadow-[var(--shadow-lift)] backdrop-blur-xl dark:border-white/[0.08] dark:shadow-[0_24px_64px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-8">
           <div className="flex items-center justify-between gap-3">
             <span className="text-[12.5px] font-medium text-muted">
               {[propRules.firmName, propRules.planName, propRules.sizeLabel].filter(Boolean).join(" · ")}
@@ -309,7 +309,7 @@ export function FundedPayoutPanel({
             </p>
           </div>
 
-          <div className="mt-7 grid grid-cols-2 gap-4 border-t border-white/[0.07] pt-6">
+          <div className="mt-7 grid grid-cols-2 gap-4 border-t border-line-soft pt-6 dark:border-white/[0.07]">
             <div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
                 <SparkleIcon className="h-3.5 w-3.5 text-gold" />
@@ -321,7 +321,7 @@ export function FundedPayoutPanel({
             </div>
             <div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-                <ShieldIcon className="h-3.5 w-3.5 text-emerald-400" />
+                <ShieldIcon className="h-3.5 w-3.5 text-[var(--tone-emerald)]" />
                 Drawdown floor
               </span>
               <p className="mt-1.5 text-[22px] font-semibold tracking-[-0.02em] text-ink tabular-nums">
@@ -342,14 +342,14 @@ export function FundedPayoutPanel({
                   "inline-flex h-11 items-center gap-2 rounded-full px-6 text-[13.5px] font-semibold transition",
                   eligible
                     ? "bg-gold text-[#111] shadow-[0_8px_24px_rgba(226,184,102,0.28)] hover:brightness-105"
-                    : "cursor-not-allowed border border-white/[0.08] bg-white/[0.05] text-faint",
+                    : "cursor-not-allowed border border-line bg-[var(--inset-bg)] text-muted dark:border-white/[0.08] dark:bg-white/[0.05] dark:text-faint",
                 )}
               >
                 {!eligible && <LockIcon className="h-3.5 w-3.5" />}
                 Request payout
               </motion.button>
               {!eligible && (
-                <p className="text-[12.5px] text-rose-300/90">{lockReason}</p>
+                <p className="text-[12.5px] text-[var(--tone-rose)]">{lockReason}</p>
               )}
             </div>
 
@@ -401,7 +401,7 @@ export function FundedPayoutPanel({
 
   return (
     <div className="space-y-4">
-      <section className="rounded-[28px] border border-white/[0.08] bg-[#141416]/90 p-6 shadow-[0_24px_64px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl sm:p-8">
+      <section className="rounded-[28px] border border-line bg-[var(--card-panel-bg)] p-6 shadow-[var(--shadow-lift)] backdrop-blur-xl dark:border-white/[0.08] dark:shadow-[0_24px_64px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-8">
         <div className="flex items-center justify-between gap-3">
           <span className="text-[12.5px] font-medium text-muted">
             {[propRules.firmName, propRules.planName, propRules.sizeLabel].filter(Boolean).join(" · ")}
@@ -423,7 +423,7 @@ export function FundedPayoutPanel({
         </div>
 
         {/* Available to withdraw & Drawdown floor */}
-        <div className="mt-7 grid grid-cols-2 gap-4 border-t border-white/[0.07] pt-6">
+        <div className="mt-7 grid grid-cols-2 gap-4 border-t border-line-soft pt-6 dark:border-white/[0.07]">
           <div>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
               <SparkleIcon className="h-3.5 w-3.5 text-gold" />
@@ -435,7 +435,7 @@ export function FundedPayoutPanel({
           </div>
           <div>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-              <ShieldIcon className="h-3.5 w-3.5 text-emerald-400" />
+              <ShieldIcon className="h-3.5 w-3.5 text-[var(--tone-emerald)]" />
               Drawdown floor
             </span>
             <p className="mt-1.5 text-[22px] font-semibold tracking-[-0.02em] text-ink tabular-nums">
@@ -457,14 +457,14 @@ export function FundedPayoutPanel({
                 "inline-flex h-11 items-center gap-2 rounded-full px-6 text-[13.5px] font-semibold transition",
                 eligible
                   ? "bg-gold text-[#111] shadow-[0_8px_24px_rgba(226,184,102,0.28)] hover:brightness-105"
-                  : "cursor-not-allowed border border-white/[0.08] bg-white/[0.05] text-faint",
+                  : "cursor-not-allowed border border-line bg-[var(--inset-bg)] text-muted dark:border-white/[0.08] dark:bg-white/[0.05] dark:text-faint",
               )}
             >
               {!eligible && <LockIcon className="h-3.5 w-3.5" />}
               Request payout
             </motion.button>
             {!eligible && (
-              <p className="text-[12.5px] text-rose-300/90">{lockReason}</p>
+              <p className="text-[12.5px] text-[var(--tone-rose)]">{lockReason}</p>
             )}
           </div>
 
@@ -519,7 +519,7 @@ function HistoryDrawer({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -6 }}
       transition={{ type: "spring", stiffness: 420, damping: 32 }}
-      className="rounded-[24px] border border-white/[0.07] bg-[#141416]/85 p-5 shadow-[0_16px_40px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-6"
+      className="rounded-[24px] border border-line bg-[var(--card-panel-bg)] p-5 shadow-[var(--shadow-rest)] backdrop-blur-xl dark:border-white/[0.07] dark:shadow-[0_16px_40px_rgba(0,0,0,0.35)] sm:p-6"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11.5px] font-semibold uppercase tracking-[0.08em] text-faint">
@@ -530,7 +530,7 @@ function HistoryDrawer({
       {empty ? (
         <p className="mt-4 text-[13px] text-faint">No payouts yet.</p>
       ) : (
-        <ul className="mt-3 divide-y divide-white/[0.06]">
+        <ul className="mt-3 divide-y divide-line-soft dark:divide-white/[0.06]">
           {simRequests.map((r) => {
             const stDef = firmSimConfig?.statuses[r.currentStatusIndex];
             const remMs =

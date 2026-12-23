@@ -324,7 +324,7 @@ function EdgeRadarChart({
             }}
             exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.14, ease: IOS_EASE } }}
             transition={reduce ? { duration: 0 } : BEACON_SPRING}
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full border border-gold/35 bg-raised/90 px-2.5 py-1 shadow-[0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-md in-[data-theme='light']:shadow-[0_6px_18px_rgba(0,0,0,0.08)]"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full border border-gold/35 bg-raised/90 px-2.5 py-1 shadow-[0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-md in-[[data-theme='light']]:shadow-[0_6px_18px_rgba(0,0,0,0.08)]"
           >
             <div className="flex items-center gap-1.5 text-[11px] leading-none">
               <span className="num font-semibold text-ink">
@@ -538,7 +538,7 @@ export function EdgeScoreCard({
                     compact ? "px-3.5 py-2.5" : "px-4 py-3.5 gap-2",
                     isActive
                       ? "border-gold/45 bg-gold/[0.08] -translate-y-[1px]"
-                      : "border-line-soft bg-white/[0.02] hover:border-line in-[data-theme='light']:bg-black/[0.02]",
+                      : "border-line-soft bg-white/[0.02] hover:border-line in-[[data-theme='light']]:bg-black/[0.02]",
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -577,7 +577,7 @@ export function EdgeScoreCard({
           </div>
 
           {/* Quiet 1-line Inspector Bar */}
-          <div className="flex min-h-[36px] flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line-soft bg-white/[0.02] px-3.5 py-2 text-[12px] in-[data-theme='light']:bg-black/[0.02]">
+          <div className="flex min-h-[36px] flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line-soft bg-white/[0.02] px-3.5 py-2 text-[12px] in-[[data-theme='light']]:bg-black/[0.02]">
             {activeMetric ? (
               <>
                 <span className="num font-medium text-ink">

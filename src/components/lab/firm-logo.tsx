@@ -69,7 +69,7 @@ export function FirmLogo({
   return (
     <span
       className={cn(
-        "relative grid shrink-0 place-items-center overflow-hidden border border-line bg-raised font-mono font-semibold tracking-tight text-ink select-none",
+        "relative grid shrink-0 place-items-center overflow-hidden border border-line bg-raised font-mono font-semibold tracking-tight text-ink select-none ring-1 ring-inset ring-black/[0.12] dark:ring-white/[0.08]",
         SIZE_STYLES[size],
         className,
       )}

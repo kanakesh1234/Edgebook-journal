@@ -2,7 +2,13 @@
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
-import type { PlaybackSpeed } from "@/lib/backtesting/engine/clock";
+import {
+  PLAYBACK_SPEED_PRESETS,
+  formatSpeedBadge,
+  isSameSpeed,
+  isSecondsSpeed,
+  type PlaybackSpeed,
+} from "@/lib/backtesting/engine/clock";
 import { I } from "./tv-icons";
 import { focusFirstItem, onMenuKeyDown, useOutside } from "./tv-ui";
 import { useDraggable } from "./use-draggable";
@@ -15,35 +21,28 @@ const FORMATION: Array<{ id: FormationMode; label: string; hint: string }> = [
   { id: "off", label: "Instant", hint: "no animation" },
 ];
 
-const SPEEDS: PlaybackSpeed[] = [0.25, 0.5, 1, 2, 5, 10];
+const SECONDS_PRESETS = PLAYBACK_SPEED_PRESETS.filter((p) => p.group === "seconds");
+const FAST_PRESETS = PLAYBACK_SPEED_PRESETS.filter((p) => p.group === "fast");
 
-const nyTimeFmt = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/New_York",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-
-function formatNyClock(epochSec: number): string {
-  if (!Number.isFinite(epochSec) || epochSec <= 0) return "--:-- NY";
-  return `${nyTimeFmt.format(new Date(epochSec * 1000))} NY`;
-}
-
-/** Slim floating replay bar (~40px): step back, play/pause, step forward, speed, New York time. */
+/** Slim draggable floating replay bar (~40px): step back, play/pause, step forward, speed. */
 export default function ReplayToolbar({ shifted }: { shifted: boolean; onClose?: () => void }) {
   const playing = useBacktest((s) => s.playing);
   const speed = useBacktest((s) => s.speed);
   const status = useBacktest((s) => s.status);
+  const activeInstrument = useBacktest((s) => s.activeInstrument);
   const currentTime = useBacktest((s) => s.currentTime);
+  const intrabar1sStatus = useBacktest((s) => s.intrabar1sStatus);
   const fundedContinuation = useBacktest((s) => s.fundedContinuation);
   const setPlaying = useBacktest((s) => s.setPlaying);
   const setSpeed = useBacktest((s) => s.setSpeed);
   const advanceClock = useBacktest((s) => s.advanceClock);
   const stepBack = useBacktest((s) => s.stepBack);
+  const ensureIntrabar1s = useBacktest((s) => s.ensureIntrabar1s);
 
   const formation = useFormationMode();
   const mobile = useMobileUI();
   const [speedOpen, setSpeedOpen] = useState(false);
+  const [menuUp, setMenuUp] = useState(false);
   const speedRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -54,12 +53,41 @@ export default function ReplayToolbar({ shifted }: { shifted: boolean; onClose?:
   const closeSpeed = useCallback(() => setSpeedOpen(false), []);
   useOutside(speedRef, speedOpen && !mobile, closeSpeed);
 
-  const { ref: barRef, surfaceProps } = useDraggable("replay", { fullViewport: true });
+  const { ref: barRef, gripProps, surfaceProps } = useDraggable("replay", { fullViewport: true });
   const finished =
     status === "completed" ||
     status === "breached" ||
     status === "failed" ||
     (status === "passed" && !fundedContinuation);
+
+  const secondsMode = isSecondsSpeed(speed);
+  const dayKey = activeInstrument && currentTime > 0
+    ? `${activeInstrument}:${Math.floor(currentTime / 86400) * 86400}`
+    : "";
+  const sub1sState = dayKey ? intrabar1sStatus[dayKey] : undefined;
+
+  const selectSpeed = useCallback((nextSpeed: PlaybackSpeed) => {
+    setSpeed(nextSpeed);
+    setSpeedOpen(false);
+    if (isSecondsSpeed(nextSpeed) && activeInstrument && currentTime > 0) {
+      void ensureIntrabar1s(activeInstrument, currentTime);
+    }
+  }, [setSpeed, ensureIntrabar1s, activeInstrument, currentTime]);
+
+  const toggleSpeed = useCallback(() => {
+    setSpeedOpen((open) => {
+      const next = !open;
+      if (next && barRef.current) {
+        const rect = barRef.current.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom - 12;
+        const spaceAbove = rect.top - 12;
+        setMenuUp(spaceBelow < 460 && spaceAbove > spaceBelow);
+      }
+      return next;
+    });
+  }, [barRef]);
+
+  const speedBadge = formatSpeedBadge(speed);
 
   return (
     <div
@@ -69,6 +97,12 @@ export default function ReplayToolbar({ shifted }: { shifted: boolean; onClose?:
       className={`tv-replay tv-replay-slim${shifted ? " is-shifted" : ""}`}
       {...surfaceProps}
     >
+      <span
+        className="tv-grip"
+        title="Drag to move · double-click to reset"
+        {...gripProps}
+      />
+
       <button
         type="button"
         className="tv-tbtn"
@@ -114,15 +148,15 @@ export default function ReplayToolbar({ shifted }: { shifted: boolean; onClose?:
         <button
           type="button"
           className="tv-tbtn tv-speed ej-num"
-          data-tip="Replay speed (↑ / ↓)"
-          title="Replay speed (↑ / ↓)"
-          aria-label={`Replay speed ${speed}x`}
+          data-tip="Replay speed"
+          title="Replay speed"
+          aria-label={`Replay speed ${speedBadge}`}
           aria-haspopup="menu"
           aria-expanded={speedOpen}
           style={{ touchAction: "manipulation" }}
-          onClick={() => setSpeedOpen((o) => !o)}
+          onClick={toggleSpeed}
         >
-          {speed}x
+          {speedBadge}
         </button>
 
         {!mobile && speedOpen && (
@@ -131,29 +165,61 @@ export default function ReplayToolbar({ shifted }: { shifted: boolean; onClose?:
             className="tv-menu"
             role="menu"
             aria-label="Replay speed"
-            style={{ top: "calc(100% + 8px)", bottom: "auto", minWidth: 210 }}
+            style={
+              menuUp
+                ? { bottom: "calc(100% + 8px)", top: "auto", minWidth: 224, maxHeight: "min(480px, calc(100vh - 96px))", overflowY: "auto" }
+                : { top: "calc(100% + 8px)", bottom: "auto", minWidth: 224, maxHeight: "min(480px, calc(100vh - 96px))", overflowY: "auto" }
+            }
             onKeyDown={(e) => onMenuKeyDown(e, menuRef.current, () => setSpeedOpen(false))}
           >
-            <div className="tv-menu-head">Speed</div>
-            {SPEEDS.map((s) => (
-              <button
-                key={s}
-                type="button"
-                role="menuitemradio"
-                aria-checked={s === speed}
-                className={`tv-menu-item${s === speed ? " is-active" : ""}`}
-                onClick={() => {
-                  setSpeed(s);
-                  setSpeedOpen(false);
-                }}
-              >
-                <span className="ej-num">{s}x</span>
-                <span className="ej-trail">
-                  {s === 1 && <kbd>1 bar/s</kbd>}
-                  {s === speed && <I name="check" size={15} />}
+            <div className="tv-menu-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span>Real-time &amp; seconds</span>
+              {secondsMode && sub1sState && (
+                <span style={{ fontSize: 10, opacity: 0.72, fontWeight: 500, textTransform: "none", letterSpacing: 0 }}>
+                  {sub1sState === "ready" ? "1s data" : sub1sState === "loading" ? "Loading 1s…" : "Simulated"}
                 </span>
-              </button>
-            ))}
+              )}
+            </div>
+            {SECONDS_PRESETS.map((p) => {
+              const active = isSameSpeed(p.value, speed);
+              return (
+                <button
+                  key={p.badge}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  className={`tv-menu-item${active ? " is-active" : ""}`}
+                  onClick={() => selectSpeed(p.value)}
+                >
+                  <span className="ej-num">{p.label}</span>
+                  <span className="ej-trail">
+                    <kbd>{p.hint}</kbd>
+                    {active && <I name="check" size={15} />}
+                  </span>
+                </button>
+              );
+            })}
+            <div className="tv-menu-sep" />
+            <div className="tv-menu-head">Fast</div>
+            {FAST_PRESETS.map((p) => {
+              const active = isSameSpeed(p.value, speed);
+              return (
+                <button
+                  key={p.badge}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  className={`tv-menu-item${active ? " is-active" : ""}`}
+                  onClick={() => selectSpeed(p.value)}
+                >
+                  <span className="ej-num">{p.label}</span>
+                  <span className="ej-trail">
+                    <kbd>{p.hint}</kbd>
+                    {active && <I name="check" size={15} />}
+                  </span>
+                </button>
+              );
+            })}
             <div className="tv-menu-sep" />
             <div className="tv-menu-head">Candle formation</div>
             {FORMATION.map((f) => (
@@ -178,40 +244,30 @@ export default function ReplayToolbar({ shifted }: { shifted: boolean; onClose?:
         {mobile && (
           <MobileSheet open={speedOpen} onClose={() => setSpeedOpen(false)} title="Replay speed">
             <div role="menu">
-              {SPEEDS.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={s === speed}
-                  className={`ej-sheet-row${s === speed ? " is-on" : ""}`}
-                  style={{ touchAction: "manipulation" }}
-                  onClick={() => {
-                    setSpeed(s);
-                    setSpeedOpen(false);
-                  }}
-                >
-                  <span className="ej-num" style={{ flex: 1 }}>
-                    {s}x
-                  </span>
-                  {s === speed && <I name="check" size={16} />}
-                </button>
-              ))}
+              {PLAYBACK_SPEED_PRESETS.map((p) => {
+                const active = isSameSpeed(p.value, speed);
+                return (
+                  <button
+                    key={p.badge}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    className={`ej-sheet-row${active ? " is-on" : ""}`}
+                    style={{ touchAction: "manipulation" }}
+                    onClick={() => selectSpeed(p.value)}
+                  >
+                    <span className="ej-num" style={{ flex: 1 }}>
+                      {p.label}
+                    </span>
+                    <span style={{ fontSize: 12, opacity: 0.6, marginRight: 8 }}>{p.hint}</span>
+                    {active && <I name="check" size={16} />}
+                  </button>
+                );
+              })}
             </div>
           </MobileSheet>
         )}
       </div>
-
-      <i className="tv-sep" />
-
-      <span
-        className="tv-replay-time ej-num"
-        data-tip="Current New York time"
-        title="Current New York time (America/New_York)"
-        aria-label={`New York time ${formatNyClock(currentTime)}`}
-      >
-        {formatNyClock(currentTime)}
-      </span>
     </div>
   );
 }
