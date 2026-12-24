@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
@@ -8,10 +8,38 @@ import { useBacktest } from "@/lib/backtesting/store";
 import { useApp } from "@/lib/store";
 import { scopeToPrimary } from "@/lib/challenges";
 import { computeEdgeScore, type EdgeScoreTradeLike } from "@/lib/edge-score";
-import { EdgeScoreCard, EdgeScoreMiniPill } from "@/components/analytics/edge-score-card";
-import { drawdownTypeLabel, resolvePropMetaFromConfig } from "@/lib/backtesting/prop-challenge";
+import { EdgeScoreCard } from "@/components/analytics/edge-score-card";
+import { isSessionFailed } from "@/lib/backtesting/engine/breach";
+import { resolvePropMetaFromConfig } from "@/lib/backtesting/prop-challenge";
+import { getFirmPayoutConfig } from "@/lib/backtesting/payout-simulator/configs";
+import {
+  computeSessionTradeMetrics,
+  evaluateSessionEligibility,
+} from "@/lib/backtesting/payout-simulator/session-engine";
+import { advanceAllRequestsByTimestamp } from "@/lib/backtesting/payout-simulator/lifecycle";
+import {
+  getActiveOrPaidCount,
+  getDeductedGross,
+  hasSimulatedFloorLock,
+  loadSessionRequests,
+} from "@/lib/backtesting/payout-simulator/storage";
+import type { SessionPayoutRequest } from "@/lib/backtesting/payout-simulator/types";
 import { FirmLogo } from "@/components/lab/firm-logo";
-import { FundedPayoutPanel } from "@/components/backtesting/funded-payout-panel";
+import {
+  InsightChip,
+  InsightHeroCard,
+  InsightIconCircle,
+  InsightSectionCard,
+  InsightSectionHeader,
+  IconWrap,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  Trophy,
+  Zap,
+  Flame,
+  type InsightTone,
+} from "@/components/backtesting/backtesting-insights";
 import { btn, btnPrimary } from "@/components/lab/lab-ui";
 import { presetById } from "@/lib/prop-presets";
 import { formatMoney } from "@/lib/format";
@@ -31,79 +59,101 @@ function simTradesToEdgeInput(trades: SimTrade[]): EdgeScoreTradeLike[] {
 }
 
 type PropRailTab = "evaluation" | "funded";
-type PersonalRailTab = "performance" | "trades";
 
-function StatBox({
-  label,
-  value,
-  sub,
-  tone = "neutral",
-}: {
-  label: string;
-  value: string;
-  sub?: string;
-  tone?: "neutral" | "good" | "bad" | "gold";
-}) {
-  return (
-    <div className="rounded-[14px] border border-line-soft bg-white/[0.03] p-3.5 in-[[data-theme='light']]:bg-black/[0.03]">
-      <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-faint">
-        {label}
-      </span>
-      <p
-        className={cn(
-          "mt-1 text-[16px] font-semibold leading-snug tabular-nums",
-          tone === "good"
-            ? "text-profit"
-            : tone === "bad"
-              ? "text-loss"
-              : tone === "gold"
-                ? "text-gold"
-                : "text-ink",
-        )}
-      >
-        {value}
-      </p>
-      {sub && <p className="mt-0.5 text-[11.5px] text-muted">{sub}</p>}
-    </div>
-  );
+/* ---------- Small inline icons ---------- */
+
+const ArrowUpIcon = ({ className }: { className?: string }) => (
+  <IconWrap className={className}>
+    <path d="M12 19V5" />
+    <path d="m5 12 7-7 7 7" />
+  </IconWrap>
+);
+
+const ArrowDownIcon = ({ className }: { className?: string }) => (
+  <IconWrap className={className}>
+    <path d="M12 5v14" />
+    <path d="m19 12-7 7-7-7" />
+  </IconWrap>
+);
+
+const CheckMark = ({ className }: { className?: string }) => (
+  <IconWrap className={className}>
+    <path d="M20 6 9 17l-5-5" />
+  </IconWrap>
+);
+
+const CrossMark = ({ className }: { className?: string }) => (
+  <IconWrap className={className}>
+    <path d="M18 6 6 18" />
+    <path d="m6 6 12 12" />
+  </IconWrap>
+);
+
+const WalletIcon = ({ className }: { className?: string }) => (
+  <IconWrap className={className}>
+    <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />
+    <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+  </IconWrap>
+);
+
+const ActivityIcon = ({ className }: { className?: string }) => (
+  <IconWrap className={className}>
+    <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+  </IconWrap>
+);
+
+const AlertCircleIcon = ({ className }: { className?: string }) => (
+  <IconWrap className={className}>
+    <circle cx="12" cy="12" r="10" />
+    <line x1="12" x2="12" y1="8" y2="12" />
+    <line x1="12" x2="12.01" y1="16" y2="16" />
+  </IconWrap>
+);
+
+/* ---------- Formatters ---------- */
+
+function fmtShortDate(epochSec?: number | null): string {
+  if (!epochSec || !Number.isFinite(epochSec)) return "—";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "America/New_York",
+    }).format(new Date(epochSec * 1000));
+  } catch {
+    return "—";
+  }
 }
 
-function fmtDateRange(start?: string, end?: string): string {
-  if (!start || !end) return "";
-  const f = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  return `${f.format(new Date(start))} – ${f.format(new Date(end))}`;
+function fmtTradeDate(epochSec?: number | null): string {
+  if (!epochSec || !Number.isFinite(epochSec)) return "—";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      timeZone: "America/New_York",
+    }).format(new Date(epochSec * 1000));
+  } catch {
+    return "—";
+  }
+}
+
+function fmtSignedMoney(val: number): string {
+  if (Math.abs(val) < 0.005) return "$0.00";
+  return `${val > 0 ? "+" : "−"}${formatMoney(Math.abs(val))}`;
 }
 
 function summarizeTradeSlice(trades: SimTrade[], startingBalance: number) {
   let netPnl = 0;
-  let grossWins = 0;
-  let grossLosses = 0;
   let wins = 0;
   let losses = 0;
-  let peak = startingBalance;
-  let maxDD = 0;
-  let running = startingBalance;
   for (const t of trades) {
     netPnl += t.netPnl;
-    running += t.netPnl;
-    peak = Math.max(peak, running);
-    maxDD = Math.max(maxDD, peak - running);
-    if (t.netPnl > 0) {
-      wins++;
-      grossWins += t.grossPnl;
-    } else {
-      losses++;
-      grossLosses += Math.abs(t.grossPnl);
-    }
+    if (t.netPnl > 0) wins++;
+    else losses++;
   }
   const winRate = trades.length > 0 ? wins / trades.length : 0;
-  const profitFactor =
-    grossLosses > 0 ? grossWins / grossLosses : grossWins > 0 ? Infinity : 0;
   return {
     balance: startingBalance + netPnl,
     netPnl,
@@ -111,81 +161,327 @@ function summarizeTradeSlice(trades: SimTrade[], startingBalance: number) {
     wins,
     losses,
     totalTrades: trades.length,
-    maxDrawdown: maxDD,
-    profitFactor,
   };
 }
 
-function TradesTable({
+/* ---------- Rings ---------- */
+
+function RoomRing({
+  pct,
+  roomText,
+  floorText,
+  tone,
+}: {
+  pct: number;
+  roomText: string;
+  floorText: string;
+  tone: "gold" | "warn" | "loss";
+}) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  const size = 112;
+  const stroke = 8;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const offset = c - (clamped / 100) * c;
+  const strokeColor =
+    tone === "loss"
+      ? "var(--tone-rose)"
+      : tone === "warn"
+        ? "var(--tone-amber)"
+        : "var(--gold, #D8B36A)";
+
+  return (
+    <div className="flex flex-col items-center">
+      <div className="relative grid place-items-center" style={{ width: size, height: size }}>
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            fill="none"
+            stroke="var(--track-bg)"
+            strokeWidth={stroke}
+          />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={stroke}
+            strokeLinecap="round"
+            strokeDasharray={c}
+            strokeDashoffset={offset}
+            className="transition-[stroke-dashoffset] duration-500"
+          />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+          <span className="text-[15px] font-semibold tracking-tight text-ink tabular-nums">
+            {roomText}
+          </span>
+          <span className="text-[9.5px] font-medium uppercase tracking-[0.06em] text-faint">
+            room
+          </span>
+        </div>
+      </div>
+      <span className="mt-1.5 text-[11px] font-medium text-muted tabular-nums">{floorText}</span>
+    </div>
+  );
+}
+
+function LockedEdgeRing({ count, minRequired = 5 }: { count: number; minRequired?: number }) {
+  const clamped = Math.max(0, Math.min(minRequired, count));
+  const size = 56;
+  const stroke = 5;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const offset = c - (clamped / minRequired) * c;
+
+  return (
+    <div className="relative grid place-items-center" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="var(--track-bg)"
+          strokeWidth={stroke}
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="var(--gold, #D8B36A)"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+        />
+      </svg>
+      <span className="absolute text-[13px] font-semibold text-ink tabular-nums">
+        {clamped}/{minRequired}
+      </span>
+    </div>
+  );
+}
+
+/* ---------- Tiles ---------- */
+
+function SessionStatTile({
+  icon,
+  iconTone,
+  label,
+  value,
+  sub,
+  valueTone = "neutral",
+  onClick,
+  className,
+}: {
+  icon: ReactNode;
+  iconTone: InsightTone;
+  label: string;
+  value: string;
+  sub?: string;
+  valueTone?: "neutral" | "gold" | "good" | "bad";
+  onClick?: () => void;
+  className?: string;
+}) {
+  const Tag = onClick ? "button" : "div";
+  return (
+    <Tag
+      type={onClick ? "button" : undefined}
+      onClick={onClick}
+      className={cn(
+        "flex h-full flex-col rounded-[20px] border border-line bg-[var(--card-bg)] p-4 text-left shadow-[var(--shadow-rest)] backdrop-blur-xl transition-[transform,border-color,box-shadow] duration-[180ms] hover:-translate-y-0.5 hover:border-gold hover:shadow-[var(--card-shadow-hover)]",
+        onClick && "cursor-pointer",
+        className,
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10.5px] font-medium uppercase tracking-[0.07em] text-faint">
+          {label}
+        </span>
+        <InsightIconCircle tone={iconTone} size="sm">
+          {icon}
+        </InsightIconCircle>
+      </div>
+      <div className="mt-3">
+        <p
+          className={cn(
+            "text-[20px] font-semibold tracking-tight tabular-nums",
+            valueTone === "gold"
+              ? "text-gold"
+              : valueTone === "good"
+                ? "text-profit"
+                : valueTone === "bad"
+                  ? "text-loss"
+                  : "text-ink",
+          )}
+        >
+          {value}
+        </p>
+        {sub && <p className="mt-0.5 text-[11px] text-muted tabular-nums">{sub}</p>}
+      </div>
+    </Tag>
+  );
+}
+
+function RuleStatusTile({
+  icon,
+  iconTone,
+  label,
+  value,
+  ok,
+  className,
+}: {
+  icon: ReactNode;
+  iconTone: InsightTone;
+  label: string;
+  value: string;
+  ok: boolean;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex h-full flex-col justify-between rounded-[18px] border border-[var(--inset-border)] bg-[var(--inset-bg)] p-3.5 transition-[transform,border-color] duration-[180ms] hover:-translate-y-0.5 hover:border-gold",
+        className,
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <InsightIconCircle tone={iconTone} size="sm">
+          {icon}
+        </InsightIconCircle>
+        <span
+          aria-label={ok ? "Rule passed" : "Rule breached"}
+          className={cn(
+            "grid h-5 w-5 shrink-0 place-items-center rounded-full border",
+            ok
+              ? "border-emerald-400/35 bg-emerald-400/12 text-profit"
+              : "border-loss/40 bg-loss/12 text-loss",
+          )}
+        >
+          {ok ? <CheckMark className="h-3 w-3" /> : <CrossMark className="h-3 w-3" />}
+        </span>
+      </div>
+      <div className="mt-2.5">
+        <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-faint">
+          {label}
+        </span>
+        <p className="mt-0.5 truncate text-[14px] font-semibold text-ink tabular-nums">{value}</p>
+      </div>
+    </div>
+  );
+}
+
+function SlimTradesList({
   trades,
-  emptyText,
   onInspectCharts,
 }: {
   trades: SimTrade[];
-  emptyText: string;
   onInspectCharts: () => void;
 }) {
+  const [showAll, setShowAll] = useState(false);
+  const reversed = useMemo(() => [...trades].reverse(), [trades]);
+  const visible = showAll ? reversed : reversed.slice(0, 10);
+
   return (
-    <section className="rounded-[20px] border border-line bg-surface/65 p-5 sm:p-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-[15px] font-semibold tracking-tight text-ink">
-          Trades ({trades.length})
-        </h2>
-        {trades.length > 0 && (
-          <button
-            type="button"
-            onClick={onInspectCharts}
-            className="text-[12.5px] font-medium text-gold hover:underline"
-          >
-            Inspect on charts
-          </button>
+    <div id="session-trades">
+      <InsightSectionCard>
+        <InsightSectionHeader
+          icon={<ActivityIcon className="h-3.5 w-3.5" />}
+          iconTone="blue"
+          title="Trades"
+          right={
+            <div className="flex items-center gap-3">
+              <span>{trades.length}</span>
+              {trades.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onInspectCharts}
+                  className="text-[12px] font-medium text-gold hover:underline"
+                >
+                  Charts
+                </button>
+              )}
+            </div>
+          }
+        />
+
+        {trades.length === 0 ? (
+          <p className="px-1 py-2 text-[13px] text-muted">No closed trades yet.</p>
+        ) : (
+          <div className="space-y-1.5">
+            {visible.map((t) => {
+              const isLong = t.side === "buy";
+              const isWin = t.netPnl >= 0;
+              return (
+                <div
+                  key={t.id || `${t.orderId}-${t.entryTime}`}
+                  className="flex items-center justify-between gap-3 rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3.5 py-2.5 text-[13px] tabular-nums transition-[transform,border-color] duration-[180ms] hover:-translate-y-0.5 hover:border-gold"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      aria-label={isLong ? "Long" : "Short"}
+                      className={cn(
+                        "grid h-6 w-6 shrink-0 place-items-center rounded-full border",
+                        isLong
+                          ? "border-emerald-400/30 bg-emerald-400/12 text-profit"
+                          : "border-loss/35 bg-loss/12 text-loss",
+                      )}
+                    >
+                      {isLong ? (
+                        <ArrowUpIcon className="h-3.5 w-3.5" />
+                      ) : (
+                        <ArrowDownIcon className="h-3.5 w-3.5" />
+                      )}
+                    </span>
+                    <span className="font-semibold text-ink">{t.symbol}</span>
+                    <span className="text-[11.5px] text-faint">×{t.quantity}</span>
+                    <span className="hidden truncate text-[12px] text-muted sm:inline">
+                      {t.entryPrice.toFixed(2)} →{" "}
+                      {t.exitPrice != null ? t.exitPrice.toFixed(2) : "—"}
+                    </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-4">
+                    <span className="text-[11.5px] text-faint">
+                      {fmtTradeDate(t.exitTime ?? t.entryTime)}
+                    </span>
+                    <span
+                      className={cn(
+                        "min-w-[78px] text-right font-semibold",
+                        isWin ? "text-profit" : "text-loss",
+                      )}
+                    >
+                      {fmtSignedMoney(t.netPnl)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+
+            {reversed.length > 10 && (
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => setShowAll((v) => !v)}
+                  className="text-[12px] font-medium text-gold hover:underline"
+                >
+                  {showAll ? "Show less" : `Show all (${reversed.length})`}
+                </button>
+              </div>
+            )}
+          </div>
         )}
-      </div>
-      {trades.length === 0 ? (
-        <p className="mt-3 text-[13px] text-muted">{emptyText}</p>
-      ) : (
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full text-left text-[12.5px] tabular-nums">
-            <thead className="border-b border-line text-[11px] uppercase tracking-[0.06em] text-faint">
-              <tr>
-                <th className="py-2 pr-3 font-medium">Symbol</th>
-                <th className="py-2 pr-3 font-medium">Side</th>
-                <th className="py-2 pr-3 font-medium">Qty</th>
-                <th className="py-2 pr-3 font-medium">Entry</th>
-                <th className="py-2 pr-3 font-medium">Exit</th>
-                <th className="py-2 font-medium text-right">Net P&amp;L</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line-soft">
-              {trades.slice(-50).reverse().map((t) => (
-                <tr key={t.id || `${t.orderId}-${t.entryTime}`}>
-                  <td className="py-2 pr-3 font-medium text-ink">{t.symbol}</td>
-                  <td className={cn("py-2 pr-3", t.side === "buy" ? "text-profit" : "text-loss")}>
-                    {t.side === "buy" ? "Long" : "Short"}
-                  </td>
-                  <td className="py-2 pr-3 text-muted">{t.quantity}</td>
-                  <td className="py-2 pr-3 text-ink">{t.entryPrice.toFixed(2)}</td>
-                  <td className="py-2 pr-3 text-ink">
-                    {t.exitPrice != null ? t.exitPrice.toFixed(2) : "—"}
-                  </td>
-                  <td
-                    className={cn(
-                      "py-2 text-right font-semibold",
-                      t.netPnl >= 0 ? "text-profit" : "text-loss",
-                    )}
-                  >
-                    {t.netPnl >= 0 ? "+" : "−"}
-                    {formatMoney(Math.abs(t.netPnl))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
+      </InsightSectionCard>
+    </div>
   );
 }
+
+/* ---------- Main Page ---------- */
 
 function BacktestDetailInner() {
   const router = useRouter();
@@ -213,10 +509,10 @@ function BacktestDetailInner() {
   }, [rawSettings, allLiveEntries]);
 
   const [propTab, setPropTab] = useState<PropRailTab | null>(null);
-  const [personalTab, setPersonalTab] = useState<PersonalRailTab>("performance");
   const [promoting, setPromoting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [simRequests, setSimRequests] = useState<SessionPayoutRequest[]>([]);
 
   useEffect(() => {
     if (!sessionId) {
@@ -243,13 +539,104 @@ function BacktestDetailInner() {
     };
   }, [sessionId, loadSession]);
 
+  useEffect(() => {
+    if (!storeSessionId) return;
+    const merged = loadSessionRequests(storeSessionId, fundedStage?.payoutRequests);
+    const { requests } = advanceAllRequestsByTimestamp(merged, Date.now());
+    setSimRequests(requests);
+  }, [storeSessionId, fundedStage?.payoutRequests]);
+
   const propMeta = useMemo(() => resolvePropMetaFromConfig(config), [config]);
+
+  const firmSimConfig = useMemo(
+    () => getFirmPayoutConfig(config?.propRules?.firmId),
+    [config?.propRules?.firmId],
+  );
+
+  const isProp = config?.accountType === "prop" && Boolean(propMeta);
+  const isFailed = isSessionFailed(status, account);
+  const isFunded = Boolean(fundedStage?.promoted) || account?.stage === "funded";
+  const isPassed = !isFailed && !isFunded && (status === "passed" || Boolean(account?.passed));
+
+  const deductedGross = useMemo(() => getDeductedGross(simRequests), [simRequests]);
+  const simCount = useMemo(() => getActiveOrPaidCount(simRequests), [simRequests]);
+  const floorLockedBySim = useMemo(
+    () => Boolean(account?.floorLocked) || hasSimulatedFloorLock(simRequests),
+    [account?.floorLocked, simRequests],
+  );
+
+  const promoIdx = fundedStage?.promotedTradeIndex ?? closedTrades.length;
+  const evalTrades = useMemo(
+    () => (isFunded ? closedTrades.slice(0, promoIdx) : closedTrades),
+    [isFunded, closedTrades, promoIdx],
+  );
+  const fundedTrades = useMemo(
+    () => (isFunded ? closedTrades.slice(promoIdx) : []),
+    [isFunded, closedTrades, promoIdx],
+  );
+
+  const resolvedRules = useMemo(() => {
+    if (!firmSimConfig || !config || !config.propRules) return null;
+    const purchaseSplit =
+      config.propRules.payoutPolicy?.profitSplitPct &&
+      config.propRules.payoutPolicy.profitSplitPct > 0
+        ? config.propRules.payoutPolicy.profitSplitPct
+        : null;
+    return firmSimConfig.resolveRules({
+      planName: config.propRules.planName ?? "",
+      sizeLabel:
+        config.propRules.sizeLabel ?? `$${Math.round(config.startingBalance / 1000)}K`,
+      startingBalance: config.startingBalance,
+      maxDrawdown: config.propRules.maxDrawdown ?? 0,
+      purchaseSplitPct: purchaseSplit,
+      payoutCountCompleted: (account?.payouts.length ?? 0) + simCount,
+      floorAlreadyLocked: floorLockedBySim,
+    });
+  }, [firmSimConfig, config, account?.payouts.length, simCount, floorLockedBySim]);
+
+  const simMetrics = useMemo(() => {
+    if (!config || !account || !resolvedRules) return null;
+    const currentMll = floorLockedBySim
+      ? resolvedRules.mllAfterPayout
+      : account.drawdownThreshold ?? resolvedRules.initialMllFloor;
+    const extraWithdrawn = Math.max(0, deductedGross - (account.totalWithdrawnGross ?? 0));
+    return computeSessionTradeMetrics({
+      trades: isFunded ? fundedTrades : evalTrades,
+      startingBalance: config.startingBalance,
+      currentBalance: account.balance,
+      currentEquity: account.equity,
+      currentMllFloor: currentMll,
+      floorLocked: floorLockedBySim,
+      minDayProfitUsd: resolvedRules.minDayProfitUsd,
+      withdrawnGrossSoFar: extraWithdrawn,
+    });
+  }, [
+    config,
+    account,
+    resolvedRules,
+    isFunded,
+    fundedTrades,
+    evalTrades,
+    floorLockedBySim,
+    deductedGross,
+  ]);
+
+  const simEligibility = useMemo(() => {
+    if (!resolvedRules || !simMetrics) return null;
+    return evaluateSessionEligibility({
+      rules: resolvedRules,
+      metrics: simMetrics,
+      payoutCountCompleted: (account?.payouts.length ?? 0) + simCount,
+      selectedMethod: firmSimConfig?.methods[0] ?? null,
+      breached: isFailed,
+    });
+  }, [resolvedRules, simMetrics, account?.payouts.length, simCount, firmSimConfig, isFailed]);
 
   if (loading) {
     return (
       <div className="mx-auto max-w-5xl px-4 py-10">
-        <div className="h-9 w-56 animate-pulse rounded-full bg-white/[0.06]" />
-        <div className="mt-6 h-44 animate-pulse rounded-[20px] bg-white/[0.04]" />
+        <div className="h-8 w-48 animate-pulse rounded-full bg-white/[0.06]" />
+        <div className="mt-5 h-44 animate-pulse rounded-[24px] bg-white/[0.04]" />
       </div>
     );
   }
@@ -258,9 +645,6 @@ function BacktestDetailInner() {
     return (
       <div className="mx-auto max-w-xl px-4 py-16 text-center">
         <h1 className="text-[20px] font-semibold text-ink">Session not found</h1>
-        <p className="mt-2 text-[13.5px] text-muted">
-          This backtest session could not be loaded or may have been deleted.
-        </p>
         <Link href="/backtesting" className={cn(btnPrimary, "mt-6 px-6")}>
           Back to Backtesting
         </Link>
@@ -268,220 +652,265 @@ function BacktestDetailInner() {
     );
   }
 
-  const isProp = config.accountType === "prop" && Boolean(propMeta);
-  const isFailed = status === "failed" || status === "breached" || account.breached;
-  const isFunded = Boolean(fundedStage?.promoted) || account.stage === "funded";
-  const isPassed = !isFailed && !isFunded && (status === "passed" || account.passed);
   const preset = presetById(config.propRules?.presetId);
   const isInstantFunded =
     isFunded &&
-    ((fundedStage?.promotedTradeIndex ?? 0) === 0 &&
-      fundedStage?.promotedAt == null &&
-      preset?.accountKind === "funded");
+    (fundedStage?.promotedTradeIndex ?? 0) === 0 &&
+    fundedStage?.promotedAt == null &&
+    preset?.accountKind === "funded";
 
-  const activePropTab: PropRailTab =
-    isInstantFunded ? "funded" : propTab ?? (isFunded ? "funded" : "evaluation");
+  const activePropTab: PropRailTab = isInstantFunded
+    ? "funded"
+    : propTab ?? (isFunded ? "funded" : "evaluation");
 
   const propRailItems: { id: PropRailTab; label: string }[] = isInstantFunded
-    ? [{ id: "funded", label: "Funded & Payouts" }]
+    ? [{ id: "funded", label: "Funded" }]
     : [
         { id: "evaluation", label: "Evaluation" },
-        { id: "funded", label: "Funded & Payouts" },
+        { id: "funded", label: "Funded" },
       ];
 
-  const personalRailItems: { id: PersonalRailTab; label: string }[] = [
-    { id: "performance", label: "Performance" },
-    { id: "trades", label: `Trades (${closedTrades.length})` },
-  ];
+  const viewingEvalArchive = isProp && isFunded && activePropTab === "evaluation";
+  const activeTrades = isProp
+    ? activePropTab === "funded"
+      ? fundedTrades
+      : evalTrades
+    : closedTrades;
 
-  const stageLabel = isFailed
-    ? "Breached"
-    : isFunded
-      ? "Funded Stage"
-      : isPassed
-        ? "Evaluation Passed"
-        : isProp
-          ? "Evaluation"
-          : "Personal";
+  const evalSummary = viewingEvalArchive
+    ? summarizeTradeSlice(evalTrades, account.startingBalance)
+    : null;
 
-  const stageCls = isFailed
-    ? "border border-loss/30 bg-loss/[0.10] text-loss"
-    : isFunded || isPassed
-      ? "border border-gold/35 bg-gold/[0.12] text-gold"
-      : "border border-line bg-white/[0.05] text-ink in-[[data-theme='light']]:bg-black/[0.05]";
+  const displayBalance = viewingEvalArchive
+    ? evalSummary!.balance
+    : simMetrics && isProp
+      ? simMetrics.balance
+      : account.balance;
 
-  const promoIdx = fundedStage?.promotedTradeIndex ?? closedTrades.length;
-  const evalTrades = isFunded ? closedTrades.slice(0, promoIdx) : closedTrades;
-  const fundedTrades = isFunded ? closedTrades.slice(promoIdx) : [];
+  const displayNetPnl = viewingEvalArchive
+    ? evalSummary!.netPnl
+    : Math.round((displayBalance - account.startingBalance) * 100) / 100;
 
-  const evalEdgeScore = computeEdgeScore(simTradesToEdgeInput(evalTrades), {
+  const displayWinRate = viewingEvalArchive ? evalSummary!.winRate : account.winRate;
+  const displayWins = viewingEvalArchive ? evalSummary!.wins : account.winCount;
+  const displayLosses = viewingEvalArchive ? evalSummary!.losses : account.lossCount;
+  const displayTotalTrades = viewingEvalArchive ? evalSummary!.totalTrades : account.totalTrades;
+
+  const maxDD = config.propRules?.maxDrawdown ?? null;
+  const floor = isProp
+    ? simMetrics
+      ? simMetrics.currentMllFloor
+      : account.drawdownThreshold ?? (maxDD != null ? account.startingBalance - maxDD : null)
+    : null;
+
+  const roomLeft =
+    floor != null ? Math.round((displayBalance - floor) * 100) / 100 : null;
+  const roomPct =
+    roomLeft != null && maxDD && maxDD > 0
+      ? Math.max(0, Math.min(100, (roomLeft / maxDD) * 100))
+      : roomLeft != null && roomLeft > 0
+        ? 100
+        : 0;
+
+  const withdrawable =
+    !isFailed && isProp && isFunded
+      ? simEligibility
+        ? simEligibility.withdrawableGrossMax
+        : Math.max(0, account.payoutEligibility?.withdrawableGrossMax ?? 0)
+      : 0;
+  const canRequestPayout =
+    !isFailed &&
+    isProp &&
+    isFunded &&
+    Boolean(simEligibility?.eligible ?? (account.payoutEligibility?.eligible && withdrawable > 0));
+
+  const edgeScore = computeEdgeScore(simTradesToEdgeInput(activeTrades), {
     startingBalance: account.startingBalance,
   });
-  const fundedEdgeScore = computeEdgeScore(simTradesToEdgeInput(fundedTrades), {
-    startingBalance: account.startingBalance,
-  });
-  const personalEdgeScore = computeEdgeScore(simTradesToEdgeInput(closedTrades), {
-    startingBalance: account.startingBalance,
-  });
-  const compareNote = (replayScore: ReturnType<typeof computeEdgeScore>) =>
-    replayScore.isReliable && liveEdgeScore.isReliable
-      ? `Replay ${Math.round(replayScore.score)} vs Live ${Math.round(liveEdgeScore.score)}`
+  const compareNote =
+    edgeScore.isReliable && liveEdgeScore.isReliable
+      ? `Replay ${Math.round(edgeScore.score)} vs Live ${Math.round(liveEdgeScore.score)}`
       : undefined;
 
-  const evalStats = isFunded
-    ? summarizeTradeSlice(evalTrades, account.startingBalance)
-    : {
-        balance: account.balance,
-        netPnl: account.netPnl,
-        winRate: account.winRate,
-        wins: account.winCount,
-        losses: account.lossCount,
-        totalTrades: account.totalTrades,
-        maxDrawdown: account.maxDrawdown,
-        profitFactor: account.profitFactor,
-      };
+  const breachInfo = account.breachInfo;
+  const breachRuleLabel =
+    breachInfo?.rule ??
+    (breachInfo?.kind === "daily_loss"
+      ? "Daily loss limit"
+      : breachInfo?.kind === "inactivity"
+        ? "Inactivity limit"
+        : "Max drawdown");
+  const breachOneLine = [
+    breachRuleLabel,
+    breachInfo?.price != null ? `@ ${breachInfo.price.toFixed(2)}` : null,
+    fmtShortDate(breachInfo?.time),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const instruments = config.instruments?.length ? config.instruments : [config.instrumentSymbol];
   const openCharts = () => router.push(`/backtesting/session?id=${storeSessionId}`);
+  const scrollToTrades = () => {
+    const el = document.getElementById("session-trades");
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const splitPct =
+    resolvedRules?.traderSplitPct ??
+    config.propRules?.payoutPolicy?.profitSplitPct ??
+    90;
+
+  const stageLabel = isFailed
+    ? "Failed"
+    : isFunded
+      ? "Funded"
+      : isPassed
+        ? "Passed"
+        : isProp
+          ? "Evaluation"
+          : "Personal";
+  const stageTone: InsightTone = isFailed
+    ? "loss"
+    : isFunded || isPassed
+      ? "gold"
+      : "neutral";
+
+  const showFailedHero = isFailed && !viewingEvalArchive;
 
   return (
     <div className="mx-auto max-w-5xl space-y-5 px-4 pb-20 pt-2 sm:px-6">
-      {/* Logical Stage-Based Apple Top Rail (no redundant Overview tab) */}
-      {(isProp && propRailItems.length > 1) || !isProp ? (
+      {/* Stage Rail (only when 2 stages exist) */}
+      {isProp && propRailItems.length > 1 && (
         <div className="apple pt-1">
-          <nav
-            aria-label={isProp ? "Prop account stages" : "Session sections"}
-            className="ap-dock ap-glass no-scrollbar"
-          >
-            {isProp
-              ? propRailItems.map((t) => {
-                  const active = activePropTab === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      aria-current={active ? "page" : undefined}
-                      onClick={() => setPropTab(t.id)}
-                      className={cn(active ? "text-on-gold" : "text-muted hover:text-ink")}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="backtest-stage-rail-pill"
-                          transition={
-                            reduce
-                              ? { duration: 0 }
-                              : { type: "spring", stiffness: 500, damping: 36 }
-                          }
-                          className="ap-thumb"
-                        />
-                      )}
-                      <span className="relative z-10">{t.label}</span>
-                    </button>
-                  );
-                })
-              : personalRailItems.map((t) => {
-                  const active = personalTab === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      aria-current={active ? "page" : undefined}
-                      onClick={() => setPersonalTab(t.id)}
-                      className={cn(active ? "text-on-gold" : "text-muted hover:text-ink")}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="backtest-stage-rail-pill"
-                          transition={
-                            reduce
-                              ? { duration: 0 }
-                              : { type: "spring", stiffness: 500, damping: 36 }
-                          }
-                          className="ap-thumb"
-                        />
-                      )}
-                      <span className="relative z-10">{t.label}</span>
-                    </button>
-                  );
-                })}
+          <nav aria-label="Prop account stages" className="ap-dock ap-glass no-scrollbar">
+            {propRailItems.map((t) => {
+              const active = activePropTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setPropTab(t.id)}
+                  className={cn(active ? "text-on-gold" : "text-muted hover:text-ink")}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="backtest-stage-rail-pill"
+                      transition={
+                        reduce
+                          ? { duration: 0 }
+                          : { type: "spring", stiffness: 500, damping: 36 }
+                      }
+                      className="ap-thumb"
+                    />
+                  )}
+                  <span className="relative z-10">{t.label}</span>
+                </button>
+              );
+            })}
           </nav>
         </div>
-      ) : null}
+      )}
 
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+      {/* Compact Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         <div className="min-w-0">
           <Link
             href="/backtesting"
-            className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-muted transition hover:text-ink"
+            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted transition hover:text-ink"
           >
             <span aria-hidden>←</span>
             Backtesting
           </Link>
-          <div className="mt-2 flex flex-wrap items-center gap-2.5">
+          <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
             {propMeta && <FirmLogo firm={propMeta.firm} fallbackMonogram="PF" size="sm" />}
-            <h1 className="text-[22px] font-semibold tracking-tight text-ink">
+            <h1 className="text-[20px] font-semibold tracking-tight text-ink sm:text-[22px]">
               {config.sessionName || "Untitled Session"}
             </h1>
-            <span className={cn("rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold", stageCls)}>
-              {stageLabel}
-            </span>
+            <InsightChip tone={stageTone}>{stageLabel}</InsightChip>
           </div>
-          <p className="mt-1 text-[13px] text-muted">
+          <p className="mt-0.5 text-[12.5px] text-muted">
             {[
               propMeta
                 ? [propMeta.firmName, propMeta.planName, propMeta.sizeLabel].filter(Boolean).join(" · ")
                 : `Personal · ${formatMoney(account.startingBalance)}`,
               `${instruments.join(" + ")} · ${config.timeframe}`,
-              fmtDateRange(config.periodStartUtc, config.periodEndUtc),
-            ]
-              .filter(Boolean)
-              .join("  •  ")}
+            ].join(" · ")}
           </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {isFailed && (
-            <button type="button" onClick={restartSession} className={btn}>
-              Reset &amp; Retry
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={openCharts}
-            className={cn(isProp && activePropTab === "funded" ? btn : btnPrimary, "px-5")}
-          >
-            {isFunded ? "Open Funded Charts" : "Open Charts"}
-          </button>
         </div>
       </div>
 
-      {/* PROP: Stage 1 — Evaluation */}
-      {isProp && propMeta && activePropTab === "evaluation" && (
-        <div className="space-y-4">
-          {isPassed && (
-            <section className="rounded-[20px] border border-gold/30 bg-gold/[0.06] p-5 sm:p-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <span className="inline-flex items-center gap-2 rounded-full border border-gold/30 bg-gold/[0.12] px-3 py-1 text-[11.5px] font-semibold text-gold">
-                    Evaluation Passed
-                  </span>
-                  <h2 className="mt-2 text-[17px] font-semibold tracking-tight text-ink">
-                    Ready to Promote to {propMeta.firmName} Funded Stage
-                  </h2>
-                  <p className="mt-1 text-[13px] text-muted">
-                    Start your {propMeta.sizeLabel ?? ""} funded account at{" "}
-                    {formatMoney(account.startingBalance)} and track payouts under official rules.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPropTab("funded")}
-                    className={btn}
-                  >
-                    Compare Funded Rules
-                  </button>
+      {/* 1. HERO: Failed (red-bordered) vs Active (gold-bordered with room-to-floor ring) */}
+      {showFailedHero ? (
+        <section className="relative overflow-hidden rounded-[24px] border border-loss/45 bg-loss/[0.06] p-5 shadow-[var(--shadow-rest)] backdrop-blur-2xl sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-5">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2.5">
+                <InsightIconCircle tone="loss" size="md">
+                  <AlertCircleIcon className="h-4 w-4" />
+                </InsightIconCircle>
+                <h2 className="font-display text-[22px] font-semibold tracking-[-0.02em] text-ink sm:text-[24px]">
+                  Challenge failed
+                </h2>
+              </div>
+              <p className="mt-2 text-[13.5px] font-medium text-loss tabular-nums">
+                {breachOneLine}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={restartSession}
+                className={cn(btnPrimary, "h-10 rounded-full px-5")}
+              >
+                Restart
+              </button>
+              <button
+                type="button"
+                onClick={scrollToTrades}
+                className={cn(btn, "h-10 rounded-full px-5 hover:border-gold")}
+              >
+                Review trades
+              </button>
+              <button
+                type="button"
+                onClick={openCharts}
+                className={cn(btn, "h-10 rounded-full px-4 hover:border-gold")}
+              >
+                Charts
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <InsightHeroCard>
+          <div className="flex flex-wrap items-center justify-between gap-6">
+            <div className="min-w-0 flex-1">
+              <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
+                Balance
+              </span>
+              <div className="mt-1.5 flex flex-wrap items-baseline gap-3">
+                <p className="font-display text-[36px] font-semibold leading-none tracking-[-0.03em] text-ink tabular-nums sm:text-[44px]">
+                  {formatMoney(displayBalance)}
+                </p>
+                <InsightChip
+                  tone={displayNetPnl > 0 ? "emerald" : displayNetPnl < 0 ? "loss" : "neutral"}
+                >
+                  {fmtSignedMoney(displayNetPnl)}
+                </InsightChip>
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={openCharts}
+                  className={cn(btnPrimary, "h-10 rounded-full px-5")}
+                >
+                  {isFunded ? "Open Funded Charts" : "Open Charts"}
+                </button>
+
+                {isPassed && (
                   <button
                     type="button"
                     disabled={promoting}
@@ -494,301 +923,193 @@ function BacktestDetailInner() {
                         setPromoting(false);
                       }
                     }}
-                    className={cn(btnPrimary, "h-11 px-6")}
+                    className={cn(btn, "h-10 rounded-full border-gold/40 px-5 text-gold hover:border-gold")}
                   >
                     {promoting ? "Promoting…" : "Promote to Funded"}
                   </button>
-                </div>
-              </div>
-            </section>
-          )}
+                )}
 
-          {!isFunded &&
-            propMeta.rules.profitTarget != null &&
-            propMeta.rules.profitTarget > 0 &&
-            account.netPnl >= propMeta.rules.profitTarget &&
-            account.consistencyViolated && (
-              <section className="rounded-[20px] border border-gold/35 bg-gold/[0.06] p-5 sm:p-6">
-                <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0 flex-1">
-                    <span className="inline-flex items-center gap-2 rounded-full border border-gold/35 bg-gold/[0.12] px-3 py-1 text-[11.5px] font-semibold text-gold">
-                      Target Met · Consistency Required
-                    </span>
-                    <h2 className="mt-2 text-[16.5px] font-semibold tracking-tight text-ink">
-                      {propMeta.rules.consistencyRule?.maxDailyProfitPct}% Consistency Rule Blocking Pass
-                    </h2>
-                    <p className="mt-1 text-[13px] text-muted">
-                      Profit target ({formatMoney(propMeta.rules.profitTarget)}) cleared with{" "}
-                      <b className="text-ink">
-                        +{formatMoney(Math.abs(account.netPnl))}
-                      </b>
-                      , but best day is{" "}
-                      <b className="text-gold">{account.consistencyPct?.toFixed(1)}%</b>.{" "}
-                      {account.consistencyMoreProfitNeeded && account.consistencyMoreProfitNeeded > 0
-                        ? `Earn ${formatMoney(account.consistencyMoreProfitNeeded)} more on separate day(s) to clear Evaluation.`
-                        : "Trade another day to satisfy consistency."}
-                    </p>
-                  </div>
-                  <button type="button" onClick={openCharts} className={cn(btnPrimary, "min-h-[44px] w-full sm:min-h-0 sm:w-auto")}>
-                    Continue on Charts
+                {isProp && isFunded && (
+                  <button
+                    type="button"
+                    disabled={!canRequestPayout}
+                    onClick={() =>
+                      router.push(`/backtesting/payout?id=${encodeURIComponent(storeSessionId)}`)
+                    }
+                    className={cn(
+                      btn,
+                      "h-10 rounded-full px-5",
+                      canRequestPayout
+                        ? "border-gold/40 text-gold hover:border-gold"
+                        : "cursor-not-allowed opacity-55",
+                    )}
+                  >
+                    Request Payout
                   </button>
-                </div>
-              </section>
-            )}
-
-          {isFunded && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-gold/25 bg-gold/[0.05] px-4 py-3 text-[13px]">
-              <span className="text-ink">
-                Evaluation completed — currently active in{" "}
-                <button
-                  type="button"
-                  onClick={() => setPropTab("funded")}
-                  className="font-semibold text-gold underline-offset-2 hover:underline"
-                >
-                  Funded &amp; Payouts
-                </button>
-                .
-              </span>
-            </div>
-          )}
-
-          {/* Evaluation KPIs & Rules */}
-          <section className="rounded-[20px] border border-line bg-surface/65 p-5 sm:p-6">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-                Evaluation summary
-              </p>
-              <EdgeScoreMiniPill
-                score={evalEdgeScore.score}
-                tier={evalEdgeScore.tier}
-                tradeCount={evalEdgeScore.tradeCount}
-                isReliable={evalEdgeScore.isReliable}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-              <StatBox
-                label="Balance"
-                value={formatMoney(evalStats.balance)}
-                sub={`Start ${formatMoney(account.startingBalance)}`}
-              />
-              <StatBox
-                label="Eval Net P&L"
-                value={`${evalStats.netPnl >= 0 ? "+" : "−"}${formatMoney(Math.abs(evalStats.netPnl))}`}
-                tone={evalStats.netPnl > 0 ? "good" : evalStats.netPnl < 0 ? "bad" : "neutral"}
-              />
-              <StatBox
-                label="Win Rate"
-                value={`${Math.round(evalStats.winRate * 100)}%`}
-                sub={`${evalStats.wins}W / ${evalStats.losses}L`}
-              />
-              <StatBox
-                label="Trades"
-                value={String(evalStats.totalTrades)}
-                sub={
-                  !isFunded
-                    ? `${account.tradingDays} trading day${account.tradingDays === 1 ? "" : "s"}`
-                    : "Evaluation record"
-                }
-              />
-              <StatBox
-                label="Max Drawdown"
-                value={formatMoney(evalStats.maxDrawdown)}
-                sub={
-                  !isFunded && account.drawdownRemaining != null
-                    ? `${formatMoney(account.drawdownRemaining)} left`
-                    : undefined
-                }
-              />
-              <StatBox
-                label="Profit Factor"
-                value={
-                  Number.isFinite(evalStats.profitFactor)
-                    ? evalStats.profitFactor.toFixed(2)
-                    : evalStats.wins > 0
-                      ? "∞"
-                      : "0.00"
-                }
-              />
-            </div>
-
-            {!isFunded && (
-              <div className="mt-5">
-                <p className="mb-2.5 text-[11px] font-medium uppercase tracking-[0.06em] text-faint">
-                  Evaluation Rules
-                </p>
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  {propMeta.rules.profitTarget != null && propMeta.rules.profitTarget > 0 && (
-                    <StatBox
-                      label="Profit Target"
-                      value={formatMoney(propMeta.rules.profitTarget)}
-                      sub={
-                        account.targetProgressPct != null
-                          ? `${Math.min(100, Math.round(account.targetProgressPct))}% reached`
-                          : undefined
-                      }
-                    />
-                  )}
-                  <StatBox
-                    label="Max Drawdown"
-                    value={formatMoney(propMeta.rules.maxDrawdown)}
-                    sub={drawdownTypeLabel(propMeta.rules)}
-                  />
-                  <StatBox
-                    label="Daily Loss Limit"
-                    value={
-                      propMeta.rules.dailyLossLimit && propMeta.rules.dailyLossLimit > 0
-                        ? formatMoney(propMeta.rules.dailyLossLimit)
-                        : "None"
-                    }
-                    sub={
-                      propMeta.rules.dailyLossLimit
-                        ? propMeta.rules.dailyLossMode === "hard"
-                          ? "Hard breach"
-                          : "Soft pause"
-                        : undefined
-                    }
-                  />
-                  <StatBox
-                    label="Consistency"
-                    value={
-                      propMeta.rules.consistencyRule?.enabled
-                        ? `${propMeta.rules.consistencyRule.maxDailyProfitPct}%`
-                        : "None"
-                    }
-                    sub={
-                      account.consistencyPct != null
-                        ? `Current ${account.consistencyPct.toFixed(1)}%`
-                        : undefined
-                    }
-                  />
-                  <StatBox
-                    label="Max Contracts"
-                    value={
-                      propMeta.rules.maxContractsRaw ??
-                      (propMeta.rules.maxContracts ? String(propMeta.rules.maxContracts) : "Unlimited")
-                    }
-                  />
-                </div>
+                )}
               </div>
-            )}
-          </section>
-
-          <EdgeScoreCard
-            compact
-            requireReliable
-            eyebrow="Replay quality"
-            title="Replay Edge Score"
-            subtitle={compareNote(evalEdgeScore)}
-            result={evalEdgeScore}
-            surfaceClassName="rounded-[20px] border border-line bg-surface/65"
-          />
-
-          <TradesTable
-            trades={evalTrades}
-            emptyText={
-              !isFunded && account.totalTrades > 0
-                ? `${account.totalTrades} trade recorded in account summary.`
-                : "No closed evaluation trades yet. Open charts to start trading."
-            }
-            onInspectCharts={openCharts}
-          />
-        </div>
-      )}
-
-      {/* PROP: Stage 2 — Funded & Payouts */}
-      {isProp && activePropTab === "funded" && (
-        <div className="space-y-4">
-          <FundedPayoutPanel sessionId={storeSessionId} onOpenCharts={openCharts} />
-          {isFunded && (
-            <EdgeScoreCard
-              compact
-              requireReliable
-              eyebrow="Funded replay quality"
-              title="Funded Edge Score"
-              subtitle={compareNote(fundedEdgeScore)}
-              result={fundedEdgeScore}
-              surfaceClassName="rounded-[20px] border border-line bg-surface/65"
-            />
-          )}
-          {isFunded && (
-            <TradesTable
-              trades={fundedTrades}
-              emptyText="No closed funded trades yet. Open Funded Charts to build your buffer and qualifying days."
-              onInspectCharts={openCharts}
-            />
-          )}
-        </div>
-      )}
-
-      {/* PERSONAL: Performance vs Trades */}
-      {!isProp && personalTab === "performance" && (
-        <div className="space-y-4">
-          <section className="rounded-[20px] border border-line bg-surface/65 p-5 sm:p-6">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-                Session summary
-              </p>
-              <EdgeScoreMiniPill
-                score={personalEdgeScore.score}
-                tier={personalEdgeScore.tier}
-                tradeCount={personalEdgeScore.tradeCount}
-                isReliable={personalEdgeScore.isReliable}
-              />
             </div>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-            <StatBox
-              label="Balance"
-              value={formatMoney(account.balance)}
-              sub={`Start ${formatMoney(account.startingBalance)}`}
+
+            {floor != null && roomLeft != null && (
+              <RoomRing
+                pct={roomPct}
+                roomText={roomLeft <= 0 ? "$0" : formatMoney(roomLeft)}
+                floorText={`Floor ${formatMoney(floor)}`}
+                tone={roomLeft <= 0 ? "loss" : roomPct < 25 ? "warn" : "gold"}
+              />
+            )}
+          </div>
+        </InsightHeroCard>
+      )}
+
+      {/* 2. FIVE STAT TILES WITH TINTED ICON CIRCLES */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <SessionStatTile
+          icon={<Trophy className="h-3.5 w-3.5" />}
+          iconTone="gold"
+          label="Profit"
+          value={fmtSignedMoney(displayNetPnl)}
+          valueTone={displayNetPnl > 0 ? "good" : displayNetPnl < 0 ? "bad" : "neutral"}
+        />
+        <SessionStatTile
+          icon={<Target className="h-3.5 w-3.5" />}
+          iconTone="violet"
+          label="Win rate"
+          value={`${Math.round(displayWinRate * 100)}%`}
+          sub={`${displayWins}W / ${displayLosses}L`}
+        />
+        <SessionStatTile
+          icon={<ActivityIcon className="h-3.5 w-3.5" />}
+          iconTone="blue"
+          label="Trades"
+          value={String(displayTotalTrades)}
+          sub={`${account.tradingDays}d`}
+        />
+        <SessionStatTile
+          icon={<ShieldCheck className="h-3.5 w-3.5" />}
+          iconTone="teal"
+          label="Room left"
+          value={
+            roomLeft == null
+              ? "—"
+              : roomLeft <= 0
+                ? "Breached"
+                : formatMoney(roomLeft)
+          }
+          valueTone={roomLeft != null && roomLeft <= 0 ? "bad" : "neutral"}
+          sub={floor != null ? `Floor ${formatMoney(floor)}` : undefined}
+        />
+        <SessionStatTile
+          icon={<WalletIcon className="h-3.5 w-3.5" />}
+          iconTone="gold"
+          label="Withdrawable"
+          value={formatMoney(withdrawable)}
+          valueTone={withdrawable > 0 ? "gold" : "neutral"}
+          className="col-span-2 sm:col-span-1"
+          onClick={
+            canRequestPayout
+              ? () => router.push(`/backtesting/payout?id=${encodeURIComponent(storeSessionId)}`)
+              : undefined
+          }
+        />
+      </div>
+
+      {/* 3. RULES AS SMALL ICON TILES (floor, daily loss, target, max size, split) */}
+      {isProp && propMeta && (
+        <InsightSectionCard>
+          <InsightSectionHeader
+            icon={<ShieldCheck className="h-3.5 w-3.5" />}
+            iconTone="gold"
+            title="Rules"
+          />
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+            <RuleStatusTile
+              icon={<ShieldCheck className="h-3.5 w-3.5" />}
+              iconTone="teal"
+              label="Floor"
+              value={floor != null ? formatMoney(floor) : "—"}
+              ok={!isFailed && (roomLeft == null || roomLeft > 0)}
             />
-            <StatBox
-              label="Net P&L"
-              value={`${account.netPnl >= 0 ? "+" : "−"}${formatMoney(Math.abs(account.netPnl))}`}
-              tone={account.netPnl > 0 ? "good" : account.netPnl < 0 ? "bad" : "neutral"}
-            />
-            <StatBox
-              label="Win Rate"
-              value={`${Math.round(account.winRate * 100)}%`}
-              sub={`${account.winCount}W / ${account.lossCount}L`}
-            />
-            <StatBox
-              label="Trades"
-              value={String(account.totalTrades)}
-              sub={`${account.tradingDays} trading day${account.tradingDays === 1 ? "" : "s"}`}
-            />
-            <StatBox label="Max Drawdown" value={formatMoney(account.maxDrawdown)} />
-            <StatBox
-              label="Profit Factor"
+            <RuleStatusTile
+              icon={<Flame className="h-3.5 w-3.5" />}
+              iconTone="violet"
+              label="Daily loss"
               value={
-                Number.isFinite(account.profitFactor)
-                  ? account.profitFactor.toFixed(2)
-                  : account.winCount > 0
-                    ? "∞"
-                    : "0.00"
+                propMeta.rules.dailyLossLimit && propMeta.rules.dailyLossLimit > 0
+                  ? formatMoney(propMeta.rules.dailyLossLimit)
+                  : "None"
+              }
+              ok={breachInfo?.kind !== "daily_loss" && !account.dailyLossPaused}
+            />
+            <RuleStatusTile
+              icon={<Target className="h-3.5 w-3.5" />}
+              iconTone="gold"
+              label="Target"
+              value={
+                isFunded
+                  ? "Funded"
+                  : propMeta.rules.profitTarget && propMeta.rules.profitTarget > 0
+                    ? formatMoney(propMeta.rules.profitTarget)
+                    : "None"
+              }
+              ok={
+                !isFailed &&
+                (isFunded ||
+                  isPassed ||
+                  !propMeta.rules.profitTarget ||
+                  displayNetPnl >= propMeta.rules.profitTarget)
               }
             />
-            </div>
-          </section>
-
-          <EdgeScoreCard
-            compact
-            requireReliable
-            eyebrow="Replay quality"
-            title="Replay Edge Score"
-            subtitle={compareNote(personalEdgeScore)}
-            result={personalEdgeScore}
-            surfaceClassName="rounded-[20px] border border-line bg-surface/65"
-          />
-        </div>
+            <RuleStatusTile
+              icon={<Zap className="h-3.5 w-3.5" />}
+              iconTone="blue"
+              label="Max size"
+              value={
+                propMeta.rules.maxContractsRaw ??
+                (propMeta.rules.maxContracts ? String(propMeta.rules.maxContracts) : "Unlimited")
+              }
+              ok={
+                !propMeta.rules.maxContracts ||
+                activeTrades.every((t) => t.quantity <= propMeta.rules.maxContracts!)
+              }
+            />
+            <RuleStatusTile
+              icon={<Sparkles className="h-3.5 w-3.5" />}
+              iconTone="gold"
+              label="Split"
+              value={`${splitPct}/${100 - splitPct}`}
+              ok={!isFailed}
+              className="col-span-2 sm:col-span-1"
+            />
+          </div>
+        </InsightSectionCard>
       )}
 
-      {!isProp && personalTab === "trades" && (
-        <TradesTable
-          trades={closedTrades}
-          emptyText="No closed trades yet. Open charts to start trading or continue the replay."
-          onInspectCharts={openCharts}
+      {/* 4. EDGE SCORE (locked = small N/5 ring with NO sentence; reliable = compact card) */}
+      {edgeScore.isReliable ? (
+        <EdgeScoreCard
+          compact
+          requireReliable
+          eyebrow="Replay quality"
+          title="Edge score"
+          subtitle={compareNote}
+          result={edgeScore}
+          surfaceClassName="rounded-[24px] border border-line bg-[var(--card-bg)]"
         />
+      ) : (
+        <InsightSectionCard className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <InsightIconCircle tone="violet">
+              <Sparkles className="h-3.5 w-3.5" />
+            </InsightIconCircle>
+            <h3 className="text-[15px] font-semibold tracking-tight text-ink">Edge score</h3>
+          </div>
+          <LockedEdgeRing count={edgeScore.tradeCount} minRequired={5} />
+        </InsightSectionCard>
       )}
+
+      {/* 5. TRADES AS SLIM ROWS WITH DIRECTION ARROWS */}
+      <SlimTradesList trades={activeTrades} onInspectCharts={openCharts} />
     </div>
   );
 }
@@ -798,7 +1119,7 @@ export default function BacktestDetailPage() {
     <Suspense
       fallback={
         <div className="mx-auto max-w-5xl px-4 py-10">
-          <div className="h-9 w-56 animate-pulse rounded-full bg-white/[0.06]" />
+          <div className="h-8 w-48 animate-pulse rounded-full bg-white/[0.06]" />
         </div>
       }
     >

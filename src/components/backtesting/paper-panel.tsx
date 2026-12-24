@@ -50,6 +50,7 @@ export default function PaperPanel() {
   const currentTime = useBacktest((s) => s.currentTime);
   const closePosition = useBacktest((s) => s.closePositionForSymbol);
   const cancelOrder = useBacktest((s) => s.cancelPendingOrder);
+  const restartSession = useBacktest((s) => s.restartSession);
 
   const [tab, setTab] = useState<Tab>("positions");
   const compactDock = useCompactDock();
@@ -292,6 +293,13 @@ export default function PaperPanel() {
                   <button
                     type="button"
                     className="ej-prop-result-btn"
+                    onClick={() => restartSession()}
+                  >
+                    Restart
+                  </button>
+                  <button
+                    type="button"
+                    className="ej-prop-result-btn"
                     onClick={() => setShowResults(true)}
                   >
                     View result
@@ -476,6 +484,7 @@ export default function PaperPanel() {
                             <button
                               type="button"
                               className="tv-linkbtn"
+                              disabled={isFailed}
                               style={{ touchAction: "manipulation", minHeight: 44, minWidth: 44 }}
                               aria-label={`Close ${p.symbol} position`}
                               onClick={() => closePosition(p.symbol, p.orderId)}
@@ -538,6 +547,7 @@ export default function PaperPanel() {
                             <button
                               type="button"
                               className="tv-linkbtn"
+                              disabled={isFailed}
                               style={{ touchAction: "manipulation", minHeight: 44, minWidth: 44 }}
                               aria-label={`Cancel ${o.symbol} order`}
                               onClick={() => cancelOrder(o.symbol, o.id)}

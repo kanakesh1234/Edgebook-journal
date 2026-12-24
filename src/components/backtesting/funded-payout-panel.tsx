@@ -23,6 +23,7 @@ import {
   saveSessionRequestsBulk,
 } from "@/lib/backtesting/payout-simulator/storage";
 import type { SessionPayoutRequest } from "@/lib/backtesting/payout-simulator/types";
+import { isSessionFailed } from "@/lib/backtesting/engine/breach";
 import { useBacktest } from "@/lib/backtesting/store";
 import {
   buildFundedAccountRulesFromEval,
@@ -189,11 +190,14 @@ export function FundedPayoutPanel({
     });
   }, [firmSimConfig, config, propRules, account?.payouts.length, simCount, floorLockedBySim]);
 
+  const isFailed = isSessionFailed(status, account);
+
   const simMetrics = useMemo(() => {
     if (!config || !account || !resolvedRules) return null;
     const currentMll = floorLockedBySim
       ? resolvedRules.mllAfterPayout
       : account.drawdownThreshold ?? resolvedRules.initialMllFloor;
+    const extraWithdrawn = Math.max(0, deductedGross - (account.totalWithdrawnGross ?? 0));
     return computeSessionTradeMetrics({
       trades: scopedTrades,
       startingBalance: config.startingBalance,
@@ -202,7 +206,7 @@ export function FundedPayoutPanel({
       currentMllFloor: currentMll,
       floorLocked: floorLockedBySim,
       minDayProfitUsd: resolvedRules.minDayProfitUsd,
-      withdrawnGrossSoFar: deductedGross,
+      withdrawnGrossSoFar: extraWithdrawn,
     });
   }, [config, account, resolvedRules, scopedTrades, floorLockedBySim, deductedGross]);
 
@@ -213,8 +217,9 @@ export function FundedPayoutPanel({
       metrics: simMetrics,
       payoutCountCompleted: (account?.payouts.length ?? 0) + simCount,
       selectedMethod: firmSimConfig?.methods[0] ?? null,
+      breached: isFailed,
     });
-  }, [resolvedRules, simMetrics, account?.payouts.length, simCount, firmSimConfig]);
+  }, [resolvedRules, simMetrics, account?.payouts.length, simCount, firmSimConfig, isFailed]);
 
   if (!config || config.accountType !== "prop" || !propRules || !account) {
     return null;

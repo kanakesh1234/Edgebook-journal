@@ -43,6 +43,7 @@ import type {
 import type { CandleData } from './data/types';
 import { OrderEngine, type SimTrade, type SimOrder, type SimPosition } from './engine/order-engine';
 import { AccountTracker, type AccountState, type AccountConfig } from './engine/account-tracker';
+import { isSessionFailed } from './engine/breach';
 import { presetById } from '../prop-presets';
 import { buildFundedAccountRulesFromEval, resolveBasePayoutPolicy } from '../prop-payout-policies';
 import type { OrderSide, OrderType } from './types';
@@ -127,6 +128,14 @@ function sessionDateKeyForConfig(
   return utcToSessionDateKey(epochSec, config?.propRules?.sessionClock ?? 'calendar');
 }
 
+function remainingOpenPnlAcrossEngines(): number {
+  let total = 0;
+  for (const eng of Object.values(engineRegistry.orderEngines)) {
+    total += eng.openPnl;
+  }
+  return total;
+}
+
 function flattenOpenPositionsAtTime(
   instruments: string[],
   allCandles: Record<string, CandleData[]>,
@@ -147,6 +156,7 @@ function flattenOpenPositionsAtTime(
         engineRegistry.accountTracker?.recordTrade(
           trade,
           dateKey || sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
+          remainingOpenPnlAcrossEngines(),
         );
       }
     }
@@ -615,7 +625,9 @@ export interface BacktestStoreState {
     updates: { price?: number; stopLoss?: number | null; takeProfit?: number | null },
   ) => void;
   /** Re-sync store's trading/account snapshots from the engine registry. */
-  syncEngineState: () => void;
+  syncEngineState: (opts?: { breachPrice?: number | null; skipAutoSave?: boolean }) => void;
+  /** Run the shared equity breach check on a live forming tick; returns true if breached. */
+  checkLiveTickBreach: (symbol: string, price: number, barTime: number) => boolean;
 
   /** Drawings. */
   addDrawing: (symbol: string, drawing: DrawingObject) => void;
@@ -1031,6 +1043,16 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     createEnginesForInstruments(instruments, session.config, hydratedFunded);
     scriptPositionId = null;
 
+    const { loadSessionRequests } = await import('./payout-simulator/storage');
+    const { advanceAllRequestsByTimestamp } = await import('./payout-simulator/lifecycle');
+    const mergedSimRequests = advanceAllRequestsByTimestamp(
+      loadSessionRequests(session.id, fundedStage?.payoutRequests),
+      Date.now(),
+    ).requests;
+    const deductedSimRequests = mergedSimRequests
+      .filter((r) => r.outcome === 'paid' || r.outcome === 'active')
+      .sort((a, b) => a.createdAtMs - b.createdAtMs);
+
     if (engineRegistry.accountTracker) {
       if (fundedStage?.promoted) {
         engineRegistry.accountTracker.promoteToFunded(
@@ -1076,6 +1098,23 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
           engineRegistry.accountTracker.enableFundedContinuation();
         }
       }
+
+      // Replay simulated payout requests into AccountTracker balance so breach check sees true equity.
+      for (const req of deductedSimRequests) {
+        engineRegistry.accountTracker.applyExternalPayoutDeduction(
+          req.grossAmount,
+          Math.floor(req.createdAtMs / 1000),
+          req.outcome === 'paid' ? req.traderNetUsd : 0,
+          req.outcome === 'paid' ? req.firmShareUsd : 0,
+        );
+      }
+
+      // Preserve exact persisted breach details (time, price, rule) if already saved as failed.
+      if ((session.status === 'failed' || session.status === 'breached') && savedAccount?.breachInfo) {
+        engineRegistry.accountTracker.restoreBreach(savedAccount.breachInfo);
+      } else {
+        engineRegistry.accountTracker.checkBreach(anchorTimeSec, null);
+      }
     }
 
     const savedPositions = session.openPositions ?? [];
@@ -1095,10 +1134,14 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     }
 
     const trackerState = engineRegistry.accountTracker?.state ?? session.accountState;
+    const wasAlreadySavedFailed = session.status === 'failed' || session.status === 'breached';
+    const detectedLegacyBreachOnLoad = !wasAlreadySavedFailed && Boolean(trackerState?.breached);
     const evaluatedStatus: BacktestStatus =
-      !hydratedFunded && trackerState && !trackerState.breached && trackerState.passed && session.status !== 'passed'
-        ? 'passed'
-        : session.status;
+      trackerState?.breached || wasAlreadySavedFailed
+        ? 'failed'
+        : !hydratedFunded && trackerState && !trackerState.breached && trackerState.passed && session.status !== 'passed'
+          ? 'passed'
+          : session.status;
 
     set({
       sessionId: session.id,
@@ -1145,8 +1188,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       speed: (session.playbackSpeed || 1) as PlaybackSpeed,
       playing: false,
     });
-    get().syncEngineState();
-    if (needsLegacyRecovery || evaluatedStatus !== session.status) {
+    get().syncEngineState({ skipAutoSave: detectedLegacyBreachOnLoad });
+    if (needsLegacyRecovery || (!detectedLegacyBreachOnLoad && evaluatedStatus !== session.status)) {
       void get().saveSession();
     }
   },
@@ -1573,6 +1616,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
                     engineRegistry.accountTracker?.recordTrade(
                       trade,
                       sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, get().config),
+                      remainingOpenPnlAcrossEngines(),
                     );
                   }
                 }
@@ -1641,13 +1685,14 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
             engineRegistry.accountTracker?.recordTrade(
               trade,
               sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, curConfig),
+              remainingOpenPnlAcrossEngines(),
             );
           }
         }
         if (engine.openPositions.length > 0) anyOpen = true;
         totalOpenPnl += engine.openPositions.reduce((sum, p) => sum + p.unrealizedPnl, 0);
       }
-      engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, nextCandle.time, barDateKey, anyOpen);
+      engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, nextCandle.time, barDateKey, anyOpen, nextCandle.close);
 
       set((s) => ({ currentTime: nextCandle.time, maxSeenTime: Math.max(s.maxSeenTime, nextCandle.time) }));
       get().updateVisibleCandles();
@@ -1723,7 +1768,8 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   setOpenPositions: (positions) => set({ openPositions: positions }),
 
   placeOrder: (side, quantity, opts) => {
-    const { activeInstrument, currentTime, status, config, fundedContinuation } = get();
+    const { activeInstrument, currentTime, status, config, fundedContinuation, accountState } = get();
+    if (isSessionFailed(status, accountState)) return;
     if (status !== 'paused' && status !== 'running' && !(status === 'passed' && fundedContinuation)) return;
     const symbol = opts?.symbol ?? activeInstrument;
     const engine = engineRegistry.orderEngines[symbol];
@@ -1814,14 +1860,15 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
             priceAt(get().allCandles[symbol], currentTime);
       if (price === null) return;
       const trades = engine.executeMarket(side, quantity, price, currentTime, opts?.stopLoss, opts?.takeProfit);
+      if (engine.openPositions.length > 0) {
+        engine.markToMarket(price);
+      }
       for (const trade of trades) {
         engineRegistry.accountTracker?.recordTrade(
           trade,
           sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
+          remainingOpenPnlAcrossEngines(),
         );
-      }
-      if (engine.openPositions.length > 0) {
-        engine.markToMarket(price);
       }
     } else {
       // Limit / stop orders rest until a bar that is revealed AFTER now touches
@@ -1832,7 +1879,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   },
 
   closePositionForSymbol: (symbol, orderId) => {
-    const { activeInstrument, currentTime, allCandles, config } = get();
+    const st = get();
+    if (isSessionFailed(st.status, st.accountState)) return;
+    const { activeInstrument, currentTime, allCandles, config } = st;
     const sym = symbol ?? activeInstrument;
     const engine = engineRegistry.orderEngines[sym];
     if (!engine) return;
@@ -1850,21 +1899,26 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         engineRegistry.accountTracker?.recordTrade(
           trade,
           sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
+          remainingOpenPnlAcrossEngines(),
         );
       }
     }
-    get().syncEngineState();
+    get().syncEngineState({ breachPrice: price });
   },
 
   cancelPendingOrder: (symbol, orderId) => {
+    const st = get();
+    if (isSessionFailed(st.status, st.accountState)) return;
     const engine = engineRegistry.orderEngines[symbol];
     if (!engine) return;
-    engine.cancelOrder(orderId, get().currentTime);
+    engine.cancelOrder(orderId, st.currentTime);
     get().syncEngineState();
   },
 
   /** Drag-to-modify a position's stop loss / take profit on the chart. */
   updatePositionRisk: (symbol, positionOrderId, updates) => {
+    const st = get();
+    if (isSessionFailed(st.status, st.accountState)) return;
     const engine = engineRegistry.orderEngines[symbol];
     if (!engine) return;
     engine.updatePositionRisk(positionOrderId, updates);
@@ -1873,13 +1927,41 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
   /** Drag-to-modify a pending order's trigger price and/or SL/TP. */
   updatePendingOrder: (symbol, orderId, updates) => {
+    const st = get();
+    if (isSessionFailed(st.status, st.accountState)) return;
     const engine = engineRegistry.orderEngines[symbol];
     if (!engine) return;
     engine.updatePendingOrder(orderId, updates);
     get().syncEngineState();
   },
 
-  syncEngineState: () => {
+  checkLiveTickBreach: (symbol, price, barTime) => {
+    const st = get();
+    if (isSessionFailed(st.status, st.accountState)) return true;
+    const tracker = engineRegistry.accountTracker;
+    if (!tracker || st.config?.accountType !== 'prop') return false;
+    const engine = engineRegistry.orderEngines[symbol];
+    if (!engine || engine.openPositions.length === 0) return false;
+    if (!Number.isFinite(price)) return false;
+
+    engine.markToMarket(price);
+    let totalOpenPnl = 0;
+    let anyOpen = false;
+    for (const eng of Object.values(engineRegistry.orderEngines)) {
+      if (eng.openPositions.length > 0) anyOpen = true;
+      totalOpenPnl += eng.openPnl;
+    }
+    const tickTime = barTime > 0 ? barTime : st.currentTime;
+    const dateKey = sessionDateKeyForConfig(tickTime, st.config);
+    tracker.setOpenPnl(totalOpenPnl, tickTime, dateKey, anyOpen, price);
+    if (tracker.state.breached) {
+      get().syncEngineState({ breachPrice: price });
+      return true;
+    }
+    return false;
+  },
+
+  syncEngineState: (opts) => {
     const { orderEngines, accountTracker } = engineRegistry;
     const st = get();
     const { allCandles, currentTime, config, instruments, fundedContinuation } = st;
@@ -1887,6 +1969,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     const hasLoadedCandles = Object.values(allCandles).some((c) => c && c.length > 0);
 
     // Mark every open position to current price when candles are loaded; otherwise preserve persisted unrealizedPnl.
+    let triggerPrice: number | null = opts?.breachPrice ?? null;
     {
       let totalOpenPnl = 0;
       let anyOpen = false;
@@ -1895,12 +1978,15 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         const px =
           getLiveExecutionPrice(sym, currentTime, spec.tickSize) ??
           priceAt(allCandles[sym], currentTime);
-        if (px !== null) engine.markToMarket(px);
+        if (px !== null) {
+          engine.markToMarket(px);
+          if (sym === st.activeInstrument && triggerPrice == null) triggerPrice = px;
+        }
         if (engine.openPositions.length > 0) anyOpen = true;
         totalOpenPnl += engine.openPnl;
       }
       if (hasLoadedCandles || anyOpen || (accountTracker?.state.openPnl ?? 0) !== totalOpenPnl) {
-        accountTracker?.setOpenPnl(totalOpenPnl, currentTime, dateKey, anyOpen);
+        accountTracker?.setOpenPnl(totalOpenPnl, currentTime, dateKey, anyOpen, triggerPrice);
       }
     }
 
@@ -1923,6 +2009,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
             accountTracker.recordTrade(
               trade,
               dateKey || sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
+              remainingOpenPnlAcrossEngines(),
             );
           }
         }
@@ -1932,7 +2019,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
         }
       }
       if (flattenedAny) {
-        accountTracker.setOpenPnl(0, currentTime, dateKey, false);
+        accountTracker.setOpenPnl(0, currentTime, dateKey, false, triggerPrice);
         nextStatusPatch = {
           orderViolation: {
             id: uid('viol'),
@@ -1950,6 +2037,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
           if (!engine) continue;
           const spec = resolveInstrumentSpec(sym);
           const closePx =
+            (sym === st.activeInstrument && opts?.breachPrice != null ? opts.breachPrice : null) ??
             getLiveExecutionPrice(sym, currentTime, spec.tickSize) ??
             priceAt(allCandles[sym], currentTime);
           for (const pos of [...engine.openPositions]) {
@@ -1958,6 +2046,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
               accountTracker.recordTrade(
                 trade,
                 dateKey || sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, config),
+                remainingOpenPnlAcrossEngines(),
               );
             }
           }
@@ -1965,7 +2054,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
             engine.cancelOrder(ord.id, currentTime);
           }
         }
-        accountTracker.setOpenPnl(0, currentTime, dateKey, false);
+        accountTracker.setOpenPnl(0, currentTime, dateKey, false, triggerPrice);
       }
       clearAllLiveTicks();
       nextStatusPatch = {
@@ -2001,6 +2090,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     });
 
     if (
+      !opts?.skipAutoSave &&
       (nextStatusPatch.status === 'failed' || nextStatusPatch.status === 'passed') &&
       !config?.journalReplay &&
       !config?.replayTrade
@@ -2212,13 +2302,14 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
             engineRegistry.accountTracker?.recordTrade(
               trade,
               sessionDateKeyForConfig(trade.exitTime ?? trade.entryTime, st0.config),
+              remainingOpenPnlAcrossEngines(),
             );
           }
         }
         if (engine.openPositions.length > 0) anyOpen = true;
         totalOpenPnl += engine.openPositions.reduce((sum, p) => sum + p.unrealizedPnl, 0);
       }
-      engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, curTime, barDateKey, anyOpen);
+      engineRegistry.accountTracker?.setOpenPnl(totalOpenPnl, curTime, barDateKey, anyOpen, nextCandle.close);
       set((s) => ({ currentTime: curTime, maxSeenTime: Math.max(s.maxSeenTime, curTime) }));
       runTradeScript(curTime, 'post');
 
@@ -2401,7 +2492,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
   navigateNextDay: async () => {
     const state = get();
-    if (!state.config) return;
+    if (!state.config || isSessionFailed(state.status, state.accountState)) return;
     if (!state.dailyWindow.fullDay) {
       const candles = state.allCandles[state.activeInstrument] || [];
       const nextStart = findAdjacentWindowSessionStart(candles, state.currentTime, 1, state.dailyWindow);
@@ -2486,7 +2577,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
   navigatePrevDay: async () => {
     const state = get();
-    if (!state.config) return;
+    if (!state.config || isSessionFailed(state.status, state.accountState)) return;
     if (!state.dailyWindow.fullDay) {
       const candles = state.allCandles[state.activeInstrument] || [];
       const prevStart = findAdjacentWindowSessionStart(candles, state.currentTime, -1, state.dailyWindow);
@@ -2677,6 +2768,9 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
 
   requestPayout: async (grossAmount) => {
     const st = get();
+    if (isSessionFailed(st.status, st.accountState)) {
+      return { ok: false, error: 'Account is failed — payouts are disabled.' };
+    }
     const tracker = engineRegistry.accountTracker;
     if (!tracker) {
       return { ok: false, error: 'Session account tracker is not initialized.' };
@@ -2706,6 +2800,7 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       fundedContinuation: true,
       accountState: tracker.state,
     });
+    get().syncEngineState();
     await get().saveSession();
     return res;
   },
@@ -2722,12 +2817,30 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
       payouts: [],
       payoutRequests: [],
     };
+    const prevDeductedIds = new Set(
+      (currentStage.payoutRequests ?? [])
+        .filter((r) => r.outcome === 'paid' || r.outcome === 'active')
+        .map((r) => r.id),
+    );
     const merged = mergePayoutRequestLists(requests, currentStage.payoutRequests);
     const nextStage: PersistedFundedState = {
       ...currentStage,
       payoutRequests: merged,
     };
+    if (engineRegistry.accountTracker) {
+      for (const req of merged) {
+        if ((req.outcome === 'paid' || req.outcome === 'active') && !prevDeductedIds.has(req.id)) {
+          engineRegistry.accountTracker.applyExternalPayoutDeduction(
+            req.grossAmount,
+            Math.floor(req.createdAtMs / 1000),
+            req.outcome === 'paid' ? req.traderNetUsd : 0,
+            req.outcome === 'paid' ? req.firmShareUsd : 0,
+          );
+        }
+      }
+    }
     set({ fundedStage: nextStage });
+    get().syncEngineState();
     await get().saveSession();
     try {
       const { listBacktestSessions, sessionToSummary } = await import('./persistence');
@@ -2909,6 +3022,7 @@ function runTradeScript(barTime: number, phase: 'pre' | 'post'): void {
       engineRegistry.accountTracker?.recordTrade(
         t,
         sessionDateKeyForConfig(t.exitTime ?? t.entryTime, st.config),
+        remainingOpenPnlAcrossEngines(),
       );
     }
   };

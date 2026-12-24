@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { useBacktest } from "@/lib/backtesting/store";
+import { isSessionFailed } from "@/lib/backtesting/engine/breach";
 import { getFirmPayoutConfig } from "@/lib/backtesting/payout-simulator/configs";
 import {
   advanceAllRequestsByTimestamp,
@@ -105,6 +106,7 @@ function PayoutPageInner() {
 
   const config = useBacktest((s) => s.config);
   const storeSessionId = useBacktest((s) => s.sessionId);
+  const status = useBacktest((s) => s.status);
   const account = useBacktest((s) => s.accountState);
   const closedTrades = useBacktest((s) => s.closedTrades);
   const fundedStage = useBacktest((s) => s.fundedStage);
@@ -266,11 +268,15 @@ function PayoutPageInner() {
     });
   }, [firmConfig, config, propRules, account?.payouts.length, simCount, floorLockedBySim]);
 
+  const isFailed = isSessionFailed(status, account);
+
   const metrics = useMemo(() => {
     if (!config || !account || !resolvedRules) return null;
     const currentMll = floorLockedBySim
       ? resolvedRules.mllAfterPayout
       : account.drawdownThreshold ?? resolvedRules.initialMllFloor;
+    const alreadyDeducted = account.totalWithdrawnGross ?? 0;
+    const extraWithdrawn = Math.max(0, deductedGross - alreadyDeducted);
     return computeSessionTradeMetrics({
       trades: scopedTrades,
       startingBalance: config.startingBalance,
@@ -279,7 +285,7 @@ function PayoutPageInner() {
       currentMllFloor: currentMll,
       floorLocked: floorLockedBySim,
       minDayProfitUsd: resolvedRules.minDayProfitUsd,
-      withdrawnGrossSoFar: deductedGross,
+      withdrawnGrossSoFar: extraWithdrawn,
     });
   }, [config, account, resolvedRules, scopedTrades, floorLockedBySim, deductedGross]);
 
@@ -320,8 +326,9 @@ function PayoutPageInner() {
       metrics,
       payoutCountCompleted: (account?.payouts.length ?? 0) + simCount,
       selectedMethod,
+      breached: isFailed,
     });
-  }, [resolvedRules, metrics, account?.payouts.length, simCount, selectedMethod]);
+  }, [resolvedRules, metrics, account?.payouts.length, simCount, selectedMethod, isFailed]);
 
   const effectiveGross = useMemo(() => {
     if (!eligibility) return 0;
@@ -449,6 +456,39 @@ function PayoutPageInner() {
           <h1 className="mt-4 text-[19px] font-semibold text-ink">
             {propRules.firmName ?? "Firm"} rules not verified yet
           </h1>
+          <Link
+            href={`/backtesting/detail?id=${storeSessionId}`}
+            className="mt-6 inline-flex h-11 items-center justify-center rounded-full bg-gold px-6 text-[13.5px] font-semibold text-[#111]"
+          >
+            Back to Session
+          </Link>
+        </section>
+      </div>
+    );
+  }
+
+  if (isFailed && !queryReqId) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-14">
+        <div className="flex items-center justify-between">
+          <Link
+            href={`/backtesting/detail?id=${storeSessionId}`}
+            className="text-[13px] font-medium text-muted transition hover:text-ink"
+          >
+            ← {config.sessionName || "Session"}
+          </Link>
+          <span className="rounded-full border border-[var(--tone-rose-border)] bg-[var(--tone-rose-bg)] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.11em] text-[var(--tone-rose)]">
+            FAILED
+          </span>
+        </div>
+        <section className="mt-8 rounded-[28px] border border-[var(--tone-rose-border)] bg-[var(--card-panel-bg)] p-8 text-center shadow-[var(--shadow-lift)]">
+          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[var(--tone-rose-bg)] text-[var(--tone-rose)]">
+            <AlertIcon className="h-6 w-6" />
+          </div>
+          <h1 className="mt-4 text-[20px] font-semibold text-ink">Challenge failed</h1>
+          <p className="mt-2 text-[13px] text-muted">
+            {account.breachInfo?.reason ?? "Payouts are disabled on failed sessions."}
+          </p>
           <Link
             href={`/backtesting/detail?id=${storeSessionId}`}
             className="mt-6 inline-flex h-11 items-center justify-center rounded-full bg-gold px-6 text-[13.5px] font-semibold text-[#111]"

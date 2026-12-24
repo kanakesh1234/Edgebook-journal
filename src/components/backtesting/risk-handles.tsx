@@ -38,26 +38,31 @@ interface Props {
   pointValue: number;
   epoch: number;
   onRemove: (id: string, kind: "sl" | "tp") => void;
+  onStartDrag?: (id: string, kind: "sl" | "tp" | "order", e: React.PointerEvent) => void;
 }
 
 const sign = (n: number) => (n >= 0 ? "+" : "−");
 const setText = (el: Element | null, s: string) => { if (el && el.textContent !== s) el.textContent = s; };
 
 /**
- * EJ risk handles: floating labels, subtle guides and an entry→level zone for every
- * Stop / Target / pending order. DOM-only, positioned by one rAF loop straight from the
- * series' price scale, so it tracks scroll / zoom / autoscale / replay ticks with no React work.
- * On phones, chips start compact at the price-line edge and expand on tap, with vertical
- * collision avoidance so they never overlap each other, position tags, or the replay bar.
+ * Apple-style draggable risk handles: frosted glass pills, live dollar amount + projected
+ * account balance, subtle guides and entry→level zones for every Stop / Target / pending order.
+ * Supports direct touch/pen/mouse dragging right from the pill on iPhone, iPad, and desktop.
  */
-export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, liveRef, hoverRef, pointValue, epoch, onRemove }: Props) {
+export default function RiskHandles({
+  symbol, chartRef, seriesRef, candlesRef, liveRef, hoverRef, pointValue, epoch, onRemove, onStartDrag,
+}: Props) {
   const positions = useBacktest((s) => s.openPositions);
   const orders = useBacktest((s) => s.pendingOrders);
+  const balance = useBacktest((s) => s.accountState?.balance ?? null);
+  const balanceRef = useRef<number | null>(balance);
+  balanceRef.current = balance;
   const rootRef = useRef<HTMLDivElement>(null);
   const { isPhone } = usePhoneLayout();
   const isPhoneRef = useRef(isPhone);
   isPhoneRef.current = isPhone;
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const tapStartRef = useRef<{ x: number; y: number; key: string } | null>(null);
 
   useEffect(() => {
     if (!isPhone || !expandedKey) return;
@@ -86,6 +91,26 @@ export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, l
 
   const has = items.length > 0;
 
+  // Prevent iOS Safari / iPadOS native scroll/pan from hijacking touch drags on SL/TP/order pills.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !has) return;
+    const blockTouch = (e: TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest(".ej-rh-x")) return;
+      if (target.closest(".ej-rh-label")) {
+        e.preventDefault();
+      }
+    };
+    root.addEventListener("touchstart", blockTouch, { passive: false });
+    root.addEventListener("touchmove", blockTouch, { passive: false });
+    return () => {
+      root.removeEventListener("touchstart", blockTouch);
+      root.removeEventListener("touchmove", blockTouch);
+    };
+  }, [has]);
+
   useEffect(() => {
     if (!has) return;
     let raf = 0;
@@ -98,6 +123,7 @@ export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, l
         const ptag = root.parentElement?.querySelector<HTMLElement>(".tv-ptag");
         const now = performance.now();
         const phoneMode = isPhoneRef.current;
+        const curBalance = balanceRef.current;
 
         const occupiedYs: number[] = [];
         let maxChipY = ph - 14;
@@ -142,17 +168,21 @@ export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, l
           const entry = parseFloat(el.dataset.entry || "NaN");
           const qty = parseFloat(el.dataset.qty || "1");
           const long = el.dataset.long === "1";
-          const pnlEl = el.querySelector(".ej-rh-pnl"), ptsEl = el.querySelector(".ej-rh-pts");
+          const pnlEl = el.querySelector(".ej-rh-pnl");
+          const balEl = el.querySelector(".ej-rh-bal");
+          const ptsEl = el.querySelector(".ej-rh-pts");
           const zone = el.querySelector<HTMLElement>(".ej-rh-zone");
           let ey: number | null = null;
           if (kind !== "order" && Number.isFinite(entry)) {
             const pts = long ? price - entry : entry - price;
             const money = pts * pointValue * qty;
-            setText(pnlEl, `${sign(money)}${formatMoney(Math.abs(money))}`);
+            setText(pnlEl, `${sign(money)}${formatMoney(Math.abs(money), "USD", { decimals: 2 })}`);
+            setText(balEl, curBalance !== null ? `Bal ${formatMoney(curBalance + money, "USD", { decimals: 2 })}` : "");
             setText(ptsEl, `${sign(pts)}${Math.abs(pts).toFixed(2)} pts`);
             ey = series.priceToCoordinate(entry);
           } else {
             setText(pnlEl, "");
+            setText(balEl, "");
             setText(ptsEl, last !== undefined ? `${sign(price - last)}${Math.abs(price - last).toFixed(2)} from last` : "");
           }
           if (zone) {
@@ -180,9 +210,9 @@ export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, l
 
           const label = el.querySelector<HTMLElement>(".ej-rh-label");
           if (label) {
-            if (phoneMode) {
+            if (phoneMode && !dragging) {
               let targetY = Math.max(24, Math.min(maxChipY, yy));
-              const MIN_GAP = 26;
+              const MIN_GAP = 32;
               for (let pass = 0; pass < 4; pass++) {
                 let bumped = false;
                 for (const occ of occupiedYs) {
@@ -196,15 +226,20 @@ export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, l
               }
               occupiedYs.push(targetY);
               const dy = targetY - yy;
-              const rs = "4px";
+              const rs = "6px";
               if (label.style.right !== rs) label.style.right = rs;
               label.style.marginTop = dy !== 0 ? `${dy}px` : "";
+            } else if (phoneMode && dragging) {
+              // While actively dragging on phone, pin chip directly to the live line Y for 1:1 finger tracking.
+              const rs = "6px";
+              if (label.style.right !== rs) label.style.right = rs;
+              label.style.marginTop = "";
             } else {
               label.style.marginTop = "";
               let near = false;
               if (ptag && Number.isFinite(entry)) {
                 const eyy = series.priceToCoordinate(entry);
-                near = eyy !== null && Math.abs(eyy - y) < 34;
+                near = eyy !== null && Math.abs(eyy - y) < 36;
               }
               const right = near && ptag ? ptag.offsetWidth + 20 : 12;
               const rs = `${right}px`;
@@ -240,19 +275,30 @@ export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, l
             <i className="ej-rh-line" />
             <div
               className="ej-rh-label"
+              onPointerDown={(e) => {
+                if ((e.target as HTMLElement | null)?.closest(".ej-rh-x")) return;
+                if (e.button !== 0 && e.pointerType === "mouse") return;
+                tapStartRef.current = { x: e.clientX, y: e.clientY, key: it.key };
+                onStartDrag?.(it.id, it.kind, e);
+              }}
               onClick={
                 isPhone
                   ? (e) => {
                       e.stopPropagation();
+                      const start = tapStartRef.current;
+                      tapStartRef.current = null;
+                      // Only toggle expand on a stationary tap, not after a drag release.
+                      if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) return;
                       setExpandedKey((cur) => (cur === it.key ? null : it.key));
                     }
                   : undefined
               }
             >
-              <span className="ej-rh-grip" />
+              <span className="ej-rh-grip" aria-hidden="true" />
               <span className="ej-rh-kind">{it.tag}</span>
-              <span className="ej-rh-price" />
               <span className="ej-rh-pnl" />
+              <span className="ej-rh-bal" />
+              <span className="ej-rh-price" />
               <span className="ej-rh-pts" />
               {it.kind !== "order" && (
                 <button

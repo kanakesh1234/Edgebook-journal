@@ -23,6 +23,11 @@ import type {
   PropStage,
 } from '../types';
 import type { SimTrade } from './order-engine';
+import {
+  computeSafeMaxPayout,
+  evaluateAccountBreach,
+  validatePayoutAmount,
+} from './breach';
 
 export interface PayoutRuleCheck {
   id: string;
@@ -99,9 +104,12 @@ export interface AccountState {
 
 export interface BreachInfo {
   time: number;
+  price?: number | null;
   equity: number;
   drawdownValue: number;
+  threshold?: number | null;
   kind?: 'max_drawdown' | 'daily_loss' | 'inactivity';
+  rule?: string;
   reason: string;
 }
 
@@ -365,6 +373,50 @@ export class AccountTracker {
     this.evaluateRules(time || this._lastKnownTime);
   }
 
+  /** Restore a persisted breach record verbatim so time, price, and rule survive reload. */
+  restoreBreach(info: BreachInfo): void {
+    this._breached = true;
+    this._breachInfo = { ...info };
+  }
+
+  /**
+   * Apply a simulated payout request deduction directly to account balance
+   * and immediately run the shared breach check on resulting equity.
+   */
+  applyExternalPayoutDeduction(
+    grossAmount: number,
+    time: number,
+    netPayout?: number,
+    firmShare?: number,
+    locksFloor = false,
+  ): void {
+    const cleanGross = Math.round(Math.max(0, grossAmount) * 100) / 100;
+    if (cleanGross <= 0) return;
+    this._balance = Math.round((this._balance - cleanGross) * 100) / 100;
+    this._totalWithdrawnGross = Math.round((this._totalWithdrawnGross + cleanGross) * 100) / 100;
+    if (netPayout != null && Number.isFinite(netPayout)) {
+      this._totalWithdrawnNet = Math.round((this._totalWithdrawnNet + netPayout) * 100) / 100;
+    }
+    if (firmShare != null && Number.isFinite(firmShare)) {
+      this._totalFirmSplitPaid = Math.round((this._totalFirmSplitPaid + firmShare) * 100) / 100;
+    }
+    if (locksFloor || this._config.payoutPolicy?.payoutLocksFloor || this._config.payoutLocksFloor) {
+      this._floorForcedLocked = true;
+    }
+    if (time > 0) {
+      this._lastKnownTime = Math.max(this._lastKnownTime, time);
+      this._lastPayoutTime = Math.max(this._lastPayoutTime ?? 0, time);
+    }
+    this.evaluateRules(time || this._lastKnownTime, null);
+  }
+
+  /** Re-run the shared breach check at the given timestamp/price (e.g. page load or payout sync). */
+  checkBreach(time?: number, price?: number | null): BreachInfo | null {
+    const effectiveTime = time && time > 0 ? time : this._lastKnownTime;
+    this.evaluateRules(effectiveTime, price);
+    return this._breachInfo;
+  }
+
   /** Update the evaluation consistency rule in place and re-evaluate pass eligibility cleanly. */
   updateConsistencyRule(rule: ConsistencyRule | null, time?: number): void {
     this._config = {
@@ -506,29 +558,21 @@ export class AccountTracker {
         : 0;
     const waitOk = waitDaysRequired <= 0 || (waitAnchor != null && waitExactDays >= waitDaysRequired - 1e-6);
 
-    // 5. Available profit & max caps
+    // 5. Available profit & max caps (shared guard: never > profit, never pushes balance to/below floor)
     const postPayoutFloor = policy.payoutLocksFloor
       ? this._config.startingBalance + (policy.lockLevelDeltaUsd ?? 0)
-      : (this.computeDrawdownThreshold().threshold ?? this._config.startingBalance - (this._config.maxDrawdown ?? 0));
+      : (this.computeDrawdownThreshold().threshold ?? (this._config.maxDrawdown ? this._config.startingBalance - this._config.maxDrawdown : null));
 
-    const poolAboveReserve = policy.keepBufferOnWithdrawal
-      ? Math.max(0, fundedRealizedProfit - bufferUsd)
-      : Math.max(0, fundedRealizedProfit);
-
-    let rawMax = poolAboveReserve;
-    if (policy.maxPayoutPctOfProfit != null && policy.maxPayoutPctOfProfit > 0) {
-      rawMax = Math.min(rawMax, poolAboveReserve * (policy.maxPayoutPctOfProfit / 100));
-    }
-    if (policy.maxPayoutUsd != null && policy.maxPayoutUsd > 0) {
-      rawMax = Math.min(rawMax, policy.maxPayoutUsd);
-    }
-    const maxSafeAboveFloor = Math.max(0, this._balance - postPayoutFloor);
-    rawMax = Math.min(rawMax, maxSafeAboveFloor);
-    // Keep at least cycle positive profit when cycleProfit > 0 required after payouts
-    if (this._payouts.length > 0 && cycleProfit > 0 && policy.maxPayoutPctOfProfit != null && !policy.keepBufferOnWithdrawal) {
-      rawMax = Math.min(rawMax, fundedRealizedProfit * (policy.maxPayoutPctOfProfit / 100));
-    }
-    const withdrawableGrossMax = Math.max(0, Math.floor(rawMax * 100) / 100);
+    const withdrawableGrossMax = computeSafeMaxPayout({
+      balance: this._balance,
+      startingBalance: this._config.startingBalance,
+      floor: postPayoutFloor,
+      breached: this._breached,
+      bufferUsd,
+      keepBufferOnWithdrawal: policy.keepBufferOnWithdrawal,
+      maxPayoutPctOfProfit: policy.maxPayoutPctOfProfit,
+      maxPayoutUsd: policy.maxPayoutUsd,
+    });
 
     const minPayoutUsd = Math.max(0, policy.minPayoutUsd ?? 0);
     const minThresholdOk =
@@ -674,16 +718,23 @@ export class AccountTracker {
     if (!elig.eligible) {
       return { ok: false, error: `Payout blocked: ${elig.blockingReasons[0] ?? 'Mandatory requirements not met'}.` };
     }
-    const cleanGross = Math.round(grossAmount * 100) / 100;
-    if (!Number.isFinite(cleanGross) || cleanGross < elig.minPayoutUsd - 1e-6) {
-      return { ok: false, error: `Minimum withdrawal is ${fmtUsd(elig.minPayoutUsd)}.` };
+    const postPayoutFloor = elig.policy.payoutLocksFloor
+      ? this._config.startingBalance + (elig.policy.lockLevelDeltaUsd ?? 0)
+      : (this.computeDrawdownThreshold().threshold ?? (this._config.maxDrawdown ? this._config.startingBalance - this._config.maxDrawdown : null));
+
+    const validation = validatePayoutAmount({
+      grossAmount,
+      balance: this._balance,
+      startingBalance: this._config.startingBalance,
+      floor: postPayoutFloor,
+      breached: this._breached,
+      minPayoutUsd: elig.minPayoutUsd,
+      maxPayoutGross: elig.withdrawableGrossMax,
+    });
+    if (!validation.ok) {
+      return validation;
     }
-    if (cleanGross > elig.withdrawableGrossMax + 1e-6) {
-      return {
-        ok: false,
-        error: `Requested ${fmtUsd(cleanGross)} exceeds maximum withdrawable ${fmtUsd(elig.withdrawableGrossMax)}.`,
-      };
-    }
+    const cleanGross = validation.cleanGross;
 
     const effectiveNow = nowSec && nowSec > 0 ? nowSec : this._lastKnownTime || Math.floor(Date.now() / 1000);
     const balanceBefore = this._balance;
@@ -700,6 +751,7 @@ export class AccountTracker {
     if (elig.policy.payoutLocksFloor) {
       this._floorForcedLocked = true;
     }
+    this.evaluateRules(effectiveNow, null);
 
     const { threshold, floorLocked } = this.computeDrawdownThreshold();
     const payout: BacktestPayout = {
@@ -817,9 +869,14 @@ export class AccountTracker {
     };
   }
 
-  /** Record a closed trade. */
-  recordTrade(trade: SimTrade, dateKey: string): void {
+  /** Record a closed trade. Pass `remainingOpenPnl` after closing so the closed trade's unrealized P&L is never double-counted. */
+  recordTrade(trade: SimTrade, dateKey: string, remainingOpenPnl?: number): void {
     const tradeTime = trade.exitTime ?? trade.entryTime;
+    const tradePrice = trade.exitPrice || trade.entryPrice || null;
+    if (remainingOpenPnl !== undefined) {
+      this._openPnl = remainingOpenPnl;
+      this._hasOpenPositions = remainingOpenPnl !== 0;
+    }
     const inactivityLimit = this._config.inactivityDays ?? this._config.payoutPolicy?.inactivityDays ?? null;
     if (
       !this._breached &&
@@ -829,17 +886,26 @@ export class AccountTracker {
       this._lastActivityTime != null &&
       tradeTime > this._lastActivityTime
     ) {
-      const gapDays = (tradeTime - this._lastActivityTime) / 86400;
-      if (gapDays >= inactivityLimit) {
-        const equityNow = this._balance + this._openPnl;
+      const inactivityCheck = evaluateAccountBreach({
+        accountType: this._config.accountType,
+        balance: this._balance,
+        openPnl: this._openPnl,
+        dailyPnl: this._dailyPnl,
+        drawdownThreshold: null,
+        drawdownAnchor: this.getDrawdownAnchor(),
+        maxDrawdown: this._config.maxDrawdown,
+        drawdownMode: this._config.drawdownMode,
+        trailingBasis: this._config.trailingBasis,
+        dailyLossLimit: null,
+        inactivityDays: inactivityLimit,
+        lastActivityTime: this._lastActivityTime,
+        hasOpenPositions: false,
+        time: tradeTime,
+        price: tradePrice,
+      });
+      if (inactivityCheck.breached && inactivityCheck.breachInfo) {
         this._breached = true;
-        this._breachInfo = {
-          time: tradeTime,
-          equity: equityNow,
-          drawdownValue: 0,
-          kind: 'inactivity',
-          reason: `Inactivity breached (${Math.floor(gapDays)}d without a trade / ${inactivityLimit}d limit)`,
-        };
+        this._breachInfo = inactivityCheck.breachInfo;
       }
     }
     if (tradeTime > 0) {
@@ -853,9 +919,9 @@ export class AccountTracker {
     this._tradingDates.add(dateKey);
     this._cycleTradingDates.add(dateKey);
     this._trades.push(trade);
-    this._balance += trade.netPnl;
+    this._balance = Math.round((this._balance + trade.netPnl) * 100) / 100;
 
-    this._dailyPnl += trade.netPnl;
+    this._dailyPnl = Math.round((this._dailyPnl + trade.netPnl) * 100) / 100;
     this._dailyPnlByDate.set(dateKey, (this._dailyPnlByDate.get(dateKey) ?? 0) + trade.netPnl);
     this._cycleDailyPnlByDate.set(
       dateKey,
@@ -875,39 +941,19 @@ export class AccountTracker {
       this._peakEquity = Math.max(this._peakEquity, equity);
     }
 
-    this.evaluateRules(tradeTime);
+    this.evaluateRules(tradeTime, tradePrice);
   }
 
-  /** Update unrealized P&L from open positions (called on every bar and equity update). */
-  setOpenPnl(pnl: number, time: number, dateKey?: string, hasOpenPositions = pnl !== 0): void {
+  /** Update unrealized P&L from open positions (called on every live tick, bar, and equity update). */
+  setOpenPnl(
+    pnl: number,
+    time: number,
+    dateKey?: string,
+    hasOpenPositions = pnl !== 0,
+    price?: number | null,
+  ): void {
     if (time > 0) {
       this._lastKnownTime = Math.max(this._lastKnownTime, time);
-      const inactivityLimit = this._config.inactivityDays ?? this._config.payoutPolicy?.inactivityDays ?? null;
-      if (
-        !this._breached &&
-        !hasOpenPositions &&
-        this._config.accountType === 'prop' &&
-        inactivityLimit != null &&
-        inactivityLimit > 0 &&
-        this._lastActivityTime != null &&
-        time - this._lastActivityTime >= inactivityLimit * 86400
-      ) {
-        const gapDays = Math.floor((time - this._lastActivityTime) / 86400);
-        this._breached = true;
-        this._breachInfo = {
-          time,
-          equity: this._balance + pnl,
-          drawdownValue: 0,
-          kind: 'inactivity',
-          reason: `Inactivity breached (${gapDays}d without a trade / ${inactivityLimit}d limit)`,
-        };
-      }
-      if (hasOpenPositions) {
-        this._lastActivityTime = time;
-      }
-      if (this._stage === 'funded' && hasOpenPositions && this._firstFundedTradeTime == null) {
-        this._firstFundedTradeTime = time;
-      }
     }
     this._hasOpenPositions = hasOpenPositions;
     if (dateKey) {
@@ -922,62 +968,54 @@ export class AccountTracker {
     if (this._config.drawdownMode === 'trailing') {
       this._peakEquity = Math.max(this._peakEquity, equity);
     }
-    this.evaluateRules(time);
+    this.evaluateRules(time, price);
+    if (time > 0 && hasOpenPositions) {
+      this._lastActivityTime = time;
+      if (this._stage === 'funded' && this._firstFundedTradeTime == null) {
+        this._firstFundedTradeTime = time;
+      }
+    }
   }
 
-  private evaluateRules(time: number): void {
+  private evaluateRules(time: number, price?: number | null): void {
     if (this._breached) return;
     if (this._config.accountType !== 'prop') return;
 
-    const equity = this._balance + this._openPnl;
     const { threshold } = this.computeDrawdownThreshold();
+    const inactivityLimit = this._config.inactivityDays ?? this._config.payoutPolicy?.inactivityDays ?? null;
+    const check = evaluateAccountBreach({
+      accountType: this._config.accountType,
+      balance: this._balance,
+      openPnl: this._openPnl,
+      dailyPnl: this._dailyPnl,
+      drawdownThreshold: threshold,
+      drawdownAnchor: this.getDrawdownAnchor(),
+      maxDrawdown: this._config.maxDrawdown,
+      drawdownMode: this._config.drawdownMode,
+      trailingBasis: this._config.trailingBasis,
+      dailyLossLimit: this._config.dailyLossLimit,
+      dailyLossMode: this._config.dailyLossMode,
+      inactivityDays: inactivityLimit,
+      lastActivityTime: this._lastActivityTime,
+      hasOpenPositions: this._hasOpenPositions,
+      time,
+      price,
+    });
 
-    // 1) Max drawdown breach
-    if (threshold !== null && equity <= threshold) {
-      const anchor = this.getDrawdownAnchor();
-      const dd = anchor - equity;
-      const modeLabel =
-        this._config.drawdownMode === 'static'
-          ? 'static'
-          : this._config.trailingBasis === 'eod'
-            ? 'EOD trailing'
-            : 'trailing';
+    if (check.breached && check.breachInfo) {
       this._breached = true;
-      this._breachInfo = {
-        time,
-        equity,
-        drawdownValue: dd,
-        kind: 'max_drawdown',
-        reason: `Max drawdown breached (${fmtUsd(dd)} / ${fmtUsd(this._config.maxDrawdown ?? 0)} ${modeLabel})`,
-      };
+      this._breachInfo = check.breachInfo;
       return;
     }
 
-    // 2) Daily loss limit check (realized + unrealized open P&L)
-    //    - 'hard': fails/breaches the account permanently
-    //    - 'soft': pauses trading for the rest of the current session day
-    const currentDailyPnl = this._dailyPnl + this._openPnl;
-    if (this._config.dailyLossLimit && this._config.dailyLossLimit > 0 && currentDailyPnl < 0) {
-      if (Math.abs(currentDailyPnl) >= this._config.dailyLossLimit) {
-        const dllMode: DailyLossMode = this._config.dailyLossMode ?? 'soft';
-        if (dllMode === 'hard') {
-          this._breached = true;
-          this._breachInfo = {
-            time,
-            equity,
-            drawdownValue: Math.abs(currentDailyPnl),
-            kind: 'daily_loss',
-            reason: `Daily loss limit hit (−${fmtUsd(Math.abs(currentDailyPnl))} / −${fmtUsd(this._config.dailyLossLimit)})`,
-          };
-          return;
-        } else {
-          this._dailyLossPaused = true;
-          this._dailyLossPausedDate = this._currentDate || null;
-        }
-      }
+    if (check.softDailyLossHit) {
+      this._dailyLossPaused = true;
+      this._dailyLossPausedDate = this._currentDate || null;
     }
 
-    // 3) Profit target reached + minimum trading days met + consistency satisfied -> challenge PASSED
+    const equity = check.equity;
+
+    // Profit target reached + minimum trading days met + consistency satisfied -> challenge PASSED
     if (!this._passed && !this._fundedContinuation && this._config.profitTarget && this._config.profitTarget > 0) {
       const netProfit = equity - this._config.startingBalance;
       const minDaysReq = this._config.minTradingDays ?? 0;

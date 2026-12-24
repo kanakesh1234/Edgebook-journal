@@ -28,6 +28,13 @@ import type { ChartType, DrawingObject, Timeframe } from "@/lib/backtesting/type
 import type { ChartScaleState } from "@/lib/backtesting/layouts";
 import { candleIdxAtOrBefore } from "@/lib/backtesting/engine/candle-aggregator";
 import { consumeCycleSwitch, useBacktest } from "@/lib/backtesting/store";
+import {
+  applyPriceZoomSnapshot,
+  capturePriceZoomSnapshot,
+  type LogicalViewSnapshot,
+  type PriceZoomSnapshot,
+} from "@/lib/backtesting/scale-transfer";
+import { isSessionFailed } from "@/lib/backtesting/engine/breach";
 import { useFormationMode } from "@/lib/backtesting/playback-fx";
 import { clearLiveTick, getLiveExecutionPrice, publishLiveTick, setLiveTickPaused, snapPriceToTick } from "@/lib/backtesting/live-tick";
 import { haptic } from "@/lib/haptics";
@@ -247,6 +254,9 @@ function PositionTags({
   onSetRisk: (id: string, updates: { stopLoss?: number | null; takeProfit?: number | null }) => void;
 }) {
   const positions = useBacktest((s) => s.openPositions).filter((p) => p.symbol === symbol);
+  const status = useBacktest((s) => s.status);
+  const accountState = useBacktest((s) => s.accountState);
+  const isFailed = isSessionFailed(status, accountState);
   const closePosition = useBacktest((s) => s.closePositionForSymbol);
   const rootRef = useRef<HTMLDivElement>(null);
   const { isPhone } = usePhoneLayout();
@@ -381,17 +391,21 @@ function PositionTags({
           >
             <span className="tv-ptag-pnl" />
             <span className="tv-ptag-side">{isPhone && !isExpanded ? (long ? "L" : "S") : (long ? "Long" : "Short")} <b>{p.quantity}</b></span>
-            <button
-              type="button" className={`tv-ptag-btn sl${p.stopLoss ? " is-on" : ""}`}
-              data-tip={p.stopLoss ? "Remove stop loss" : "Add stop loss — then drag the line"} aria-label={p.stopLoss ? "Remove stop loss" : "Add stop loss"}
-              onClick={(e) => { e.stopPropagation(); if (p.stopLoss) onSetRisk(p.orderId, { stopLoss: null }); else addRisk(p, "sl"); }}
-            >SL</button>
-            <button
-              type="button" className={`tv-ptag-btn tp${p.takeProfit ? " is-on" : ""}`}
-              data-tip={p.takeProfit ? "Remove take profit" : "Add take profit — then drag the line"} aria-label={p.takeProfit ? "Remove take profit" : "Add take profit"}
-              onClick={(e) => { e.stopPropagation(); if (p.takeProfit) onSetRisk(p.orderId, { takeProfit: null }); else addRisk(p, "tp"); }}
-            >TP</button>
-            <button type="button" className="tv-ptag-btn close" data-tip="Close position at market" aria-label="Close position at market" onClick={(e) => { e.stopPropagation(); closePosition(symbol, p.orderId); }}><I name="close" size={12} /></button>
+            {!isFailed && (
+              <>
+                <button
+                  type="button" className={`tv-ptag-btn sl${p.stopLoss ? " is-on" : ""}`}
+                  data-tip={p.stopLoss ? "Remove stop loss" : "Add stop loss — then drag the line"} aria-label={p.stopLoss ? "Remove stop loss" : "Add stop loss"}
+                  onClick={(e) => { e.stopPropagation(); if (p.stopLoss) onSetRisk(p.orderId, { stopLoss: null }); else addRisk(p, "sl"); }}
+                >SL</button>
+                <button
+                  type="button" className={`tv-ptag-btn tp${p.takeProfit ? " is-on" : ""}`}
+                  data-tip={p.takeProfit ? "Remove take profit" : "Add take profit — then drag the line"} aria-label={p.takeProfit ? "Remove take profit" : "Add take profit"}
+                  onClick={(e) => { e.stopPropagation(); if (p.takeProfit) onSetRisk(p.orderId, { takeProfit: null }); else addRisk(p, "tp"); }}
+                >TP</button>
+                <button type="button" className="tv-ptag-btn close" data-tip="Close position at market" aria-label="Close position at market" onClick={(e) => { e.stopPropagation(); closePosition(symbol, p.orderId); }}><I name="close" size={12} /></button>
+              </>
+            )}
           </div>
         );
       })}
@@ -457,6 +471,9 @@ export default function BacktestChart({
   const timeframe = paneTimeframe ?? storeTimeframe;
   const selectingBar = useBacktest((s) => s.selectingBar);
   const status = useBacktest((s) => s.status);
+  const accountState = useBacktest((s) => s.accountState);
+  const fundedContinuation = useBacktest((s) => s.fundedContinuation);
+  const restartSession = useBacktest((s) => s.restartSession);
   const currentTime = useBacktest((s) => s.currentTime);
   const maxSeenTime = useBacktest((s) => s.maxSeenTime);
   const jumpToLiveCandle = useBacktest((s) => s.jumpToLiveCandle);
@@ -498,16 +515,16 @@ export default function BacktestChart({
   const dataKeyRef = useRef("");
   const lastSetRef = useRef<{ len: number; first: number; last: number; lastBar: CandleData | null; type: ChartType; symbol: string; timeframe: Timeframe } | null>(null);
   const lastTipIdxRef = useRef(-1);
-  const lastLogicalViewRef = useRef<{ span: number; rightOffset: number } | null>(null);
-  const symbolViewRef = useRef<
-    Map<string, { logical: { span: number; rightOffset: number } | null; auto: boolean; priceRange: { from: number; to: number } | null }>
-  >(new Map());
+  const lastLogicalViewRef = useRef<LogicalViewSnapshot | null>(null);
+  const lastPriceZoomRef = useRef<PriceZoomSnapshot | null>(null);
+  const prevRenderedRef = useRef<{ symbol: string; candles: CandleData[]; tipIdx: number; tickSize: number } | null>(null);
   const selectLineRef = useRef<HTMLDivElement>(null);
   const animRef = useRef<CandleAnimator | null>(null);
   const sellPxRef = useRef<HTMLElement>(null);
   const buyPxRef = useRef<HTMLElement>(null);
   const liveRef = useRef<Record<string, LiveHandle>>({});
   const hoverRef = useRef<string | null>(null);
+  const startDragRef = useRef<((id: string, kind: DraggableKind, e: React.PointerEvent) => void) | null>(null);
   const glideRef = useRef(0);
   const glideToRef = useRef<{ from: number; to: number } | null>(null);
   const formation = useFormationMode();
@@ -675,12 +692,15 @@ export default function BacktestChart({
       }
     });
 
-    // Progressive infinite backward scroll + track tip-relative visible range for QR remote sync.
+    // Progressive infinite backward scroll + track tip-relative visible range for QR remote sync & symbol cycling.
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
       const cs = candlesRef.current;
       const tipIdx = tipLogicalIdx(timesRef.current, cs[cs.length - 1]?.time, Math.max(0, cs.length - 1));
       setPaneVisibleRange(paneIdRef.current, range ? { from: range.from, to: range.to } : null, tipIdx);
       if (!range || cs.length === 0) return;
+      if (prevRenderedRef.current?.symbol === symbolRef.current && range.to > range.from && tipIdx >= 0) {
+        lastLogicalViewRef.current = { span: range.to - range.from, rightOffset: range.to - tipIdx };
+      }
       if (range.from < 20) {
         loadMoreCbRef.current?.();
       }
@@ -771,10 +791,25 @@ export default function BacktestChart({
 
     const syncAutoScale = () => {
       try {
-        const liveAuto = chart.priceScale("right").options().autoScale;
+        const ps = chart.priceScale("right");
+        const liveAuto = ps.options().autoScale;
         const curScale = scaleRef.current;
         if (liveAuto !== curScale.auto) {
           useBacktest.getState().updatePane(paneIdRef.current, { scale: { ...curScale, auto: liveAuto } });
+        }
+        const rendered = prevRenderedRef.current;
+        const lr = chart.timeScale().getVisibleLogicalRange();
+        if (rendered && rendered.symbol === symbolRef.current && lr && lr.to > lr.from) {
+          const livePriceRange = !liveAuto ? ps.getVisibleRange() : null;
+          lastPriceZoomRef.current = capturePriceZoomSnapshot(
+            liveAuto,
+            livePriceRange ? { from: livePriceRange.from, to: livePriceRange.to } : null,
+            rendered.candles,
+            rendered.tipIdx,
+            lr.from,
+            lr.to,
+            rendered.tickSize,
+          );
         }
       } catch { /* chart already gone */ }
     };
@@ -911,29 +946,36 @@ export default function BacktestChart({
     const addedBars = prependedHistory && prev ? n - prev.len : 0;
     const willReframe = !dataLoading && key !== dataKeyRef.current;
 
-    // Snapshot the outgoing symbol's zoom/pan & manual price scale BEFORE touching gridSeries/series data.
-    const switchingRealSymbol = Boolean(prev && prev.symbol !== symbol && !dataLoading && n > 0);
-    if (switchingRealSymbol && prev) {
+    // Snapshot the outgoing symbol's time zoom/pan & relative price compression/expansion percentage
+    // BEFORE touching gridSeries/series data (and even if the incoming symbol is temporarily empty/loading).
+    const outgoing = prevRenderedRef.current;
+    if (outgoing && outgoing.symbol !== symbol) {
       const liveLogical = ts.getVisibleLogicalRange();
-      const prevTip = lastTipIdxRef.current;
-      const logicalView =
-        liveLogical && prevTip >= 0 && liveLogical.to > liveLogical.from
-          ? { span: liveLogical.to - liveLogical.from, rightOffset: liveLogical.to - prevTip }
-          : null;
-      if (logicalView) lastLogicalViewRef.current = logicalView;
+      const prevTip = outgoing.tipIdx;
+      if (liveLogical && prevTip >= 0 && liveLogical.to > liveLogical.from) {
+        lastLogicalViewRef.current = {
+          span: liveLogical.to - liveLogical.from,
+          rightOffset: liveLogical.to - prevTip,
+        };
+      }
       try {
         const ps = chart.priceScale("right");
         const liveAuto = ps.options().autoScale;
         const livePriceRange = !liveAuto ? ps.getVisibleRange() : null;
-        symbolViewRef.current.set(prev.symbol, {
-          logical: logicalView,
-          auto: liveAuto,
-          priceRange: livePriceRange ? { from: livePriceRange.from, to: livePriceRange.to } : null,
-        });
+        const logicalFrom = liveLogical ? liveLogical.from : prevTip - 60;
+        const logicalTo = liveLogical ? liveLogical.to : prevTip + 12;
+        lastPriceZoomRef.current = capturePriceZoomSnapshot(
+          liveAuto,
+          livePriceRange ? { from: livePriceRange.from, to: livePriceRange.to } : null,
+          outgoing.candles,
+          prevTip,
+          logicalFrom,
+          logicalTo,
+          outgoing.tickSize,
+        );
       } catch { /* price scale unavailable */ }
     }
     const keepCycleView = !dataLoading && n > 0 && (symbolChanged || willReframe) ? consumeCycleSwitch(paneIdRef.current, symbol) : false;
-    const savedNextView = keepCycleView ? symbolViewRef.current.get(symbol) : undefined;
 
     // Sync forward timeline whitespace points BEFORE any logical-range math so
     // future market timestamps show on the time axis without revealing future prices.
@@ -983,6 +1025,7 @@ export default function BacktestChart({
           livePxRef.current = { px, time: barTime, at: performance.now(), paused };
           if (isActiveRef.current || !st.panes.some((p) => p.symbol === symbolRef.current && p.id === st.activePaneId)) {
             publishLiveTick(symbolRef.current, px, barTime, st.currentTime, paused);
+            st.checkLiveTickBreach(symbolRef.current, px, barTime);
           }
           const t = fmtPrice(snapPriceToTick(px, tickRef.current));
           if (sellPxRef.current) sellPxRef.current.textContent = t;
@@ -1062,57 +1105,88 @@ export default function BacktestChart({
           series.applyOptions({ baseValue: { type: "price", price: candles[0].close } } as never);
         }
         series.setData(candles.map((c) => toPoint(chartType, c)) as never);
-        if (symbolChanged) {
-          const ps = chart.priceScale("right");
-          if (savedNextView && !savedNextView.auto && savedNextView.priceRange) {
-            ps.applyOptions({ autoScale: false });
-            ps.setVisibleRange(savedNextView.priceRange);
-            if (scaleRef.current.auto) {
-              useBacktest.getState().updatePane(paneIdRef.current, { scale: { ...scaleRef.current, auto: false } });
-            }
-          } else {
-            ps.applyOptions({ autoScale: true });
-            if (!scaleRef.current.auto) {
-              useBacktest.getState().updatePane(paneIdRef.current, { scale: { ...scaleRef.current, auto: true } });
-            }
-          }
-        }
       }
     }
     lastSetRef.current = { len: n, first: candles[0].time, last: candles[n - 1].time, lastBar: candles[n - 1], type: chartType, symbol, timeframe };
     lastTipIdxRef.current = curTipIdx;
+    prevRenderedRef.current = { symbol, candles, tipIdx: curTipIdx, tickSize: tickRef.current };
 
     // Frame the view: on a new replay window / timeframe / symbol; preserve scroll offset when older history prepends.
+    let appliedLogical: { from: number; to: number } | null = null;
     if (willReframe) {
       const keepRange = savedRangeRef.current && key === dataKeyRef.current;
       dataKeyRef.current = key;
       const idx = curTipIdx;
       const width = chart.paneSize().width || 900;
       const bars = Math.max(30, Math.floor(width / 8));
-      const cycleLogical = keepCycleView ? (savedNextView?.logical ?? lastLogicalViewRef.current) : null;
+      const cycleLogical = keepCycleView ? lastLogicalViewRef.current : null;
       if (cycleLogical && cycleLogical.span > 0) {
-        ts.setVisibleLogicalRange({
+        appliedLogical = {
           from: idx + cycleLogical.rightOffset - cycleLogical.span,
           to: idx + cycleLogical.rightOffset,
-        });
+        };
       } else if (keepRange && savedRangeRef.current) {
-        ts.setVisibleLogicalRange(savedRangeRef.current);
+        appliedLogical = savedRangeRef.current;
       } else {
-        ts.setVisibleLogicalRange({ from: idx - bars * 0.72, to: idx + bars * 0.28 });
+        appliedLogical = { from: idx - bars * 0.72, to: idx + bars * 0.28 };
       }
+      ts.setVisibleLogicalRange(appliedLogical);
     } else if (prependedHistory && prevRangeBefore && addedBars > 0) {
-      ts.setVisibleLogicalRange({ from: prevRangeBefore.from + addedBars, to: prevRangeBefore.to + addedBars });
+      appliedLogical = { from: prevRangeBefore.from + addedBars, to: prevRangeBefore.to + addedBars };
+      ts.setVisibleLogicalRange(appliedLogical);
     } else if (jumpedToBar) {
       const width = chart.paneSize().width || 900;
       const defaultBars = Math.max(30, Math.floor(width / 8));
       const span = baseRange && baseRange.to > baseRange.from ? baseRange.to - baseRange.from : defaultBars;
       const rightOffset = Math.max(8, span * 0.28);
-      ts.setVisibleLogicalRange({
+      appliedLogical = {
         from: curTipIdx + rightOffset - span,
         to: curTipIdx + rightOffset,
-      });
+      };
+      ts.setVisibleLogicalRange(appliedLogical);
     } else if (savedRangeRef.current) {
-      ts.setVisibleLogicalRange(savedRangeRef.current);
+      appliedLogical = savedRangeRef.current;
+      ts.setVisibleLogicalRange(appliedLogical);
+    }
+
+    // Carry over manual vertical price compression/expansion percentage across symbol cycles
+    // (computed AFTER the new symbol's time logical range is set so we measure the exact visible bars).
+    if (symbolChanged && !appended && !updatedInPlace) {
+      const ps = chart.priceScale("right");
+      const activeLogical = appliedLogical ?? ts.getVisibleLogicalRange() ?? { from: curTipIdx - 60, to: curTipIdx + 12 };
+      const transferredRange = keepCycleView
+        ? applyPriceZoomSnapshot(
+            lastPriceZoomRef.current,
+            candles,
+            curTipIdx,
+            activeLogical.from,
+            activeLogical.to,
+            tickRef.current,
+          )
+        : null;
+      if (transferredRange) {
+        ps.applyOptions({ autoScale: false });
+        ps.setVisibleRange(transferredRange);
+        if (scaleRef.current.auto) {
+          useBacktest.getState().updatePane(paneIdRef.current, { scale: { ...scaleRef.current, auto: false } });
+        }
+        // Re-apply once on the next frame in case lightweight-charts completes post-setData layout asynchronously.
+        const targetSym = symbol;
+        requestAnimationFrame(() => {
+          if (chartRef.current === chart && symbolRef.current === targetSym) {
+            try {
+              const rps = chart.priceScale("right");
+              rps.applyOptions({ autoScale: false });
+              rps.setVisibleRange(transferredRange);
+            } catch { /* chart already gone */ }
+          }
+        });
+      } else {
+        ps.applyOptions({ autoScale: true });
+        if (!scaleRef.current.auto) {
+          useBacktest.getState().updatePane(paneIdRef.current, { scale: { ...scaleRef.current, auto: true } });
+        }
+      }
     }
     savedRangeRef.current = null;
   }, [candles, allTimes, epoch, chartType, symbol, timeframe, anchorTime, dataLoading]);
@@ -1287,17 +1361,20 @@ export default function BacktestChart({
     const chart = chartRef.current;
     if (!container || !chart) return;
 
-    const HIT_PX = 7;      // grab tolerance around a level
-    const MAGNET_PX = 7;   // how close (in px) a target must be to pull the level
+    const HIT_PX_MOUSE = 9;   // grab tolerance around a level with mouse
+    const HIT_PX_TOUCH = 24;  // generous grab tolerance for finger / Apple Pencil
+    const MAGNET_PX = 8;      // how close (in px) a target must be to pull the level
     let ownCursor = false;
+    let activePointerId: number | null = null;
+    let captureTarget: HTMLElement | null = null;
     const keyOf = (d: { kind: string; id: string }) => `${d.kind}:${d.id}`;
     const tk = () => tickRef.current || 0.25;
     const snapTick = (price: number) => Math.round(price / tk()) * tk();
 
-    const near = (y: number): DraggableLine | null => {
+    const near = (y: number, hitPx = HIT_PX_MOUSE): DraggableLine | null => {
       const series = seriesRef.current;
       if (!series) return null;
-      let best: DraggableLine | null = null, bestD = HIT_PX + 0.01;
+      let best: DraggableLine | null = null, bestD = hitPx + 0.01;
       for (const dl of draggableRef.current) {
         const c = series.priceToCoordinate(dl.price);
         if (c === null) continue;
@@ -1347,7 +1424,11 @@ export default function BacktestChart({
           axisDoubleClickReset: { time: true, price: true },
         },
       });
-      if (e) { try { container.releasePointerCapture(e.pointerId); } catch { /* ignore */ } }
+      if (captureTarget && (e?.pointerId ?? activePointerId) !== null) {
+        try { captureTarget.releasePointerCapture((e?.pointerId ?? activePointerId)!); } catch { /* ignore */ }
+      }
+      captureTarget = null;
+      activePointerId = null;
       container.style.cursor = "";
       ownCursor = false;
     };
@@ -1378,22 +1459,48 @@ export default function BacktestChart({
       restoreInteractions(e);
     };
 
-    const down = (e: PointerEvent) => {
-      if (e.button !== 0) return;
+    const beginDrag = (hit: DraggableLine, clientY: number, pointerId: number, pointerType: string, targetEl?: HTMLElement | null) => {
       const r = container.getBoundingClientRect();
-      const x = e.clientX - r.left, y = e.clientY - r.top;
-      if (x >= chart.paneSize().width) return;
-      const hit = near(y);
+      const y = clientY - r.top;
+      const lineY = seriesRef.current?.priceToCoordinate(hit.price) ?? y;
+      // If the chip was collision-shifted on mobile, let the line track directly under the finger.
+      const rawDy = y - lineY;
+      const dy = Math.abs(rawDy) > 22 ? 0 : rawDy;
+      dragRef.current = { id: hit.id, kind: hit.kind, dy };
+      activePointerId = pointerId;
+      liveRef.current[keyOf(hit)] = { price: hit.price, origin: hit.price, dragging: true, magnet: null, settleAt: 0 };
+      chart.applyOptions({ handleScroll: false, handleScale: false });
+      const cap = targetEl ?? container;
+      captureTarget = cap;
+      try { cap.setPointerCapture(pointerId); } catch { /* ignore */ }
+      if (pointerType === "touch") haptic.selection();
+      container.style.cursor = "grabbing";
+      ownCursor = true;
+    };
+
+    startDragRef.current = (id, kind, e) => {
+      const curSt = useBacktest.getState();
+      if (isSessionFailed(curSt.status, curSt.accountState)) return;
+      const hit = find({ id, kind });
       if (!hit) return;
       e.preventDefault();
       e.stopPropagation();
-      const lineY = seriesRef.current?.priceToCoordinate(hit.price) ?? y;
-      dragRef.current = { id: hit.id, kind: hit.kind, dy: y - lineY };
-      liveRef.current[keyOf(hit)] = { price: hit.price, origin: hit.price, dragging: true, magnet: null, settleAt: 0 };
-      chart.applyOptions({ handleScroll: false, handleScale: false });
-      try { container.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-      container.style.cursor = "grabbing";
-      ownCursor = true;
+      beginDrag(hit, e.clientY, e.pointerId, e.pointerType, e.currentTarget as HTMLElement);
+    };
+
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      const curSt = useBacktest.getState();
+      if (isSessionFailed(curSt.status, curSt.accountState)) return;
+      const r = container.getBoundingClientRect();
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      if (x >= chart.paneSize().width) return;
+      const hitPx = e.pointerType === "touch" ? HIT_PX_TOUCH : HIT_PX_MOUSE;
+      const hit = near(y, hitPx);
+      if (!hit) return;
+      e.preventDefault();
+      e.stopPropagation();
+      beginDrag(hit, e.clientY, e.pointerId, e.pointerType, container);
     };
 
     const move = (e: PointerEvent) => {
@@ -1402,16 +1509,18 @@ export default function BacktestChart({
       const series = seriesRef.current;
       const dragging = dragRef.current;
       if (!dragging || !series) {
-        if (e.buttons === 0 && !controllerRef.current?.isCreating) {
+        if (e.pointerType === "mouse" && e.buttons === 0 && !controllerRef.current?.isCreating) {
           const t = useBacktest.getState().activeDrawingTool;
           const free = t === "cursor" || t === "crosshair" || t === "dot" || t === "pointer";
-          const hit = free && e.clientX - r.left <= chart.paneSize().width ? near(y) : null;
+          const hit = free && e.clientX - r.left <= chart.paneSize().width ? near(y, HIT_PX_MOUSE) : null;
           hoverRef.current = hit ? keyOf(hit) : null;
           if (hit) { container.style.cursor = "ns-resize"; ownCursor = true; }
           else if (ownCursor) { container.style.cursor = ""; ownCursor = false; }
         }
         return;
       }
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      e.preventDefault();
       const dl = find(dragging);
       const live = liveRef.current[keyOf(dragging)];
       if (!dl || !live) return;
@@ -1444,22 +1553,30 @@ export default function BacktestChart({
       dl.line.applyOptions({ price }); // keeps the price-axis label glued to the handle
     };
 
-    const up = (e: PointerEvent) => finish(true, e);
-    const cancel = (e: PointerEvent) => finish(false, e);
+    const up = (e: PointerEvent) => {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      finish(true, e);
+    };
+    const cancel = (e: PointerEvent) => {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      finish(false, e);
+    };
     const leave = () => { hoverRef.current = null; if (ownCursor && !dragRef.current) { container.style.cursor = ""; ownCursor = false; } };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape" && dragRef.current) { e.stopPropagation(); finish(false); } };
 
-    container.addEventListener("pointerdown", down);
-    container.addEventListener("pointermove", move);
-    container.addEventListener("pointerup", up);
-    container.addEventListener("pointercancel", cancel);
+    // Capture-phase pointerdown on container beats lightweight-charts' pan handler on touch lines.
+    container.addEventListener("pointerdown", down, { capture: true });
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
     container.addEventListener("pointerleave", leave);
     window.addEventListener("keydown", key, true);
     return () => {
-      container.removeEventListener("pointerdown", down);
-      container.removeEventListener("pointermove", move);
-      container.removeEventListener("pointerup", up);
-      container.removeEventListener("pointercancel", cancel);
+      startDragRef.current = null;
+      container.removeEventListener("pointerdown", down, { capture: true });
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
       container.removeEventListener("pointerleave", leave);
       window.removeEventListener("keydown", key, true);
     };
@@ -1747,9 +1864,13 @@ export default function BacktestChart({
   }, [candles, hoverTime]);
 
   const last = candles.length ? candles[candles.length - 1].close : null;
+  const isFailed = isSessionFailed(status, accountState);
   const isRewound =
     !config?.journalReplay && !config?.replayTrade && maxSeenTime > 0 && currentTime < maxSeenTime;
-  const canTrade = !isRewound && (status === "paused" || status === "running");
+  const canTrade =
+    !isFailed &&
+    !isRewound &&
+    (status === "paused" || status === "running" || (status === "passed" && fundedContinuation));
   const { up: upCol, down: dnCol } = candleColorsFor(theme, appearance);
   const legendColor = bar ? (bar.c.close >= bar.c.open ? upCol : dnCol) : pal.text;
   const tfLabel = timeframe.replace(/^(\d+)m$/, "$1").replace("1D", "D");
@@ -1847,7 +1968,42 @@ export default function BacktestChart({
 
             {appearance.showTradePill && last !== null && !isPhonePortrait && (
               <div className={`tv-pill${isPhoneLandscape ? " is-phone-landscape" : ""}`} onContextMenu={(e) => e.stopPropagation()}>
-                {isRewound ? (
+                {isFailed ? (
+                  <div
+                    style={{
+                      height: 30,
+                      padding: "0 10px",
+                      borderRadius: 8,
+                      border: "1px solid rgba(244,63,94,0.36)",
+                      background: "rgba(244,63,94,0.14)",
+                      color: "#FDA4AF",
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <span>Failed · View only</span>
+                    <button
+                      type="button"
+                      onClick={() => restartSession()}
+                      style={{
+                        height: 22,
+                        padding: "0 8px",
+                        borderRadius: 6,
+                        border: "none",
+                        background: "#E2B866",
+                        color: "#111",
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Restart
+                    </button>
+                  </div>
+                ) : isRewound ? (
                   <button
                     type="button"
                     onClick={jumpToLiveCandle}
@@ -1883,6 +2039,7 @@ export default function BacktestChart({
                       title={qtyRules.sizingHint ?? `${qtyRules.unitLabel}`}
                       className="tv-pill-qty"
                       type="number"
+                      disabled={!canTrade}
                       inputMode={qtyRules.fractional ? "decimal" : "numeric"}
                       min={qtyRules.minQty}
                       step={qtyRules.fractional ? "any" : 1}
@@ -1929,6 +2086,7 @@ export default function BacktestChart({
           symbol={symbol} chartRef={chartRef} seriesRef={seriesRef} candlesRef={candlesRef}
           liveRef={liveRef} hoverRef={hoverRef} pointValue={spec?.pointValue ?? 1} epoch={epoch}
           onRemove={(id, kind) => riskCbRef.current?.(id, kind === "sl" ? { stopLoss: null } : { takeProfit: null })}
+          onStartDrag={(id, kind, e) => startDragRef.current?.(id, kind, e)}
         />
 
         {/* Properties toolbar for the selected drawing (focused pane only) */}

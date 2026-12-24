@@ -4,7 +4,8 @@ import { create } from "zustand";
 import type { CleanViewMode, ConceptProfileId, DensityMode } from "./config";
 import type { ConceptCategory, ConceptTimeframe } from "./types";
 
-const STORAGE_KEY = "edgebook:concept-engine:ui:v3";
+const STORAGE_KEY = "edgebook:concept-engine:ui:v4";
+const LEGACY_STORAGE_KEY_V3 = "edgebook:concept-engine:ui:v3";
 const LEGACY_STORAGE_KEY_V2 = "edgebook:concept-engine:ui:v2";
 
 export type TeachingMode = "learn" | "practice";
@@ -90,7 +91,7 @@ function loadInitial(): Partial<ConceptUiState> {
     if (raw) {
       const parsed = JSON.parse(raw);
       return {
-        enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
+        enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : false,
         profile: isProfile(parsed.profile) ? parsed.profile : "my_setup",
         cleanMode: isCleanMode(parsed.cleanMode) ? parsed.cleanMode : "clean",
         mode: isMode(parsed.mode) ? parsed.mode : "learn",
@@ -107,11 +108,14 @@ function loadInitial(): Partial<ConceptUiState> {
       };
     }
 
-    const legacyRaw = window.localStorage.getItem(LEGACY_STORAGE_KEY_V2);
+    const legacyRaw =
+      window.localStorage.getItem(LEGACY_STORAGE_KEY_V3) ??
+      window.localStorage.getItem(LEGACY_STORAGE_KEY_V2);
     if (!legacyRaw) return {};
     const parsed = JSON.parse(legacyRaw);
     return {
-      enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
+      // Concepts default to OFF unless explicitly toggled on in v4
+      enabled: false,
       profile: isProfile(parsed.profile) ? parsed.profile : "my_setup",
       cleanMode: isCleanMode(parsed.cleanMode) ? parsed.cleanMode : "clean",
       mode: isMode(parsed.mode) ? parsed.mode : "learn",
@@ -120,8 +124,7 @@ function loadInitial(): Partial<ConceptUiState> {
         typeof parsed.showReactionNotes === "boolean" ? parsed.showReactionNotes : true,
       checklistOpen:
         typeof parsed.checklistOpen === "boolean" ? parsed.checklistOpen : true,
-      // Default SMT to off when migrating from v2
-      categories: { ...DEFAULT_CATEGORIES, ...(parsed.categories ?? {}), smt: false },
+      categories: { ...DEFAULT_CATEGORIES, ...(parsed.categories ?? {}) },
       timeframes: { ...DEFAULT_TIMEFRAMES, ...(parsed.timeframes ?? {}) },
       showSwept: typeof parsed.showSwept === "boolean" ? parsed.showSwept : false,
       showUnqualifiedFpfvg:
@@ -159,7 +162,7 @@ function persist(s: ConceptUiState) {
 const init = loadInitial();
 
 export const useConceptEngineUI = create<ConceptUiState>((set) => ({
-  enabled: init.enabled ?? true,
+  enabled: init.enabled ?? false,
   profile: init.profile ?? "my_setup",
   cleanMode: init.cleanMode ?? "clean",
   mode: init.mode ?? "learn",

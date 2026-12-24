@@ -1,4 +1,5 @@
 import type { SimTrade } from "@/lib/backtesting/engine/order-engine";
+import { computeSafeMaxPayout } from "@/lib/backtesting/engine/breach";
 import type {
   FirmMethodDef,
   PayoutCheckItem,
@@ -117,23 +118,37 @@ export function evaluateSessionEligibility(params: {
   metrics: SessionTradeMetrics;
   payoutCountCompleted: number;
   selectedMethod?: FirmMethodDef | null;
+  breached?: boolean;
 }): SessionEligibility {
   const { rules, metrics, payoutCountCompleted, selectedMethod } = params;
   const checks: PayoutCheckItem[] = [];
   const blockingReasons: string[] = [];
 
-  const bufferBalance = round2(metrics.startingBalance + rules.bufferAboveStart);
-  const profitAboveBuffer = Math.max(0, round2(metrics.balance - bufferBalance));
-  const profitAboveStart = Math.max(0, round2(metrics.balance - metrics.startingBalance));
-
-  const pool = rules.bufferAboveStart > 0 ? profitAboveBuffer : profitAboveStart;
-  let maxGross = pool;
-  if (rules.maxPayoutGross != null) maxGross = Math.min(maxGross, rules.maxPayoutGross);
-  if (rules.maxPayoutPctOfProfit != null) {
-    maxGross = Math.min(maxGross, round2(metrics.cycleProfit * (rules.maxPayoutPctOfProfit / 100)));
+  const isBreached = Boolean(params.breached) || metrics.equity <= metrics.currentMllFloor + 1e-9;
+  if (isBreached) {
+    checks.push({
+      id: "account-active",
+      label: "Account active & unbreached",
+      current: "Failed",
+      required: "Active",
+      passed: false,
+      verified: true,
+    });
+    blockingReasons.push("Account is breached — payouts are disabled.");
   }
-  const maxBeforeBreach = Math.max(0, round2(metrics.balance - rules.mllAfterPayout));
-  maxGross = round2(Math.min(maxGross, maxBeforeBreach));
+
+  const bufferBalance = round2(metrics.startingBalance + rules.bufferAboveStart);
+  const maxGross = computeSafeMaxPayout({
+    balance: metrics.balance,
+    startingBalance: metrics.startingBalance,
+    floor: rules.mllAfterPayout,
+    breached: isBreached,
+    bufferUsd: rules.bufferAboveStart,
+    keepBufferOnWithdrawal: rules.bufferAboveStart > 0,
+    maxPayoutPctOfProfit: rules.maxPayoutPctOfProfit,
+    maxPayoutUsd: rules.maxPayoutGross,
+    cycleProfit: metrics.cycleProfit,
+  });
 
   const methodMin = selectedMethod
     ? selectedMethod.minUsd ??
@@ -308,7 +323,8 @@ export function computePayoutMath(params: {
 
   const bufferBalance = round2(metrics.startingBalance + rules.bufferAboveStart);
   const belowBuffer = rules.bufferAboveStart > 0 && balanceAfter < bufferBalance;
-  const wouldBreach = balanceAfter < mllAfter;
+  const realizedProfit = Math.max(0, round2(metrics.balance - metrics.startingBalance));
+  const wouldBreach = balanceAfter <= mllAfter + 1e-9 || grossAmount > realizedProfit + 1e-6;
 
   const risk = Math.max(0, usualRiskPerTrade || 0);
   const warnUnderUsualRisk = !wouldBreach && risk > 0 && roomLeft < risk;

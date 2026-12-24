@@ -95,8 +95,8 @@ export function useChartAppearance(): ChartAppearance {
 export const DEFAULT_BG = { light: "#fffefb", dark: "#131317" };
 
 const DEFAULT_CANDLES = {
-  light: { up: "#2e8b57", down: "#15130f" },
-  dark: { up: "#49b675", down: "#e9e4d8" },
+  light: { up: "#16a34a", down: "#111111" },
+  dark: { up: "#e5a035", down: "#e9e4d8" },
 };
 
 /** Resolved candle colours: the user's pick, else the Edgebook default for the theme. */

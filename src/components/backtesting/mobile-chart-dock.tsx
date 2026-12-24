@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useBacktest } from "@/lib/backtesting/store";
+import { isSessionFailed } from "@/lib/backtesting/engine/breach";
 import {
   REALTIME_SPEED,
   formatSpeedBadge,
@@ -84,9 +85,21 @@ export function PhoneRangeSheet({ open, onClose }: { open: boolean; onClose: () 
 
   const d = new Date(currentTime * 1000);
   const statusCls =
-    status === "completed" ? "done" : status === "breached" ? "bad" : playing ? "live" : "paused";
+    status === "completed"
+      ? "done"
+      : status === "breached" || status === "failed"
+        ? "bad"
+        : playing
+          ? "live"
+          : "paused";
   const statusTxt =
-    status === "completed" ? "Completed" : status === "breached" ? "Breached" : playing ? "Replaying" : "Paused";
+    status === "completed"
+      ? "Completed"
+      : status === "breached" || status === "failed"
+        ? "Failed"
+        : playing
+          ? "Replaying"
+          : "Paused";
 
   const goto = () => {
     if (!goVal) return;
@@ -408,6 +421,7 @@ export function PhonePortraitDock({
   const playing = useBacktest((s) => s.playing);
   const speed = useBacktest((s) => s.speed);
   const status = useBacktest((s) => s.status);
+  const accountState = useBacktest((s) => s.accountState);
   const fundedContinuation = useBacktest((s) => s.fundedContinuation);
   const currentTime = useBacktest((s) => s.currentTime);
   const maxSeenTime = useBacktest((s) => s.maxSeenTime);
@@ -416,6 +430,7 @@ export function PhonePortraitDock({
   const orderQty = useBacktest((s) => s.orderQty);
   const setOrderQty = useBacktest((s) => s.setOrderQty);
   const placeOrder = useBacktest((s) => s.placeOrder);
+  const restartSession = useBacktest((s) => s.restartSession);
   const jumpToLiveCandle = useBacktest((s) => s.jumpToLiveCandle);
   const setPlaying = useBacktest((s) => s.setPlaying);
   const setSpeed = useBacktest((s) => s.setSpeed);
@@ -441,13 +456,16 @@ export function PhonePortraitDock({
     (candleData[symbol] || []).at(-1)?.close ??
     null;
 
+  const isFailed = isSessionFailed(status, accountState);
   const isRewound =
     !config?.journalReplay && !config?.replayTrade && maxSeenTime > 0 && currentTime < maxSeenTime;
-  const canTrade = !isRewound && (status === "paused" || status === "running");
+  const canTrade =
+    !isFailed &&
+    !isRewound &&
+    (status === "paused" || status === "running" || (status === "passed" && fundedContinuation));
   const finished =
     status === "completed" ||
-    status === "breached" ||
-    status === "failed" ||
+    isFailed ||
     (status === "passed" && !fundedContinuation);
 
   const parsedQty = qtyRules.fractional ? Number(qtyText) : Math.floor(Number(qtyText));
@@ -475,7 +493,18 @@ export function PhonePortraitDock({
     <div className="ej-portrait-dock" role="region" aria-label="Trade and replay controls">
       {/* Row 1: Thumb-reach Sell / Qty / Buy + Order Ticket */}
       <div className="ej-pdock-trade">
-        {isRewound ? (
+        {isFailed ? (
+          <div className="flex flex-1 items-center justify-between gap-2 rounded-xl border border-[var(--tone-rose-border)] bg-[var(--tone-rose-bg)] px-3 py-2 text-[12px] font-semibold text-[var(--tone-rose)]">
+            <span>Challenge failed · View only</span>
+            <button
+              type="button"
+              onClick={() => restartSession()}
+              className="rounded-lg bg-gold px-2.5 py-1 text-[11.5px] font-semibold text-[#111]"
+            >
+              Restart
+            </button>
+          </div>
+        ) : isRewound ? (
           <button
             type="button"
             className="ej-pdock-rewound"
@@ -500,6 +529,7 @@ export function PhonePortraitDock({
               aria-label={`Quantity (${qtyRules.unitLabel})`}
               className="ej-pdock-qty ej-num"
               type="number"
+              disabled={!canTrade}
               inputMode={qtyRules.fractional ? "decimal" : "numeric"}
               min={qtyRules.minQty}
               step={qtyRules.fractional ? "any" : 1}
@@ -538,6 +568,7 @@ export function PhonePortraitDock({
           type="button"
           className="ej-pdock-icon-btn"
           aria-label="Order ticket"
+          disabled={isFailed}
           onClick={onOpenTicket}
         >
           <I name="more" size={18} />
@@ -551,7 +582,7 @@ export function PhonePortraitDock({
             type="button"
             className="ej-pdock-btn"
             aria-label="Step back"
-            disabled={playing}
+            disabled={playing || isFailed}
             onClick={stepBack}
           >
             <I name="stepBack" size={18} />

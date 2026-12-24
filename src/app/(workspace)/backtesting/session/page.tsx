@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useBacktest } from "@/lib/backtesting/store";
+import { isSessionFailed } from "@/lib/backtesting/engine/breach";
 import { loadSymbolCandles, resolveClock } from "@/lib/backtesting/data/loader";
 import {
   findFirstWindowBar,
@@ -1085,7 +1086,9 @@ function BacktestWorkspaceInner() {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       const st = useBacktest.getState();
-      const canTrade = st.status === "paused" || st.status === "running" || (st.status === "passed" && st.fundedContinuation);
+      const isFailed = isSessionFailed(st.status, st.accountState);
+      const finished = st.status === "completed" || isFailed || (st.status === "passed" && !st.fundedContinuation);
+      const canTrade = !isFailed && (st.status === "paused" || st.status === "running" || (st.status === "passed" && st.fundedContinuation));
 
       if (e.ctrlKey && e.altKey && e.code === "KeyH") { e.preventDefault(); st.setDrawingsHidden(!st.drawingsHidden); return; }
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -1110,9 +1113,9 @@ function BacktestWorkspaceInner() {
         setIntervalSeed(e.key);
       } else if (e.key === " ") {
         e.preventDefault();
-        if (st.status !== "completed" && st.status !== "breached") st.setPlaying(!st.playing);
-      } else if (e.key === "ArrowRight") { e.preventDefault(); if (!st.playing) st.advanceClock(); }
-      else if (e.key === "ArrowLeft") { e.preventDefault(); if (!st.playing) st.stepBack(); }
+        if (!finished) st.setPlaying(!st.playing);
+      } else if (e.key === "ArrowRight") { e.preventDefault(); if (!st.playing && !finished) st.advanceClock(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); if (!st.playing && !isFailed) st.stepBack(); }
       else if (e.key === "Escape") {
         if (panelsRef.current.hidden) { panelsRef.current.toggle(); return; }
         if (st.expandedPaneId) { st.restoreLayout(); return; }
@@ -1305,6 +1308,16 @@ function BacktestWorkspaceInner() {
                         : "Account breached"
                       : "Session complete"}
                 </b>
+                {isChallengeFailedStatus(status) && useBacktest.getState().accountState?.breachInfo?.reason && (
+                  <span style={{ opacity: 0.85, fontSize: 12 }}>
+                    {useBacktest.getState().accountState?.breachInfo?.reason}
+                  </span>
+                )}
+                {isChallengeFailedStatus(status) && (
+                  <button type="button" className="tv-linkbtn" onClick={() => useBacktest.getState().restartSession()}>
+                    Restart
+                  </button>
+                )}
                 <button type="button" className="tv-linkbtn" onClick={() => useBacktest.getState().setShowResults(true)}>
                   View results
                 </button>

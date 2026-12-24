@@ -458,8 +458,18 @@ export function sessionToSummary(session: PersistedSession): BacktestSessionSumm
   const simActiveOrPaidCount = effectiveRequests.filter(
     (r) => r.outcome === 'paid' || r.outcome === 'active',
   ).length;
-  const endingBalance = Math.round((acc.balance - simDeductedGross) * 100) / 100;
-  const netPnl = Math.round((acc.netPnl - simDeductedGross) * 100) / 100;
+  const formalPayoutsGross =
+    session.fundedStage?.payouts?.reduce((s, p) => s + p.grossAmount, 0) ?? 0;
+  const alreadyDeductedSimGross = Math.max(
+    0,
+    Math.round(((acc.totalWithdrawnGross ?? 0) - formalPayoutsGross) * 100) / 100,
+  );
+  const unappliedSimGross = Math.max(
+    0,
+    Math.round((simDeductedGross - alreadyDeductedSimGross) * 100) / 100,
+  );
+  const endingBalance = Math.round((acc.balance - unappliedSimGross) * 100) / 100;
+  const netPnl = Math.round((acc.netPnl - unappliedSimGross) * 100) / 100;
   return {
     id: session.id,
     sessionName: session.config.sessionName || 'Untitled Session',
