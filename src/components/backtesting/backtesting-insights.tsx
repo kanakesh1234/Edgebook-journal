@@ -149,7 +149,7 @@ export function InsightIconCircle({
   return (
     <span
       className={cn(
-        "grid shrink-0 place-items-center rounded-full border transition-transform duration-200 group-hover:scale-105",
+        "grid shrink-0 place-items-center rounded-full border",
         dim,
         ICON_CIRCLE_TONES[tone],
         className,
@@ -255,8 +255,8 @@ export function InsightHeroStatBox({
           ? "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] dark:border-gold/30 dark:bg-gold/[0.10]"
           : "border-[var(--inset-border)] bg-[var(--inset-bg)]",
         rest.onClick || rest.tabIndex === 0
-          ? "cursor-pointer outline-none hover:-translate-y-0.5 hover:border-gold/45 hover:bg-[var(--inset-bg-hover)] focus-visible:border-gold/60"
-          : "",
+          ? "cursor-pointer outline-none hover:-translate-y-0.5 hover:border-gold focus-visible:border-gold"
+          : "hover:-translate-y-0.5 hover:border-gold",
         className,
       )}
     >
@@ -356,7 +356,7 @@ export function InsightSubCard({
     <div
       {...rest}
       className={cn(
-        "group rounded-[18px] border border-[var(--inset-border)] bg-[var(--inset-bg)] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/35 hover:bg-[var(--inset-bg-hover)] hover:shadow-[var(--card-shadow-hover)]",
+        "group rounded-[18px] border border-[var(--inset-border)] bg-[var(--inset-bg)] p-4 transition-[transform,border-color,box-shadow] duration-[180ms] hover:-translate-y-0.5 hover:border-gold hover:shadow-[var(--card-shadow-hover)]",
         className,
       )}
     >
@@ -379,10 +379,10 @@ export function InsightRowShell({
     <div
       {...rest}
       className={cn(
-        "group rounded-[18px] border transition-all duration-200",
+        "group rounded-[18px] border transition-[transform,border-color,box-shadow] duration-[180ms]",
         active
-          ? "border-gold/35 bg-[var(--inset-bg-hover)]"
-          : "border-[var(--inset-border)] bg-[var(--inset-bg)] hover:-translate-y-0.5 hover:border-gold/30 hover:bg-[var(--inset-bg-hover)]",
+          ? "border-gold bg-[var(--inset-bg)]"
+          : "border-[var(--inset-border)] bg-[var(--inset-bg)] hover:-translate-y-0.5 hover:border-gold",
         className,
       )}
     >
@@ -503,7 +503,7 @@ function MetricTile({
   tone?: "neutral" | "gold" | "good" | "bad";
 }) {
   return (
-    <div className="group rounded-[20px] border border-line bg-[var(--card-bg)] p-4 shadow-[var(--shadow-rest)] backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/35 hover:shadow-[var(--card-shadow-hover)]">
+    <div className="group rounded-[20px] border border-line bg-[var(--card-bg)] p-4 shadow-[var(--shadow-rest)] backdrop-blur-xl transition-[transform,border-color,box-shadow] duration-[180ms] hover:-translate-y-0.5 hover:border-gold hover:shadow-[var(--card-shadow-hover)]">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium uppercase tracking-[0.07em] text-faint">
           {label}
@@ -628,7 +628,7 @@ export function BacktestingInsightsView({
               {firmRec.runnersUp.map((r, i) => (
                 <div
                   key={r.presetId}
-                  className="flex items-center justify-between gap-2 rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3.5 py-2.5 transition-colors hover:border-gold/30 hover:bg-[var(--inset-bg-hover)]"
+                  className="flex items-center justify-between gap-2 rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3.5 py-2.5 transition-[transform,border-color] duration-[180ms] hover:-translate-y-0.5 hover:border-gold"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
@@ -809,7 +809,7 @@ export function BacktestingInsightsView({
                           {m.weeks.map((w) => (
                             <div
                               key={w.weekIndex}
-                              className="rounded-[14px] border border-line-soft bg-surface/65 p-3 transition-colors hover:border-gold/25"
+                              className="rounded-[14px] border border-line-soft bg-surface/65 p-3 transition-[transform,border-color] duration-[180ms] hover:-translate-y-0.5 hover:border-gold"
                             >
                               <div className="flex items-center justify-between">
                                 <span className="text-[11px] font-semibold text-gold">

@@ -229,15 +229,20 @@ function computePopoverCoords(
 
   if (variant === "mobile-pill" || variant === "dock-pill") {
     const width = Math.min(344, vw - edgePad * 2);
-    const right = Math.max(edgePad, vw - rect.right);
     const top = rect.bottom + 8;
+    const isCenteredMobile = variant === "mobile-pill" && vw < 640;
+    const preferredLeft = isCenteredMobile
+      ? Math.round((vw - width) / 2)
+      : rect.right - width;
+    const left = Math.max(edgePad, Math.min(preferredLeft, vw - width - edgePad));
+    const originX = Math.max(16, Math.min(width - 16, Math.round(rect.left + rect.width / 2 - left)));
     return {
       direction: "down",
-      right,
+      left,
       top,
       width,
       maxHeight: Math.max(220, vh - top - edgePad),
-      transformOrigin: "top right",
+      transformOrigin: `${originX}px top`,
     };
   }
 
@@ -746,11 +751,6 @@ export function AccountSwitcher({
         <button
           ref={triggerRef}
           type="button"
-          onPointerMove={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            e.currentTarget.style.setProperty("--spot-x", `${e.clientX - rect.left}px`);
-            e.currentTarget.style.setProperty("--spot-y", `${e.clientY - rect.top}px`);
-          }}
           onClick={() => {
             haptic.selection();
             setOpen((v) => !v);
@@ -759,41 +759,18 @@ export function AccountSwitcher({
           aria-expanded={open}
           className={cn(
             "group relative w-full overflow-hidden rounded-[15px] border px-3.5 py-3 text-left",
-            "transition-[background-color,border-color,box-shadow,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
-            "hover:-translate-y-[2px] active:translate-y-0 active:scale-[0.985] active:duration-200",
+            "transition-[border-color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
+            "hover:-translate-y-[2px] active:translate-y-0 active:scale-[0.985]",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50",
             open
-              ? "border-gold/45 bg-raised shadow-[var(--shadow-lift),inset_0_1px_0_var(--edge-top,rgba(255,255,255,0.12))]"
+              ? "border-gold bg-raised shadow-[var(--shadow-lift)]"
               : activeEval?.health === "breached"
-                ? "border-loss/25 bg-loss/[0.05] shadow-[var(--shadow-rest)] hover:border-loss/45 hover:shadow-[var(--shadow-lift)]"
+                ? "border-loss/25 bg-loss/[0.05] shadow-[var(--shadow-rest)] hover:border-gold hover:shadow-[var(--shadow-lift)]"
                 : activeEval?.health === "at_risk"
-                  ? "border-gold/25 bg-gold/[0.05] shadow-[var(--shadow-rest)] hover:border-gold/45 hover:shadow-[var(--shadow-lift)]"
-                  : "border-[color-mix(in_srgb,var(--line-strong)_72%,var(--line))] bg-surface shadow-[var(--shadow-rest),inset_0_1px_0_var(--edge-top,rgba(255,255,255,0.06))] hover:border-[color-mix(in_srgb,var(--gold)_40%,var(--line-strong))] hover:shadow-[var(--shadow-lift),inset_0_1px_0_var(--edge-top,rgba(255,255,255,0.1))]",
+                  ? "border-gold/25 bg-gold/[0.05] shadow-[var(--shadow-rest)] hover:border-gold hover:shadow-[var(--shadow-lift)]"
+                  : "border-[color-mix(in_srgb,var(--line-strong)_72%,var(--line))] bg-surface shadow-[var(--shadow-rest)] hover:border-gold hover:shadow-[var(--shadow-lift)]",
           )}
         >
-          {/* Cursor-following Apple Liquid Glass sheen (GPU-only CSS vars, zero re-renders) */}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100"
-            style={{
-              background:
-                "radial-gradient(150px circle at var(--spot-x, 50%) var(--spot-y, 50%), rgba(216,179,106,0.14), transparent 72%)",
-            }}
-          />
-          {/* Cursor-following luminous border ring (masked to 1px perimeter only) */}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 rounded-[15px] p-[1px] opacity-0 transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100"
-            style={{
-              background:
-                "radial-gradient(110px circle at var(--spot-x, 50%) var(--spot-y, 50%), rgba(232,201,134,0.95), rgba(216,179,106,0.28) 45%, transparent 78%)",
-              WebkitMask:
-                "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
-              WebkitMaskComposite: "xor",
-              mask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
-              maskComposite: "exclude",
-            }}
-          />
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={primaryId ?? "__all__"}

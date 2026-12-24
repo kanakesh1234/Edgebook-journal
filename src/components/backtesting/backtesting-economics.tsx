@@ -296,10 +296,13 @@ function RoiPortalPopover({
         onClose();
       }
     };
+    const onScroll = () => onClose();
     window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
     document.addEventListener("pointerdown", onDown);
     return () => {
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("pointerdown", onDown);
     };
   }, [onClose]);
@@ -310,8 +313,6 @@ function RoiPortalPopover({
     <motion.div
       ref={popRef}
       role="tooltip"
-      onMouseEnter={onKeepOpen}
-      onMouseLeave={onLeave}
       initial={reduced ? { opacity: 1 } : { opacity: 0, y: 6, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={reduced ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.97 }}
@@ -406,22 +407,6 @@ export function PayoutsRoiView({
 
   const bindPop = useCallback(
     (id: string, content: ReactNode) => ({
-      onMouseEnter: (e: ReactMouseEvent<HTMLElement>) => {
-        cancelClose();
-        const rect = e.currentTarget.getBoundingClientRect();
-        setActivePop((cur) => (cur?.pinned ? cur : { id, rect, content, pinned: false }));
-      },
-      onMouseLeave: () => scheduleClose(),
-      onFocus: (e: ReactFocusEvent<HTMLElement>) => {
-        cancelClose();
-        const rect = e.currentTarget.getBoundingClientRect();
-        setActivePop({ id, rect, content, pinned: false });
-      },
-      onBlur: (e: ReactFocusEvent<HTMLElement>) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setActivePop((cur) => (cur?.id === id && !cur.pinned ? null : cur));
-        }
-      },
       onClick: (e: ReactMouseEvent<HTMLElement>) => {
         const target = e.target as HTMLElement;
         if (target.closest("a, input, button[data-no-pop='true']")) return;
@@ -432,7 +417,7 @@ export function PayoutsRoiView({
         );
       },
     }),
-    [cancelClose, scheduleClose],
+    [cancelClose],
   );
 
   const startEdit = (row: SessionEconomicsRow) => {
@@ -816,7 +801,7 @@ export function PayoutsRoiView({
                   role="button"
                   aria-expanded={activePop?.id === node.id}
                   {...bindPop(node.id, node.popover)}
-                  className="group flex min-w-0 cursor-pointer items-center gap-2 rounded-[14px] border border-transparent px-1.5 py-1.5 outline-none transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/30 hover:bg-[var(--inset-bg-hover)] focus-visible:border-gold/50 sm:gap-3 sm:rounded-[16px] sm:px-2.5"
+                  className="group flex min-w-0 cursor-pointer items-center gap-2 rounded-[14px] border border-transparent px-1.5 py-1.5 outline-none transition-[transform,border-color] duration-[180ms] hover:-translate-y-0.5 hover:border-gold focus-visible:border-gold sm:gap-3 sm:rounded-[16px] sm:px-2.5"
                 >
                   <InsightIconCircle tone={node.tone} size="md">
                     {node.icon}

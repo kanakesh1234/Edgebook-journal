@@ -1,40 +1,87 @@
+import { mergePayoutRequestLists } from "./lifecycle";
 import type { SessionPayoutRequest } from "./types";
 
 const KEY = "edgebook:payout-requests:v3";
 
+/** In-memory mirror so a storage quota error never drops a session's requests mid-tab. */
+const memoryMirror: Record<string, SessionPayoutRequest[]> = {};
+
 function safeReadAll(): Record<string, SessionPayoutRequest[]> {
-  if (typeof window === "undefined") return {};
+  if (typeof window === "undefined") return { ...memoryMirror };
   try {
     const raw = window.localStorage.getItem(KEY);
-    if (!raw) return {};
+    if (!raw) return { ...memoryMirror };
     const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
+    if (!parsed || typeof parsed !== "object") return { ...memoryMirror };
     return parsed as Record<string, SessionPayoutRequest[]>;
   } catch {
-    return {};
+    return { ...memoryMirror };
   }
 }
 
-function safeWriteAll(data: Record<string, SessionPayoutRequest[]>): void {
-  if (typeof window === "undefined") return;
+function safeWriteAll(data: Record<string, SessionPayoutRequest[]>): { ok: boolean; error?: string } {
+  for (const [sid, list] of Object.entries(data)) {
+    memoryMirror[sid] = list;
+  }
+  if (typeof window === "undefined") return { ok: true };
   try {
     window.localStorage.setItem(KEY, JSON.stringify(data));
-  } catch {
-    // ignore storage quota errors
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Failed to save payout request to local storage.",
+    };
   }
 }
 
-export function loadSessionRequests(sessionId: string): SessionPayoutRequest[] {
+export function loadSessionRequests(
+  sessionId: string,
+  persistedFromSession?: SessionPayoutRequest[],
+): SessionPayoutRequest[] {
   if (!sessionId) return [];
   const all = safeReadAll();
-  return Array.isArray(all[sessionId]) ? all[sessionId]! : [];
+  const local = Array.isArray(all[sessionId]) ? all[sessionId]! : [];
+  if (!persistedFromSession || persistedFromSession.length === 0) {
+    return local;
+  }
+  const merged = mergePayoutRequestLists(local, persistedFromSession);
+  if (merged.length !== local.length) {
+    all[sessionId] = merged;
+    safeWriteAll(all);
+  }
+  return merged;
 }
 
 export function saveSessionRequest(req: SessionPayoutRequest): SessionPayoutRequest[] {
   const all = safeReadAll();
   const prev = Array.isArray(all[req.sessionId]) ? all[req.sessionId]! : [];
-  const next = [req, ...prev.filter((r) => r.id !== req.id)].slice(0, 50);
+  const next = mergePayoutRequestLists([req], prev.filter((r) => r.id !== req.id));
   all[req.sessionId] = next;
+  safeWriteAll(all);
+  return next;
+}
+
+export function saveSessionRequestWithStatus(
+  req: SessionPayoutRequest,
+): { ok: boolean; error?: string; requests: SessionPayoutRequest[] } {
+  const all = safeReadAll();
+  const prev = Array.isArray(all[req.sessionId]) ? all[req.sessionId]! : [];
+  const next = mergePayoutRequestLists([req], prev.filter((r) => r.id !== req.id));
+  all[req.sessionId] = next;
+  const writeRes = safeWriteAll(all);
+  return { ok: writeRes.ok, error: writeRes.error, requests: next };
+}
+
+export function saveSessionRequestsBulk(
+  sessionId: string,
+  requests: SessionPayoutRequest[],
+): SessionPayoutRequest[] {
+  if (!sessionId) return [];
+  const all = safeReadAll();
+  const prev = Array.isArray(all[sessionId]) ? all[sessionId]! : [];
+  const next = mergePayoutRequestLists(requests, prev);
+  all[sessionId] = next;
   safeWriteAll(all);
   return next;
 }
@@ -42,23 +89,38 @@ export function saveSessionRequest(req: SessionPayoutRequest): SessionPayoutRequ
 export function clearSessionRequests(sessionId: string): void {
   const all = safeReadAll();
   delete all[sessionId];
+  delete memoryMirror[sessionId];
   safeWriteAll(all);
 }
 
 /**
- * Total gross amount reserved or paid out across all non-denied simulated requests.
+ * Total gross amount reserved or paid out across all unique non-denied requests.
  * Both `active` (in-flight) and `paid` requests immediately deduct from balance
- * and available profit; a `denied` request automatically releases its gross amount.
+ * exactly once; a `denied` request automatically releases its gross amount.
  */
 export function getDeductedGross(requests: SessionPayoutRequest[]): number {
-  const total = requests
-    .filter((r) => r.outcome !== "denied")
-    .reduce((sum, r) => sum + (Number.isFinite(r.grossAmount) ? r.grossAmount : 0), 0);
+  const seen = new Set<string>();
+  let total = 0;
+  for (const r of requests) {
+    if (!r || !r.id || seen.has(r.id)) continue;
+    seen.add(r.id);
+    if (r.outcome === "denied") continue;
+    if (Number.isFinite(r.grossAmount) && r.grossAmount > 0) {
+      total += r.grossAmount;
+    }
+  }
   return Math.round(total * 100) / 100;
 }
 
 export function getActiveOrPaidCount(requests: SessionPayoutRequest[]): number {
-  return requests.filter((r) => r.outcome !== "denied").length;
+  const seen = new Set<string>();
+  let count = 0;
+  for (const r of requests) {
+    if (!r || !r.id || seen.has(r.id)) continue;
+    seen.add(r.id);
+    if (r.outcome !== "denied") count += 1;
+  }
+  return count;
 }
 
 export function hasSimulatedFloorLock(requests: SessionPayoutRequest[]): boolean {

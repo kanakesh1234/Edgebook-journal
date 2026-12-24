@@ -20,18 +20,27 @@ import {
   type RuleBreakdownRow,
 } from "@/lib/discipline-rules";
 import { formatMoney, formatSignedMoney } from "@/lib/format";
-import { calendarUtcDate } from "@/lib/tz";
 import { cn, uid } from "@/lib/utils";
 import type { StatUnit } from "@/lib/stats";
 import {
   CheckIcon,
-  FlameIcon,
   PlusIcon,
   SlidersIcon,
   TrashIcon,
   XIcon,
 } from "@/components/ui/icons";
 import { btn, btnPrimary, Segmented } from "@/components/lab/lab-ui";
+import {
+  CalendarDays,
+  Flame,
+  InsightHeroBadge,
+  InsightHeroCard,
+  InsightHeroStatBox,
+  InsightIconCircle,
+  InsightSectionCard,
+  InsightSectionHeader,
+  type InsightTone,
+} from "@/components/backtesting/backtesting-insights";
 
 const IOS_EASE = [0.32, 0.72, 0, 1] as const;
 
@@ -45,20 +54,44 @@ const WEEKDAYS_MON_FIRST: { dow: number; short: string; label: string }[] = [
   { dow: 0, short: "S", label: "Sunday" },
 ];
 
-const MONTHS_SHORT = [
-  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-const DAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-function formatHumanDate(dateKey: string): string {
-  const dt = calendarUtcDate(dateKey);
-  return `${DAYS_SHORT[dt.getUTCDay()]}, ${MONTHS_SHORT[dt.getUTCMonth()]} ${dt.getUTCDate()}`;
-}
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function fmtR(v: number): string {
   const sign = v > 0 ? "+" : v < 0 ? "\u2212" : "";
   return `${sign}${Math.abs(v).toFixed(2)}R`;
+}
+
+function shortRuleName(row: RuleBreakdownRow): string {
+  switch (row.id) {
+    case "auto.maxLossPerDayAllAccounts":
+      return "Daily loss cap";
+    case "auto.maxLossPerTrade":
+      return "Max loss / trade";
+    case "auto.tradingHours":
+      return "Trading hours";
+    case "auto.startMyDayCutoff":
+      return "Start my day";
+    case "auto.requirePlaybook":
+      return "Playbook linked";
+    case "auto.requireStopLoss":
+      return "Stop loss set";
+    default:
+      return row.label.replace(/\s*\([^)]*\)\s*/g, "").trim();
+  }
+}
+
+function computeRuleEdge(row: RuleBreakdownRow, unit: StatUnit): number | null {
+  const followedVal = unit === "r" ? row.avgRWhenFollowed : row.avgPnlWhenFollowed;
+  const brokenVal = unit === "r" ? row.avgRWhenBroken : row.avgPnlWhenBroken;
+  if (followedVal !== null && brokenVal !== null) return followedVal - brokenVal;
+  if (brokenVal !== null) return -brokenVal;
+  return null;
+}
+
+function formatDayLabel(dateKey: string): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  if (!y || !m || !d) return dateKey;
+  return `${SHORT_MONTHS[m - 1] ?? ""} ${d}, ${y}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -99,36 +132,482 @@ function GoldSwitch({
 }
 
 /* ------------------------------------------------------------------ */
-/*  Heatmap cell styling (pure Gold intensity scale)                   */
+/*  Insights-Matched Rule Icons & Tones                                */
+/*  gold money · violet checklist · blue clock · teal sunrise          */
 /* ------------------------------------------------------------------ */
 
-function heatmapCellClass(day: HeatmapDay): string {
-  if (day.isFuture) {
-    return "border border-dashed border-line-soft/60 bg-transparent opacity-35";
+function ruleIconTone(ruleId: string, kind: "auto" | "manual"): InsightTone {
+  if (ruleId === "auto.maxLossPerDayAllAccounts" || ruleId === "auto.maxLossPerTrade") {
+    return "gold";
   }
-  if (!day.scheduled && !day.hasActivity) {
-    return "border border-line-soft/50 bg-ink/[0.02] in-[[data-theme='light']]:bg-black/[0.02]";
+  if (ruleId === "auto.tradingHours") return "blue";
+  if (ruleId === "auto.startMyDayCutoff") return "teal";
+  if (kind === "manual" || ruleId === "auto.requirePlaybook" || ruleId === "auto.requireStopLoss") {
+    return "violet";
   }
-  if (day.level === 4) {
-    return "border border-gold-strong bg-gold-strong";
+  return "gold";
+}
+
+function RuleIcon({
+  ruleId,
+  kind,
+  className,
+}: {
+  ruleId: string;
+  kind: "auto" | "manual";
+  className?: string;
+}) {
+  if (ruleId === "auto.tradingHours") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7.5v4.5l3 2" />
+      </svg>
+    );
   }
-  if (day.level === 3) {
-    return "border border-gold/55 bg-gold/[0.68]";
+  if (ruleId === "auto.startMyDayCutoff") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M12 4v3M5.6 7.6l2.1 2.1M18.4 7.6l-2.1 2.1M4 16h16M7 16a5 5 0 0 1 10 0" />
+      </svg>
+    );
   }
-  if (day.level === 2) {
-    return "border border-gold/40 bg-gold/[0.42]";
+  if (ruleId === "auto.maxLossPerTrade" || ruleId === "auto.maxLossPerDayAllAccounts") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M12 3v18M16.5 7.5a3.5 3.5 0 0 0-3.5-2h-2a3 3 0 0 0 0 6h2a3 3 0 0 1 0 6h-2.5a3.5 3.5 0 0 1-3.5-2" />
+      </svg>
+    );
   }
-  if (day.level === 1) {
-    return "border border-gold/25 bg-gold/[0.20]";
+  if (ruleId === "auto.requirePlaybook") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4H12v16H6.5A2.5 2.5 0 0 1 4 17.5v-11Z" />
+        <path d="M20 6.5A2.5 2.5 0 0 0 17.5 4H12v16h5.5a2.5 2.5 0 0 0 2.5-2.5v-11Z" />
+      </svg>
+    );
   }
-  if (day.rulesTotal > 0 && day.rulesFollowed === 0) {
-    return "border border-line bg-ink/[0.08] in-[[data-theme='light']]:bg-black/[0.08]";
+  if (ruleId === "auto.requireStopLoss") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M12 3 5 6v6c0 4.6 3 8.1 7 9 4-.9 7-4.4 7-9V6l-7-3Z" />
+        <path d="m9.2 12.2 2 2 3.8-4" />
+      </svg>
+    );
   }
-  return "border border-line-soft bg-ink/[0.04] in-[[data-theme='light']]:bg-black/[0.035]";
+  if (kind === "manual") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="m4 7 2 2 3.5-3.5M13 7h7M4 15l2 2 3.5-3.5M13 15h7" />
+      </svg>
+    );
+  }
+  return <CheckIcon className={className} />;
 }
 
 /* ------------------------------------------------------------------ */
-/*  Main Component                                                     */
+/*  Full-Year Gold Calendar Heatmap (1 Jan – 31 Dec)                   */
+/* ------------------------------------------------------------------ */
+
+function compactRuleCondition(row: RuleBreakdownRow): string {
+  if (row.id === "auto.maxLossPerTrade" || row.id === "auto.maxLossPerDayAllAccounts") {
+    const cleaned = row.condition
+      .replace(/^≤\s*/, "")
+      .replace(/\s*\/\s*(trade|day)$/i, "")
+      .trim();
+    return `Limit ${cleaned}`;
+  }
+  if (row.kind === "manual") return "Manual";
+  return row.condition;
+}
+
+function heatmapCellClass(day: HeatmapDay): string {
+  if (day.isFuture) {
+    return "border border-dashed border-line-soft/75 bg-transparent opacity-45";
+  }
+  if (day.rulesTotal === 0) {
+    return "border border-line-soft bg-transparent";
+  }
+  if (day.level === 4) return "border border-gold-strong bg-gold-strong";
+  if (day.level === 3) return "border border-gold/55 bg-gold/[0.68]";
+  if (day.level === 2) return "border border-gold/40 bg-gold/[0.42]";
+  if (day.level === 1) return "border border-gold/25 bg-gold/[0.20]";
+  return "border border-line bg-ink/[0.08] in-[[data-theme='light']]:bg-black/[0.08]";
+}
+
+interface CalendarGridData {
+  weeks: (HeatmapDay | null)[][];
+  monthLabels: (string | null)[];
+}
+
+function buildCalendarGrid(days: HeatmapDay[]): CalendarGridData {
+  if (days.length === 0) return { weeks: [], monthLabels: [] };
+  const firstMonIdx = (days[0]!.weekday + 6) % 7; // 0=Mon .. 6=Sun
+  const padded: (HeatmapDay | null)[] = [];
+  for (let i = 0; i < firstMonIdx; i++) padded.push(null);
+  for (const d of days) padded.push(d);
+  while (padded.length % 7 !== 0) padded.push(null);
+
+  const weeks: (HeatmapDay | null)[][] = [];
+  for (let i = 0; i < padded.length; i += 7) {
+    weeks.push(padded.slice(i, i + 7));
+  }
+
+  const monthLabels: (string | null)[] = weeks.map((col, wi) => {
+    const firstOfMonth = col.find((d) => d && d.date.endsWith("-01"));
+    if (firstOfMonth) {
+      const m = Number(firstOfMonth.date.slice(5, 7));
+      return SHORT_MONTHS[m - 1] ?? null;
+    }
+    if (wi === 0) {
+      const firstReal = col.find((d) => d !== null);
+      if (firstReal) {
+        const m = Number(firstReal.date.slice(5, 7));
+        return SHORT_MONTHS[m - 1] ?? null;
+      }
+    }
+    return null;
+  });
+
+  return { weeks, monthLabels };
+}
+
+function CalendarGridBand({
+  grid,
+  selectedDate,
+  onHover,
+  onSelect,
+  gapClass,
+  cellRadiusClass,
+}: {
+  grid: CalendarGridData;
+  selectedDate: string | null;
+  onHover: (day: HeatmapDay | null) => void;
+  onSelect: (date: string) => void;
+  gapClass: string;
+  cellRadiusClass: string;
+}) {
+  const colCount = grid.weeks.length;
+  if (colCount === 0) return null;
+
+  return (
+    <div
+      className="w-full"
+      onMouseLeave={() => onHover(null)}
+    >
+      {/* Month labels aligned to exact week columns */}
+      <div className="mb-1 flex items-center gap-2">
+        <div className="w-6 shrink-0" aria-hidden="true" />
+        <div
+          className={cn("grid flex-1", gapClass)}
+          style={{ gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))` }}
+        >
+          {grid.monthLabels.map((lbl, wi) => (
+            <div
+              key={wi}
+              className="min-w-0 overflow-visible whitespace-nowrap text-[10px] font-medium text-faint"
+            >
+              {lbl ?? ""}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 7 weekday rows (Mon..Sun) */}
+      <div className="flex items-stretch gap-2">
+        <div className="grid w-6 shrink-0 grid-rows-7 text-[9.5px] font-medium leading-none text-faint">
+          <span className="flex items-center">Mon</span>
+          <span />
+          <span className="flex items-center">Wed</span>
+          <span />
+          <span className="flex items-center">Fri</span>
+          <span />
+          <span />
+        </div>
+
+        <div
+          className={cn("grid flex-1", gapClass)}
+          style={{ gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))` }}
+        >
+          {grid.weeks.map((col, wi) => (
+            <div key={wi} className={cn("grid grid-rows-7", gapClass)}>
+              {col.map((day, di) => {
+                if (!day) {
+                  return <span key={`empty-${wi}-${di}`} className="aspect-square w-full" aria-hidden="true" />;
+                }
+                const isSelected = selectedDate === day.date;
+                return (
+                  <button
+                    key={day.date}
+                    type="button"
+                    disabled={day.isFuture}
+                    onMouseEnter={() => onHover(day)}
+                    onFocus={() => onHover(day)}
+                    onBlur={() => onHover(null)}
+                    onClick={() => onSelect(day.date)}
+                    aria-label={`${formatDayLabel(day.date)}: ${
+                      day.isFuture
+                        ? "future day"
+                        : day.rulesTotal > 0
+                          ? `${day.rulesFollowed} of ${day.rulesTotal} rules followed`
+                          : "no data"
+                    }`}
+                    className={cn(
+                      "disc-cal-cell relative aspect-square w-full outline-none",
+                      cellRadiusClass,
+                      heatmapCellClass(day),
+                      !day.isFuture && "cursor-pointer",
+                      day.isToday && !isSelected && "ring-[1.5px] ring-gold-strong ring-offset-1 ring-offset-surface",
+                      isSelected && "ring-2 ring-gold-strong ring-offset-1 ring-offset-surface",
+                    )}
+                  />
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DisciplineCalendarHeatmap({
+  days,
+  year,
+  minYear,
+  maxYear,
+  onSelectYear,
+  evaluatedDaysCount,
+  currentStreak,
+  currency,
+  unit,
+}: {
+  days: HeatmapDay[];
+  year: number;
+  minYear: number;
+  maxYear: number;
+  onSelectYear: (nextYear: number) => void;
+  evaluatedDaysCount: number;
+  currentStreak: number;
+  currency: CurrencyCode;
+  unit: StatUnit;
+}) {
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [hoveredDay, setHoveredDay] = useState<HeatmapDay | null>(null);
+
+  useEffect(() => {
+    setSelectedDate(null);
+    setHoveredDay(null);
+  }, [year]);
+
+  const fullGrid = useMemo(() => buildCalendarGrid(days), [days]);
+  const firstHalfGrid = useMemo(
+    () => buildCalendarGrid(days.filter((d) => Number(d.date.slice(5, 7)) <= 6)),
+    [days],
+  );
+  const secondHalfGrid = useMemo(
+    () => buildCalendarGrid(days.filter((d) => Number(d.date.slice(5, 7)) >= 7)),
+    [days],
+  );
+
+  const selectedDay = useMemo(
+    () => (selectedDate ? days.find((d) => d.date === selectedDate) ?? null : null),
+    [days, selectedDate],
+  );
+
+  const activeLineDay = hoveredDay ?? selectedDay;
+
+  const formatDayPnl = (day: HeatmapDay) => {
+    if (unit === "r") {
+      return day.dayR !== null ? fmtR(day.dayR) : null;
+    }
+    if (day.dayPnl === null) return null;
+    if (day.dayPnl === 0) return formatMoney(0, currency);
+    return formatSignedMoney(day.dayPnl, currency, { compact: Math.abs(day.dayPnl) >= 10000 });
+  };
+
+  const dayPnlTone = (day: HeatmapDay) => {
+    const val = unit === "r" ? day.dayR : day.dayPnl;
+    if (val === null || val === 0) return "text-muted";
+    return val > 0 ? "text-profit" : "text-loss";
+  };
+
+  const handleSelectDate = (date: string) => {
+    setSelectedDate((cur) => (cur === date ? null : date));
+  };
+
+  return (
+    <InsightSectionCard>
+      <InsightSectionHeader
+        icon={<CalendarDays className="h-3.5 w-3.5" />}
+        iconTone="gold"
+        title="Daily discipline"
+        right={
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+            <span>
+              {evaluatedDaysCount} {evaluatedDaysCount === 1 ? "day" : "days"} · {currentStreak}d streak
+            </span>
+            <div
+              className="inline-flex items-center gap-0.5 rounded-full border border-line bg-[var(--inset-bg)] px-1 py-0.5"
+              role="group"
+              aria-label="Select discipline year"
+            >
+              <button
+                type="button"
+                disabled={year <= minYear}
+                onClick={() => onSelectYear(year - 1)}
+                aria-label="Previous year"
+                className="grid h-5 w-5 place-items-center rounded-full text-muted transition-colors hover:text-ink disabled:opacity-35"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3" aria-hidden="true">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+              </button>
+              <span className="min-w-[38px] text-center text-[11.5px] font-semibold text-ink tabular-nums">
+                {year}
+              </span>
+              <button
+                type="button"
+                disabled={year >= maxYear}
+                onClick={() => onSelectYear(year + 1)}
+                aria-label="Next year"
+                className="grid h-5 w-5 place-items-center rounded-full text-muted transition-colors hover:text-ink disabled:opacity-35"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3" aria-hidden="true">
+                  <path d="m9 18 6-6-6-6" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        }
+      />
+
+      {/* Desktop: Full Year 1 Jan – 31 Dec filling full card width */}
+      <div className="hidden sm:block">
+        <CalendarGridBand
+          grid={fullGrid}
+          selectedDate={selectedDate}
+          onHover={setHoveredDay}
+          onSelect={handleSelectDate}
+          gapClass="gap-[3px] lg:gap-[4px]"
+          cellRadiusClass="rounded-[3px]"
+        />
+      </div>
+
+      {/* Phone portrait: Two stacked halves (Jan–Jun and Jul–Dec), zero sideways scroll */}
+      <div className="space-y-3.5 sm:hidden">
+        <CalendarGridBand
+          grid={firstHalfGrid}
+          selectedDate={selectedDate}
+          onHover={setHoveredDay}
+          onSelect={handleSelectDate}
+          gapClass="gap-[2px]"
+          cellRadiusClass="rounded-[2px]"
+        />
+        <CalendarGridBand
+          grid={secondHalfGrid}
+          selectedDate={selectedDate}
+          onHover={setHoveredDay}
+          onSelect={handleSelectDate}
+          gapClass="gap-[2px]"
+          cellRadiusClass="rounded-[2px]"
+        />
+      </div>
+
+      {/* Fixed single status line below calendar (zero floating popups, zero height shift) */}
+      <div className="mt-3 flex min-h-[24px] flex-wrap items-center justify-between gap-2 border-t border-line-soft/70 pt-2.5">
+        <div className="num flex min-w-0 items-center gap-2 text-[11.5px]">
+          {activeLineDay ? (
+            <>
+              <span className="font-semibold text-ink">
+                {formatDayLabel(activeLineDay.date)}
+              </span>
+              <span className="text-faint">·</span>
+              <span className="text-muted">
+                {activeLineDay.rulesTotal > 0
+                  ? `${activeLineDay.rulesFollowed}/${activeLineDay.rulesTotal} rules`
+                  : activeLineDay.scheduled
+                    ? "No data"
+                    : "Off day"}
+              </span>
+              {formatDayPnl(activeLineDay) !== null && (
+                <>
+                  <span className="text-faint">·</span>
+                  <span className={cn("font-semibold", dayPnlTone(activeLineDay))}>
+                    {formatDayPnl(activeLineDay)}
+                  </span>
+                </>
+              )}
+            </>
+          ) : (
+            <span className="text-faint">
+              Hover a day for summary · Click to inspect rules
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-faint">
+          <span>Less</span>
+          <span className="h-2.5 w-2.5 rounded-[2.5px] border border-line-soft bg-transparent" />
+          <span className="h-2.5 w-2.5 rounded-[2.5px] border border-gold/25 bg-gold/[0.20]" />
+          <span className="h-2.5 w-2.5 rounded-[2.5px] border border-gold/40 bg-gold/[0.42]" />
+          <span className="h-2.5 w-2.5 rounded-[2.5px] border border-gold/55 bg-gold/[0.68]" />
+          <span className="h-2.5 w-2.5 rounded-[2.5px] border border-gold-strong bg-gold-strong" />
+          <span>More</span>
+        </div>
+      </div>
+
+      {/* Click-to-inspect day rules breakdown */}
+      <AnimatePresence initial={false}>
+        {selectedDay && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.16, ease: IOS_EASE }}
+            className="overflow-hidden"
+          >
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3.5 py-2.5 text-[12px]">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="font-semibold text-ink">
+                  {formatDayLabel(selectedDay.date)}
+                </span>
+                <span className="num text-muted">
+                  {selectedDay.rulesTotal > 0
+                    ? `${selectedDay.rulesFollowed}/${selectedDay.rulesTotal} rules followed`
+                    : selectedDay.scheduled
+                      ? "No trades or checks logged"
+                      : "Unscheduled day"}
+                </span>
+                {formatDayPnl(selectedDay) !== null && (
+                  <span className={cn("num font-semibold", dayPnlTone(selectedDay))}>
+                    {formatDayPnl(selectedDay)}
+                  </span>
+                )}
+                {selectedDay.brokenLabels.length > 0 && (
+                  <span className="text-gold">
+                    Broken: {selectedDay.brokenLabels.join(", ")}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedDate(null)}
+                aria-label="Clear selected day"
+                className="text-faint transition-colors hover:text-ink"
+              >
+                <XIcon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </InsightSectionCard>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Main Component: Insights-Styled Discipline Hero + Heatmap + Tiles  */
 /* ------------------------------------------------------------------ */
 
 export interface DisciplineRulesTrackerProps {
@@ -142,6 +621,8 @@ export interface DisciplineRulesTrackerProps {
   dailyPlans: Record<string, TradePlan>;
   dayLogs: NoTradeLog[];
   rules?: Partial<DisciplineRulesConfig> | null;
+  selectedYear?: number;
+  onSelectYear?: (year: number) => void;
   onSaveRules: (rules: DisciplineRulesConfig) => void | Promise<void>;
   onToggleManualRule: (date: string, ruleId: string) => void | Promise<void>;
 }
@@ -157,13 +638,39 @@ export function DisciplineRulesTracker({
   dailyPlans,
   dayLogs,
   rules: rawRules,
+  selectedYear: controlledYear,
+  onSelectYear,
   onSaveRules,
-  onToggleManualRule,
 }: DisciplineRulesTrackerProps) {
   const reduce = useReducedMotion();
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [focusManualOnOpen, setFocusManualOnOpen] = useState(false);
-  const [hoveredDay, setHoveredDay] = useState<{ day: HeatmapDay; colIdx: number } | null>(null);
+  const [touchOpenId, setTouchOpenId] = useState<string | null>(null);
+  const [internalYear, setInternalYear] = useState<number>(() => new Date().getFullYear());
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const activeYear = controlledYear ?? internalYear;
+  const handleSelectYear = onSelectYear ?? setInternalYear;
+
+  // Close touch-opened tile/pill when tapping outside or pressing Escape
+  useEffect(() => {
+    if (!touchOpenId) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-disc-reveal-id]")?.getAttribute("data-disc-reveal-id") === touchOpenId) {
+        return;
+      }
+      setTouchOpenId(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTouchOpenId(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [touchOpenId]);
 
   const progress = useMemo(
     () =>
@@ -177,526 +684,393 @@ export function DisciplineRulesTracker({
         plans,
         dailyPlans,
         dayLogs,
-        heatmapWeeks: 20,
+        heatmapYear: activeYear,
       }),
-    [entries, allEntries, challenges, startingEquity, currency, rawRules, plans, dailyPlans, dayLogs],
+    [entries, allEntries, challenges, startingEquity, currency, rawRules, plans, dailyPlans, dayLogs, activeYear],
   );
 
-  // Organize dailyHeatmap into 20 week columns (each 7 days Mon..Sun)
-  const { weekColumns, monthMarkers } = useMemo(() => {
-    const cols: HeatmapDay[][] = [];
-    for (let i = 0; i < progress.dailyHeatmap.length; i += 7) {
-      cols.push(progress.dailyHeatmap.slice(i, i + 7));
-    }
-    const markers: { colIdx: number; label: string }[] = [];
-    let lastMonth = -1;
-    cols.forEach((col, colIdx) => {
-      const first = col[0];
-      if (!first) return;
-      const m = calendarUtcDate(first.date).getUTCMonth();
-      if (m !== lastMonth) {
-        if (markers.length === 0 || colIdx - markers[markers.length - 1]!.colIdx >= 2) {
-          markers.push({ colIdx, label: MONTHS_SHORT[m]! });
-        }
-        lastMonth = m;
-      }
-    });
-    return { weekColumns: cols, monthMarkers: markers };
-  }, [progress.dailyHeatmap]);
-
-  const todayDow = useMemo(
-    () => calendarUtcDate(progress.today).getUTCDay(),
-    [progress.today],
-  );
-
-  const todayManualRules = useMemo(
-    () =>
-      progress.rules.manualRules.filter(
-        (r) =>
-          r.enabled &&
-          r.label.trim().length > 0 &&
-          (r.days.length === 0 || r.days.includes(todayDow)),
-      ),
-    [progress.rules.manualRules, todayDow],
-  );
-
-  const hasAnyEnabledManualRules = useMemo(
-    () => progress.rules.manualRules.some((r) => r.enabled && r.label.trim().length > 0),
-    [progress.rules.manualRules],
-  );
-
-  const todayChecks = progress.rules.manualRuleChecks[progress.today] ?? {};
-
-  const openEditor = (focusManual = false) => {
-    setFocusManualOnOpen(focusManual);
-    setSheetOpen(true);
-  };
-
-  const todayPct = Math.round(progress.todaySummary.ratio * 100);
-
-  return (
-    <div className="space-y-5">
-      {/* 1. Top Summary Strip (Gold & White) */}
-      <motion.section
-        initial={reduce ? false : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.26, ease: IOS_EASE }}
-        className="panel overflow-hidden"
-        aria-label="Discipline progress summary"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6">
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint">
-              Rules &amp; Discipline
-            </p>
-            <h2 className="mt-0.5 text-[17px] font-semibold tracking-[-0.02em] text-ink">
-              Progress tracker
-            </h2>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => openEditor(false)}
-            className={cn(btn, "h-9 px-3.5 text-[13px]")}
-          >
-            <SlidersIcon className="h-3.5 w-3.5 text-gold" />
-            Edit rules
-          </button>
-        </div>
-
-        <dl className="grid grid-cols-1 gap-px border-t border-line-soft bg-line-soft sm:grid-cols-3">
-          {/* Current Streak */}
-          <div className="bg-surface px-5 py-4 sm:px-6">
-            <dt className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-              <FlameIcon className="h-3.5 w-3.5 text-gold" />
-              Current streak
-            </dt>
-            <dd className="mt-1.5 flex items-baseline gap-2">
-              <span className="kpi num text-[26px] font-semibold leading-none text-ink">
-                {progress.journalStreak.current}
-              </span>
-              <span className="text-[13px] text-muted">
-                {progress.journalStreak.current === 1 ? "day" : "days"}
-              </span>
-            </dd>
-            <dd className="num mt-1.5 text-[12px] text-faint">
-              Best {progress.journalStreak.best}d
-            </dd>
-          </div>
-
-          {/* Rules Followed Today */}
-          <div className="bg-surface px-5 py-4 sm:px-6">
-            <dt className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-              Rules followed today
-            </dt>
-            <dd className="mt-1.5 flex items-baseline justify-between gap-2">
-              <span className="kpi num text-[26px] font-semibold leading-none text-ink">
-                {progress.todaySummary.total > 0
-                  ? `${progress.todaySummary.followed} / ${progress.todaySummary.total}`
-                  : "—"}
-              </span>
-              {progress.todaySummary.total > 0 && (
-                <span className="num text-[12px] font-medium text-gold-deep dark:text-gold">
-                  {todayPct}%
-                </span>
-              )}
-            </dd>
-            <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-line-soft">
-              <div
-                className="h-full rounded-full bg-gold-strong transition-[width] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]"
-                style={{ width: `${progress.todaySummary.total > 0 ? todayPct : 0}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Overall Follow Rate */}
-          <div className="bg-surface px-5 py-4 sm:px-6">
-            <dt className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
-              Overall follow rate
-            </dt>
-            <dd className="mt-1.5 flex items-baseline gap-2">
-              <span className="kpi num text-[26px] font-semibold leading-none text-ink">
-                {progress.overallFollowRatePct !== null
-                  ? `${progress.overallFollowRatePct}%`
-                  : "—"}
-              </span>
-            </dd>
-            <dd className="num mt-1.5 text-[12px] text-faint">
-              {progress.evaluatedDaysCount > 0
-                ? `${progress.evaluatedDaysCount} ${progress.evaluatedDaysCount === 1 ? "day" : "days"} evaluated`
-                : "20-week window"}
-            </dd>
-          </div>
-        </dl>
-      </motion.section>
-
-      {/* 2. Gold Rule-Compliance Heatmap + Today's Manual Checklist */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <motion.section
-          initial={reduce ? false : { opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.28, delay: 0.03, ease: IOS_EASE }}
-          className={cn(
-            "panel flex flex-col justify-between p-5 sm:p-6",
-            hasAnyEnabledManualRules ? "lg:col-span-8" : "lg:col-span-12",
-          )}
-          aria-label="Rule compliance heatmap"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint">
-                Compliance
-              </p>
-              <h3 className="mt-0.5 text-[16px] font-semibold tracking-[-0.015em] text-ink">
-                Daily rule score
-              </h3>
-            </div>
-
-            {/* Quiet Gold intensity legend */}
-            <div className="flex items-center gap-1.5 text-[11px] text-faint" aria-label="Compliance intensity scale">
-              <span>Less</span>
-              <span className="h-2.5 w-2.5 rounded-[3px] border border-line-soft bg-ink/[0.04] in-[[data-theme='light']]:bg-black/[0.04]" />
-              <span className="h-2.5 w-2.5 rounded-[3px] border border-gold/25 bg-gold/[0.20]" />
-              <span className="h-2.5 w-2.5 rounded-[3px] border border-gold/40 bg-gold/[0.42]" />
-              <span className="h-2.5 w-2.5 rounded-[3px] border border-gold/55 bg-gold/[0.68]" />
-              <span className="h-2.5 w-2.5 rounded-[3px] border border-gold-strong bg-gold-strong" />
-              <span>More</span>
-            </div>
-          </div>
-
-          {/* Heatmap Grid */}
-          <div className="relative mt-4">
-            {/* Month labels row */}
-            <div className="mb-1.5 grid grid-cols-[18px_1fr] items-end gap-2">
-              <div />
-              <div
-                className="grid gap-[4px]"
-                style={{ gridTemplateColumns: `repeat(${weekColumns.length}, minmax(0, 1fr))` }}
-              >
-                {weekColumns.map((_, colIdx) => {
-                  const marker = monthMarkers.find((m) => m.colIdx === colIdx);
-                  return (
-                    <span
-                      key={colIdx}
-                      className="truncate text-[10.5px] font-medium text-faint"
-                    >
-                      {marker?.label ?? ""}
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-[18px_1fr] gap-2">
-              {/* Weekday labels (Mon, Wed, Fri) */}
-              <div className="grid grid-rows-7 gap-[4px] text-[10px] font-medium text-faint">
-                <span className="flex items-center">M</span>
-                <span />
-                <span className="flex items-center">W</span>
-                <span />
-                <span className="flex items-center">F</span>
-                <span />
-                <span />
-              </div>
-
-              {/* 20-week × 7-day grid */}
-              <div
-                className="grid gap-[4px]"
-                style={{ gridTemplateColumns: `repeat(${weekColumns.length}, minmax(0, 1fr))` }}
-                onMouseLeave={() => setHoveredDay(null)}
-              >
-                {weekColumns.map((col, colIdx) => (
-                  <div key={col[0]?.date ?? colIdx} className="grid grid-rows-7 gap-[4px]">
-                    {col.map((day) => {
-                      const isHovered = hoveredDay?.day.date === day.date;
-                      return (
-                        <button
-                          key={day.date}
-                          type="button"
-                          onMouseEnter={() => setHoveredDay({ day, colIdx })}
-                          onFocus={() => setHoveredDay({ day, colIdx })}
-                          onBlur={() => setHoveredDay((cur) => (cur?.day.date === day.date ? null : cur))}
-                          aria-label={
-                            day.isFuture
-                              ? `${formatHumanDate(day.date)}: upcoming`
-                              : day.rulesTotal > 0
-                                ? `${formatHumanDate(day.date)}: ${day.rulesFollowed} of ${day.rulesTotal} rules followed`
-                                : `${formatHumanDate(day.date)}: ${day.scheduled ? "no rules evaluated" : "off day"}`
-                          }
-                          className={cn(
-                            "h-[15px] w-full rounded-[3.5px] transition-[transform,border-color,opacity] duration-150 outline-none",
-                            heatmapCellClass(day),
-                            day.isToday && "ring-1 ring-gold ring-offset-1 ring-offset-surface",
-                            isHovered && !day.isFuture && "scale-[1.15] border-gold-strong",
-                          )}
-                        />
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Quiet hover inspector bar */}
-            <div className="mt-3.5 flex min-h-[28px] flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line-soft bg-white/[0.02] px-3.5 py-1.5 text-[12px] in-[[data-theme='light']]:bg-black/[0.02]">
-              {hoveredDay ? (
-                <>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-ink">
-                      {formatHumanDate(hoveredDay.day.date)}
-                    </span>
-                    <span className="text-faint">·</span>
-                    <span className="num text-muted">
-                      {hoveredDay.day.isFuture
-                        ? "Upcoming"
-                        : hoveredDay.day.rulesTotal > 0
-                          ? `${hoveredDay.day.rulesFollowed} / ${hoveredDay.day.rulesTotal} rules followed`
-                          : hoveredDay.day.scheduled
-                            ? "No activity logged"
-                            : "Rest day"}
-                    </span>
-                  </div>
-                  {hoveredDay.day.brokenLabels.length > 0 && (
-                    <span className="truncate text-[11.5px] text-faint">
-                      Missed: {hoveredDay.day.brokenLabels.join(", ")}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span className="text-faint">Hover any day to inspect rule compliance.</span>
-              )}
-            </div>
-          </div>
-        </motion.section>
-
-        {/* 3. Today's Manual Trading Checklist Card (only when enabled manual rules exist) */}
-        {hasAnyEnabledManualRules && (
-          <motion.section
-            initial={reduce ? false : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.28, delay: 0.05, ease: IOS_EASE }}
-            className="panel flex flex-col overflow-hidden lg:col-span-4"
-            aria-label="Today's manual trading checklist"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-line-soft px-5 py-4">
-              <div>
-                <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint">
-                  Today
-                </p>
-                <h3 className="mt-0.5 text-[16px] font-semibold tracking-[-0.015em] text-ink">
-                  Manual checklist
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => openEditor(true)}
-                className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-gold-deep transition-colors hover:bg-gold/10 dark:text-gold"
-              >
-                <PlusIcon className="h-3.5 w-3.5" />
-                Add rule
-              </button>
-            </div>
-
-            {todayManualRules.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center px-5 py-10 text-center text-[13px] text-faint">
-                Rest day — no manual rules scheduled today.
-              </div>
-            ) : (
-              <div className="divide-y divide-line-soft">
-                {todayManualRules.map((rule) => {
-                  const checked = todayChecks[rule.id] === true;
-                  return (
-                    <button
-                      key={rule.id}
-                      type="button"
-                      role="checkbox"
-                      aria-checked={checked}
-                      onClick={() => void onToggleManualRule(progress.today, rule.id)}
-                      className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition-colors hover:bg-ink/[0.03] in-[[data-theme='light']]:hover:bg-black/[0.025]"
-                    >
-                      <span
-                        className={cn(
-                          "grid h-5 w-5 shrink-0 place-items-center rounded-full border transition-colors duration-150",
-                          checked
-                            ? "border-gold-strong bg-gold-strong text-on-gold"
-                            : "border-line-strong bg-raised hover:border-gold/70",
-                        )}
-                      >
-                        {checked && <CheckIcon className="h-3 w-3" strokeWidth={2.6} />}
-                      </span>
-                      <span
-                        className={cn(
-                          "min-w-0 flex-1 truncate text-[13.5px] font-medium transition-colors",
-                          checked ? "text-muted" : "text-ink",
-                        )}
-                      >
-                        {rule.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </motion.section>
-        )}
-      </div>
-
-      {/* 4. Per-Rule Coaching Table */}
-      <motion.section
-        initial={reduce ? false : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.28, delay: 0.07, ease: IOS_EASE }}
-        className="panel overflow-hidden"
-        aria-label="Rule coaching breakdown"
-      >
-        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line-soft px-5 py-4 sm:px-6">
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint">
-              Coaching
-            </p>
-            <h3 className="mt-0.5 text-[16px] font-semibold tracking-[-0.015em] text-ink">
-              Rule breakdown
-            </h3>
-          </div>
-          <span className="num text-[12px] text-faint">
-            {progress.ruleBreakdown.length}{" "}
-            {progress.ruleBreakdown.length === 1 ? "active rule" : "active rules"}
-          </span>
-        </div>
-
-        {progress.ruleBreakdown.length === 0 ? (
-          <div className="px-6 py-10 text-center text-[13px] text-faint">
-            No active rules configured. Open Edit rules to enable automated or manual checks.
-          </div>
-        ) : (
-          <>
-            {/* Desktop column header */}
-            <div className="hidden border-b border-line-soft bg-white/[0.015] px-6 py-2.5 text-[11px] font-medium uppercase tracking-[0.08em] text-faint in-[[data-theme='light']]:bg-black/[0.015] md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(130px,1.2fr)_72px_minmax(108px,1fr)_minmax(108px,1fr)] md:gap-4">
-              <span>Rule &amp; condition</span>
-              <span>Follow rate</span>
-              <span className="text-right">Streak</span>
-              <span className="text-right">Avg followed</span>
-              <span className="text-right">Avg broken</span>
-            </div>
-
-            <div className="divide-y divide-line-soft">
-              {progress.ruleBreakdown.map((row) => (
-                <RuleCoachingRow
-                  key={row.id}
-                  row={row}
-                  unit={unit}
-                  currency={currency}
-                />
-              ))}
-            </div>
-          </>
-        )}
-      </motion.section>
-
-      {/* 5. Edit Rules Sheet (self-contained Apple drawer) */}
-      <EditRulesSheet
-        open={sheetOpen}
-        onClose={() => setSheetOpen(false)}
-        rules={progress.rules}
-        currency={currency}
-        focusManualOnOpen={focusManualOnOpen}
-        onSave={async (next) => {
-          await onSaveRules(next);
-          setSheetOpen(false);
-        }}
-      />
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Coaching Table Row                                                 */
-/* ------------------------------------------------------------------ */
-
-function RuleCoachingRow({
-  row,
-  unit,
-  currency,
-}: {
-  row: RuleBreakdownRow;
-  unit: StatUnit;
-  currency: CurrencyCode;
-}) {
-  const followedVal = unit === "r" ? row.avgRWhenFollowed : row.avgPnlWhenFollowed;
-  const brokenVal = unit === "r" ? row.avgRWhenBroken : row.avgPnlWhenBroken;
-  const lowRate = row.followRatePct !== null && row.followRatePct < 30;
+  const todayYear = Number(progress.today.slice(0, 4)) || activeYear;
+  const minYear = Math.min(todayYear - 2, ...(progress.availableYears.length ? progress.availableYears : [todayYear]));
+  const maxYear = Math.max(todayYear, ...(progress.availableYears.length ? progress.availableYears : [todayYear]));
 
   const formatMetric = (val: number | null) => {
     if (val === null) return "—";
     if (unit === "r") return fmtR(val);
     if (val === 0) return formatMoney(0, currency);
-    return formatSignedMoney(val, currency, { compact: true });
+    return formatSignedMoney(val, currency, { compact: Math.abs(val) >= 1000 });
   };
 
-  const metricTone = (val: number | null) => {
+  const moneyTone = (val: number | null) => {
     if (val === null) return "text-faint";
     if (val > 0) return "text-profit";
     if (val < 0) return "text-loss";
     return "text-muted";
   };
 
+  const { activeRules, alwaysFollowed, costliestRule, effectiveOverallPct } = useMemo(() => {
+    const perfect: RuleBreakdownRow[] = [];
+    const active: RuleBreakdownRow[] = [];
+
+    for (const r of progress.ruleBreakdown) {
+      if (r.followRatePct === 100 && r.evaluatedDays > 0) {
+        perfect.push(r);
+      } else {
+        active.push(r);
+      }
+    }
+
+    // Order costliest first (highest Edge of following)
+    active.sort((a, b) => {
+      const edgeA = computeRuleEdge(a, unit);
+      const edgeB = computeRuleEdge(b, unit);
+      if (edgeA !== null && edgeB !== null && edgeA !== edgeB) return edgeB - edgeA;
+      if (edgeA !== null && edgeB === null) return -1;
+      if (edgeA === null && edgeB !== null) return 1;
+      const brokenA = a.evaluatedDays - a.followedDays;
+      const brokenB = b.evaluatedDays - b.followedDays;
+      if (brokenA !== brokenB) return brokenB - brokenA;
+      if (a.followRatePct !== null && b.followRatePct !== null && a.followRatePct !== b.followRatePct) {
+        return a.followRatePct - b.followRatePct;
+      }
+      return a.label.localeCompare(b.label);
+    });
+
+    const brokenCandidates = active
+      .map((row) => ({
+        row,
+        edge: computeRuleEdge(row, unit),
+        brokenDays: Math.max(0, row.evaluatedDays - row.followedDays),
+      }))
+      .filter((x) => x.brokenDays > 0);
+    brokenCandidates.sort((a, b) => (b.edge ?? -Infinity) - (a.edge ?? -Infinity));
+    const costliest = brokenCandidates[0] ?? null;
+
+    let overall = progress.overallFollowRatePct;
+    if (overall === null) {
+      const evalRows = progress.ruleBreakdown.filter((r) => r.followRatePct !== null);
+      if (evalRows.length > 0) {
+        overall = Math.round(
+          evalRows.reduce((s, r) => s + (r.followRatePct ?? 0), 0) / evalRows.length,
+        );
+      }
+    }
+
+    return {
+      activeRules: active,
+      alwaysFollowed: perfect,
+      costliestRule: costliest,
+      effectiveOverallPct: overall,
+    };
+  }, [progress.ruleBreakdown, progress.overallFollowRatePct, unit]);
+
+  const heroTitle = costliestRule
+    ? shortRuleName(costliestRule.row)
+    : progress.ruleBreakdown.length === 0
+      ? "Set your trading rules"
+      : alwaysFollowed.length > 0 && activeRules.length === 0
+        ? "All rules followed"
+        : "No leaks logged yet";
+
+  const heroBadgeLabel = costliestRule ? "BIGGEST LEAK" : "DISCIPLINE";
+  const heroBadgeMeta =
+    effectiveOverallPct !== null ? `${effectiveOverallPct}% overall` : undefined;
+
+  const heroFollowRate = costliestRule
+    ? costliestRule.row.followRatePct !== null
+      ? `${costliestRule.row.followRatePct}%`
+      : "—"
+    : effectiveOverallPct !== null
+      ? `${effectiveOverallPct}%`
+      : "—";
+
+  const heroBestStreak = costliestRule
+    ? `${costliestRule.row.bestStreak}d`
+    : `${progress.journalStreak.best}d`;
+
+  const heroEdgeVal = costliestRule ? costliestRule.edge : null;
+  const heroEdgeTone: "neutral" | "good" | "bad" =
+    heroEdgeVal === null ? "neutral" : heroEdgeVal > 0 ? "good" : heroEdgeVal < 0 ? "bad" : "neutral";
+
+  const tileGridCols =
+    activeRules.length === 1
+      ? "grid-cols-1"
+      : activeRules.length === 2
+        ? "grid-cols-1 sm:grid-cols-2"
+        : activeRules.length === 3 || activeRules.length === 6
+          ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
+          : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4";
+
+  const handleTouchToggle = (id: string) => {
+    if (typeof window !== "undefined" && window.matchMedia("(hover: none)").matches) {
+      setTouchOpenId((cur) => (cur === id ? null : id));
+    }
+  };
+
   return (
-    <div className="grid grid-cols-1 gap-3 px-5 py-4 transition-colors hover:bg-ink/[0.02] in-[[data-theme='light']]:hover:bg-black/[0.02] sm:px-6 md:grid-cols-[minmax(0,2.2fr)_minmax(130px,1.2fr)_72px_minmax(108px,1fr)_minmax(108px,1fr)] md:items-center md:gap-4">
-      {/* Rule & Condition */}
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate text-[13.5px] font-medium text-ink">{row.label}</span>
-          {lowRate && (
-            <span className="rounded-full border border-gold/30 bg-gold/[0.08] px-2 py-0.5 text-[10.5px] font-medium text-gold-deep dark:text-gold">
-              Needs focus or remove
-            </span>
+    <div ref={containerRef} className="space-y-5">
+      {/* 1. HERO (matches Insights "Best Fit" card) */}
+      <motion.div
+        initial={reduce ? false : { opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.32, ease: IOS_EASE }}
+      >
+        <InsightHeroCard>
+          <div className="flex flex-wrap items-start justify-between gap-5">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <InsightHeroBadge
+                  icon={<Flame className="h-3.5 w-3.5 text-[var(--tone-amber)]" />}
+                  label={heroBadgeLabel}
+                  meta={heroBadgeMeta}
+                />
+                <button
+                  type="button"
+                  onClick={() => setSheetOpen(true)}
+                  className={cn(
+                    btn,
+                    "h-7 rounded-full px-3 text-[11.5px] font-medium",
+                  )}
+                >
+                  <SlidersIcon className="h-3 w-3 text-gold" />
+                  Edit rules
+                </button>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-baseline gap-2.5">
+                <h2 className="font-display text-[24px] font-semibold tracking-[-0.02em] text-ink sm:text-[26px]">
+                  {heroTitle}
+                </h2>
+                {costliestRule && (
+                  <span className="text-[13.5px] font-medium text-muted">
+                    {costliestRule.row.condition} · {costliestRule.brokenDays}{" "}
+                    {costliestRule.brokenDays === 1 ? "break" : "breaks"}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Three Insights-style Stat Boxes: Follow rate · Best streak · Edge of following */}
+            <div className="grid w-full shrink-0 grid-cols-3 gap-2 sm:w-auto sm:gap-2.5">
+              <InsightHeroStatBox
+                label="Follow rate"
+                value={heroFollowRate}
+                highlight
+                valueTone="gold"
+                className="px-2.5 py-2 sm:px-3.5 sm:py-2.5"
+              />
+              <InsightHeroStatBox
+                label="Best streak"
+                value={heroBestStreak}
+                valueTone="neutral"
+                className="px-2.5 py-2 sm:px-3.5 sm:py-2.5"
+              />
+              <InsightHeroStatBox
+                label="Edge of following"
+                value={formatMetric(heroEdgeVal)}
+                valueTone={heroEdgeTone}
+                className="px-2.5 py-2 sm:px-3.5 sm:py-2.5"
+              />
+            </div>
+          </div>
+        </InsightHeroCard>
+      </motion.div>
+
+      {/* 2. FULL-YEAR GOLD CALENDAR HEATMAP (1 Jan – 31 Dec) */}
+      <motion.div
+        initial={reduce ? false : { opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.32, delay: reduce ? 0 : 0.05, ease: IOS_EASE }}
+      >
+        <DisciplineCalendarHeatmap
+          days={progress.dailyHeatmap}
+          year={activeYear}
+          minYear={minYear}
+          maxYear={maxYear}
+          onSelectYear={handleSelectYear}
+          evaluatedDaysCount={progress.evaluatedDaysCount}
+          currentStreak={progress.journalStreak.current}
+          currency={currency}
+          unit={unit}
+        />
+      </motion.div>
+
+      {/* 3. RULE TILES (Fixed height, hover/focus/tap reveals 3-line details in middle space) */}
+      {progress.ruleBreakdown.length === 0 ? (
+        <InsightSectionCard className="py-10 text-center">
+          <p className="text-[13.5px] text-muted">
+            No active rules configured. Click Edit rules to enable automated or manual checks.
+          </p>
+        </InsightSectionCard>
+      ) : (
+        <>
+          {activeRules.length > 0 && (
+            <div className={cn("grid gap-3", tileGridCols)}>
+              {activeRules.map((row, idx) => {
+                const edge = computeRuleEdge(row, unit);
+                const followedVal = unit === "r" ? row.avgRWhenFollowed : row.avgPnlWhenFollowed;
+                const brokenVal = unit === "r" ? row.avgRWhenBroken : row.avgPnlWhenBroken;
+                const brokenDays = Math.max(0, row.evaluatedDays - row.followedDays);
+                const tone = ruleIconTone(row.id, row.kind);
+                const baseDelay = reduce ? 0 : 0.08 + idx * 0.045;
+                const revealId = `rule:${row.id}`;
+                const isTouchOpen = touchOpenId === revealId;
+
+                return (
+                  <motion.div
+                    key={row.id}
+                    tabIndex={0}
+                    role="group"
+                    aria-label={shortRuleName(row)}
+                    data-disc-reveal-id={revealId}
+                    data-open={isTouchOpen ? "true" : undefined}
+                    onClick={() => handleTouchToggle(revealId)}
+                    initial={reduce ? false : { opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.28, delay: baseDelay, ease: IOS_EASE }}
+                    className="disc-reveal flex cursor-default flex-col justify-between rounded-[20px] border border-line bg-[var(--card-bg)] p-4 text-left shadow-[var(--shadow-rest)] backdrop-blur-xl outline-none"
+                  >
+                    <div>
+                      {/* Top row: small-caps label + tinted icon circle top right */}
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="disc-caps pt-0.5 text-[10.5px] font-medium text-faint">
+                          {shortRuleName(row)}
+                        </span>
+                        <InsightIconCircle tone={tone}>
+                          <RuleIcon ruleId={row.id} kind={row.kind} className="h-3.5 w-3.5" />
+                        </InsightIconCircle>
+                      </div>
+
+                      {/* Big number: Follow rate (neutral ink, never green/red) */}
+                      <p className="mt-2.5 text-[24px] font-semibold tracking-tight text-ink tabular-nums">
+                        {row.followRatePct !== null ? `${row.followRatePct}%` : "—"}
+                      </p>
+
+                      {/* Quiet line: Edge of following (green/red ONLY on money value) */}
+                      <p className="mt-0.5 text-[12px] text-muted tabular-nums">
+                        {edge !== null ? (
+                          <>
+                            <span className={cn("font-semibold", moneyTone(edge))}>
+                              {formatMetric(edge)}
+                            </span>
+                            <span> /day edge</span>
+                          </>
+                        ) : (
+                          <span>{row.condition}</span>
+                        )}
+                      </p>
+                    </div>
+
+                    {/* Reserved fixed-height middle space: 3 simplified lines fade in on hover/focus/tap */}
+                    <div className="disc-reveal-body num mt-3 space-y-0.5 text-[11.5px] leading-[1.45] text-muted">
+                      <p className="truncate">
+                        {compactRuleCondition(row)}
+                        <span className="text-faint"> · </span>
+                        <span className="text-gold">{row.currentStreak}d streak</span>
+                      </p>
+                      <p className="truncate">
+                        Kept{" "}
+                        <strong className={cn("font-semibold", moneyTone(followedVal))}>
+                          {formatMetric(followedVal)}
+                        </strong>
+                        <span className="text-faint"> · </span>
+                        <span>{row.followedDays}d</span>
+                      </p>
+                      <p className="truncate">
+                        Broken{" "}
+                        <strong className={cn("font-semibold", moneyTone(brokenVal))}>
+                          {formatMetric(brokenVal)}
+                        </strong>
+                        <span className="text-faint"> · </span>
+                        <span>{brokenDays}d</span>
+                      </p>
+                    </div>
+
+                    {/* Last 14 days tiny squares in calendar gold shades */}
+                    <div className="mt-3">
+                      <div
+                        className="grid grid-cols-14 gap-[4px]"
+                        aria-label={`Last 14 days for ${shortRuleName(row)}`}
+                      >
+                        {row.recentDays.map((d, dIdx) => (
+                          <motion.span
+                            key={d.date}
+                            initial={reduce ? false : { opacity: 0, scale: 0.55 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            transition={{
+                              duration: reduce ? 0 : 0.18,
+                              delay: reduce ? 0 : baseDelay + 0.08 + dIdx * 0.022,
+                              ease: IOS_EASE,
+                            }}
+                            className={cn(
+                              "aspect-square w-full rounded-[3px]",
+                              d.status === "followed"
+                                ? "border border-gold-strong bg-gold-strong"
+                                : d.status === "broken"
+                                  ? "border border-gold/25 bg-gold/[0.20]"
+                                  : "border border-line-soft bg-transparent",
+                            )}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </div>
           )}
-        </div>
-        <p className="num mt-0.5 text-[11.5px] text-faint">
-          {row.condition}
-          {row.evaluatedDays > 0 && ` · ${row.followedDays}/${row.evaluatedDays}d`}
-        </p>
-      </div>
 
-      {/* Follow Rate % + Gold bar */}
-      <div className="flex items-center gap-3 md:flex-col md:items-stretch md:gap-1.5">
-        <div className="flex items-center justify-between gap-2 text-[12.5px]">
-          <span className="text-[11px] text-faint md:hidden">Follow rate</span>
-          <span className={cn("num font-medium", row.followRatePct === null ? "text-faint" : "text-ink")}>
-            {row.followRatePct !== null ? `${row.followRatePct}%` : "—"}
-          </span>
-        </div>
-        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-line-soft md:flex-none">
-          <div
-            className="h-full rounded-full bg-gold-strong transition-[width] duration-300"
-            style={{ width: `${row.followRatePct ?? 0}%` }}
-          />
-        </div>
-      </div>
+          {/* 4. 100% RULES: Slim "Always followed" strip with same-line hover detail slide-in */}
+          {alwaysFollowed.length > 0 && (
+            <motion.div
+              initial={reduce ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.28, delay: reduce ? 0 : 0.16, ease: IOS_EASE }}
+              className="flex flex-wrap items-center gap-2 rounded-[18px] border border-line bg-[var(--card-bg)] px-4 py-3 shadow-[var(--shadow-rest)] backdrop-blur-xl"
+            >
+              <span className="disc-caps mr-1 text-[10.5px] font-medium text-faint">
+                Always followed
+              </span>
+              {alwaysFollowed.map((r) => {
+                const pillId = `pill:${r.id}`;
+                const isTouchOpen = touchOpenId === pillId;
+                return (
+                  <div
+                    key={r.id}
+                    tabIndex={0}
+                    role="group"
+                    aria-label={`${shortRuleName(r)}: 100% over ${r.followedDays} days`}
+                    data-disc-reveal-id={pillId}
+                    data-open={isTouchOpen ? "true" : undefined}
+                    onClick={() => handleTouchToggle(pillId)}
+                    className="disc-reveal inline-flex cursor-default items-center rounded-full border border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] px-3 py-1 text-[12px] font-medium text-[var(--tone-amber)] outline-none dark:border-gold/25 dark:bg-gold/[0.09] dark:text-gold"
+                  >
+                    <CheckIcon className="mr-1.5 h-3 w-3 shrink-0" strokeWidth={2.5} />
+                    <span className="whitespace-nowrap">{shortRuleName(r)}</span>
+                    <span className="disc-inline-reveal">
+                      <span className="num pl-1.5 text-[11px] font-normal text-muted">
+                        · 100% · {r.followedDays}d
+                      </span>
+                    </span>
+                  </div>
+                );
+              })}
+            </motion.div>
+          )}
+        </>
+      )}
 
-      {/* Streak + Avg Followed/Broken */}
-      <div className="flex items-center justify-between gap-3 md:contents">
-        <div className="md:text-right">
-          <span className="mr-1.5 text-[11px] text-faint md:hidden">Streak</span>
-          <span className={cn("num text-[13px] font-medium", row.currentStreak > 0 ? "text-ink" : "text-faint")}>
-            {row.currentStreak > 0 ? `${row.currentStreak}d` : "—"}
-          </span>
-        </div>
-
-        <div className="md:text-right">
-          <span className="mr-1.5 text-[11px] text-faint md:hidden">Followed</span>
-          <span className={cn("num text-[13px] font-medium", metricTone(followedVal))}>
-            {formatMetric(followedVal)}
-          </span>
-        </div>
-
-        <div className="md:text-right">
-          <span className="mr-1.5 text-[11px] text-faint md:hidden">Broken</span>
-          <span className={cn("num text-[13px] font-medium", metricTone(brokenVal))}>
-            {formatMetric(brokenVal)}
-          </span>
-        </div>
-      </div>
+      {/* Edit Rules Sheet (self-contained Apple drawer) */}
+      <EditRulesSheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        rules={progress.rules}
+        currency={currency}
+        focusManualOnOpen={false}
+        onSave={async (next) => {
+          await onSaveRules(next);
+          setSheetOpen(false);
+        }}
+      />
     </div>
   );
 }

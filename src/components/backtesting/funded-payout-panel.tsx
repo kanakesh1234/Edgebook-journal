@@ -11,10 +11,16 @@ import {
   fmtUsd,
 } from "@/lib/backtesting/payout-simulator/session-engine";
 import {
+  advanceAllRequestsByTimestamp,
+  getRemainingStageMs,
+  getRequestStatusLabel,
+} from "@/lib/backtesting/payout-simulator/lifecycle";
+import {
   getActiveOrPaidCount,
   getDeductedGross,
   hasSimulatedFloorLock,
   loadSessionRequests,
+  saveSessionRequestsBulk,
 } from "@/lib/backtesting/payout-simulator/storage";
 import type { SessionPayoutRequest } from "@/lib/backtesting/payout-simulator/types";
 import { useBacktest } from "@/lib/backtesting/store";
@@ -89,6 +95,7 @@ export function FundedPayoutPanel({
   const closedTrades = useBacktest((s) => s.closedTrades);
   const fundedStage = useBacktest((s) => s.fundedStage);
   const promoteToFunded = useBacktest((s) => s.promoteToFunded);
+  const syncPayoutRequests = useBacktest((s) => s.syncPayoutRequests);
 
   const propRules = config?.propRules;
   const startingBalance = config?.startingBalance ?? 50000;
@@ -120,20 +127,32 @@ export function FundedPayoutPanel({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    const sync = () => setSimRequests(loadSessionRequests(sessionId));
+    const sync = () => {
+      const now = Date.now();
+      const merged = loadSessionRequests(sessionId, fundedStage?.payoutRequests);
+      const { requests: advanced, changed } = advanceAllRequestsByTimestamp(merged, now);
+      if (changed) {
+        saveSessionRequestsBulk(sessionId, advanced);
+        void syncPayoutRequests(advanced);
+      } else if (
+        advanced.length > 0 &&
+        (!fundedStage?.payoutRequests || fundedStage.payoutRequests.length < advanced.length)
+      ) {
+        void syncPayoutRequests(advanced);
+      }
+      setSimRequests(advanced);
+      setNowMs(now);
+    };
     sync();
     window.addEventListener("focus", sync);
     window.addEventListener("storage", sync);
-    const id = window.setInterval(() => {
-      sync();
-      setNowMs(Date.now());
-    }, 15000);
+    const id = window.setInterval(sync, 1000);
     return () => {
       window.removeEventListener("focus", sync);
       window.removeEventListener("storage", sync);
       window.clearInterval(id);
     };
-  }, [sessionId]);
+  }, [sessionId, fundedStage?.payoutRequests, syncPayoutRequests]);
 
   const firmSimConfig = useMemo(
     () => getFirmPayoutConfig(propRules?.firmId),
@@ -532,19 +551,23 @@ function HistoryDrawer({
       ) : (
         <ul className="mt-3 divide-y divide-line-soft dark:divide-white/[0.06]">
           {simRequests.map((r) => {
-            const stDef = firmSimConfig?.statuses[r.currentStatusIndex];
-            const remMs =
-              r.outcome === "active" && stDef && stDef.waitMs > 0
-                ? Math.max(0, stDef.waitMs - (nowMs - r.statusEnteredAtMs))
-                : 0;
-            const remHrs = Math.floor(remMs / 3600000);
-            const remMins = Math.floor((remMs % 3600000) / 60000);
+            const remMs = getRemainingStageMs(r, nowMs);
+            const remSecs = Math.ceil(remMs / 1000);
+            const remFormatted =
+              remSecs >= 3600
+                ? `${Math.floor(remSecs / 3600)}h ${Math.floor((remSecs % 3600) / 60)}m`
+                : remSecs >= 60
+                  ? `${Math.floor(remSecs / 60)}m ${remSecs % 60}s`
+                  : `${remSecs}s`;
+            const baseLabel = getRequestStatusLabel(r);
             const statusLabel =
               r.outcome === "denied"
-                ? r.denialLabel ?? "Denied"
+                ? r.denialReason
+                  ? `${baseLabel} · ${r.denialReason}`
+                  : baseLabel
                 : r.outcome === "paid"
                   ? "Paid"
-                  : `${stDef?.label ?? "Processing"}${remMs > 0 ? ` · ${remHrs}h ${remMins}m` : ""}`;
+                  : `${baseLabel}${remMs > 0 ? ` · ${remFormatted}` : ""}`;
 
             return (
               <li key={r.id}>

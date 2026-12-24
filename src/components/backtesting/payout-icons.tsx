@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import type { PayoutMood } from "@/lib/backtesting/payout-simulator/types";
@@ -286,7 +286,7 @@ export const MOOD_META: Record<
   },
 };
 
-/** Apple-style frosted hover/focus popover for secondary details so screens stay crisp. */
+/** Apple-style frosted click/tap popover for secondary details so screens stay crisp. */
 export function HoverPopover({
   trigger,
   content,
@@ -297,14 +297,37 @@ export function HoverPopover({
   align?: "left" | "right" | "center";
 }) {
   const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onDown = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onScroll = () => setOpen(false);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    document.addEventListener("pointerdown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
+      document.removeEventListener("pointerdown", onDown);
+    };
+  }, [open]);
 
   return (
     <div
+      ref={wrapRef}
       className="relative inline-flex"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
-      onBlur={() => setOpen(false)}
+      onClick={(e) => {
+        e.stopPropagation();
+        setOpen((v) => !v);
+      }}
     >
       {trigger}
       <AnimatePresence>
@@ -315,7 +338,7 @@ export function HoverPopover({
             exit={{ opacity: 0, y: 4, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 460, damping: 32 }}
             className={cn(
-              "pointer-events-none absolute bottom-full z-30 mb-2 w-64 rounded-[16px] border border-line bg-[var(--popover-bg)] p-3.5 text-[12px] leading-relaxed text-ink shadow-[var(--popover-shadow)] backdrop-blur-xl dark:border-white/[0.12]",
+              "absolute bottom-full z-30 mb-2 w-64 rounded-[16px] border border-line bg-[var(--popover-bg)] p-3.5 text-[12px] leading-relaxed text-ink shadow-[var(--popover-shadow)] backdrop-blur-xl dark:border-white/[0.12]",
               align === "right" && "right-0",
               align === "left" && "left-0",
               align === "center" && "left-1/2 -translate-x-1/2",

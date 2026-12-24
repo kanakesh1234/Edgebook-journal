@@ -23,6 +23,8 @@ import type { BacktestSessionSummary, BacktestConfig, BacktestStatus, ChartSetti
 import { shortZoneCode } from './time-window';
 import type { SimOrder, SimPosition, SimTrade } from './engine/order-engine';
 import type { AccountState } from './engine/account-tracker';
+import { advanceAllRequestsByTimestamp } from './payout-simulator/lifecycle';
+import { getDeductedGross, loadSessionRequests } from './payout-simulator/storage';
 
 export type DrawingToolStyles = Partial<
   Record<DrawingToolType, { color?: string; lineWidth?: number; lineStyle?: DrawingLineStyle; fillOpacity?: number; fontSize?: number }>
@@ -447,6 +449,17 @@ export function sessionToSummary(session: PersistedSession): BacktestSessionSumm
       : session.status === 'failed' || session.status === 'breached'
         ? 'failed'
         : null;
+  const mergedRequests = loadSessionRequests(session.id, session.fundedStage?.payoutRequests);
+  const effectiveRequests = advanceAllRequestsByTimestamp(mergedRequests, Date.now()).requests;
+  const simDeductedGross = getDeductedGross(effectiveRequests);
+  const simPaidNet = effectiveRequests
+    .filter((r) => r.outcome === 'paid')
+    .reduce((s, r) => s + r.traderNetUsd, 0);
+  const simActiveOrPaidCount = effectiveRequests.filter(
+    (r) => r.outcome === 'paid' || r.outcome === 'active',
+  ).length;
+  const endingBalance = Math.round((acc.balance - simDeductedGross) * 100) / 100;
+  const netPnl = Math.round((acc.netPnl - simDeductedGross) * 100) / 100;
   return {
     id: session.id,
     sessionName: session.config.sessionName || 'Untitled Session',
@@ -485,8 +498,8 @@ export function sessionToSummary(session: PersistedSession): BacktestSessionSumm
         : 'Full day',
     windowPresetId: session.config.dailyWindow?.presetId ?? 'full_day',
     startingBalance: acc.startingBalance,
-    endingBalance: acc.balance,
-    netPnl: acc.netPnl,
+    endingBalance,
+    netPnl,
     winRate: acc.winRate,
     totalTrades: acc.totalTrades,
     profitFactor: acc.profitFactor,
@@ -495,8 +508,14 @@ export function sessionToSummary(session: PersistedSession): BacktestSessionSumm
     accountType: session.config.accountType,
     status: session.status,
     stage: session.fundedStage?.promoted || acc.stage === 'funded' ? 'funded' : 'evaluation',
-    payoutCount: session.fundedStage?.payouts?.length ?? acc.payouts?.length ?? 0,
-    totalWithdrawnNet: acc.totalWithdrawnNet ?? (session.fundedStage?.payouts?.reduce((s, p) => s + p.netPayout, 0) ?? 0),
+    payoutCount:
+      (session.fundedStage?.payouts?.length ?? acc.payouts?.length ?? 0) +
+      simActiveOrPaidCount,
+    totalWithdrawnNet: Math.round(
+      ((acc.totalWithdrawnNet ?? (session.fundedStage?.payouts?.reduce((s, p) => s + p.netPayout, 0) ?? 0)) +
+        simPaidNet) *
+        100,
+    ) / 100,
     timeframe: session.config.timeframe,
     lastModified: session.updatedAt,
     createdAt: session.createdAt,

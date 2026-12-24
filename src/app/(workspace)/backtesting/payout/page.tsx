@@ -7,6 +7,16 @@ import { AnimatePresence, motion } from "motion/react";
 import { useBacktest } from "@/lib/backtesting/store";
 import { getFirmPayoutConfig } from "@/lib/backtesting/payout-simulator/configs";
 import {
+  advanceAllRequestsByTimestamp,
+  fastForwardRequestOneStage,
+  findDuplicateRequest,
+  getRemainingStageMs,
+  getRequestStatusLabel,
+  getStageDefs,
+  markRequestDenied,
+  PAYOUT_STAGES,
+} from "@/lib/backtesting/payout-simulator/lifecycle";
+import {
   computePayoutMath,
   computeSessionTradeMetrics,
   evaluateSessionEligibility,
@@ -18,6 +28,8 @@ import {
   hasSimulatedFloorLock,
   loadSessionRequests,
   saveSessionRequest,
+  saveSessionRequestsBulk,
+  saveSessionRequestWithStatus,
 } from "@/lib/backtesting/payout-simulator/storage";
 import type {
   PayoutMood,
@@ -72,6 +84,18 @@ function formatRemainingShort(ms: number): string {
   return `${secs}s`;
 }
 
+function formatClockTime(ms: number): string {
+  try {
+    return new Date(ms).toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
 function PayoutPageInner() {
   const searchParams = useSearchParams();
   const sessionId = searchParams.get("id") ?? "";
@@ -85,6 +109,7 @@ function PayoutPageInner() {
   const closedTrades = useBacktest((s) => s.closedTrades);
   const fundedStage = useBacktest((s) => s.fundedStage);
   const loadSession = useBacktest((s) => s.loadSession);
+  const syncPayoutRequests = useBacktest((s) => s.syncPayoutRequests);
 
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -101,15 +126,33 @@ function PayoutPageInner() {
 
   const [requests, setRequests] = useState<SessionPayoutRequest[]>([]);
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [selectedBreachId, setSelectedBreachId] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const queryInitDoneRef = useRef(false);
+  const submittingRef = useRef(false);
+  const attemptKeyRef = useRef<string>(`att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const goStep = (next: number) => {
     setStepDir(next >= stepIdx ? 1 : -1);
     setStepIdx(next);
+  };
+
+  const replaceUrlReq = (sid: string, reqId: string | null) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("id", sid);
+    if (reqId) {
+      url.searchParams.set("req", reqId);
+    } else {
+      url.searchParams.delete("req");
+    }
+    url.searchParams.delete("amount");
+    url.searchParams.delete("start");
+    window.history.replaceState(null, "", url.pathname + url.search);
   };
 
   useEffect(() => {
@@ -127,21 +170,52 @@ function PayoutPageInner() {
         await loadSession(sessionId);
       }
       if (!alive) return;
-      const loaded =
-        useBacktest.getState().sessionId === sessionId && Boolean(useBacktest.getState().config);
+      const st = useBacktest.getState();
+      const loaded = st.sessionId === sessionId && Boolean(st.config);
       setNotFound(!loaded);
-      setRequests(loadSessionRequests(sessionId));
+      if (loaded) {
+        const persisted = st.fundedStage?.payoutRequests;
+        const merged = loadSessionRequests(sessionId, persisted);
+        const { requests: caughtUp, changed } = advanceAllRequestsByTimestamp(merged, Date.now());
+        if (changed) {
+          saveSessionRequestsBulk(sessionId, caughtUp);
+          void syncPayoutRequests(caughtUp);
+        }
+        setRequests(caughtUp);
+      }
       setLoading(false);
     })();
     return () => {
       alive = false;
     };
-  }, [sessionId, loadSession]);
+  }, [sessionId, loadSession, syncPayoutRequests]);
 
+  // Tick every 1s to drive countdown display and timestamp-based stage advancement
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Re-sync from storage on window focus or cross-tab storage event
+  useEffect(() => {
+    if (!sessionId) return;
+    const onSync = () => {
+      const persisted = useBacktest.getState().fundedStage?.payoutRequests;
+      const merged = loadSessionRequests(sessionId, persisted);
+      const { requests: caughtUp, changed } = advanceAllRequestsByTimestamp(merged, Date.now());
+      if (changed) {
+        saveSessionRequestsBulk(sessionId, caughtUp);
+        void syncPayoutRequests(caughtUp);
+      }
+      setRequests(caughtUp);
+    };
+    window.addEventListener("focus", onSync);
+    window.addEventListener("storage", onSync);
+    return () => {
+      window.removeEventListener("focus", onSync);
+      window.removeEventListener("storage", onSync);
+    };
+  }, [sessionId, syncPayoutRequests]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -167,7 +241,7 @@ function PayoutPageInner() {
     [isFunded, closedTrades, promoIdx],
   );
 
-  // Deduct ALL non-denied requests (both active/processing and paid) immediately
+  // Deduct ALL unique non-denied requests (both active/processing and paid) exactly once
   const deductedGross = useMemo(() => getDeductedGross(requests), [requests]);
   const simCount = useMemo(() => getActiveOrPaidCount(requests), [requests]);
   const floorLockedBySim = useMemo(
@@ -272,6 +346,11 @@ function PayoutPageInner() {
     [requests, activeRequestId],
   );
 
+  const latestInFlight = useMemo(
+    () => requests.find((r) => r.outcome === "active") ?? null,
+    [requests],
+  );
+
   // Initialize from deep-link params or pre-fill available max
   useEffect(() => {
     if (loading || !firmConfig || !eligibility || queryInitDoneRef.current) return;
@@ -300,36 +379,17 @@ function PayoutPageInner() {
     }
   }, [loading, firmConfig, eligibility, requests, queryReqId, queryAmount, queryStart]);
 
-  // Auto-advance status when real wait time elapses
+  // Auto-advance ALL active requests in this session when saved timestamps elapse
   useEffect(() => {
-    if (!activeRequest || !firmConfig || activeRequest.outcome !== "active") return;
-    let idx = activeRequest.currentStatusIndex;
-    let enteredAt = activeRequest.statusEnteredAtMs;
-    const hist = [...activeRequest.statusHistory];
-    let changed = false;
-
-    while (idx < firmConfig.statuses.length - 1) {
-      const stDef = firmConfig.statuses[idx];
-      if (!stDef || stDef.waitMs <= 0) break;
-      if (nowMs - enteredAt < stDef.waitMs) break;
-      enteredAt += stDef.waitMs;
-      idx += 1;
-      const nextSt = firmConfig.statuses[idx]!;
-      hist.push({ statusId: nextSt.id, label: nextSt.label, atMs: enteredAt });
-      changed = true;
-    }
-
+    if (!sessionId || requests.length === 0) return;
+    if (!requests.some((r) => r.outcome === "active")) return;
+    const { requests: next, changed } = advanceAllRequestsByTimestamp(requests, nowMs);
     if (changed) {
-      const updated: SessionPayoutRequest = {
-        ...activeRequest,
-        currentStatusIndex: idx,
-        statusEnteredAtMs: enteredAt,
-        outcome: idx === firmConfig.statuses.length - 1 ? "paid" : "active",
-        statusHistory: hist,
-      };
-      setRequests(saveSessionRequest(updated));
+      saveSessionRequestsBulk(sessionId, next);
+      setRequests(next);
+      void syncPayoutRequests(next);
     }
-  }, [nowMs, activeRequest, firmConfig]);
+  }, [nowMs, requests, sessionId, syncPayoutRequests]);
 
   if (loading) {
     return (
@@ -416,80 +476,116 @@ function PayoutPageInner() {
 
   const isAmountValid = amountError === null;
   const isMethodValid = !selectedMethod?.isCrypto || simAddress.trim().length >= 6;
-  const canConfirm = isAmountValid && isMethodValid && !mathPreview.wouldBreach && !mathPreview.belowBuffer;
+  const canConfirm =
+    !submitting &&
+    isAmountValid &&
+    isMethodValid &&
+    !mathPreview.wouldBreach &&
+    !mathPreview.belowBuffer;
 
   const handleSubmitRequest = () => {
-    if (!canConfirm || !selectedMethod) return;
-    const now = Date.now();
-    const firstStatus = firmConfig.statuses[0]!;
-    const req: SessionPayoutRequest = {
-      id: `req-${now}`,
-      sessionId: storeSessionId,
-      firmId: firmConfig.firmId,
-      firmName: firmConfig.firmName,
-      planName: resolvedRules.planName,
-      sizeLabel: resolvedRules.sizeLabel,
-      methodId: selectedMethod.id,
-      methodLabel: selectedMethod.label,
-      cryptoCurrency:
-        selectedMethod.isCrypto && selectedCurrency
-          ? `${selectedCurrency.label} (${selectedCurrency.network})`
-          : undefined,
-      simulatedAddress:
-        selectedMethod.isCrypto && simAddress.trim() ? simAddress.trim() : undefined,
-      grossAmount: mathPreview.grossAmount,
-      traderSplitPct: resolvedRules.traderSplitPct,
-      liveFundSplitPct: resolvedRules.liveFundSplitPct,
-      firmSplitPct: resolvedRules.firmSplitPct,
-      traderNetUsd: mathPreview.traderNetUsd,
-      liveFundUsd: mathPreview.liveFundUsd,
-      firmShareUsd: mathPreview.firmShareUsd,
-      balanceBefore: metrics.balance,
-      balanceAfter: mathPreview.balanceAfter,
-      mllBefore: metrics.currentMllFloor,
-      mllAfter: mathPreview.mllAfter,
-      roomBefore: Math.max(0, metrics.balance - metrics.currentMllFloor),
-      roomAfter: mathPreview.roomLeft,
-      usualRiskPerTrade: usualRisk,
-      mood,
-      whyThisAmount: whyText.trim() || "—",
-      agreedRules: [
-        `Split: ${resolvedRules.traderSplitPct}% trader / ${resolvedRules.firmSplitPct}% firm`,
-        `Floor after: ${resolvedRules.mllAfterPayoutNote}`,
-        `Window: ${resolvedRules.payoutWindowLabel}`,
-        `Processing: ${resolvedRules.processingLabel}`,
-      ],
-      createdAtMs: now,
-      currentStatusIndex: 0,
-      statusEnteredAtMs: now,
-      outcome: "active",
-      denialLabel: null,
-      denialReason: null,
-      statusHistory: [{ statusId: firstStatus.id, label: firstStatus.label, atMs: now }],
-    };
-    const nextList = saveSessionRequest(req);
-    setRequests(nextList);
-    setActiveRequestId(req.id);
-    goStep(3);
+    if (submittingRef.current || !canConfirm || !selectedMethod) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setSubmitError(null);
+
+    try {
+      const now = Date.now();
+      const latestStored = loadSessionRequests(
+        storeSessionId,
+        useBacktest.getState().fundedStage?.payoutRequests,
+      );
+
+      // Block duplicate / double-click submissions
+      const dup = findDuplicateRequest(latestStored, {
+        sessionId: storeSessionId,
+        grossAmount: mathPreview.grossAmount,
+        methodId: selectedMethod.id,
+        idempotencyKey: attemptKeyRef.current,
+        nowMs: now,
+      });
+      if (dup) {
+        setRequests(latestStored);
+        setActiveRequestId(dup.id);
+        replaceUrlReq(storeSessionId, dup.id);
+        goStep(3);
+        return;
+      }
+
+      const firstStage = PAYOUT_STAGES[0]!;
+      const req: SessionPayoutRequest = {
+        id: `req-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        idempotencyKey: attemptKeyRef.current,
+        sessionId: storeSessionId,
+        firmId: firmConfig.firmId,
+        firmName: firmConfig.firmName,
+        planName: resolvedRules.planName,
+        sizeLabel: resolvedRules.sizeLabel,
+        methodId: selectedMethod.id,
+        methodLabel: selectedMethod.label,
+        cryptoCurrency:
+          selectedMethod.isCrypto && selectedCurrency
+            ? `${selectedCurrency.label} (${selectedCurrency.network})`
+            : undefined,
+        simulatedAddress:
+          selectedMethod.isCrypto && simAddress.trim() ? simAddress.trim() : undefined,
+        grossAmount: mathPreview.grossAmount,
+        traderSplitPct: resolvedRules.traderSplitPct,
+        liveFundSplitPct: resolvedRules.liveFundSplitPct,
+        firmSplitPct: resolvedRules.firmSplitPct,
+        traderNetUsd: mathPreview.traderNetUsd,
+        liveFundUsd: mathPreview.liveFundUsd,
+        firmShareUsd: mathPreview.firmShareUsd,
+        balanceBefore: metrics.balance,
+        balanceAfter: mathPreview.balanceAfter,
+        mllBefore: metrics.currentMllFloor,
+        mllAfter: mathPreview.mllAfter,
+        roomBefore: Math.max(0, metrics.balance - metrics.currentMllFloor),
+        roomAfter: mathPreview.roomLeft,
+        usualRiskPerTrade: usualRisk,
+        mood,
+        whyThisAmount: whyText.trim() || "—",
+        agreedRules: [
+          `Split: ${resolvedRules.traderSplitPct}% trader / ${resolvedRules.firmSplitPct}% firm`,
+          `Floor after: ${resolvedRules.mllAfterPayoutNote}`,
+          `Window: ${resolvedRules.payoutWindowLabel}`,
+          `Processing: ${resolvedRules.processingLabel}`,
+        ],
+        createdAtMs: now,
+        stageDurationsMs: PAYOUT_STAGES.map((s) => s.waitMs),
+        currentStatusIndex: 0,
+        statusEnteredAtMs: now,
+        outcome: "active",
+        denialLabel: null,
+        denialReason: null,
+        statusHistory: [{ statusId: firstStage.id, label: firstStage.label, atMs: now }],
+      };
+
+      // 1. Save FIRST before any UI or URL transition
+      const saveRes = saveSessionRequestWithStatus(req);
+      setRequests(saveRes.requests);
+      void syncPayoutRequests(saveRes.requests);
+
+      if (!saveRes.ok) {
+        setSubmitError(saveRes.error ?? "Local storage was full — saved to session backup.");
+      }
+
+      // 2. Persist request ID into the URL without reloading the page
+      setActiveRequestId(req.id);
+      replaceUrlReq(storeSessionId, req.id);
+      goStep(3);
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   };
 
   const handleFastForwardOne = () => {
     if (!activeRequest || activeRequest.outcome !== "active") return;
-    const nextIdx = activeRequest.currentStatusIndex + 1;
-    if (nextIdx >= firmConfig.statuses.length) return;
-    const now = Date.now();
-    const nextSt = firmConfig.statuses[nextIdx]!;
-    const updated: SessionPayoutRequest = {
-      ...activeRequest,
-      currentStatusIndex: nextIdx,
-      statusEnteredAtMs: now,
-      outcome: nextIdx === firmConfig.statuses.length - 1 ? "paid" : "active",
-      statusHistory: [
-        ...activeRequest.statusHistory,
-        { statusId: nextSt.id, label: nextSt.label, atMs: now },
-      ],
-    };
-    setRequests(saveSessionRequest(updated));
+    const updated = fastForwardRequestOneStage(activeRequest, Date.now());
+    const nextList = saveSessionRequest(updated);
+    setRequests(nextList);
+    void syncPayoutRequests(nextList);
     setMenuOpen(false);
   };
 
@@ -498,28 +594,22 @@ function PayoutPageInner() {
     const opt =
       resolvedRules.denialOptions.find((d) => d.id === selectedBreachId) ??
       resolvedRules.denialOptions[0]!;
-    const now = Date.now();
-    const updated: SessionPayoutRequest = {
-      ...activeRequest,
-      outcome: "denied",
-      denialLabel: opt.label,
-      denialReason: opt.reason,
-      statusHistory: [
-        ...activeRequest.statusHistory,
-        { statusId: "denied", label: `Denied: ${opt.label}`, atMs: now },
-      ],
-    };
-    setRequests(saveSessionRequest(updated));
+    const updated = markRequestDenied(activeRequest, {
+      label: opt.label,
+      reason: opt.reason,
+      nowMs: Date.now(),
+    });
+    const nextList = saveSessionRequest(updated);
+    setRequests(nextList);
+    void syncPayoutRequests(nextList);
     setMenuOpen(false);
   };
 
+  const activeStages = activeRequest ? getStageDefs(activeRequest) : getStageDefs(null);
   const activeStatusDef = activeRequest
-    ? firmConfig.statuses[activeRequest.currentStatusIndex] ?? firmConfig.statuses[0]!
+    ? activeStages[activeRequest.currentStatusIndex] ?? activeStages[0]!
     : null;
-  const remainingWaitMs =
-    activeRequest && activeStatusDef && activeRequest.outcome === "active"
-      ? Math.max(0, activeStatusDef.waitMs - (nowMs - activeRequest.statusEnteredAtMs))
-      : 0;
+  const remainingWaitMs = activeRequest ? getRemainingStageMs(activeRequest, nowMs) : 0;
 
   return (
     <div className="relative mx-auto max-w-xl px-4 pb-24 pt-6 sm:px-6">
@@ -559,6 +649,30 @@ function PayoutPageInner() {
           </span>
         </div>
       </div>
+
+      {/* In-flight payout banner if user navigated back to Step 0 while a payout is still active */}
+      {currentStep.id !== "status" && latestInFlight && (
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-[18px] border border-gold/35 bg-gold/[0.08] px-4 py-3 text-[12.5px]">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-gold" />
+            <span className="truncate text-ink">
+              Active payout: <b className="tabular-nums">{fmtUsd(latestInFlight.traderNetUsd)}</b> ·{" "}
+              <span className="text-gold">{getRequestStatusLabel(latestInFlight)}</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveRequestId(latestInFlight.id);
+              replaceUrlReq(storeSessionId, latestInFlight.id);
+              goStep(3);
+            }}
+            className="shrink-0 font-semibold text-gold hover:underline"
+          >
+            Track →
+          </button>
+        </div>
+      )}
 
       {/* Collapsible Firm Rules Drawer (closed by default) */}
       <AnimatePresence>
@@ -621,7 +735,7 @@ function PayoutPageInner() {
                   </span>
                 </li>
                 <li className="flex items-center justify-between gap-3 py-2">
-                  <span className="text-muted">Processing</span>
+                  <span className="text-muted">Official SLA</span>
                   <span className="text-ink">{resolvedRules.processingLabel}</span>
                 </li>
                 <li className="flex items-center justify-between gap-3 py-2">
@@ -965,6 +1079,10 @@ function PayoutPageInner() {
                   </div>
                 )}
 
+                {submitError && (
+                  <p className="mt-4 text-[12.5px] text-[var(--tone-amber)]">{submitError}</p>
+                )}
+
                 {/* Minimal Psychology Check */}
                 <div className="mt-6 space-y-2.5 border-t border-line-soft pt-5 dark:border-white/[0.07]">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1001,8 +1119,9 @@ function PayoutPageInner() {
                 <div className="mt-8 flex items-center justify-between gap-4">
                   <button
                     type="button"
+                    disabled={submitting}
                     onClick={() => goStep(1)}
-                    className="text-[13px] font-medium text-muted transition hover:text-ink"
+                    className="text-[13px] font-medium text-muted transition hover:text-ink disabled:opacity-40"
                   >
                     ← Back
                   </button>
@@ -1019,7 +1138,7 @@ function PayoutPageInner() {
                         : "cursor-not-allowed border border-line bg-[var(--inset-bg)] text-muted dark:border-white/[0.08] dark:bg-white/[0.05] dark:text-faint",
                     )}
                   >
-                    Confirm
+                    {submitting ? "Saving…" : "Confirm"}
                   </motion.button>
                 </div>
               </div>
@@ -1118,9 +1237,9 @@ function PayoutPageInner() {
                   )}
                 </div>
 
-                {/* Vertical Timeline */}
+                {/* Vertical 4-Stage Timeline: Requested -> Under review -> Approved -> Paid */}
                 <ol className="relative mt-7 space-y-3">
-                  {firmConfig.statuses.map((st, idx) => {
+                  {activeStages.map((st, idx) => {
                     const isPast = idx < activeRequest.currentStatusIndex;
                     const isCurrent =
                       idx === activeRequest.currentStatusIndex &&
@@ -1131,6 +1250,9 @@ function PayoutPageInner() {
                     const isDeniedHere =
                       idx === activeRequest.currentStatusIndex &&
                       activeRequest.outcome === "denied";
+                    const histEntry = activeRequest.statusHistory.find(
+                      (h) => h.statusId === st.id,
+                    );
 
                     return (
                       <li
@@ -1174,9 +1296,16 @@ function PayoutPageInner() {
                               )}
                             </span>
                           </span>
-                          <span className="truncate text-[13.5px] font-semibold text-ink">
-                            {st.label}
-                          </span>
+                          <div className="min-w-0">
+                            <span className="block truncate text-[13.5px] font-semibold text-ink">
+                              {st.label}
+                            </span>
+                            {histEntry && (
+                              <span className="block text-[11px] text-faint tabular-nums">
+                                {formatClockTime(histEntry.atMs)}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         <span
@@ -1233,7 +1362,9 @@ function PayoutPageInner() {
                   <button
                     type="button"
                     onClick={() => {
+                      attemptKeyRef.current = `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
                       setActiveRequestId(null);
+                      replaceUrlReq(storeSessionId, null);
                       setAmountInput(
                         eligibility.withdrawableGrossMax > 0
                           ? String(eligibility.withdrawableGrossMax)

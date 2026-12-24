@@ -4,12 +4,13 @@ import { useId } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
 
-export type SparklineTone = "profit" | "loss" | "neutral";
+export type SparklineTone = "profit" | "loss" | "neutral" | "gold";
 
 const TONE_VAR: Record<SparklineTone, string> = {
   profit: "var(--profit)",
   loss: "var(--loss)",
   neutral: "var(--muted)",
+  gold: "var(--gold-strong)",
 };
 
 const W = 120;

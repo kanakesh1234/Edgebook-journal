@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   computeEdgeScore,
@@ -41,17 +41,14 @@ function EdgeRadarChart({
   metrics,
   activeKey,
   compact = false,
-  onHover,
   onPin,
 }: {
   metrics: EdgeScoreMetric[];
   activeKey: EdgeScoreMetricKey | null;
   compact?: boolean;
-  onHover: (key: EdgeScoreMetricKey | null) => void;
   onPin: (key: EdgeScoreMetricKey) => void;
 }) {
   const reduce = useReducedMotion();
-  const svgRef = useRef<SVGSVGElement | null>(null);
   const count = metrics.length;
 
   const vertexPoints = useMemo(
@@ -76,33 +73,7 @@ function EdgeRadarChart({
     [vertexPoints, activeKey],
   );
 
-  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const svg = svgRef.current;
-    if (!svg || count === 0) return;
-    const rect = svg.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-    const sx = ((e.clientX - rect.left) / rect.width) * RADAR_W;
-    const sy = ((e.clientY - rect.top) / rect.height) * RADAR_H;
-    const dx = sx - CX;
-    const dy = sy - CY;
-    const dist = Math.hypot(dx, dy);
-
-    if (dist < 14 || dist > LABEL_RADIUS + 26) {
-      return;
-    }
-
-    // Map pointer angle to the closest vertex seamlessly with zero dead zones
-    let angle = Math.atan2(dy, dx) + Math.PI / 2;
-    if (angle < 0) angle += Math.PI * 2;
-    const sector = (Math.PI * 2) / count;
-    const idx = Math.round(angle / sector) % count;
-    const next = vertexPoints[idx]?.metric.key ?? null;
-    if (next && next !== activeKey) {
-      onHover(next);
-    }
-  };
-
-  // Position the floating glass callout slightly outside the hovered vertex
+  // Position the floating glass callout slightly outside the clicked/pinned vertex
   const calloutPos = useMemo(() => {
     if (!activeVertex) return null;
     const dist = Math.hypot(activeVertex.pt.x - CX, activeVertex.pt.y - CY);
@@ -115,16 +86,11 @@ function EdgeRadarChart({
   }, [activeVertex]);
 
   return (
-    <div
-      className="relative flex items-center justify-center"
-      onMouseLeave={() => onHover(null)}
-    >
+    <div className="relative flex items-center justify-center">
       <svg
-        ref={svgRef}
         viewBox={`0 0 ${RADAR_W} ${RADAR_H}`}
-        onPointerMove={handlePointerMove}
         className={cn(
-          "h-auto w-full cursor-pointer select-none overflow-visible",
+          "h-auto w-full select-none overflow-visible",
           compact ? "max-w-[292px]" : "max-w-[348px]",
         )}
         role="img"
@@ -197,7 +163,6 @@ function EdgeRadarChart({
             <g
               key={m.key}
               className="cursor-pointer"
-              onMouseEnter={() => onHover(m.key)}
               onClick={() => onPin(m.key)}
             >
               <circle cx={pt.x} cy={pt.y} r={18} fill="transparent" />
@@ -284,7 +249,6 @@ function EdgeRadarChart({
               x={lp.x}
               y={lp.y + dy}
               textAnchor={anchor}
-              onMouseEnter={() => onHover(m.key)}
               onClick={() => onPin(m.key)}
               className={cn(
                 "cursor-pointer text-[11px] font-medium transition-[fill,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
@@ -380,12 +344,33 @@ export function EdgeScoreCard({
   );
   const result = computed;
 
-  const [hoveredKey, setHoveredKey] = useState<EdgeScoreMetricKey | null>(null);
+  const cardRef = useRef<HTMLElement | null>(null);
   const [pinnedKey, setPinnedKey] = useState<EdgeScoreMetricKey | null>(null);
-  const activeKey = hoveredKey ?? pinnedKey;
+  const activeKey = pinnedKey;
   const togglePin = (key: EdgeScoreMetricKey) => {
     setPinnedKey((prev) => (prev === key ? null : key));
   };
+
+  useEffect(() => {
+    if (!pinnedKey) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPinnedKey(null);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (target && cardRef.current?.contains(target)) return;
+      setPinnedKey(null);
+    };
+    const onScroll = () => setPinnedKey(null);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [pinnedKey]);
 
   const activeMetric = useMemo(
     () => result.metrics.find((m) => m.key === activeKey) ?? null,
@@ -423,6 +408,7 @@ export function EdgeScoreCard({
 
   return (
     <motion.section
+      ref={cardRef}
       initial={reduce ? false : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28, ease: IOS_EASE }}
@@ -509,7 +495,6 @@ export function EdgeScoreCard({
               metrics={result.metrics}
               activeKey={activeKey}
               compact={compact}
-              onHover={setHoveredKey}
               onPin={togglePin}
             />
           </div>
@@ -517,28 +502,19 @@ export function EdgeScoreCard({
 
         {/* Right: 2×3 Metric Tiles + Interactive Inspector */}
         <div className={cn("flex flex-col gap-2.5", !stacked && "lg:col-span-7")}>
-          <div
-            className="grid grid-cols-1 gap-2 sm:grid-cols-2"
-            onMouseLeave={() => setHoveredKey(null)}
-          >
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {result.metrics.map((m) => {
-              const isActive = activeKey === m.key;
               const isPinned = pinnedKey === m.key;
               return (
                 <button
                   key={m.key}
                   type="button"
                   aria-pressed={isPinned}
-                  onMouseEnter={() => setHoveredKey(m.key)}
-                  onFocus={() => setHoveredKey(m.key)}
-                  onBlur={() => setHoveredKey(null)}
+                  data-selected={isPinned ? "true" : undefined}
                   onClick={() => togglePin(m.key)}
                   className={cn(
-                    "group flex flex-col gap-1.5 rounded-[14px] border text-left transition-[border-color,background-color,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] outline-none",
+                    "of-tile flex flex-col gap-1.5 text-left outline-none",
                     compact ? "px-3.5 py-2.5" : "px-4 py-3.5 gap-2",
-                    isActive
-                      ? "border-gold/45 bg-gold/[0.08] -translate-y-[1px]"
-                      : "border-line-soft bg-white/[0.02] hover:border-line in-[[data-theme='light']]:bg-black/[0.02]",
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -587,7 +563,7 @@ export function EdgeScoreCard({
               </>
             ) : (
               <span className="text-faint">
-                Hover or select any factor to inspect its formula and how to raise it.
+                Click or tap any factor to inspect its formula and how to raise it.
               </span>
             )}
           </div>
@@ -623,14 +599,7 @@ export function EdgeScoreMiniPill({
 
   return (
     <span
-      title={
-        tradeCount === 0
-          ? "Close 5+ trades to compute Edge Score"
-          : !reliable
-            ? `Early sample (${tradeCount}/5 closed trades)`
-            : `Edge Score ${score.toFixed(1)} · ${tier} (${tradeCount} trades)`
-      }
-      className="inline-flex h-8 items-center gap-2 rounded-full border border-line bg-raised/90 pl-1.5 pr-3 text-[12px] font-medium text-ink transition-colors duration-150 hover:border-gold/45 hover:bg-raised"
+      className="inline-flex h-8 items-center gap-2 rounded-full border border-line bg-raised/90 pl-1.5 pr-3 text-[12px] font-medium text-ink transition-colors duration-150 hover:border-gold"
     >
       <svg
         width={size}
@@ -694,7 +663,6 @@ export function EdgeScoreBadge({
   if (result.tradeCount === 0) {
     return (
       <span
-        title="No closed trades yet"
         className={cn(
           "num inline-flex items-center rounded-full text-faint",
           size === "xs" ? "text-[11.5px]" : "text-[12px]",
@@ -708,7 +676,6 @@ export function EdgeScoreBadge({
   if (!result.isReliable) {
     return (
       <span
-        title={`Need 5+ trades for a reliable Edge Score (${result.tradeCount}/5)`}
         className={cn(
           "num inline-flex items-center gap-1 rounded-full border border-line-soft bg-ink/[0.03] font-medium text-faint",
           size === "xs" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-[11.5px]",
@@ -723,7 +690,6 @@ export function EdgeScoreBadge({
 
   return (
     <span
-      title={`Edge Score ${result.score.toFixed(1)} · ${result.tier} (${result.tradeCount} trades)`}
       className={cn(
         "num inline-flex items-center gap-1 rounded-full border border-gold/30 bg-gold/[0.10] font-semibold text-gold-deep dark:text-gold",
         size === "xs" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-[12px]",

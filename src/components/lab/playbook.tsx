@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { formatSignedMoney } from "@/lib/format";
 import { useUi } from "@/lib/ui-store";
@@ -236,7 +236,6 @@ function SetupCard({
   showStagePill: boolean;
 }) {
   const lab = useLab();
-  const reduce = useReducedMotion();
   const { setup, stage, rules, stats } = info;
   const stageMeta = SETUP_STAGE_META[stage];
   const hasTrades = stats.trades > 0;
@@ -257,18 +256,8 @@ function SetupCard({
     ? `${plural(rules.length, "rule")} · Edge ${Math.round(info.edgeScore.score)}`
     : plural(rules.length, "rule");
 
-  const handlePointerMove = useCallback(
-    (e: ReactPointerEvent<HTMLElement>) => {
-      if (reduce || e.pointerType !== "mouse") return;
-      const rect = e.currentTarget.getBoundingClientRect();
-      e.currentTarget.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-      e.currentTarget.style.setProperty("--my", `${e.clientY - rect.top}px`);
-    },
-    [reduce],
-  );
-
   return (
-    <article className="pb-card" onPointerMove={handlePointerMove}>
+    <article className="pb-card">
       {/* 1. Header: avatar, text block centred against avatar, kebab top right */}
       <div className="flex items-center gap-3.5">
         <Monogram name={setup.name} />

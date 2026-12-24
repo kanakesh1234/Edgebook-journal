@@ -11,6 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useApp } from "@/lib/store";
+import type { JournalEntry } from "@/lib/types";
 import { firmMetaById } from "@/lib/prop-presets";
 import { FirmLogo } from "@/components/lab/firm-logo";
 import { haptic } from "@/lib/haptics";
@@ -417,15 +418,16 @@ function PlanDetailPopover({
         onClose();
       }
     };
+    const onScroll = () => onClose();
     window.addEventListener("keydown", onKey);
-    if (anchor.pinned) {
-      window.addEventListener("mousedown", onOutside);
-    }
+    window.addEventListener("mousedown", onOutside);
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("scroll", onScroll, true);
     };
-  }, [anchor.pinned, onClose]);
+  }, [onClose]);
 
   const { plan, simulation, review, trustScore } = activeItem;
   const diff = difficultyStyle(activeItem.difficulty);
@@ -479,8 +481,6 @@ function PlanDetailPopover({
       ref={popRef}
       role="dialog"
       aria-label={`${plan.firmName} ${plan.planName} details`}
-      onMouseEnter={onKeepOpen}
-      onMouseLeave={onLeave}
       initial={reduced ? { opacity: 1 } : { opacity: 0, y: 6, scale: 0.98 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={reduced ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.98 }}
@@ -776,9 +776,10 @@ function PlanDetailPopover({
 /*  Main Firm Edge View                                                */
 /* ------------------------------------------------------------------ */
 
-export function FirmEdgeView() {
+export function FirmEdgeView({ entriesOverride }: { entriesOverride?: JournalEntry[] } = {}) {
   const reduce = Boolean(useReducedMotion());
-  const entries = useApp((s) => s.entries);
+  const storeEntries = useApp((s) => s.entries);
+  const entries = entriesOverride ?? storeEntries;
 
   const [market, setMarket] = useState<FirmEdgeMarket>("futures");
   const [snapshot, setSnapshot] = useState<FirmEdgeSnapshot | null>(null);
@@ -1096,7 +1097,7 @@ export function FirmEdgeView() {
             type="button"
             onClick={handleManualRefresh}
             disabled={refreshing}
-            title={
+            aria-label={
               isStale && snapshot?.lastError
                 ? `${snapshot.lastError} (${dateLabel})`
                 : `Refresh official rules & allowed reviews (${dateLabel})`
@@ -1181,17 +1182,10 @@ export function FirmEdgeView() {
         <motion.section
           layout={!reduce}
           whileHover={reduce ? undefined : { y: -2 }}
-          transition={reduce ? { duration: 0 } : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-          onMouseEnter={(e) => openHoverPopover(hero, e)}
-          onMouseLeave={schedulePopoverClose}
+          transition={reduce ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           onClick={(e) => toggleTapPopover(hero, e)}
-          className="group relative cursor-pointer overflow-hidden rounded-[24px] border border-[var(--hero-border)] [background:var(--hero-bg)] p-5 shadow-[var(--hero-shadow)] transition-colors hover:border-gold/55 dark:border-gold/35 dark:shadow-[0_20px_56px_rgba(0,0,0,0.45)] sm:p-6"
+          className="group relative cursor-pointer overflow-hidden rounded-[24px] border border-[var(--hero-border)] [background:var(--hero-bg)] p-5 shadow-[var(--hero-shadow)] transition-[border-color,box-shadow] duration-[180ms] hover:border-gold dark:border-gold/35 dark:shadow-[0_20px_56px_rgba(0,0,0,0.45)] sm:p-6"
         >
-          {/* Subtle gold radial aura */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-gold/[0.09] blur-3xl transition-opacity duration-300 group-hover:opacity-100"
-          />
 
           <div className="relative flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
             {/* Left: Score Ring + Identity */}
@@ -1321,10 +1315,8 @@ export function FirmEdgeView() {
                   ? { duration: 0 }
                   : { layout: { type: "spring", stiffness: 420, damping: 34 }, duration: 0.16 }
               }
-              onMouseEnter={(e) => openHoverPopover(item, e)}
-              onMouseLeave={schedulePopoverClose}
               onClick={(e) => toggleTapPopover(item, e)}
-              className="group flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-[16px] border border-line bg-[var(--card-bg)] px-4 py-3 shadow-[var(--shadow-rest)] transition-all hover:border-gold/40 hover:shadow-[var(--card-shadow-hover)] dark:border-line-soft dark:bg-surface/70 dark:shadow-none dark:hover:bg-surface/95 sm:flex-nowrap"
+              className="group flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-[16px] border border-line bg-[var(--card-bg)] px-4 py-3 shadow-[var(--shadow-rest)] transition-[border-color,box-shadow] duration-[180ms] hover:border-gold hover:shadow-[var(--card-shadow-hover)] dark:border-line-soft dark:bg-surface/70 dark:shadow-none sm:flex-nowrap"
             >
               {/* Left: Rank + Difficulty + Firm & Plan */}
               <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -1333,7 +1325,7 @@ export function FirmEdgeView() {
                 </span>
 
                 <span
-                  title={diff.label}
+                  aria-label={diff.label}
                   className={cn("h-2.5 w-2.5 shrink-0 rounded-full", diff.dot)}
                 />
 
@@ -1341,7 +1333,7 @@ export function FirmEdgeView() {
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="truncate text-[14px] font-semibold text-ink group-hover:text-gold transition-colors">
+                    <span className="truncate text-[14px] font-semibold text-ink">
                       {item.plan.firmName}
                     </span>
                     <span className="truncate text-[12.5px] text-muted">
@@ -1352,7 +1344,6 @@ export function FirmEdgeView() {
                     </span>
                     {item.otherPlans.length > 0 && (
                       <span
-                        title={`${item.otherPlans.length} more plan${item.otherPlans.length > 1 ? "s" : ""} — hover to switch`}
                         className="shrink-0 rounded-full bg-[var(--inset-bg)] px-2 py-0.5 text-[10px] font-medium text-muted dark:text-faint tabular-nums"
                       >
                         +{item.otherPlans.length}
@@ -1360,7 +1351,7 @@ export function FirmEdgeView() {
                     )}
                     {item.hasPendingRuleChange && (
                       <span
-                        title="Pending rule change"
+                        aria-label="Pending rule change"
                         className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-400/15 text-amber-300"
                       >
                         <ShieldAlertIcon className="h-3 w-3" />
@@ -1374,28 +1365,28 @@ export function FirmEdgeView() {
               <div className="flex shrink-0 items-center gap-4 text-[12.5px] tabular-nums sm:gap-5">
                 {sim ? (
                   <>
-                    <div className="flex items-center gap-1.5" title="Pass chance">
+                    <div className="flex items-center gap-1.5">
                       <CheckCircleIcon className="h-3.5 w-3.5 text-emerald-400" />
                       <span className="w-9 text-right font-medium text-ink">
                         {Math.round(sim.passRatePct)}%
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5" title="First payout chance">
+                    <div className="flex items-center gap-1.5">
                       <PayoutIcon className="h-3.5 w-3.5 text-gold" />
                       <span className="w-9 text-right font-medium text-gold">
                         {Math.round(sim.firstPayoutRatePct)}%
                       </span>
                     </div>
 
-                    <div className="hidden items-center gap-1.5 sm:flex" title="Median days to payout">
+                    <div className="hidden items-center gap-1.5 sm:flex">
                       <ClockIcon className="h-3.5 w-3.5 text-sky-400" />
                       <span className="w-9 text-right text-muted">
                         {sim.medianDaysToPayout != null ? `${sim.medianDaysToPayout}d` : "—"}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5" title="Expected value after fees">
+                    <div className="flex items-center gap-1.5">
                       <SparkIcon
                         className={cn(
                           "h-3.5 w-3.5",
@@ -1422,14 +1413,14 @@ export function FirmEdgeView() {
                   </>
                 ) : (
                   <>
-                    <div className="flex items-center gap-1.5" title="Profit split">
+                    <div className="flex items-center gap-1.5">
                       <PayoutIcon className="h-3.5 w-3.5 text-gold" />
                       <span className="w-9 text-right font-medium text-gold">
                         {item.plan.payoutPolicy.profitSplitPct}%
                       </span>
                     </div>
 
-                    <div className="hidden items-center gap-1.5 sm:flex" title="Max drawdown">
+                    <div className="hidden items-center gap-1.5 sm:flex">
                       <ShieldIcon className="h-3.5 w-3.5 text-[var(--tone-emerald)]" />
                       <span className="w-14 text-right text-ink">
                         {fmtUsd(
@@ -1438,7 +1429,7 @@ export function FirmEdgeView() {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5" title="Evaluation fee">
+                    <div className="flex items-center gap-1.5">
                       <FeeTagIcon className="h-3.5 w-3.5 text-[var(--tone-blue)]" />
                       <span className="w-14 text-right text-muted">
                         {fmtUsd(item.plan.evalFeeUsd)}

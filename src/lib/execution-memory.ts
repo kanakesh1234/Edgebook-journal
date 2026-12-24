@@ -697,7 +697,9 @@ export function extractExecutionMemory(entry: JournalEntry): TradeExecutionMemor
   const maePoints = exec?.result?.mae?.points ?? null;
   const maePrice = exec?.result?.mae?.price ?? entry.maxLossPrice ?? null;
   const captureEfficiencyPct =
-    mfeMoney != null && mfeMoney > 0 ? round2((entry.pnl / mfeMoney) * 100) : null;
+    entry.pnl > 0 && mfeMoney != null && mfeMoney > 0
+      ? round2(Math.min(100, Math.max(0, (entry.pnl / mfeMoney) * 100)))
+      : null;
   const givebackMoney =
     mfeMoney != null && mfeMoney > entry.pnl ? round2(mfeMoney - entry.pnl) : null;
 
@@ -919,6 +921,7 @@ export interface TagBreakdownRow {
   winRate: number;
   totalPnl: number;
   avgPnl: number;
+  avgR: number | null;
 }
 
 export interface ExecutionTradeRow {
@@ -958,10 +961,15 @@ export interface ExecutionMemoryAnalytics {
 
   tpSummary: {
     tradesWithTpMoves: number;
+    untouchedTpCount: number;
     totalTpMoves: number;
     movedTpPnl: number;
+    movedTpAvgPnl: number;
+    movedTpAvgR: number | null;
     movedTpWinRate: number;
     untouchedTpPnl: number;
+    untouchedTpAvgPnl: number;
+    untouchedTpAvgR: number | null;
     untouchedTpWinRate: number;
   };
 
@@ -973,7 +981,11 @@ export interface ExecutionMemoryAnalytics {
     fearCount: number;
     neutralCount: number;
     plannedPnl: number;
+    neutralPnl: number;
     fearPnl: number;
+    plannedAvgR: number | null;
+    neutralAvgR: number | null;
+    fearAvgR: number | null;
     avgTimeToFirstPartialMs: number | null;
     runnerSavedCount: number;
     runnerLeftCount: number;
@@ -984,14 +996,21 @@ export interface ExecutionMemoryAnalytics {
     totalScaleIns: number;
     convictionCount: number;
     averagingCount: number;
+    convictionTradeCount: number;
+    averagingTradeCount: number;
     convictionTradesPnl: number;
     averagingTradesPnl: number;
+    convictionWinRate: number;
+    averagingWinRate: number;
+    convictionAvgR: number | null;
+    averagingAvgR: number | null;
     scaledWinRate: number;
     unscaledWinRate: number;
   };
 
   excursionSummary: {
     tradesWithExcursion: number;
+    winnerExcursionCount: number;
     avgMfeMoney: number | null;
     avgMaeMoney: number | null;
     avgCaptureEfficiencyPct: number | null;
@@ -1060,15 +1079,29 @@ export function computeExecutionMemoryAnalytics(entries: JournalEntry[]): Execut
     summarizeBucket("Widened SL", tracked.filter((p) => p.mem.slStats.widenedCount > 0)),
   ];
 
+  const avgROf = (items: Array<{ entry: JournalEntry }>) => {
+    const rs = items
+      .map((x) => x.entry.rr ?? x.entry.rMultiple ?? null)
+      .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+    return rs.length > 0 ? round2(rs.reduce((a, b) => a + b, 0) / rs.length) : null;
+  };
+
   // TP summary
   const tpMoved = tracked.filter((p) => p.mem.tpStats.count > 0);
   const tpUntouched = tracked.filter((p) => p.mem.tpStats.count === 0);
+  const movedTpPnl = round2(tpMoved.reduce((s, p) => s + p.entry.pnl, 0));
+  const untouchedTpPnl = round2(tpUntouched.reduce((s, p) => s + p.entry.pnl, 0));
   const tpSummary = {
     tradesWithTpMoves: tpMoved.length,
+    untouchedTpCount: tpUntouched.length,
     totalTpMoves: tracked.reduce((s, p) => s + p.mem.tpStats.count, 0),
-    movedTpPnl: round2(tpMoved.reduce((s, p) => s + p.entry.pnl, 0)),
+    movedTpPnl,
+    movedTpAvgPnl: tpMoved.length > 0 ? round2(movedTpPnl / tpMoved.length) : 0,
+    movedTpAvgR: avgROf(tpMoved),
     movedTpWinRate: tpMoved.length > 0 ? tpMoved.filter((p) => p.entry.pnl > 0).length / tpMoved.length : 0,
-    untouchedTpPnl: round2(tpUntouched.reduce((s, p) => s + p.entry.pnl, 0)),
+    untouchedTpPnl,
+    untouchedTpAvgPnl: tpUntouched.length > 0 ? round2(untouchedTpPnl / tpUntouched.length) : 0,
+    untouchedTpAvgR: avgROf(tpUntouched),
     untouchedTpWinRate:
       tpUntouched.length > 0 ? tpUntouched.filter((p) => p.entry.pnl > 0).length / tpUntouched.length : 0,
   };
@@ -1088,6 +1121,13 @@ export function computeExecutionMemoryAnalytics(entries: JournalEntry[]): Execut
       else if (diff > 0.5) runnerLeftCount += 1;
     }
   }
+  const partialAvgR = (cls: "PLANNED" | "NEUTRAL" | "FEAR") => {
+    const rs = allPartials
+      .filter((pt) => pt.classification === cls)
+      .map((pt) => pt.rAtTime)
+      .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+    return rs.length > 0 ? round2(rs.reduce((a, b) => a + b, 0) / rs.length) : null;
+  };
   const partialsSummary = {
     tradesWithPartials: withPartials.length,
     totalPartials: allPartials.length,
@@ -1098,9 +1138,15 @@ export function computeExecutionMemoryAnalytics(entries: JournalEntry[]): Execut
     plannedPnl: round2(
       allPartials.filter((pt) => pt.classification === "PLANNED").reduce((s, pt) => s + (pt.pnl ?? 0), 0),
     ),
+    neutralPnl: round2(
+      allPartials.filter((pt) => pt.classification === "NEUTRAL").reduce((s, pt) => s + (pt.pnl ?? 0), 0),
+    ),
     fearPnl: round2(
       allPartials.filter((pt) => pt.classification === "FEAR").reduce((s, pt) => s + (pt.pnl ?? 0), 0),
     ),
+    plannedAvgR: partialAvgR("PLANNED"),
+    neutralAvgR: partialAvgR("NEUTRAL"),
+    fearAvgR: partialAvgR("FEAR"),
     avgTimeToFirstPartialMs: avgOrNull(firstPartialTimes),
     runnerSavedCount,
     runnerLeftCount,
@@ -1117,8 +1163,20 @@ export function computeExecutionMemoryAnalytics(entries: JournalEntry[]): Execut
     totalScaleIns: allScaleIns.length,
     convictionCount: allScaleIns.filter((s) => s.classification === "CONVICTION").length,
     averagingCount: allScaleIns.filter((s) => s.classification === "AVERAGING_RISK").length,
+    convictionTradeCount: convictionTrades.length,
+    averagingTradeCount: averagingTrades.length,
     convictionTradesPnl: round2(convictionTrades.reduce((s, p) => s + p.entry.pnl, 0)),
     averagingTradesPnl: round2(averagingTrades.reduce((s, p) => s + p.entry.pnl, 0)),
+    convictionWinRate:
+      convictionTrades.length > 0
+        ? convictionTrades.filter((p) => p.entry.pnl > 0).length / convictionTrades.length
+        : 0,
+    averagingWinRate:
+      averagingTrades.length > 0
+        ? averagingTrades.filter((p) => p.entry.pnl > 0).length / averagingTrades.length
+        : 0,
+    convictionAvgR: avgROf(convictionTrades),
+    averagingAvgR: avgROf(averagingTrades),
     scaledWinRate:
       withScaleIns.length > 0 ? withScaleIns.filter((p) => p.entry.pnl > 0).length / withScaleIns.length : 0,
     unscaledWinRate:
@@ -1134,9 +1192,17 @@ export function computeExecutionMemoryAnalytics(entries: JournalEntry[]): Execut
   const maeVals = tracked
     .map((p) => p.mem.excursion.maeMoney)
     .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  const capEffVals = tracked
-    .map((p) => p.mem.excursion.captureEfficiencyPct)
-    .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  // Dollar-weighted capture efficiency across winning trades with positive MFE
+  // (avoids dividing negative P&L by tiny positive MFE noise on losing trades).
+  const winnerExcursions = tracked.filter(
+    (p) => p.entry.pnl > 0 && p.mem.excursion.mfeMoney != null && p.mem.excursion.mfeMoney > 0,
+  );
+  const totalWinnerPnl = winnerExcursions.reduce((s, p) => s + p.entry.pnl, 0);
+  const totalWinnerMfe = winnerExcursions.reduce((s, p) => s + (p.mem.excursion.mfeMoney ?? 0), 0);
+  const weightedCaptureEffPct =
+    totalWinnerMfe > 0
+      ? round2(Math.min(100, Math.max(0, (totalWinnerPnl / totalWinnerMfe) * 100)))
+      : null;
   const givebackVals = tracked
     .map((p) => p.mem.excursion.givebackMoney)
     .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
@@ -1149,9 +1215,10 @@ export function computeExecutionMemoryAnalytics(entries: JournalEntry[]): Execut
 
   const excursionSummary = {
     tradesWithExcursion: Math.max(mfeVals.length, maeVals.length),
+    winnerExcursionCount: winnerExcursions.length,
     avgMfeMoney: avgOrNull(mfeVals) != null ? round2(avgOrNull(mfeVals)!) : null,
     avgMaeMoney: avgOrNull(maeVals) != null ? round2(avgOrNull(maeVals)!) : null,
-    avgCaptureEfficiencyPct: avgOrNull(capEffVals) != null ? round2(avgOrNull(capEffVals)!) : null,
+    avgCaptureEfficiencyPct: weightedCaptureEffPct,
     avgGivebackMoney: avgOrNull(givebackVals) != null ? round2(avgOrNull(givebackVals)!) : null,
     avgTimeInProfitPct: avgOrNull(tipVals) != null ? round2(avgOrNull(tipVals)!) : null,
     avgTimeFromMfeToExitMs: avgOrNull(mfeExitVals),
@@ -1161,13 +1228,15 @@ export function computeExecutionMemoryAnalytics(entries: JournalEntry[]): Execut
   const scores = tracked
     .map((p) => p.mem.psychology.disciplineScore)
     .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  const tagMap = new Map<string, { count: number; wins: number; totalPnl: number }>();
+  const tagMap = new Map<string, { count: number; wins: number; totalPnl: number; rs: number[] }>();
   for (const { entry, mem } of tracked) {
+    const rVal = entry.rr ?? entry.rMultiple ?? null;
     for (const tag of mem.psychology.tags) {
-      const prev = tagMap.get(tag) ?? { count: 0, wins: 0, totalPnl: 0 };
+      const prev = tagMap.get(tag) ?? { count: 0, wins: 0, totalPnl: 0, rs: [] };
       prev.count += 1;
       if (entry.pnl > 0) prev.wins += 1;
       prev.totalPnl = round2(prev.totalPnl + entry.pnl);
+      if (typeof rVal === "number" && Number.isFinite(rVal)) prev.rs.push(rVal);
       tagMap.set(tag, prev);
     }
   }
@@ -1179,6 +1248,7 @@ export function computeExecutionMemoryAnalytics(entries: JournalEntry[]): Execut
       winRate: s.count > 0 ? s.wins / s.count : 0,
       totalPnl: s.totalPnl,
       avgPnl: s.count > 0 ? round2(s.totalPnl / s.count) : 0,
+      avgR: s.rs.length > 0 ? round2(s.rs.reduce((a, b) => a + b, 0) / s.rs.length) : null,
     }))
     .sort((a, b) => b.count - a.count || a.totalPnl - b.totalPnl);
 

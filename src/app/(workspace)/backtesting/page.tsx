@@ -84,17 +84,6 @@ function BacktestingWorkspace() {
 
   useEffect(() => subscribeBacktestSyncError(setSyncError), []);
 
-  const setTab = useCallback((next: BacktestingTab) => {
-    haptic.selection();
-    setTabState(next);
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href);
-      if (next === "sessions") url.searchParams.delete("tab");
-      else url.searchParams.set("tab", next);
-      window.history.replaceState({}, "", url.toString());
-    }
-  }, []);
-
   const reloadFullSessions = useCallback(async () => {
     await loadSessionList();
     try {
@@ -105,9 +94,43 @@ function BacktestingWorkspace() {
     }
   }, [loadSessionList]);
 
+  const setTab = useCallback(
+    (next: BacktestingTab) => {
+      haptic.selection();
+      setTabState(next);
+      void reloadFullSessions();
+      if (typeof window !== "undefined") {
+        const url = new URL(window.location.href);
+        if (next === "sessions") url.searchParams.delete("tab");
+        else url.searchParams.set("tab", next);
+        window.history.replaceState({}, "", url.toString());
+      }
+    },
+    [reloadFullSessions],
+  );
+
   useEffect(() => {
-    void loadSessionList();
-  }, [loadSessionList]);
+    void reloadFullSessions();
+  }, [reloadFullSessions]);
+
+  useEffect(() => {
+    const onRefresh = () => {
+      void reloadFullSessions();
+    };
+    const onVis = () => {
+      if (document.visibilityState === "visible") void reloadFullSessions();
+    };
+    window.addEventListener("focus", onRefresh);
+    window.addEventListener("storage", onRefresh);
+    window.addEventListener("edgebook:backtest-updated", onRefresh);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("focus", onRefresh);
+      window.removeEventListener("storage", onRefresh);
+      window.removeEventListener("edgebook:backtest-updated", onRefresh);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [reloadFullSessions]);
 
   useEffect(() => {
     let alive = true;

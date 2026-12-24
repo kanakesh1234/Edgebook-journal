@@ -651,10 +651,11 @@ export function computeDayAfterTradeStats(
 export interface ChecklistImpactRow {
   label: string;
   followedCount: number;
+  skippedCount: number;
   totalCount: number;
-  winWhenFollowed: number;
-  winWhenSkipped: number;
-  diffPct: number;
+  winWhenFollowed: number | null;
+  winWhenSkipped: number | null;
+  diffPct: number | null;
   netWhenFollowed: number;
 }
 
@@ -741,19 +742,32 @@ export function computeDisciplineStats(entries: JournalEntry[]): DisciplineSumma
     .map(([label, s]) => {
       const folDec = s.folWins + s.folLosses;
       const skipDec = s.skipWins + s.skipLosses;
-      const winWhenFollowed = folDec > 0 ? s.folWins / folDec : 0;
-      const winWhenSkipped = skipDec > 0 ? s.skipWins / skipDec : 0;
+      const winWhenFollowed = folDec > 0 ? s.folWins / folDec : null;
+      const winWhenSkipped = skipDec > 0 ? s.skipWins / skipDec : null;
+      const diffPct =
+        winWhenFollowed !== null && winWhenSkipped !== null
+          ? Math.round((winWhenFollowed - winWhenSkipped) * 100)
+          : null;
       return {
         label,
         followedCount: s.folTrades,
+        skippedCount: s.skipTrades,
         totalCount: s.folTrades + s.skipTrades,
         winWhenFollowed,
         winWhenSkipped,
-        diffPct: Math.round((winWhenFollowed - winWhenSkipped) * 100),
+        diffPct,
         netWhenFollowed: s.folNet,
       };
     })
-    .sort((a, b) => Math.abs(b.diffPct) - Math.abs(a.diffPct));
+    .sort((a, b) => {
+      const aComp = a.diffPct !== null ? 1 : 0;
+      const bComp = b.diffPct !== null ? 1 : 0;
+      if (aComp !== bComp) return bComp - aComp;
+      if (a.diffPct !== null && b.diffPct !== null && Math.abs(b.diffPct) !== Math.abs(a.diffPct)) {
+        return Math.abs(b.diffPct) - Math.abs(a.diffPct);
+      }
+      return b.totalCount - a.totalCount;
+    });
 
   const n = entries.length;
   return {

@@ -32,13 +32,14 @@ export interface CurvePoint {
   kind: "start" | "day";
 }
 
-export type CurveTone = "profit" | "loss" | "neutral";
+export type CurveTone = "profit" | "loss" | "neutral" | "gold";
 
 const PAD = { top: 40, right: 56, bottom: 30, left: 2 };
 const TONE_VAR: Record<CurveTone, string> = {
   profit: "var(--profit)",
   loss: "var(--loss)",
   neutral: "var(--muted)",
+  gold: "var(--gold-strong)",
 };
 
 /* --------------------------------- math --------------------------------- */
@@ -115,6 +116,7 @@ export function EquityCurve({
   className,
   spacious = false,
   masked,
+  hideScrubChip = false,
 }: {
   points: CurvePoint[];
   /** Optional counterfactual/baseline comparison series rendered as a muted dashed curve. */
@@ -133,6 +135,8 @@ export function EquityCurve({
   spacious?: boolean;
   /** Override global hideBalances privacy mask for currency labels. */
   masked?: boolean;
+  /** Hide the floating scrub chip when the parent renders scrub details inline. */
+  hideScrubChip?: boolean;
 }) {
   const hideBalances = useUi((s) => s.hideBalances);
   const isMasked = unit === "currency" && (masked ?? hideBalances);
@@ -448,7 +452,7 @@ export function EquityCurve({
       )}
 
       {/* floating scrub chip — the only material on the chart */}
-      {cur && active != null && (
+      {!hideScrubChip && cur && active != null && (
         <div
           className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 transition-[left] duration-100 ease-out"
           style={{ left: chipX }}

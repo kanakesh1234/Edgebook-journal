@@ -665,6 +665,7 @@ export interface BacktestStoreState {
   continueFundedSimulation: () => void;
   promoteToFunded: (fundedPresetId?: string | null) => Promise<void>;
   requestPayout: (grossAmount: number) => Promise<{ ok: true; payout: BacktestPayout } | { ok: false; error: string }>;
+  syncPayoutRequests: (requests: import('./payout-simulator/types').SessionPayoutRequest[]) => Promise<void>;
   updateConsistencyRule: (rule: ConsistencyRule | null) => Promise<void>;
   restartSession: () => void;
   clearOrderViolation: () => void;
@@ -2707,6 +2708,37 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     });
     await get().saveSession();
     return res;
+  },
+
+  syncPayoutRequests: async (requests) => {
+    const st = get();
+    if (!st.sessionId || !st.config) return;
+    const { mergePayoutRequestLists } = await import('./payout-simulator/lifecycle');
+    const currentStage: PersistedFundedState = st.fundedStage ?? {
+      promoted: Boolean(st.accountState?.stage === 'funded'),
+      promotedAt: null,
+      promotedTradeIndex: 0,
+      fundedPresetId: st.config.propRules?.presetId ?? null,
+      payouts: [],
+      payoutRequests: [],
+    };
+    const merged = mergePayoutRequestLists(requests, currentStage.payoutRequests);
+    const nextStage: PersistedFundedState = {
+      ...currentStage,
+      payoutRequests: merged,
+    };
+    set({ fundedStage: nextStage });
+    await get().saveSession();
+    try {
+      const { listBacktestSessions, sessionToSummary } = await import('./persistence');
+      const local = await listBacktestSessions();
+      set({ sessions: local.map(sessionToSummary) });
+    } catch {
+      // ignore list refresh failure
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('edgebook:backtest-updated'));
+    }
   },
 
   restartSession: () => {

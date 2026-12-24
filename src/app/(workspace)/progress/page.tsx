@@ -2,34 +2,27 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import Link from "next/link";
 import { useApp } from "@/lib/store";
 import { useBacktest } from "@/lib/backtesting/store";
-import { resolveReplayStrategy } from "@/lib/strategies";
-import { filterSessions, fmtDay, type BtFilter } from "@/components/lab/lab-model";
-import { ReplaySessionPills } from "@/components/backtesting/replay-session-pills";
+import { filterSessions, type BtFilter } from "@/components/lab/lab-model";
 import { useUi } from "@/lib/ui-store";
 import { scopeToPrimary } from "@/lib/challenges";
 import {
-  computeStats,
   filterAnalyticsEntries,
   type AnalyticsFilter,
   type StatUnit,
 } from "@/lib/stats";
-import { generateDemoEntries } from "@/lib/seed";
-import { formatMoney, formatSignedMoney } from "@/lib/format";
+import { generateDemoAnalyticsBundle } from "@/lib/seed";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 import { PlusIcon, SparklesIcon } from "@/components/ui/icons";
 import { PillButton, Ring } from "@/components/apple/apple-ui";
-import { DailyBars } from "@/components/charts/daily-bars";
 import { type ProgressTabId } from "@/components/progress/insight-banner";
 import {
-  OverviewChartsRow,
-  WorthKnowingRow,
-} from "@/components/progress/overview-extras";
-import { EdgeScoreCard } from "@/components/analytics/edge-score-card";
-import { SliceBreakdown } from "@/components/progress/slice-breakdown";
+  ALL_PROGRESS_TAB_IDS,
+  AnalyticsTabRail,
+} from "@/components/progress/analytics-tab-rail";
+import { OverviewView } from "@/components/progress/overview-view";
 import { BehaviourView } from "@/components/progress/behaviour-view";
 import { DisciplineView } from "@/components/progress/discipline-view";
 import { PropStatsView } from "@/components/progress/prop-stats-view";
@@ -47,26 +40,14 @@ import {
 
 const MIN_TRADES_THRESHOLD = 10;
 
-const TABS: { id: ProgressTabId; label: string }[] = [
-  { id: "overview", label: "Overview" },
-  { id: "execution", label: "Execution" },
-  { id: "context", label: "Context" },
-  { id: "behaviour", label: "Behaviour" },
-  { id: "what-if", label: "What if" },
-  { id: "discipline", label: "Discipline" },
-  { id: "prop", label: "Prop" },
-  { id: "strategies", label: "Strategies" },
-  { id: "practice", label: "Practise" },
-];
-
-const VALID_TABS = new Set<string>(TABS.map((t) => t.id));
+const VALID_TABS = new Set<string>(ALL_PROGRESS_TAB_IDS);
 
 function parseTabParam(): ProgressTabId {
   if (typeof window === "undefined") return "overview";
   const raw = new URLSearchParams(window.location.search).get("tab")?.toLowerCase() ?? "";
+  if (raw === "mindset") return "behaviour";
   return VALID_TABS.has(raw) ? (raw as ProgressTabId) : "overview";
 }
-
 
 export default function ProgressPage() {
   const allEntries = useApp((s) => s.entries);
@@ -90,9 +71,9 @@ export default function ProgressPage() {
   const [unit] = useState<StatUnit>("currency");
   const [previewSample, setPreviewSample] = useState(false);
 
-  // Lazily memoize sample data only when preview is enabled
-  const sampleEntries = useMemo(
-    () => (previewSample ? generateDemoEntries() : []),
+  // Lazily memoize the full mathematically populated sample bundle only when preview is enabled
+  const sampleBundle = useMemo(
+    () => (previewSample ? generateDemoAnalyticsBundle() : null),
     [previewSample],
   );
 
@@ -141,34 +122,68 @@ export default function ProgressPage() {
     setFilter(DEFAULT_ANALYTICS_FILTER);
   }, [setFilter]);
 
-  const { entries: scopedEntries, settings, challenge } = useMemo(
+  const { entries: scopedEntries, settings: realSettings, challenge: realChallenge } = useMemo(
     () => scopeToPrimary(rawSettings, allEntries),
     [rawSettings, allEntries],
   );
 
   const isLowData = scopedEntries.length < MIN_TRADES_THRESHOLD;
-  const activeEntries = previewSample ? sampleEntries : scopedEntries;
-  const playbook = useMemo(() => settings.playbook ?? [], [settings]);
-  const challenges = useMemo(() => settings.challenges ?? [], [settings]);
+
+  // Unified data bindings: seamlessly swap between live data and full sample bundle
+  const effectiveSettings = useMemo(
+    () =>
+      sampleBundle
+        ? {
+            ...realSettings,
+            startingEquity: sampleBundle.startingEquity,
+            targetEquity: sampleBundle.targetEquity,
+            maxDrawdown: sampleBundle.maxDrawdown,
+            playbook: sampleBundle.playbook,
+            challenges: sampleBundle.challenges,
+            feeLedger: sampleBundle.feeLedger,
+            disciplineRules: sampleBundle.disciplineRules,
+          }
+        : realSettings,
+    [sampleBundle, realSettings],
+  );
+
+  const effectiveChallenge = sampleBundle ? sampleBundle.activeChallenge : realChallenge;
+  const activeEntries = sampleBundle ? sampleBundle.entries : scopedEntries;
+  const effectiveAllEntries = sampleBundle ? sampleBundle.entries : allEntries;
+  const effectivePlans = sampleBundle ? sampleBundle.plans : allPlans;
+  const effectiveDailyPlans = sampleBundle ? sampleBundle.dailyPlans : dailyPlans;
+  const effectiveDayLogs = sampleBundle ? sampleBundle.dayLogs : dayLogs;
+  const effectiveChallenges = useMemo(
+    () => (sampleBundle ? sampleBundle.challenges : rawSettings.challenges ?? []),
+    [sampleBundle, rawSettings.challenges],
+  );
+  const effectiveFeeLedger = sampleBundle ? sampleBundle.feeLedger : feeLedger;
+  const effectiveDisciplineRules = sampleBundle
+    ? sampleBundle.disciplineRules
+    : rawSettings.disciplineRules;
+  const effectiveReplaySessions = sampleBundle ? sampleBundle.replaySessions : replaySessions;
+  const playbook = useMemo(() => effectiveSettings.playbook ?? [], [effectiveSettings]);
+
   const filteredEntries = useMemo(() => {
     const base = filterAnalyticsEntries(activeEntries, filter, playbook);
     if (!filter.firm || filter.firm === "all") return base;
     if (filter.firm === "real") {
       return base.filter((e) => {
         if (!e.challengeId) return true;
-        const ch = challenges.find((c) => c.id === e.challengeId);
+        const ch = effectiveChallenges.find((c) => c.id === e.challengeId);
         return !ch || (!ch.firmId && !ch.firmName);
       });
     }
     return base.filter((e) => {
       if (!e.challengeId) return false;
-      const ch = challenges.find((c) => c.id === e.challengeId);
+      const ch = effectiveChallenges.find((c) => c.id === e.challengeId);
       return Boolean(ch && (ch.firmId === filter.firm || ch.firmName === filter.firm));
     });
-  }, [activeEntries, filter, playbook, challenges]);
+  }, [activeEntries, filter, playbook, effectiveChallenges]);
+
   const filteredReplaySessions = useMemo(() => {
     let list = filterSessions(
-      replaySessions,
+      effectiveReplaySessions,
       "",
       "recent",
       (filter.replayStatus && filter.replayStatus !== "all" ? filter.replayStatus : "all") as BtFilter,
@@ -186,58 +201,55 @@ export default function ProgressPage() {
       list = list.filter((s) => s.dateRange.end.slice(0, 10) >= cutoff);
     }
     return list;
-  }, [replaySessions, filter]);
-  const stats = useMemo(() => computeStats(filteredEntries, settings), [filteredEntries, settings]);
+  }, [effectiveReplaySessions, filter]);
 
-  const accountLabel = previewSample
-    ? "Sample dataset · 4 months"
-    : challenge
-      ? challenge.name
+
+  const accountLabel = sampleBundle
+    ? `Sample dataset · ${sampleBundle.entries.length} trades · ${sampleBundle.challenges.length} accounts`
+    : effectiveChallenge
+      ? effectiveChallenge.name
       : "All accounts";
 
   return (
     <div className="apple space-y-6 pb-10">
       {/* Header */}
-      <header className="ap-rise relative z-50 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+      <header className="ap-rise relative z-50 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="ap-eyebrow">{accountLabel}</p>
           <h1 className="ap-title mt-1.5">Analytics</h1>
         </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            haptic.selection();
+            setPreviewSample((v) => !v);
+          }}
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-[12.5px] font-medium transition-all duration-200",
+            previewSample
+              ? "border-gold/45 bg-gold/[0.14] text-gold shadow-[0_6px_18px_rgba(229,169,60,0.16)] hover:bg-gold/[0.2]"
+              : "border-line bg-[var(--card-bg)] text-muted shadow-[var(--shadow-rest)] backdrop-blur-xl hover:-translate-y-0.5 hover:border-gold/35 hover:text-ink",
+          )}
+        >
+          <SparklesIcon className={cn("h-3.5 w-3.5", previewSample ? "text-gold" : "text-gold/80")} />
+          <span>{previewSample ? "Exit sample data" : "Try sample data"}</span>
+        </button>
       </header>
 
-      {/* Floating tab dock */}
-      <nav aria-label="Analytics sections" className="ap-dock ap-glass no-scrollbar ap-rise ap-rise-2">
-        {TABS.map((t) => {
-          const active = tab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              aria-current={active ? "page" : undefined}
-              onClick={() => setTab(t.id)}
-              className={cn(active ? "text-on-gold" : "text-muted hover:text-ink")}
-            >
-              {active && (
-                <motion.span
-                  layoutId="progress-tab-pill"
-                  transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 36 }}
-                  className="ap-thumb"
-                />
-              )}
-              <span className="relative z-10">{t.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Floating 5-tab glass dock with hover popovers + inline sub-rail */}
+      <AnalyticsTabRail activeTab={tab} onSelectTab={setTab} />
 
       {/* Sample Preview Banner */}
-      {previewSample && (
+      {previewSample && sampleBundle && (
         <div className="ap-glass flex flex-wrap items-center justify-between gap-3 rounded-full py-2 pl-5 pr-2">
-          <div className="flex items-center gap-3 text-[13.5px]">
-            <span className="rounded-full bg-gold/15 px-3 py-1 text-[12px] font-semibold text-gold">Sample preview</span>
-            <span className="text-muted">
-              {Math.max(0, MIN_TRADES_THRESHOLD - scopedEntries.length)} more real{" "}
-              {MIN_TRADES_THRESHOLD - scopedEntries.length === 1 ? "trade" : "trades"} unlock live signals
+          <div className="flex flex-wrap items-center gap-3 text-[13px]">
+            <span className="rounded-full bg-gold/15 px-3 py-1 text-[11.5px] font-semibold text-gold">
+              Sample preview
+            </span>
+            <span className="text-muted tabular-nums">
+              {sampleBundle.entries.length} trades · {sampleBundle.plans.length} plans ·{" "}
+              {sampleBundle.challenges.length} prop accounts · full execution &amp; Monte Carlo data
             </span>
           </div>
           <PillButton size="sm" onClick={() => setPreviewSample(false)}>
@@ -247,7 +259,7 @@ export default function ProgressPage() {
       )}
 
       {/* Clean Empty State when < 10 real trades and not previewing (except Prop, Context, Execution, Practise, and Strategies with replay sessions) */}
-      {isLowData && !previewSample && tab !== "prop" && tab !== "context" && tab !== "execution" && tab !== "discipline" && tab !== "practice" && !(tab === "strategies" && replaySessions.length > 0) ? (
+      {isLowData && !previewSample && tab !== "prop" && tab !== "prop-roi" && tab !== "prop-edge" && tab !== "context" && tab !== "execution" && tab !== "discipline" && tab !== "practice" && !(tab === "strategies" && replaySessions.length > 0) ? (
         <section className="panel mx-auto max-w-xl px-6 py-14 text-center sm:px-12">
           <div className="relative mx-auto grid w-fit place-items-center">
             <Ring value={scopedEntries.length / MIN_TRADES_THRESHOLD} size={112} stroke={9} />
@@ -256,8 +268,12 @@ export default function ProgressPage() {
               <span className="text-faint">/{MIN_TRADES_THRESHOLD}</span>
             </p>
           </div>
-          <h2 className="mt-7 text-[26px] font-semibold tracking-[-0.03em] text-ink">Your edge takes shape at {MIN_TRADES_THRESHOLD} trades</h2>
-          <p className="mx-auto mt-2 max-w-sm text-[15px] text-muted">Keep logging, or explore with sample data.</p>
+          <h2 className="mt-7 text-[26px] font-semibold tracking-[-0.03em] text-ink">
+            Your edge takes shape at {MIN_TRADES_THRESHOLD} trades
+          </h2>
+          <p className="mx-auto mt-2 max-w-sm text-[15px] text-muted">
+            Keep logging, or explore with sample data.
+          </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <PillButton variant="gold" onClick={openNewEntry}>
               <PlusIcon className="h-4 w-4" />
@@ -271,9 +287,11 @@ export default function ProgressPage() {
         </section>
       ) : (
         <div className="space-y-5">
-          {tab !== "prop" && tab !== "practice" && filteredEntries.length === 0 && filteredReplaySessions.length === 0 && isAnalyticsFiltered(filter) ? (
+          {tab !== "prop" && tab !== "prop-roi" && tab !== "prop-edge" && tab !== "practice" && filteredEntries.length === 0 && filteredReplaySessions.length === 0 && isAnalyticsFiltered(filter) ? (
             <section className="panel px-6 py-14 text-center">
-              <h2 className="text-[22px] font-semibold tracking-[-0.025em] text-ink">No matching trades</h2>
+              <h2 className="text-[22px] font-semibold tracking-[-0.025em] text-ink">
+                No matching trades
+              </h2>
               <div className="mt-6">
                 <PillButton onClick={resetFilter}>Reset filters</PillButton>
               </div>
@@ -281,164 +299,89 @@ export default function ProgressPage() {
           ) : (
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
-                key={tab}
-                initial={reduce ? false : { opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={reduce ? { opacity: 0 } : { opacity: 0, y: -4 }}
-                transition={{ duration: 0.2, ease: [0.32, 0.72, 0, 1] }}
+                key={`${tab}:${previewSample ? "sample" : "live"}`}
+                initial={reduce ? false : { opacity: 0, y: 8, scale: 0.994 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reduce ? { opacity: 0 } : { opacity: 0, y: -5, scale: 0.996 }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                 className="space-y-5"
               >
                 {tab === "overview" && (
-                  <>
-                    <EdgeScoreCard
-                      entries={filteredEntries}
-                      startingBalance={settings.startingEquity}
-                    />
-
-                    <OverviewChartsRow
-                      entries={filteredEntries}
-                      unit={unit}
-                      currency={settings.currency}
-                    />
-
-                    <WorthKnowingRow
-                      entries={filteredEntries}
-                      unit={unit}
-                      currency={settings.currency}
-                      challenge={challenge}
-                      dayLogs={dayLogs}
-                    />
-
-                    <SliceBreakdown
-                      entries={filteredEntries}
-                      unit={unit}
-                      currency={settings.currency}
-                    />
-
-                    {stats.daily.length > 0 && (
-                      <section className="panel p-6" aria-label="Daily P&L">
-                        <div className="mb-3 flex items-baseline justify-between">
-                          <div>
-                            <h2 className="text-[19px] font-semibold tracking-[-0.022em] text-ink">Daily P&amp;L</h2>
-                          </div>
-                          <span className="num text-[12px] text-faint">{stats.daily.length} sessions</span>
-                        </div>
-                        <DailyBars data={stats.daily} currency={settings.currency} height={220} />
-                      </section>
-                    )}
-
-                    {filteredReplaySessions.length > 0 && (
-                      <section className="panel overflow-hidden" aria-label="Backtest replays">
-                        <div className="flex items-baseline justify-between border-b border-line-soft px-6 py-4">
-                          <div>
-                            <h2 className="text-[19px] font-semibold tracking-[-0.022em] text-ink">Backtest replays</h2>
-                          </div>
-                          <Link href="/backtesting" className="text-[12.5px] font-medium text-muted transition-colors hover:text-ink">
-                            All replays ›
-                          </Link>
-                        </div>
-                        <div className="divide-y divide-line-soft">
-                          {filteredReplaySessions.map((sess) => {
-                            const st = resolveReplayStrategy(sess.strategyId, sess.strategyName, playbook);
-                            return (
-                              <Link
-                                key={sess.id}
-                                href={`/backtesting/session?id=${sess.id}`}
-                                className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 text-[13.5px] transition-colors hover:bg-well"
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span className="truncate font-medium text-ink">{sess.sessionName}</span>
-                                    <ReplaySessionPills session={sess} />
-                                    {st && (
-                                      <span className="inline-flex items-center gap-1.5 rounded-full bg-well px-2.5 py-0.5 text-[11.5px] font-medium text-ink">
-                                        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: st.color }} />
-                                        <span>{st.name}</span>
-                                      </span>
-                                    )}
-                                  </div>
-                                  <p className="num mt-0.5 text-[12px] text-faint">
-                                    {sess.instruments.join(" + ")} · {fmtDay(sess.dateRange.start)} · {sess.totalTrades}{" "}
-                                    {sess.totalTrades === 1 ? "trade" : "trades"} · {Math.round(sess.winRate)}% win
-                                    {sess.failureReason ? ` · ${sess.failureReason}` : ""}
-                                  </p>
-                                </div>
-                                <span
-                                  className={cn(
-                                    "num shrink-0 font-semibold",
-                                    sess.netPnl > 0 ? "text-profit" : sess.netPnl < 0 ? "text-loss" : "text-muted",
-                                  )}
-                                >
-                                  {sess.netPnl === 0
-                                    ? formatMoney(0, settings.currency)
-                                    : formatSignedMoney(sess.netPnl, settings.currency, { compact: true })}
-                                </span>
-                              </Link>
-                            );
-                          })}
-                        </div>
-                      </section>
-                    )}
-                  </>
+                  <OverviewView
+                    entries={filteredEntries}
+                    settings={effectiveSettings}
+                    unit={unit}
+                    challenge={effectiveChallenge}
+                    dayLogs={effectiveDayLogs}
+                    replaySessions={filteredReplaySessions}
+                  />
                 )}
 
                 {tab === "execution" && (
                   <ExecutionMemoryView
                     entries={filteredEntries}
-                    currency={settings.currency}
+                    currency={effectiveSettings.currency}
                   />
                 )}
 
                 {tab === "context" && (
                   <MarketContextView
                     entries={filteredEntries}
-                    plans={allPlans}
-                    dailyPlans={dailyPlans}
+                    plans={effectivePlans}
+                    dailyPlans={effectiveDailyPlans}
                     unit={unit}
-                    currency={settings.currency}
+                    currency={effectiveSettings.currency}
                   />
                 )}
 
                 {tab === "behaviour" && (
-                  <BehaviourView entries={filteredEntries} unit={unit} currency={settings.currency} />
+                  <BehaviourView
+                    entries={filteredEntries}
+                    unit={unit}
+                    currency={effectiveSettings.currency}
+                  />
                 )}
 
                 {tab === "what-if" && (
                   <WhatIfView
                     entries={filteredEntries}
                     unit={unit}
-                    currency={settings.currency}
-                    startingEquity={settings.startingEquity}
-                    targetEquity={settings.targetEquity}
-                    maxDrawdown={settings.maxDrawdown}
-                    challenge={challenge}
+                    currency={effectiveSettings.currency}
+                    startingEquity={effectiveSettings.startingEquity}
+                    targetEquity={effectiveSettings.targetEquity}
+                    maxDrawdown={effectiveSettings.maxDrawdown}
+                    challenge={effectiveChallenge}
+                    disciplineRules={effectiveDisciplineRules}
+                    ruleSet={effectiveSettings.rules}
                   />
                 )}
 
                 {tab === "discipline" && (
                   <DisciplineView
                     entries={filteredEntries}
-                    allEntries={previewSample ? sampleEntries : allEntries}
-                    challenges={challenges}
-                    startingEquity={settings.startingEquity}
-                    plans={allPlans}
-                    dailyPlans={dailyPlans}
-                    dayLogs={dayLogs}
-                    disciplineRules={rawSettings.disciplineRules}
-                    onSaveDisciplineRules={updateDisciplineRules}
-                    onToggleManualRule={toggleManualRuleCheck}
+                    allEntries={effectiveAllEntries}
+                    challenges={effectiveChallenges}
+                    startingEquity={effectiveSettings.startingEquity}
+                    plans={effectivePlans}
+                    dailyPlans={effectiveDailyPlans}
+                    dayLogs={effectiveDayLogs}
+                    disciplineRules={effectiveDisciplineRules}
+                    onSaveDisciplineRules={previewSample ? () => {} : updateDisciplineRules}
+                    onToggleManualRule={previewSample ? () => {} : toggleManualRuleCheck}
                     unit={unit}
-                    currency={settings.currency}
+                    currency={effectiveSettings.currency}
                   />
                 )}
 
-                {tab === "prop" && (
+                {(tab === "prop" || tab === "prop-roi" || tab === "prop-edge") && (
                   <PropStatsView
-                    challenges={rawSettings.challenges ?? []}
-                    entries={allEntries}
-                    feeLedger={feeLedger}
-                    activeChallenge={challenge}
-                    currency={settings.currency}
+                    mode={tab === "prop-roi" ? "roi" : tab === "prop-edge" ? "edge" : "insights"}
+                    challenges={effectiveChallenges}
+                    entries={effectiveAllEntries}
+                    feeLedger={effectiveFeeLedger}
+                    activeChallenge={effectiveChallenge}
+                    currency={effectiveSettings.currency}
+                    entriesOverride={sampleBundle ? sampleBundle.entries : undefined}
                   />
                 )}
 
@@ -447,7 +390,7 @@ export default function ProgressPage() {
                     entries={filteredEntries}
                     sessions={filteredReplaySessions}
                     unit={unit}
-                    currency={settings.currency}
+                    currency={effectiveSettings.currency}
                   />
                 )}
 

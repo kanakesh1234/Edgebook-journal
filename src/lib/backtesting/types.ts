@@ -145,6 +145,8 @@ export interface PersistedFundedState {
   /** Preset ID of the chosen funded track if selected explicitly (e.g. XFA vs XFA Consistency). */
   fundedPresetId?: string | null;
   payouts: BacktestPayout[];
+  /** Simulated payout requests (Requested -> Under review -> Approved -> Paid / Denied), persisted alongside the session in IndexedDB & Google Drive. */
+  payoutRequests?: import("./payout-simulator/types").SessionPayoutRequest[];
 }
 
 export interface PropAccountRules {

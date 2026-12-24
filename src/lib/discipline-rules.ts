@@ -29,6 +29,16 @@ export interface HeatmapDay {
   /** Pure Gold intensity level: 0 (empty/none) .. 4 (100% followed) */
   level: 0 | 1 | 2 | 3 | 4;
   brokenLabels: string[];
+  dayPnl: number | null;
+  dayR: number | null;
+  tradeCount: number;
+}
+
+export type RuleDayStatus = "followed" | "broken" | "empty";
+
+export interface RuleRecentDay {
+  date: string;
+  status: RuleDayStatus;
 }
 
 export interface RuleBreakdownRow {
@@ -39,12 +49,15 @@ export interface RuleBreakdownRow {
   /** 0..100 or null when not yet evaluated on any day */
   followRatePct: number | null;
   currentStreak: number;
+  bestStreak: number;
   followedDays: number;
   evaluatedDays: number;
   avgPnlWhenFollowed: number | null;
   avgPnlWhenBroken: number | null;
   avgRWhenFollowed: number | null;
   avgRWhenBroken: number | null;
+  /** Last 14 calendar days ending at `today` (oldest -> newest) */
+  recentDays: RuleRecentDay[];
 }
 
 export interface DisciplineProgressResult {
@@ -64,6 +77,8 @@ export interface DisciplineProgressResult {
   /** 0..100 across evaluated scheduled days in the heatmap window, or null if none */
   overallFollowRatePct: number | null;
   evaluatedDaysCount: number;
+  heatmapYear: number;
+  availableYears: number[];
   dailyHeatmap: HeatmapDay[];
   ruleBreakdown: RuleBreakdownRow[];
 }
@@ -83,8 +98,10 @@ export interface EvaluateDisciplineInput {
   dayLogs?: NoTradeLog[];
   /** Override NY "today" YYYY-MM-DD for deterministic testing. */
   today?: string;
-  /** Number of weeks to generate for dailyHeatmap (default 18). */
+  /** Number of weeks to generate for dailyHeatmap when heatmapYear is omitted (default 18). */
   heatmapWeeks?: number;
+  /** When provided, dailyHeatmap spans full calendar year (Jan 1 - Dec 31) of this year. */
+  heatmapYear?: number;
 }
 
 export const DEFAULT_TRADING_DAYS = [1, 2, 3, 4, 5] as const;
@@ -339,8 +356,8 @@ export function evaluateDisciplineProgress(
     }
   }
 
-  // Daily P&L and R aggregates from scoped entries (for Avg When Followed / Broken)
-  const dayPnlMap = new Map<string, { pnl: number; rSum: number; hasR: boolean; hasTrades: boolean }>();
+  // Daily P&L and R aggregates from scoped entries (for Avg When Followed / Broken & heatmap)
+  const dayPnlMap = new Map<string, { pnl: number; rSum: number; hasR: boolean; hasTrades: boolean; tradeCount: number }>();
   for (const [date, list] of scopedByDate) {
     let pnl = 0;
     let rSum = 0;
@@ -352,7 +369,7 @@ export function evaluateDisciplineProgress(
         hasR = true;
       }
     }
-    dayPnlMap.set(date, { pnl, rSum, hasR, hasTrades: list.length > 0 });
+    dayPnlMap.set(date, { pnl, rSum, hasR, hasTrades: list.length > 0, tradeCount: list.length });
   }
 
   // Build active rule specs
@@ -567,13 +584,35 @@ export function evaluateDisciplineProgress(
     if (currentStreak > bestStreak) bestStreak = currentStreak;
   }
 
-  /* ---- 2. Daily Heatmap (last N weeks, Mon-Sun aligned columns) ---- */
-  // Align end of grid to Sunday of the week containing `today`
+  /* ---- 2. Daily Heatmap (full calendar year when heatmapYear is set, else last N weeks) ---- */
+  const todayYear = Number(today.slice(0, 4)) || new Date().getUTCFullYear();
+  const yearsSet = new Set<number>([todayYear]);
+  for (const d of activityDates) {
+    const y = Number(d.slice(0, 4));
+    if (Number.isInteger(y) && y >= 2000 && y <= 2100) yearsSet.add(y);
+  }
+  const availableYears = [...yearsSet].sort((a, b) => a - b);
+  const resolvedHeatmapYear =
+    typeof input.heatmapYear === "number" && Number.isInteger(input.heatmapYear)
+      ? input.heatmapYear
+      : todayYear;
+
   const todayDow = weekdayOf(today); // 0=Sun..6=Sat
-  const daysUntilSunday = todayDow === 0 ? 0 : 7 - todayDow;
-  const gridEnd = addDays(today, daysUntilSunday);
-  const totalGridDays = heatmapWeeks * 7;
-  const gridStart = addDays(gridEnd, -(totalGridDays - 1));
+  let gridStart: string;
+  let totalGridDays: number;
+
+  if (typeof input.heatmapYear === "number" && Number.isInteger(input.heatmapYear)) {
+    gridStart = `${resolvedHeatmapYear}-01-01`;
+    const isLeap =
+      (resolvedHeatmapYear % 4 === 0 && resolvedHeatmapYear % 100 !== 0) ||
+      resolvedHeatmapYear % 400 === 0;
+    totalGridDays = isLeap ? 366 : 365;
+  } else {
+    const daysUntilSunday = todayDow === 0 ? 0 : 7 - todayDow;
+    const gridEnd = addDays(today, daysUntilSunday);
+    totalGridDays = heatmapWeeks * 7;
+    gridStart = addDays(gridEnd, -(totalGridDays - 1));
+  }
 
   const dailyHeatmap: HeatmapDay[] = [];
   let windowFollowed = 0;
@@ -611,6 +650,8 @@ export function evaluateDisciplineProgress(
       evaluatedDaysCount += 1;
     }
 
+    const dayAgg = dayPnlMap.get(date);
+
     dailyHeatmap.push({
       date,
       weekday: dow,
@@ -623,6 +664,9 @@ export function evaluateDisciplineProgress(
       ratio,
       level,
       brokenLabels,
+      dayPnl: dayAgg && dayAgg.hasTrades ? dayAgg.pnl : null,
+      dayR: dayAgg && dayAgg.hasTrades && dayAgg.hasR ? dayAgg.rSum : null,
+      tradeCount: dayAgg?.tradeCount ?? 0,
     });
   }
 
@@ -705,11 +749,34 @@ export function evaluateDisciplineProgress(
       }
     }
 
-    // Current consecutive streak for this specific rule (from most recent evaluated day backward)
+    // Current consecutive streak & best streak for this specific rule
     let ruleStreak = 0;
     for (let i = evalHistory.length - 1; i >= 0; i--) {
       if (evalHistory[i]!.followed) ruleStreak += 1;
       else break;
+    }
+
+    let ruleBestStreak = 0;
+    let run = 0;
+    for (let i = 0; i < evalHistory.length; i++) {
+      if (evalHistory[i]!.followed) {
+        run += 1;
+        if (run > ruleBestStreak) ruleBestStreak = run;
+      } else {
+        run = 0;
+      }
+    }
+
+    // Last 14 calendar days ending at `today` (oldest -> newest)
+    const recentDays: RuleRecentDay[] = [];
+    for (let offset = 13; offset >= 0; offset--) {
+      const d = addDays(today, -offset);
+      const dow = weekdayOf(d);
+      const res = rule.evaluateDay(d, dow);
+      recentDays.push({
+        date: d,
+        status: res === true ? "followed" : res === false ? "broken" : "empty",
+      });
     }
 
     return {
@@ -719,12 +786,14 @@ export function evaluateDisciplineProgress(
       kind: rule.kind,
       followRatePct: evaluatedDays > 0 ? Math.round((followedDays / evaluatedDays) * 100) : null,
       currentStreak: ruleStreak,
+      bestStreak: ruleBestStreak,
       followedDays,
       evaluatedDays,
       avgPnlWhenFollowed: folPnlDays > 0 ? folPnlSum / folPnlDays : null,
       avgPnlWhenBroken: brkPnlDays > 0 ? brkPnlSum / brkPnlDays : null,
       avgRWhenFollowed: folRDays > 0 ? folRSum / folRDays : null,
       avgRWhenBroken: brkRDays > 0 ? brkRSum / brkRDays : null,
+      recentDays,
     };
   });
 
@@ -753,6 +822,8 @@ export function evaluateDisciplineProgress(
     },
     overallFollowRatePct,
     evaluatedDaysCount,
+    heatmapYear: resolvedHeatmapYear,
+    availableYears,
     dailyHeatmap,
     ruleBreakdown,
   };

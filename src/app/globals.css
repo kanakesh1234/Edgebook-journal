@@ -481,19 +481,19 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
 .panel-hover {
   transition:
-    border-color 0.25s ease,
-    transform 0.25s var(--ease-out-expo),
-    box-shadow 0.25s ease;
+    border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 @media (hover: hover) {
   .panel-hover:hover {
-    border-color: var(--line-strong);
+    transform: translate3d(0, -2px, 0);
+    border-color: var(--gold-strong);
     box-shadow: var(--shadow-lift);
   }
   [data-theme="dark"] .panel-hover:hover {
-    box-shadow:
-      var(--shadow-lift),
-      inset 0 1px 0 rgb(255 255 255 / 0.12);
+    border-color: var(--gold);
+    box-shadow: var(--shadow-lift);
   }
 }
 
@@ -1435,10 +1435,13 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 }
 @media (hover: hover) and (pointer: fine) {
   .ap-tile:hover {
-    translate: 0 -2px;
-    scale: 1.012;
-    border-color: color-mix(in srgb, var(--gold) 38%, var(--line-strong));
+    translate: 0 -3px;
+    scale: 1.01;
+    border-color: var(--gold-strong);
     box-shadow: var(--shadow-lift);
+  }
+  [data-theme="dark"] .ap-tile:hover {
+    border-color: var(--gold);
   }
 }
 .ap-tile:active { scale: 0.975; transition-duration: 0.12s; }
@@ -1753,7 +1756,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
 /* Large tiles that happen to be <button>s keep a gentler lift than small pills */
 @media (hover: hover) and (pointer: fine) {
-  .apple .ap-tile.ap-tile:not(:disabled):hover { scale: 1.018; translate: 0 -4px; }
+  .apple .ap-tile.ap-tile:not(:disabled):hover { scale: 1.01; translate: 0 -3px; }
 }
 .apple .ap-tile.ap-tile:not(:disabled):active { scale: 0.975; }
 
@@ -2059,6 +2062,436 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     padding-right: calc(0.875rem + var(--safe-right));
     padding-left: calc(0.875rem + var(--safe-left));
     padding-bottom: calc(var(--tabbar-h) + 1rem);
+  }
+}
+
+/* ============================================================
+   Order Flow & Analytics Reference Card System
+   - Hover = "selected": crisp gold border, 3px lift, 1.01 scale,
+     soft shadow. 180ms smooth in/out, zero layout shift.
+   - No cursor glow, no background/text color shift, no sibling dimming.
+   - Same effect on keyboard focus (:focus-visible) and tap (:active).
+   - Respects prefers-reduced-motion.
+=========================================================== */
+.of-card {
+  position: relative;
+  isolation: isolate;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #ffffff 0%, #fcfaf6 100%);
+  border: 1px solid rgba(38, 34, 26, 0.085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 20px -12px rgba(48, 40, 24, 0.12);
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
+}
+
+[data-theme="dark"] .of-card {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.032) 0%, rgba(255, 255, 255, 0.008) 100%),
+    #131317;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 10px 28px -16px rgba(0, 0, 0, 0.65);
+}
+
+.of-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.of-card-icon {
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .of-card:hover {
+    transform: translate3d(0, -3px, 0) scale(1.01);
+    border-color: var(--gold-strong);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.92),
+      0 18px 38px -16px rgba(48, 40, 24, 0.20),
+      0 0 0 1px color-mix(in srgb, var(--gold-strong) 24%, transparent);
+  }
+  [data-theme="dark"] .of-card:hover {
+    border-color: var(--gold);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 22px 48px -18px rgba(0, 0, 0, 0.82),
+      0 0 0 1px color-mix(in srgb, var(--gold) 26%, transparent);
+  }
+}
+
+.of-card:focus-visible,
+.of-card[data-selected="true"] {
+  outline: none;
+  transform: translate3d(0, -3px, 0) scale(1.01);
+  border-color: var(--gold-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 18px 38px -16px rgba(48, 40, 24, 0.20),
+    0 0 0 1px color-mix(in srgb, var(--gold-strong) 24%, transparent);
+}
+
+[data-theme="dark"] .of-card:focus-visible,
+[data-theme="dark"] .of-card[data-selected="true"] {
+  border-color: var(--gold);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 22px 48px -18px rgba(0, 0, 0, 0.82),
+    0 0 0 1px color-mix(in srgb, var(--gold) 26%, transparent);
+}
+
+@media (hover: none) {
+  .of-card:active {
+    transform: translate3d(0, -3px, 0) scale(1.01);
+    border-color: var(--gold-strong);
+  }
+  [data-theme="dark"] .of-card:active {
+    border-color: var(--gold);
+  }
+}
+
+/* Sub-tiles inside Order Flow & Mindset cards — no color shift, no sibling dim */
+.of-tile {
+  position: relative;
+  border-radius: 15px;
+  background: rgba(38, 34, 26, 0.028);
+  border: 1px solid rgba(38, 34, 26, 0.075);
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
+}
+
+[data-theme="dark"] .of-tile {
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .of-tile:hover {
+    transform: translate3d(0, -3px, 0) scale(1.01);
+    border-color: var(--gold-strong);
+    box-shadow: 0 12px 26px -14px rgba(48, 40, 24, 0.18);
+  }
+  [data-theme="dark"] .of-tile:hover {
+    border-color: var(--gold);
+    box-shadow: 0 14px 32px -14px rgba(0, 0, 0, 0.72);
+  }
+}
+
+.of-tile:focus-visible,
+.of-tile:active,
+.of-tile[data-selected="true"] {
+  outline: none;
+  transform: translate3d(0, -3px, 0) scale(1.01);
+  border-color: var(--gold-strong);
+  box-shadow: 0 12px 26px -14px rgba(48, 40, 24, 0.18);
+}
+
+[data-theme="dark"] .of-tile:focus-visible,
+[data-theme="dark"] .of-tile:active,
+[data-theme="dark"] .of-tile[data-selected="true"] {
+  border-color: var(--gold);
+  box-shadow: 0 14px 32px -14px rgba(0, 0, 0, 0.72);
+}
+
+/* Override .apple global button scale on .of-tile so it strictly stays 1.01 */
+.apple .of-tile:not(:disabled):hover,
+.apple .of-tile:not(:disabled):focus-visible,
+.apple .of-tile:not(:disabled):active {
+  scale: 1;
+}
+
+/* Unify every Analytics panel & ap-tile card hover to the exact same "selected" spec */
+.apple .panel {
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .apple .panel:hover {
+    transform: translate3d(0, -3px, 0) scale(1.01);
+    border-color: var(--gold-strong);
+    box-shadow: 0 18px 38px -16px rgba(48, 40, 24, 0.20);
+  }
+  [data-theme="dark"] .apple .panel:hover {
+    border-color: var(--gold);
+    box-shadow: 0 22px 48px -18px rgba(0, 0, 0, 0.82);
+  }
+}
+.apple .panel:focus-visible {
+  outline: none;
+  transform: translate3d(0, -3px, 0) scale(1.01);
+  border-color: var(--gold-strong);
+}
+[data-theme="dark"] .apple .panel:focus-visible {
+  border-color: var(--gold);
+}
+
+/* Glass popover for click/tap (i) info buttons only */
+.of-popover {
+  background: rgba(255, 254, 250, 0.95);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(38, 34, 26, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 18px 42px -12px rgba(48, 38, 18, 0.22),
+    0 4px 12px -4px rgba(48, 38, 18, 0.09);
+}
+
+[data-theme="dark"] .of-popover {
+  background: rgba(18, 19, 24, 0.94);
+  border: 1px solid rgba(216, 179, 106, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 22px 54px -14px rgba(0, 0, 0, 0.82),
+    0 4px 16px -4px rgba(0, 0, 0, 0.5);
+}
+
+/* Table rows (Execution ledger): thin gold border only on hover, no background spotlight */
+.of-row {
+  border: 1px solid transparent;
+  transition: border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .of-row:hover {
+    border-color: var(--gold-strong);
+  }
+  [data-theme="dark"] .of-row:hover {
+    border-color: var(--gold);
+  }
+}
+.of-row:focus-visible {
+  outline: none;
+  border-color: var(--gold-strong);
+}
+[data-theme="dark"] .of-row:focus-visible {
+  border-color: var(--gold);
+}
+
+/* Discipline 5-second-read static panels & border-only hover rows
+   - Outer panel never highlights or lifts on hover
+   - Individual rows highlight ONLY their own gold border, zero glow/scale/popups */
+.disc-panel {
+  position: relative;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #ffffff 0%, #fcfaf6 100%);
+  border: 1px solid rgba(38, 34, 26, 0.085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 20px -12px rgba(48, 40, 24, 0.10);
+}
+[data-theme="dark"] .disc-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.028) 0%, rgba(255, 255, 255, 0.006) 100%),
+    #131317;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 10px 28px -16px rgba(0, 0, 0, 0.55);
+}
+
+.disc-row {
+  border-radius: 13px;
+  border: 1px solid transparent;
+  transition: border-color 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .disc-row:hover {
+    border-color: var(--gold-strong);
+  }
+  [data-theme="dark"] .disc-row:hover {
+    border-color: var(--gold);
+  }
+}
+.disc-row:focus-visible,
+.disc-row[data-expanded="true"] {
+  outline: none;
+  border-color: var(--gold-strong);
+}
+[data-theme="dark"] .disc-row:focus-visible,
+[data-theme="dark"] .disc-row[data-expanded="true"] {
+  border-color: var(--gold);
+}
+/* Never let .apple button scale jump a full-width Discipline row or Insights-style rule tile */
+.apple .disc-row:not(:disabled):hover,
+.apple .disc-row:not(:disabled):focus-visible,
+.apple .disc-row:not(:disabled):active,
+.apple .disc-tile:not(:disabled):hover,
+.apple .disc-tile:not(:disabled):focus-visible,
+.apple .disc-tile:not(:disabled):active {
+  scale: 1;
+}
+
+/* Genuine small-caps labels on Insights-style Discipline tiles (overrides .apple .uppercase) */
+.apple .disc-caps,
+.disc-caps {
+  text-transform: uppercase !important;
+  letter-spacing: 0.07em !important;
+}
+
+/* Discipline hover-reveal cards, pills & rows
+   - Crisp gold border + 3px lift + 1.01 scale in 180ms smooth in/out
+   - Zero floating popup, zero glow, zero color tint, zero layout shift
+   - Details fade/slide in 60ms later and reverse smoothly on leave
+   - Works on :hover (fine pointer), :focus-visible (keyboard), and [data-open="true"] (touch tap) */
+.disc-reveal {
+  position: relative;
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
+}
+.apple .disc-reveal:not(:disabled):hover,
+.apple .disc-reveal:not(:disabled):focus-visible,
+.apple .disc-reveal:not(:disabled):active {
+  scale: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .disc-reveal:hover {
+    transform: translate3d(0, -3px, 0) scale(1.01);
+    border-color: var(--gold-strong);
+    box-shadow: var(--card-shadow-hover);
+  }
+  [data-theme="dark"] .disc-reveal:hover {
+    border-color: var(--gold);
+  }
+}
+.disc-reveal:focus-visible,
+.disc-reveal[data-open="true"] {
+  outline: none;
+  transform: translate3d(0, -3px, 0) scale(1.01);
+  border-color: var(--gold-strong);
+  box-shadow: var(--card-shadow-hover);
+}
+[data-theme="dark"] .disc-reveal:focus-visible,
+[data-theme="dark"] .disc-reveal[data-open="true"] {
+  border-color: var(--gold);
+}
+
+/* Reserved-space detail block inside fixed-height rule & month tiles */
+.disc-reveal-body {
+  opacity: 0;
+  transform: translate3d(0, 3px, 0);
+  pointer-events: none;
+  transition:
+    opacity 150ms cubic-bezier(0.2, 0.8, 0.2, 1) 0ms,
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1) 0ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .disc-reveal:hover .disc-reveal-body {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    transition-delay: 60ms;
+  }
+}
+.disc-reveal:focus-visible .disc-reveal-body,
+.disc-reveal[data-open="true"] .disc-reveal-body {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition-delay: 60ms;
+}
+
+/* Same-line inline detail slide-in for "Always followed" pills & "What works/hurts" rows */
+.disc-inline-reveal {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-columns 180ms cubic-bezier(0.2, 0.8, 0.2, 1) 0ms,
+    opacity 150ms cubic-bezier(0.2, 0.8, 0.2, 1) 0ms;
+}
+.disc-inline-reveal > span {
+  overflow: hidden;
+  white-space: nowrap;
+  min-width: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .disc-reveal:hover .disc-inline-reveal {
+    grid-template-columns: 1fr;
+    opacity: 1;
+    transition-delay: 60ms;
+  }
+}
+.disc-reveal:focus-visible .disc-inline-reveal,
+.disc-reveal[data-open="true"] .disc-inline-reveal {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  transition-delay: 60ms;
+}
+
+/* Full-year calendar day box hover pop */
+.disc-cal-cell {
+  transition:
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.apple .disc-cal-cell:not(:disabled):hover,
+.apple .disc-cal-cell:not(:disabled):focus-visible,
+.apple .disc-cal-cell:not(:disabled):active {
+  scale: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .disc-cal-cell:not(:disabled):hover {
+    transform: scale(1.22);
+    border-color: var(--gold-strong);
+    z-index: 10;
+  }
+  [data-theme="dark"] .disc-cal-cell:not(:disabled):hover {
+    border-color: var(--gold);
+  }
+}
+.disc-cal-cell:not(:disabled):focus-visible {
+  outline: none;
+  transform: scale(1.22);
+  border-color: var(--gold-strong);
+  z-index: 10;
+}
+[data-theme="dark"] .disc-cal-cell:not(:disabled):focus-visible {
+  border-color: var(--gold);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .of-card,
+  .of-card-icon,
+  .of-tile,
+  .of-row,
+  .disc-row,
+  .disc-reveal,
+  .disc-reveal-body,
+  .disc-inline-reveal,
+  .disc-cal-cell,
+  .apple .panel {
+    transition: none !important;
+  }
+  .of-card:hover,
+  .of-card:focus-visible,
+  .of-card:active,
+  .of-card[data-selected="true"],
+  .of-tile:hover,
+  .of-tile:focus-visible,
+  .of-tile:active,
+  .of-tile[data-selected="true"],
+  .disc-reveal:hover,
+  .disc-reveal:focus-visible,
+  .disc-reveal[data-open="true"],
+  .disc-reveal-body,
+  .disc-cal-cell:hover,
+  .disc-cal-cell:focus-visible,
+  .apple .panel:hover,
+  .apple .panel:focus-visible {
+    transform: none !important;
   }
 }
 

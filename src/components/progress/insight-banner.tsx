@@ -12,6 +12,8 @@ export type ProgressTabId =
   | "what-if"
   | "discipline"
   | "prop"
+  | "prop-roi"
+  | "prop-edge"
   | "strategies"
   | "practice";
 

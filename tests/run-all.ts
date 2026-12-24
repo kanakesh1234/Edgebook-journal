@@ -15,6 +15,7 @@ import "./backtesting/mobile-utils.test.ts";
 import "./backtesting/order-engine.test.ts";
 import "./backtesting/replay-trading.test.ts";
 import "./backtesting/prop-challenge.test.ts";
+import "./backtesting/payout-lifecycle.test.ts";
 import "./backtesting/time-window.test.ts";
 import "./backtesting/session-persistence.test.ts";
 import "./backtesting/replay-strategies.test.ts";

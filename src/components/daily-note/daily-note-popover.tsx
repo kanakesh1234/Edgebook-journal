@@ -140,10 +140,10 @@ export function AnchoredPopover({
     <>
       {trigger({
         ref: triggerRef,
-        onMouseEnter: () => scheduleOpen(hoverDelay),
-        onMouseLeave: () => scheduleClose(100),
-        onFocus: () => scheduleOpen(hoverDelay),
-        onBlur: () => scheduleClose(80),
+        onMouseEnter: () => {},
+        onMouseLeave: () => {},
+        onFocus: () => {},
+        onBlur: () => {},
         closePopover: () => {
           clearTimers();
           setOpen(false);
@@ -160,8 +160,6 @@ export function AnchoredPopover({
                 ref={popoverRef}
                 id={popoverId}
                 role="tooltip"
-                onMouseEnter={clearTimers}
-                onMouseLeave={() => scheduleClose(90)}
                 initial={
                   reduced
                     ? { opacity: 0 }

@@ -228,8 +228,7 @@ function HoldTimeAnalyticsCard({
                 <g
                   key={b.id}
                   className="cursor-pointer"
-                  onMouseEnter={() => setHoveredId(b.id)}
-                  onMouseLeave={() => setHoveredId(null)}
+                  onClick={() => setHoveredId((prev) => (prev === b.id ? null : b.id))}
                 >
                   <rect
                     x={cx - layout.stepW / 2}
@@ -471,8 +470,7 @@ function HoldTimeScatterCard({
                   stroke={active ? "var(--ink)" : "var(--surface)"}
                   strokeWidth={active ? 1.5 : 0.75}
                   className="cursor-pointer transition-[r,fill-opacity] duration-150"
-                  onMouseEnter={() => setHoveredIdx(i)}
-                  onMouseLeave={() => setHoveredIdx(null)}
+                  onClick={() => setHoveredIdx((prev) => (prev === i ? null : i))}
                 />
               );
             })}
@@ -652,8 +650,7 @@ function HalfHourPnlCard({
                 <g
                   key={b.slot}
                   className="cursor-pointer"
-                  onMouseEnter={() => setHoveredSlot(b.slot)}
-                  onMouseLeave={() => setHoveredSlot(null)}
+                  onClick={() => setHoveredSlot((prev) => (prev === b.slot ? null : b.slot))}
                 >
                   <rect
                     x={cx - layout.stepW / 2}
@@ -1053,11 +1050,6 @@ export function FourWeekHeatmapCard({
           return (
             <span
               key={d.label}
-              title={
-                isStrongest && strongestDay
-                  ? `Strongest day · ${strongestDay.label} · ${summaryVal} · ${Math.round(strongestDay.winRate * 100)}% win (${strongestDay.trades}t)`
-                  : undefined
-              }
               className={cn(
                 "group relative inline-flex items-center gap-1 px-1",
                 isStrongest && "font-semibold text-gold-deep dark:text-gold",
@@ -1104,10 +1096,9 @@ export function FourWeekHeatmapCard({
                     key={cell.date}
                     href={`/journal?date=${cell.date}`}
                     className={cn(
-                      "flex min-h-[78px] flex-col justify-between rounded-[14px] border p-2.5 transition-colors sm:min-h-[88px]",
+                      "flex min-h-[78px] flex-col justify-between rounded-[14px] border p-2.5 transition-[transform,border-color] duration-[180ms] hover:-translate-y-0.5 hover:border-gold sm:min-h-[88px]",
                       toneClass,
                     )}
-                    title={`${cell.date} · ${cell.trades} ${cell.trades === 1 ? "trade" : "trades"}`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="num text-[11px] leading-none opacity-70">

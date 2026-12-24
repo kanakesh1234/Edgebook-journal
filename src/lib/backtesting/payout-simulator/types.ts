@@ -151,8 +151,18 @@ export interface PayoutMathPreview {
 
 export type PayoutMood = "calm" | "confident" | "anxious" | "impatient" | "relieved";
 
+export interface PayoutStageDef {
+  id: string;
+  label: string;
+  description: string;
+  waitMs: number;
+  waitLabel: string;
+}
+
 export interface SessionPayoutRequest {
   id: string;
+  /** Optional client idempotency key to block double-clicks and duplicate requests. */
+  idempotencyKey?: string;
   sessionId: string;
   firmId: string;
   firmName: string;
@@ -180,7 +190,9 @@ export interface SessionPayoutRequest {
   whyThisAmount: string;
   agreedRules: string[];
   createdAtMs: number;
-  /** Index into config.statuses (0..n-1) */
+  /** Optional per-stage wait durations (ms) for Requested -> Under review -> Approved -> Paid. */
+  stageDurationsMs?: number[];
+  /** Index into PAYOUT_STAGES (0=Requested, 1=Under review, 2=Approved, 3=Paid) */
   currentStatusIndex: number;
   statusEnteredAtMs: number;
   outcome: "active" | "paid" | "denied";

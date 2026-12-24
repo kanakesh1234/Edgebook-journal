@@ -19,6 +19,8 @@ import {
   presetsForFirm,
   type PropPreset,
 } from "../prop-presets";
+import { advanceAllRequestsByTimestamp } from "./payout-simulator/lifecycle";
+import { getDeductedGross, loadSessionRequests } from "./payout-simulator/storage";
 
 export interface SessionEconomicsRow {
   sessionId: string;
@@ -169,14 +171,30 @@ export function resolveSessionEconomics(session: PersistedSession): SessionEcono
   const isFunded = Boolean(session.fundedStage?.promoted) || acc?.stage === "funded";
   const stage: "evaluation" | "funded" = isFunded ? "funded" : "evaluation";
 
+  const rawRequests = loadSessionRequests(session.id, session.fundedStage?.payoutRequests);
+  const { requests: effectiveRequests } = advanceAllRequestsByTimestamp(rawRequests, Date.now());
+  const paidRequests = effectiveRequests.filter((r) => r.outcome === "paid");
+
   const payouts = session.fundedStage?.payouts ?? acc?.payouts ?? [];
-  const grossPayoutsUsd = payouts.reduce((s, p) => s + (p.grossAmount || 0), 0);
-  const netPayoutsUsd = payouts.reduce((s, p) => s + (p.netPayout || 0), 0);
-  const firmSplitPaidUsd = payouts.reduce((s, p) => s + (p.firmShare || 0), 0);
+  const legacyGross = payouts.reduce((s, p) => s + (p.grossAmount || 0), 0);
+  const legacyNet = payouts.reduce((s, p) => s + (p.netPayout || 0), 0);
+  const legacyFirmShare = payouts.reduce((s, p) => s + (p.firmShare || 0), 0);
+
+  const simGross = paidRequests.reduce((s, r) => s + (r.grossAmount || 0), 0);
+  const simNet = paidRequests.reduce((s, r) => s + (r.traderNetUsd || 0), 0);
+  const simFirmShare = paidRequests.reduce((s, r) => s + (r.firmShareUsd || 0), 0);
+
+  const payoutCount = payouts.length + paidRequests.length;
+  const grossPayoutsUsd = Math.round((legacyGross + simGross) * 100) / 100;
+  const netPayoutsUsd = Math.round((legacyNet + simNet) * 100) / 100;
+  const firmSplitPaidUsd = Math.round((legacyFirmShare + simFirmShare) * 100) / 100;
+
+  const simDeductedGross = getDeductedGross(effectiveRequests);
+  const netPnlUsd = Math.round(((acc?.netPnl ?? 0) - simDeductedGross) * 100) / 100;
 
   const resetSpendUsd = pricing.resetsCount * pricing.resetFeeUnitUsd;
   const totalSpentUsd = pricing.evalCostUsd + pricing.activationCostUsd + resetSpendUsd;
-  const netGainAfterSpendUsd = netPayoutsUsd - totalSpentUsd;
+  const netGainAfterSpendUsd = Math.round((netPayoutsUsd - totalSpentUsd) * 100) / 100;
   const spendToGainMultiple = totalSpentUsd > 0 ? netPayoutsUsd / totalSpentUsd : null;
   const roiPct = totalSpentUsd > 0 ? ((netPayoutsUsd - totalSpentUsd) / totalSpentUsd) * 100 : null;
 
@@ -198,8 +216,8 @@ export function resolveSessionEconomics(session: PersistedSession): SessionEcono
     totalSpentUsd,
     priceSource: pricing.priceSource,
     totalTrades: acc?.totalTrades ?? session.trades?.length ?? 0,
-    netPnlUsd: acc?.netPnl ?? 0,
-    payoutCount: payouts.length,
+    netPnlUsd,
+    payoutCount,
     grossPayoutsUsd,
     netPayoutsUsd,
     firmSplitPaidUsd,

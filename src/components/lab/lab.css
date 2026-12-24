@@ -31,14 +31,15 @@
   box-shadow: var(--shadow-rest), inset 0 1px 0 var(--edge-top, rgb(255 255 255 / .05));
 }
 @media (hover: hover) {
-  .lb-card:hover { border-color: color-mix(in srgb, var(--gold) 36%, var(--line-strong)); transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+  .lb-card:hover { border-color: var(--gold-strong); transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+  [data-theme="dark"] .lb-card:hover { border-color: var(--gold); }
 }
 .lb-card:has(.lb-hit:focus-visible) { outline: 2px solid color-mix(in srgb, var(--gold) 65%, transparent); outline-offset: 3px; }
 .lb-card:has(.lb-hit:active) { transform: scale(.992); }
 .lb-card:has([aria-expanded="true"]) { z-index: 20; }
 .lb-card[data-primary="true"] { border-color: color-mix(in srgb, var(--gold) 44%, var(--line)); }
 
-/* Calm Apple-style Playbook setup card (24px pad, 20px radius, token-only surfaces, GPU transform+opacity motion) */
+/* Calm Apple-style Playbook setup card (crisp gold border + 2-3px lift, no cursor glow) */
 .pb-card {
   position: relative; isolation: isolate; display: flex; flex-direction: column; min-width: 0; height: 100%;
   padding: 24px;
@@ -49,55 +50,30 @@
   transform-origin: center;
   backface-visibility: hidden;
   -webkit-font-smoothing: antialiased;
-  transition: transform .25s cubic-bezier(.22, 1, .36, 1);
-}
-/* Subtle cursor-following gold sheen (opacity-only transition, behind card content) */
-.pb-card::before {
-  content: ""; position: absolute; inset: 0; border-radius: 20px; pointer-events: none; z-index: -1;
-  opacity: 0;
-  background: radial-gradient(
-    360px circle at var(--mx, 50%) var(--my, 50%),
-    color-mix(in srgb, var(--gold) 7%, transparent),
-    transparent 65%
-  );
-  transition: opacity .25s cubic-bezier(.22, 1, .36, 1);
-}
-[data-theme="light"] .pb-card::before {
-  background: radial-gradient(
-    360px circle at var(--mx, 50%) var(--my, 50%),
-    color-mix(in srgb, var(--gold) 9%, transparent),
-    transparent 65%
-  );
-}
-/* Dedicated hover/focus elevation layer so only transform & opacity animate */
-.pb-card::after {
-  content: ""; position: absolute; inset: -1px; border-radius: 20px; pointer-events: none; z-index: -1;
-  opacity: 0;
-  border: 1px solid color-mix(in srgb, var(--gold) 30%, var(--eb-hairline-strong));
-  box-shadow: var(--shadow-lift), 0 18px 40px -22px rgb(0 0 0 / .45);
-  transition: opacity .25s cubic-bezier(.22, 1, .36, 1);
-}
-[data-theme="light"] .pb-card::after {
-  border-color: color-mix(in srgb, var(--gold) 36%, var(--eb-hairline-strong));
-  box-shadow: var(--shadow-lift), 0 16px 34px -22px rgb(38 34 26 / .22);
+  transition:
+    transform 180ms cubic-bezier(.2, .8, .2, 1),
+    border-color 180ms cubic-bezier(.2, .8, .2, 1),
+    box-shadow 180ms cubic-bezier(.2, .8, .2, 1);
 }
 @media (hover: hover) and (pointer: fine) {
   .pb-card:hover {
-    transform: translateY(-4px) scale(1.01);
+    transform: translate3d(0, -3px, 0);
+    border-color: var(--gold-strong);
+    box-shadow: var(--shadow-lift);
   }
-  .pb-card:hover::before,
-  .pb-card:hover::after {
-    opacity: 1;
+  [data-theme="dark"] .pb-card:hover {
+    border-color: var(--gold);
   }
 }
 .pb-card .lb-hit::after { border-radius: 20px; }
 .pb-card:has(.lb-hit:focus-visible) {
-  transform: translateY(-4px) scale(1.01);
+  transform: translate3d(0, -3px, 0);
+  border-color: var(--gold-strong);
   outline: 2px solid var(--gold);
   outline-offset: 3px;
 }
-.pb-card:has(.lb-hit:focus-visible)::after {
-  opacity: 1;
+[data-theme="dark"] .pb-card:has(.lb-hit:focus-visible) {
+  border-color: var(--gold);
 }
 .pb-card:has(.lb-hit:active) {
   transform: scale(0.99);
