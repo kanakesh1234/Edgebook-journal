@@ -166,17 +166,24 @@ export default function MobileSheet({
   );
 }
 
-/** Returns true if the current environment is a touch/mobile context. */
+const PHONE_PORTRAIT_MQ = "(max-width: 767.98px) and (orientation: portrait)";
+const PHONE_LANDSCAPE_MQ = "(max-height: 500px) and (max-width: 960px) and (orientation: landscape)";
+const COMPACT_DOCK_MQ =
+  "(max-width: 767.98px), (pointer: coarse) and (max-width: 820px), (max-height: 500px) and (max-width: 960px)";
+const MOBILE_UI_MQ =
+  "(pointer: coarse), (max-width: 820px), (max-height: 500px) and (max-width: 960px)";
+
+/** Returns true if the current environment is a touch/mobile context (portrait or landscape phone). */
 export function isMobileContext(): boolean {
   if (typeof window === "undefined") return false;
-  return window.matchMedia("(pointer: coarse), (max-width: 820px)").matches;
+  return window.matchMedia(MOBILE_UI_MQ).matches;
 }
 
-/** Reactive hook matching `isMobileContext()` across resizes and pointer capabilities. */
+/** Reactive hook matching `isMobileContext()` across resizes, orientation flips, and pointer capabilities. */
 export function useMobileUI(): boolean {
   const [mobile, setMobile] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia("(pointer: coarse), (max-width: 820px)");
+    const mq = window.matchMedia(MOBILE_UI_MQ);
     setMobile(mq.matches);
     const onChange = () => setMobile(mq.matches);
     mq.addEventListener("change", onChange);
@@ -185,15 +192,57 @@ export function useMobileUI(): boolean {
   return mobile;
 }
 
-/** Matches the compact mobile dock media query in ej-responsive.css. */
+/** Matches the compact mobile dock media query in ej-responsive.css (including phone landscape <= 500px tall). */
 export function useCompactDock(): boolean {
   const [compact, setCompact] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 767.98px), (pointer: coarse) and (max-width: 820px)");
+    const mq = window.matchMedia(COMPACT_DOCK_MQ);
     setCompact(mq.matches);
     const onChange = () => setCompact(mq.matches);
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
   return compact;
+}
+
+/**
+ * Distinguishes phone portrait vs phone landscape while leaving desktop & full-height tablets untouched.
+ * - Portrait phone: width <= 767.98px and portrait orientation
+ * - Landscape phone: height <= 500px and width <= 960px (covers 800x360, 844x390, 932x430)
+ */
+export function usePhoneLayout(): {
+  isPhone: boolean;
+  isPhonePortrait: boolean;
+  isPhoneLandscape: boolean;
+} {
+  const [state, setState] = useState({
+    isPhone: false,
+    isPhonePortrait: false,
+    isPhoneLandscape: false,
+  });
+
+  useEffect(() => {
+    const mqP = window.matchMedia(PHONE_PORTRAIT_MQ);
+    const mqL = window.matchMedia(PHONE_LANDSCAPE_MQ);
+    const update = () => {
+      const isPhoneLandscape = mqL.matches;
+      const isPhonePortrait = !isPhoneLandscape && (mqP.matches || window.innerWidth <= 767.98);
+      setState({
+        isPhone: isPhonePortrait || isPhoneLandscape,
+        isPhonePortrait,
+        isPhoneLandscape,
+      });
+    };
+    update();
+    mqP.addEventListener("change", update);
+    mqL.addEventListener("change", update);
+    window.addEventListener("resize", update);
+    return () => {
+      mqP.removeEventListener("change", update);
+      mqL.removeEventListener("change", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+
+  return state;
 }

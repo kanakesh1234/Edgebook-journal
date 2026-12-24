@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { IChartApi, ISeriesApi, SeriesType } from "lightweight-charts";
 import type { CandleData } from "@/lib/backtesting/data/types";
 import { useBacktest } from "@/lib/backtesting/store";
 import { formatMoney } from "@/lib/format";
 import { fmtPrice } from "./drawings/render";
+import { usePhoneLayout } from "./mobile-sheet";
 
 /** Live (mid-drag / just-released) state shared with the chart's pointer handlers. */
 export interface LiveHandle {
@@ -46,12 +47,27 @@ const setText = (el: Element | null, s: string) => { if (el && el.textContent !=
  * EJ risk handles: floating labels, subtle guides and an entry→level zone for every
  * Stop / Target / pending order. DOM-only, positioned by one rAF loop straight from the
  * series' price scale, so it tracks scroll / zoom / autoscale / replay ticks with no React work.
- * The labels are display-only — dragging is handled by the chart's pointer code.
+ * On phones, chips start compact at the price-line edge and expand on tap, with vertical
+ * collision avoidance so they never overlap each other, position tags, or the replay bar.
  */
 export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, liveRef, hoverRef, pointValue, epoch, onRemove }: Props) {
   const positions = useBacktest((s) => s.openPositions);
   const orders = useBacktest((s) => s.pendingOrders);
   const rootRef = useRef<HTMLDivElement>(null);
+  const { isPhone } = usePhoneLayout();
+  const isPhoneRef = useRef(isPhone);
+  isPhoneRef.current = isPhone;
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isPhone || !expandedKey) return;
+    const onDown = (e: PointerEvent) => {
+      if (rootRef.current?.contains(e.target as Node)) return;
+      setExpandedKey(null);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [isPhone, expandedKey]);
 
   const items = useMemo<Item[]>(() => {
     const out: Item[] = [];
@@ -81,6 +97,27 @@ export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, l
         const last = candlesRef.current.at(-1)?.close;
         const ptag = root.parentElement?.querySelector<HTMLElement>(".tv-ptag");
         const now = performance.now();
+        const phoneMode = isPhoneRef.current;
+
+        const occupiedYs: number[] = [];
+        let maxChipY = ph - 14;
+        if (phoneMode) {
+          const ptagEls = root.parentElement?.querySelectorAll<HTMLElement>(".tv-ptag") ?? [];
+          for (const pt of Array.from(ptagEls)) {
+            if (pt.style.display === "none") continue;
+            const py = parseFloat(pt.dataset.renderedY || "NaN");
+            if (Number.isFinite(py)) occupiedYs.push(py);
+          }
+          const replayEl = document.querySelector<HTMLElement>(".tv-replay");
+          if (replayEl) {
+            const rRect = replayEl.getBoundingClientRect();
+            const rootRect = root.getBoundingClientRect();
+            if (rRect.width > 0 && rRect.right > rootRect.right - 140) {
+              const relTop = rRect.top - rootRect.top - 16;
+              if (relTop > 40 && relTop < maxChipY) maxChipY = relTop;
+            }
+          }
+        }
 
         for (const el of Array.from(root.children) as HTMLElement[]) {
           const key = el.dataset.key || "";
@@ -127,7 +164,6 @@ export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, l
             }
           }
 
-          // Ghost of where the level was before the drag started.
           const ghost = el.querySelector<HTMLElement>(".ej-rh-ghost");
           if (ghost) {
             const oy = live && dragging ? series.priceToCoordinate(live.origin) : null;
@@ -135,7 +171,6 @@ export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, l
             else { ghost.style.display = "block"; ghost.style.transform = `translateY(${Math.round(oy) - yy}px)`; }
           }
 
-          // Magnet chip.
           const snap = el.querySelector<HTMLElement>(".ej-rh-snap");
           if (snap) {
             const m = dragging ? live?.magnet : null;
@@ -143,17 +178,38 @@ export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, l
             if (m) setText(snap.querySelector("span"), `${m.label} ${fmtPrice(m.price)}`);
           }
 
-          // Keep clear of the position tag when the level sits right next to the entry line.
           const label = el.querySelector<HTMLElement>(".ej-rh-label");
           if (label) {
-            let near = false;
-            if (ptag && Number.isFinite(entry)) {
-              const eyy = series.priceToCoordinate(entry);
-              near = eyy !== null && Math.abs(eyy - y) < 34;
+            if (phoneMode) {
+              let targetY = Math.max(24, Math.min(maxChipY, yy));
+              const MIN_GAP = 26;
+              for (let pass = 0; pass < 4; pass++) {
+                let bumped = false;
+                for (const occ of occupiedYs) {
+                  if (Math.abs(targetY - occ) < MIN_GAP) {
+                    targetY = targetY >= occ ? occ + MIN_GAP : occ - MIN_GAP;
+                    targetY = Math.max(24, Math.min(maxChipY, targetY));
+                    bumped = true;
+                  }
+                }
+                if (!bumped) break;
+              }
+              occupiedYs.push(targetY);
+              const dy = targetY - yy;
+              const rs = "4px";
+              if (label.style.right !== rs) label.style.right = rs;
+              label.style.marginTop = dy !== 0 ? `${dy}px` : "";
+            } else {
+              label.style.marginTop = "";
+              let near = false;
+              if (ptag && Number.isFinite(entry)) {
+                const eyy = series.priceToCoordinate(entry);
+                near = eyy !== null && Math.abs(eyy - y) < 34;
+              }
+              const right = near && ptag ? ptag.offsetWidth + 20 : 12;
+              const rs = `${right}px`;
+              if (label.style.right !== rs) label.style.right = rs;
             }
-            const right = near && ptag ? ptag.offsetWidth + 20 : 12;
-            const rs = `${right}px`;
-            if (label.style.right !== rs) label.style.right = rs;
           }
         }
       }
@@ -165,33 +221,60 @@ export default function RiskHandles({ symbol, chartRef, seriesRef, candlesRef, l
 
   if (!has) return null;
   return (
-    <div ref={rootRef} className="ej-rh-root" aria-hidden="true">
-      {items.map((it) => (
-        <div
-          key={it.key} className={`ej-rh ${it.kind}`}
-          data-key={it.key} data-kind={it.kind} data-price={it.price}
-          data-entry={it.entry ?? ""} data-qty={it.qty} data-long={it.long ? "1" : "0"}
-        >
-          <i className="ej-rh-zone" />
-          <i className="ej-rh-ghost" />
-          <i className="ej-rh-line" />
-          <div className="ej-rh-label">
-            <span className="ej-rh-grip" />
-            <span className="ej-rh-kind">{it.tag}</span>
-            <span className="ej-rh-price" />
-            <span className="ej-rh-pnl" />
-            <span className="ej-rh-pts" />
-            {it.kind !== "order" && (
-              <button
-                type="button" className="ej-rh-x" data-tip={it.kind === "sl" ? "Remove stop loss" : "Remove take profit"} aria-label={it.kind === "sl" ? "Remove stop loss" : "Remove take profit"}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => onRemove(it.id, it.kind as "sl" | "tp")}
-              >×</button>
-            )}
+    <div ref={rootRef} className={`ej-rh-root${isPhone ? " is-phone" : ""}`} aria-hidden={!isPhone}>
+      {items.map((it) => {
+        const isExpanded = !isPhone || expandedKey === it.key;
+        return (
+          <div
+            key={it.key}
+            className={`ej-rh ${it.kind}${isPhone && !isExpanded ? " is-chip-compact" : ""}${isPhone && isExpanded ? " is-chip-expanded" : ""}`}
+            data-key={it.key}
+            data-kind={it.kind}
+            data-price={it.price}
+            data-entry={it.entry ?? ""}
+            data-qty={it.qty}
+            data-long={it.long ? "1" : "0"}
+          >
+            <i className="ej-rh-zone" />
+            <i className="ej-rh-ghost" />
+            <i className="ej-rh-line" />
+            <div
+              className="ej-rh-label"
+              onClick={
+                isPhone
+                  ? (e) => {
+                      e.stopPropagation();
+                      setExpandedKey((cur) => (cur === it.key ? null : it.key));
+                    }
+                  : undefined
+              }
+            >
+              <span className="ej-rh-grip" />
+              <span className="ej-rh-kind">{it.tag}</span>
+              <span className="ej-rh-price" />
+              <span className="ej-rh-pnl" />
+              <span className="ej-rh-pts" />
+              {it.kind !== "order" && (
+                <button
+                  type="button"
+                  className="ej-rh-x"
+                  data-tip={it.kind === "sl" ? "Remove stop loss" : "Remove take profit"}
+                  aria-label={it.kind === "sl" ? "Remove stop loss" : "Remove take profit"}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemove(it.id, it.kind as "sl" | "tp");
+                    setExpandedKey(null);
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            <div className="ej-rh-snap"><i /><span /></div>
           </div>
-          <div className="ej-rh-snap"><i /><span /></div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

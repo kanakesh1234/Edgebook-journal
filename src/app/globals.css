@@ -2009,3 +2009,56 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     transform: none !important;
   }
 }
+
+/* ============================================================
+   Global Phone Polish (portrait <= 767px & landscape phone <= 500px height)
+   Desktop (>= 768px && height > 500px) is completely untouched.
+============================================================ */
+@media (max-width: 767.98px), (max-height: 500px) and (max-width: 960px) and (orientation: landscape) {
+  html,
+  body {
+    min-height: 100dvh;
+    overflow-x: clip;
+  }
+
+  /* Guarantee >= 14px readable body text on phones */
+  body {
+    font-size: max(14px, 0.875rem);
+  }
+
+  /* Prevent any card, table, or flex child from forcing horizontal page scroll */
+  .app-main,
+  .app-main > *,
+  .panel {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  /* Responsive tables on phones: clean horizontal containment */
+  .app-main table {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* 44px minimum touch target for primary controls on phones */
+  .app-main .ap-btn,
+  .app-main .ap-seg button,
+  .app-main .segmented > *,
+  .app-main [role="tab"] {
+    min-height: 44px;
+  }
+}
+
+/* Landscape phone: reclaim vertical chrome & safe-area padding */
+@media (max-height: 500px) and (max-width: 960px) and (orientation: landscape) {
+  .app-main {
+    padding-top: 0.75rem;
+    padding-right: calc(0.875rem + var(--safe-right));
+    padding-left: calc(0.875rem + var(--safe-left));
+    padding-bottom: calc(var(--tabbar-h) + 1rem);
+  }
+}
+

@@ -197,14 +197,47 @@ export class CandleAnimator {
     return cur.close;
   }
 
-  /** Resume a paused intra-bar formation from its frozen progress. */
-  resume(): boolean {
+  /** Resume a paused intra-bar formation from its frozen progress, optionally at a new duration. */
+  resume(newDur?: number): boolean {
     const r = this.run;
     if (!r || !r.paused) return false;
+    if (typeof newDur === "number" && Number.isFinite(newDur) && newDur > 0) {
+      r.dur = Math.max(40, newDur);
+    }
     r.paused = false;
     r.start = performance.now() - r.progress * r.dur;
+    // Emit immediately so resuming produces visible movement on the very first frame (<16ms).
+    const nextP = Math.min(1, r.progress + 0.002);
+    this.emit(r, this.sample(r, nextP));
     this.schedule(r);
     return true;
+  }
+
+  /** Rescale an active (playing or paused) candle animation to a new duration without restarting or stalling. */
+  setDuration(newDur: number): boolean {
+    const r = this.run;
+    if (!r || !Number.isFinite(newDur) || newDur <= 0) return false;
+    const now = performance.now();
+    if (!r.paused && r.dur > 0) {
+      r.progress = Math.min(1, Math.max(0, (now - r.start) / r.dur));
+    }
+    r.dur = Math.max(40, newDur);
+    r.start = now - r.progress * r.dur;
+    if (!r.paused) {
+      this.emit(r, this.sample(r, r.progress));
+    }
+    return true;
+  }
+
+  get isActive(): boolean {
+    return this.run !== null;
+  }
+
+  get progress(): number {
+    const r = this.run;
+    if (!r) return 1;
+    if (r.paused || r.dur <= 0) return r.progress;
+    return Math.min(1, Math.max(0, (performance.now() - r.start) / r.dur));
   }
 
   get isPaused(): boolean {

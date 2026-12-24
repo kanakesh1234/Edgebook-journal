@@ -17,7 +17,7 @@ import AnimatedNumber from "./ej-number";
 import IndicatorsMenu from "./indicators-menu";
 import ConceptsMenu from "./concept-engine/concepts-menu";
 import { useConceptEngineUI } from "@/lib/concept-engine/ui-store";
-import MobileSheet, { useCompactDock, useMobileUI } from "./mobile-sheet";
+import MobileSheet, { useCompactDock, useMobileUI, usePhoneLayout } from "./mobile-sheet";
 
 const CHART_TYPES: Array<{ id: ChartType; label: string; icon: string }> = [
   { id: "bar", label: "Bars", icon: "bars" },
@@ -158,6 +158,8 @@ interface Props {
   onToggleTicket: () => void;
   onOpenSettings: () => void;
   onToggleFocus: () => void;
+  onOpenTools?: () => void;
+  onOpenRange?: () => void;
 }
 
 export default function TopToolbar({
@@ -168,6 +170,8 @@ export default function TopToolbar({
   onToggleTicket,
   onOpenSettings,
   onToggleFocus,
+  onOpenTools,
+  onOpenRange,
 }: Props) {
   const config = useBacktest((s) => s.config);
   const instruments = useBacktest((s) => s.instruments);
@@ -203,6 +207,7 @@ export default function TopToolbar({
 
   const mobile = useMobileUI();
   const compactDock = useCompactDock();
+  const { isPhone, isPhonePortrait, isPhoneLandscape } = usePhoneLayout();
 
   // Measure actual toolbar width so End is ALWAYS fully visible — never clip, wrap, or scroll sideways.
   const barRef = useRef<HTMLDivElement>(null);
@@ -387,8 +392,45 @@ export default function TopToolbar({
         </Dropdown>
       )}
 
-      <IndicatorsMenu />
-      <ConceptsMenu />
+      {!isPhone && <IndicatorsMenu />}
+      {!isPhone && <ConceptsMenu />}
+
+      {isPhone && onOpenTools && isPhoneLandscape && (
+        <button
+          type="button"
+          className="tv-tbtn ej-phone-top-ic"
+          aria-label="Drawing tools"
+          title="Drawing tools"
+          style={{ touchAction: "manipulation" }}
+          onClick={onOpenTools}
+        >
+          <I name="trendLine" size={17} />
+        </button>
+      )}
+      {isPhone && onOpenRange && (
+        <button
+          type="button"
+          className="tv-tbtn ej-phone-top-ic"
+          aria-label="Date range and scale"
+          title="Date range and scale"
+          style={{ touchAction: "manipulation" }}
+          onClick={onOpenRange}
+        >
+          <I name="calendar" size={17} />
+        </button>
+      )}
+      {isPhoneLandscape && (
+        <button
+          type="button"
+          className="tv-tbtn ej-phone-top-ic"
+          aria-label="Fullscreen"
+          title="Fullscreen"
+          style={{ touchAction: "manipulation" }}
+          onClick={onToggleFocus}
+        >
+          <I name="fullscreen" size={17} />
+        </button>
+      )}
 
       {conceptEnabled && barWidth >= 1180 && (
         <div
@@ -838,6 +880,40 @@ export default function TopToolbar({
           </button>
           <MobileSheet open={moreOpen} onClose={() => setMoreOpen(false)} title="Workspace options">
             <div role="menu">
+              {isPhone && (
+                <div className="ej-sheet-tool-bar">
+                  <IndicatorsMenu />
+                  <ConceptsMenu />
+                </div>
+              )}
+              {onOpenTools && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ej-sheet-row"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenTools();
+                  }}
+                >
+                  <I name="trendLine" size={20} />
+                  Drawing tools
+                </button>
+              )}
+              {onOpenRange && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ej-sheet-row"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenRange();
+                  }}
+                >
+                  <I name="calendar" size={20} />
+                  Range, time &amp; scale
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -853,16 +929,91 @@ export default function TopToolbar({
               <button
                 type="button"
                 role="menuitem"
-                className={`ej-sheet-row${replayOpen ? " is-on" : ""}`}
+                className={`ej-sheet-row${ticketOpen ? " is-on" : ""}`}
                 onClick={() => {
-                  onToggleReplay();
+                  onToggleTicket();
                   setMoreOpen(false);
                 }}
               >
-                <I name="replay" size={20} filled={replayOpen} />
-                {replayOpen ? "Hide replay bar" : "Show replay bar"}
+                <I name="more" size={20} />
+                Order ticket
+              </button>
+              {!isPhonePortrait && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`ej-sheet-row${replayOpen ? " is-on" : ""}`}
+                  onClick={() => {
+                    onToggleReplay();
+                    setMoreOpen(false);
+                  }}
+                >
+                  <I name="replay" size={20} filled={replayOpen} />
+                  {replayOpen ? "Hide replay bar" : "Show replay bar"}
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="ej-sheet-row"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onToggleFocus();
+                }}
+              >
+                <I name="fullscreen" size={20} />
+                Fullscreen
               </button>
               <div style={{ height: 1, background: "var(--tv-hair)", margin: "6px 0" }} />
+              <div className="tv-menu-head">Chart style</div>
+              <div className="ej-phone-grid-3">
+                {CHART_TYPES.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={c.id === chartType}
+                    className={`ej-phone-chip-btn${c.id === chartType ? " is-on" : ""}`}
+                    onClick={() => {
+                      setChartType(c.id);
+                      setMoreOpen(false);
+                    }}
+                  >
+                    <I name={c.icon} size={15} />
+                    <span>{c.label}</span>
+                  </button>
+                ))}
+              </div>
+              <div style={{ height: 1, background: "var(--tv-hair)", margin: "8px 0 6px" }} />
+              <div className="ej-phone-grid-2">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ej-phone-chip-btn"
+                  disabled={!canUndo}
+                  onClick={() => {
+                    undo(active);
+                    setMoreOpen(false);
+                  }}
+                >
+                  <I name="undo" size={16} />
+                  <span>Undo</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ej-phone-chip-btn"
+                  disabled={!canRedo}
+                  onClick={() => {
+                    redo(active);
+                    setMoreOpen(false);
+                  }}
+                >
+                  <I name="redo" size={16} />
+                  <span>Redo</span>
+                </button>
+              </div>
+              <div style={{ height: 1, background: "var(--tv-hair)", margin: "8px 0 6px" }} />
               <button
                 type="button"
                 role="menuitem"
@@ -886,6 +1037,19 @@ export default function TopToolbar({
               >
                 <I name={theme === "dark" ? "sun" : "moon"} size={20} />
                 {theme === "dark" ? "Light mode" : "Dark mode"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="ej-sheet-row"
+                onClick={() => {
+                  emitChartCommand({ type: "screenshot", mode: "download" });
+                  toast({ text: "Chart image saved" });
+                  setMoreOpen(false);
+                }}
+              >
+                <I name="camera" size={20} />
+                Download snapshot
               </button>
             </div>
           </MobileSheet>
@@ -932,17 +1096,19 @@ export default function TopToolbar({
         </button>
       )}
 
-      {/* 5. Trade */}
-      <button
-        type="button"
-        className={`tv-trade-btn${ticketOpen ? " is-on" : ""}`}
-        onClick={onToggleTicket}
-        data-tip="Order ticket"
-        aria-pressed={ticketOpen}
-        style={{ touchAction: "manipulation", flex: "none" }}
-      >
-        Trade
-      </button>
+      {/* 5. Trade (on portrait phone, Sell/Buy + Ticket sit in thumb-reach PhonePortraitDock) */}
+      {!isPhonePortrait && (
+        <button
+          type="button"
+          className={`tv-trade-btn${ticketOpen ? " is-on" : ""}`}
+          onClick={onToggleTicket}
+          data-tip="Order ticket"
+          aria-pressed={ticketOpen}
+          style={{ touchAction: "manipulation", flex: "none" }}
+        >
+          Trade
+        </button>
+      )}
 
       {/* 6. End — ALWAYS fully visible */}
       <button

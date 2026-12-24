@@ -807,8 +807,8 @@ export function PayoutsRoiView({
 
       {/* 2. Journey Strip: Bought 4 > Funded 2 > Paid 0 */}
       <motion.div {...enterMotion(0.05)}>
-        <InsightSectionCard className="px-5 py-4 sm:px-6">
-          <div className="grid grid-cols-[auto_1fr_auto_1fr_auto] items-center gap-2 sm:gap-4">
+        <InsightSectionCard className="px-3 py-3 sm:px-6 sm:py-4">
+          <div className="grid grid-cols-[minmax(0,auto)_minmax(10px,1fr)_minmax(0,auto)_minmax(10px,1fr)_minmax(0,auto)] items-center gap-1 sm:gap-4">
             {journeyNodes.map((node, idx) => (
               <div key={node.id} className="contents">
                 <div
@@ -816,23 +816,23 @@ export function PayoutsRoiView({
                   role="button"
                   aria-expanded={activePop?.id === node.id}
                   {...bindPop(node.id, node.popover)}
-                  className="group flex cursor-pointer items-center gap-3 rounded-[16px] border border-transparent px-2.5 py-1.5 outline-none transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/30 hover:bg-[var(--inset-bg-hover)] focus-visible:border-gold/50"
+                  className="group flex min-w-0 cursor-pointer items-center gap-2 rounded-[14px] border border-transparent px-1.5 py-1.5 outline-none transition-all duration-200 hover:-translate-y-0.5 hover:border-gold/30 hover:bg-[var(--inset-bg-hover)] focus-visible:border-gold/50 sm:gap-3 sm:rounded-[16px] sm:px-2.5"
                 >
-                  <InsightIconCircle tone={node.tone} size="lg">
+                  <InsightIconCircle tone={node.tone} size="md">
                     {node.icon}
                   </InsightIconCircle>
-                  <div className="tabular-nums">
-                    <span className="block text-[10.5px] font-medium uppercase tracking-[0.07em] text-faint">
+                  <div className="min-w-0 tabular-nums">
+                    <span className="block truncate text-[10px] font-medium uppercase tracking-[0.04em] text-faint sm:text-[10.5px] sm:tracking-[0.07em]">
                       {node.label}
                     </span>
-                    <span className="text-[20px] font-semibold leading-tight text-ink">
+                    <span className="text-[17px] font-semibold leading-tight text-ink sm:text-[20px]">
                       {node.count}
                     </span>
                   </div>
                 </div>
 
                 {idx < journeyNodes.length - 1 && (
-                  <div className="relative flex items-center" aria-hidden="true">
+                  <div className="relative flex min-w-[10px] items-center" aria-hidden="true">
                     <motion.div
                       initial={reduce ? { scaleX: 1 } : { scaleX: 0 }}
                       animate={{ scaleX: 1 }}

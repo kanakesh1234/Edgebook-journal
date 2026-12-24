@@ -492,3 +492,547 @@
   background: transparent;
   animation: none !important;
 }
+
+/* ================================================================== */
+/*  Dedicated Phone Portrait & Landscape Chart UX                     */
+/*  Scoped strictly to data-phone-layout="portrait" / "landscape"     */
+/*  so desktop (data-phone-layout="none") is 100% unchanged.           */
+/* ================================================================== */
+
+.tv-root[data-phone-layout="portrait"],
+.tv-root[data-phone-layout="landscape"] {
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  overflow: hidden !important;
+}
+
+.tv-root[data-phone-layout="portrait"] .tv-main,
+.tv-root[data-phone-layout="landscape"] .tv-main {
+  padding-bottom: 0 !important;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tv-root[data-phone-layout="portrait"] .tv-top .tv-grow,
+.tv-root[data-phone-layout="landscape"] .tv-top .tv-grow {
+  display: block !important;
+  flex: 1 1 auto !important;
+  min-width: 4px;
+}
+
+.tv-root[data-phone-layout="portrait"] .tv-top {
+  height: calc(44px + var(--safe-top));
+  padding: var(--safe-top) max(8px, var(--safe-right)) 0 max(8px, var(--safe-left));
+  gap: 3px;
+  overflow: hidden;
+}
+
+.tv-root[data-phone-layout="portrait"] .tv-top .tv-tbtn {
+  height: 36px;
+  min-width: 34px;
+  padding: 0 6px;
+}
+
+/* Landscape phone: 40px single-row top bar -> >= 85% chart height */
+.tv-root[data-phone-layout="landscape"] .tv-top {
+  height: 40px !important;
+  min-height: 40px !important;
+  padding: 0 max(8px, var(--safe-right)) 0 max(8px, var(--safe-left)) !important;
+  gap: 3px !important;
+  overflow: hidden !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .tv-tbtn {
+  height: 32px !important;
+  min-width: 32px !important;
+  padding: 0 6px !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .tv-sep {
+  display: none !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .ej-more-btn {
+  display: inline-flex !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .ej-pnl-chip {
+  display: inline-flex !important;
+  align-items: center;
+  flex: none;
+  white-space: nowrap;
+  font-weight: 600;
+  background: var(--ej-fill-1);
+  border: 0.5px solid var(--tv-hair);
+  cursor: pointer;
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .ej-pnl-chip.is-up {
+  color: var(--tv-up);
+  border-color: color-mix(in srgb, var(--tv-up) 35%, transparent);
+  background: color-mix(in srgb, var(--tv-up) 12%, transparent);
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .ej-pnl-chip.is-dn {
+  color: var(--tv-down);
+  border-color: color-mix(in srgb, var(--tv-down) 35%, transparent);
+  background: color-mix(in srgb, var(--tv-down) 12%, transparent);
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .ej-pnl-chip,
+.tv-root[data-phone-layout="landscape"] .tv-top .tv-trade-btn,
+.tv-root[data-phone-layout="landscape"] .tv-top .tv-end {
+  height: 30px !important;
+  padding: 0 9px !important;
+  font-size: 12px !important;
+  border-radius: 8px !important;
+}
+
+/* Single-line OHLC legend that never crosses right price labels */
+.tv-legend-phone {
+  top: 6px !important;
+  left: max(8px, var(--safe-left)) !important;
+  right: 84px !important;
+  max-width: calc(100% - 92px) !important;
+  overflow: hidden !important;
+  pointer-events: none;
+}
+.tv-legend-phone .tv-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.tv-legend-phone .tv-legend-sym {
+  font-size: 11px;
+  font-weight: 700;
+  flex: none;
+}
+.tv-legend-phone .tv-legend-tf {
+  font-size: 10px;
+  color: var(--tv-muted);
+  flex: none;
+}
+.tv-legend-phone .tv-legend-ohlc {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+  font-size: 9.5px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* Landscape phone: compact Sell/Qty/Buy pill docked bottom-left clear of candles & axes */
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape {
+  position: fixed !important;
+  top: auto !important;
+  bottom: 36px !important;
+  left: max(10px, var(--safe-left)) !important;
+  right: auto !important;
+  margin-top: 0 !important;
+  transform: none !important;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 10px;
+  pointer-events: auto;
+  z-index: 24;
+}
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-sell,
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-buy {
+  height: 32px;
+  min-width: 64px;
+  padding: 2px 7px;
+  border-radius: 7px;
+}
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-sell small,
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-buy small {
+  font-size: 9px;
+}
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-sell b,
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-buy b {
+  font-size: 11px;
+}
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-qty {
+  width: 36px;
+  height: 32px;
+  font-size: 12px !important;
+}
+
+/* Landscape phone: slim movable replay bar docked bottom-right clear of latest candle & price axis */
+.tv-root[data-phone-layout="landscape"] .tv-replay,
+.tv-root[data-phone-layout="landscape"] .tv-replay.is-shifted {
+  top: auto !important;
+  bottom: 36px !important;
+  left: auto !important;
+  right: 80px !important;
+  transform: translate(var(--dx, 0px), var(--dy, 0px)) !important;
+  padding: 3px 4px !important;
+  gap: 2px !important;
+  border-radius: 10px !important;
+  z-index: 25 !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-replay .tv-tbtn {
+  height: 30px !important;
+  min-width: 30px !important;
+  padding: 0 7px !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-replay .tv-play {
+  width: 36px !important;
+}
+
+/* Paper panel on phones sits flush at bottom (no old fixed dock offset) */
+.tv-root[data-phone-layout="portrait"] .tv-paper.is-mobile-open,
+.tv-root[data-phone-layout="landscape"] .tv-paper.is-mobile-open {
+  bottom: 0 !important;
+  max-height: 74dvh !important;
+  padding-bottom: max(10px, var(--safe-bottom)) !important;
+}
+
+/* Compact tap-to-expand SL, TP & position chips at price-line edge on phones */
+.tv-pos-tag.is-chip-compact {
+  padding: 0;
+  gap: 0;
+  border-radius: 7px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.tv-pos-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tv-pos-tag.is-chip-expanded {
+  z-index: 30 !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+.tv-risk-handle.is-chip-compact {
+  padding: 0 7px !important;
+  height: 22px !important;
+  gap: 4px !important;
+  border-radius: 6px !important;
+  font-size: 10.5px !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.tv-risk-handle.is-chip-expanded {
+  z-index: 30 !important;
+  height: 28px !important;
+  padding: 0 8px !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+/* Portrait phone thumb-reach dock beneath the chart (~65%+ chart above) */
+.ej-portrait-dock {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px max(10px, var(--safe-right)) max(10px, var(--safe-bottom)) max(10px, var(--safe-left));
+  background: var(--tv-panel);
+  border-top: 1px solid var(--tv-hair);
+  z-index: 30;
+}
+.ej-pdock-trade {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.ej-pdock-sell,
+.ej-pdock-buy {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.ej-pdock-sell {
+  background: color-mix(in srgb, var(--tv-down) 16%, transparent);
+  border-color: color-mix(in srgb, var(--tv-down) 36%, transparent);
+  color: var(--tv-down);
+}
+.ej-pdock-buy {
+  background: color-mix(in srgb, var(--tv-up) 16%, transparent);
+  border-color: color-mix(in srgb, var(--tv-up) 36%, transparent);
+  color: var(--tv-up);
+}
+.ej-pdock-sell span,
+.ej-pdock-buy span {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  opacity: 0.9;
+}
+.ej-pdock-sell b,
+.ej-pdock-buy b {
+  font-size: 13px;
+  line-height: 1.1;
+}
+.ej-pdock-sell:disabled,
+.ej-pdock-buy:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ej-pdock-qty {
+  width: 56px;
+  min-height: 44px;
+  padding: 0 6px;
+  border-radius: 10px;
+  text-align: center;
+  font-size: 16px !important;
+  font-weight: 600;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+  flex: none;
+}
+.ej-pdock-rewound {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tv-active);
+  background: var(--tv-active-bg);
+  border: 1px solid color-mix(in srgb, var(--tv-active) 35%, transparent);
+}
+.ej-pdock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--tv-active);
+}
+.ej-pdock-icon-btn {
+  width: 44px;
+  min-height: 44px;
+  flex: none;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+
+.ej-pdock-replay {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ej-pdock-replay-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+}
+.ej-pdock-btn {
+  min-width: 36px;
+  min-height: 44px;
+  padding: 0 6px;
+  border-radius: 10px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+.ej-pdock-btn:disabled {
+  opacity: 0.4;
+}
+.ej-pdock-play {
+  min-width: 46px;
+  background: color-mix(in srgb, #d8b36a 16%, transparent);
+  border-color: color-mix(in srgb, #d8b36a 45%, transparent);
+  color: #d8b36a;
+}
+.tv-root[data-tv-theme="light"] .ej-pdock-play {
+  background: color-mix(in srgb, #77591f 12%, transparent);
+  border-color: color-mix(in srgb, #77591f 35%, transparent);
+  color: #77591f;
+}
+.ej-pdock-play.is-playing {
+  background: #d8b36a;
+  border-color: #d8b36a;
+  color: #16120a;
+}
+.tv-root[data-tv-theme="light"] .ej-pdock-play.is-playing {
+  background: #77591f;
+  border-color: #77591f;
+  color: #ffffff;
+}
+.ej-pdock-speed {
+  min-width: 40px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+.ej-pdock-sheets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.ej-pdock-sheet-btn {
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+.ej-pdock-sheet-btn.is-on {
+  color: var(--tv-active);
+  background: var(--tv-active-bg);
+  border-color: color-mix(in srgb, var(--tv-active) 35%, transparent);
+}
+.ej-pdock-sheet-btn em {
+  font-style: normal;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--tv-active);
+  color: #16120a;
+}
+
+/* Shared phone bottom sheet helpers (Range, Tools, More) */
+.ej-phone-sheet-body {
+  padding: 6px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ej-phone-clock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+}
+.ej-phone-sec-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tv-muted);
+  letter-spacing: 0.02em;
+}
+.ej-phone-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.ej-phone-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 12px;
+}
+.ej-phone-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 12px;
+}
+.ej-phone-chip-btn {
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+.ej-phone-chip-btn.is-on {
+  color: var(--tv-active);
+  background: var(--tv-active-bg);
+  border-color: color-mix(in srgb, var(--tv-active) 38%, transparent);
+}
+.ej-phone-chip-btn:disabled {
+  opacity: 0.4;
+}
+.ej-phone-goto-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ej-phone-quick-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px 12px 8px;
+}
+.ej-phone-quick-tool {
+  min-height: 48px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+.ej-phone-quick-tool.is-on {
+  color: var(--tv-active);
+  background: var(--tv-active-bg);
+  border-color: color-mix(in srgb, var(--tv-active) 38%, transparent);
+}
+.ej-sheet-tool-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 10px;
+  border-bottom: 1px solid var(--tv-hair);
+  margin-bottom: 6px;
+}
+.ej-sheet-tool-bar .tv-tbtn {
+  min-height: 44px;
+  flex: 1;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+}
+

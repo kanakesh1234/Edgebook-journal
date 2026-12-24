@@ -56,6 +56,7 @@ import DrawingToolbar from "./drawing-toolbar";
 import { IndicatorLayer, IndicatorLegend } from "./indicators-layer";
 import { useIndicators } from "@/lib/backtesting/indicator-store";
 import { ConceptOverlayPrimitive } from "./concept-engine/overlay-primitive";
+import { usePhoneLayout } from "./mobile-sheet";
 import type { AutoDrawingRenderMeta } from "@/lib/concept-engine/auto-mark";
 import type { CleanViewMode, DensityMode } from "@/lib/concept-engine/config";
 import type { SmtFeedbackProfile } from "@/lib/concept-engine/smt-feedback";
@@ -248,7 +249,21 @@ function PositionTags({
   const positions = useBacktest((s) => s.openPositions).filter((p) => p.symbol === symbol);
   const closePosition = useBacktest((s) => s.closePositionForSymbol);
   const rootRef = useRef<HTMLDivElement>(null);
+  const { isPhone } = usePhoneLayout();
+  const isPhoneRef = useRef(isPhone);
+  isPhoneRef.current = isPhone;
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const has = positions.length > 0;
+
+  useEffect(() => {
+    if (!isPhone || !expandedId) return;
+    const onDown = (e: PointerEvent) => {
+      if (rootRef.current?.contains(e.target as Node)) return;
+      setExpandedId(null);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [isPhone, expandedId]);
 
   // Follow the entry price as the user scrolls / zooms / the scale autoscales, and let the P&L
   // glide with the forming candle (display only — the engine's number is the target it settles on).
@@ -262,14 +277,37 @@ function PositionTags({
       const series = seriesRef.current, chart = chartRef.current, root = rootRef.current;
       const now = performance.now(), dt = Math.min(100, now - prev); prev = now;
       if (series && chart && root) {
-        const right = chart.priceScale("right").width() + 8;
+        const phoneMode = isPhoneRef.current;
+        const right = chart.priceScale("right").width() + (phoneMode ? 4 : 8);
         const h = chart.paneSize().height;
+        let maxY = h - 16;
+        if (phoneMode) {
+          const replayEl = document.querySelector<HTMLElement>(".tv-replay");
+          if (replayEl) {
+            const rRect = replayEl.getBoundingClientRect();
+            const rootRect = root.getBoundingClientRect();
+            if (rRect.width > 0 && rRect.right > rootRect.right - 140) {
+              const relTop = rRect.top - rootRect.top - 18;
+              if (relTop > 40 && relTop < maxY) maxY = relTop;
+            }
+          }
+        }
+        const usedYs: number[] = [];
         for (const el of Array.from(root.children) as HTMLElement[]) {
           const y = series.priceToCoordinate(parseFloat(el.dataset.price || "NaN"));
           if (y === null || y < 0 || y > h) { el.style.display = "none"; continue; }
+          let yy = Math.round(y);
+          if (phoneMode) {
+            yy = Math.max(24, Math.min(maxY, yy));
+            for (const uy of usedYs) {
+              if (Math.abs(yy - uy) < 28) yy = Math.max(24, Math.min(maxY, uy + 28));
+            }
+            usedYs.push(yy);
+            el.dataset.renderedY = String(yy);
+          }
           el.style.display = "flex";
           el.style.right = `${right}px`;
-          el.style.transform = `translateY(${Math.round(y) - 15}px)`;
+          el.style.transform = `translateY(${yy - 15}px)`;
 
           // ---- live, delayed P&L ----
           const id = el.dataset.id || "";
@@ -324,25 +362,36 @@ function PositionTags({
   };
 
   return (
-    <div ref={rootRef} className="tv-ptags" onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
+    <div ref={rootRef} className={`tv-ptags${isPhone ? " is-phone" : ""}`} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
       {positions.map((p) => {
         const long = p.side === "buy";
         const pnl = p.unrealizedPnl;
+        const isExpanded = !isPhone || expandedId === p.orderId;
         return (
-          <div key={p.orderId} data-price={p.entryPrice} data-entry={p.entryPrice} data-id={p.orderId} data-pnl={pnl} data-long={long ? "1" : "0"} data-qty={p.quantity} className="tv-ptag">
+          <div
+            key={p.orderId}
+            data-price={p.entryPrice}
+            data-entry={p.entryPrice}
+            data-id={p.orderId}
+            data-pnl={pnl}
+            data-long={long ? "1" : "0"}
+            data-qty={p.quantity}
+            className={`tv-ptag${isPhone && !isExpanded ? " is-chip-compact" : ""}${isPhone && isExpanded ? " is-chip-expanded" : ""}`}
+            onClick={isPhone ? () => setExpandedId((cur) => (cur === p.orderId ? null : p.orderId)) : undefined}
+          >
             <span className="tv-ptag-pnl" />
-            <span className="tv-ptag-side">{long ? "Long" : "Short"} <b>{p.quantity}</b></span>
+            <span className="tv-ptag-side">{isPhone && !isExpanded ? (long ? "L" : "S") : (long ? "Long" : "Short")} <b>{p.quantity}</b></span>
             <button
               type="button" className={`tv-ptag-btn sl${p.stopLoss ? " is-on" : ""}`}
               data-tip={p.stopLoss ? "Remove stop loss" : "Add stop loss — then drag the line"} aria-label={p.stopLoss ? "Remove stop loss" : "Add stop loss"}
-              onClick={() => (p.stopLoss ? onSetRisk(p.orderId, { stopLoss: null }) : addRisk(p, "sl"))}
+              onClick={(e) => { e.stopPropagation(); if (p.stopLoss) onSetRisk(p.orderId, { stopLoss: null }); else addRisk(p, "sl"); }}
             >SL</button>
             <button
               type="button" className={`tv-ptag-btn tp${p.takeProfit ? " is-on" : ""}`}
               data-tip={p.takeProfit ? "Remove take profit" : "Add take profit — then drag the line"} aria-label={p.takeProfit ? "Remove take profit" : "Add take profit"}
-              onClick={() => (p.takeProfit ? onSetRisk(p.orderId, { takeProfit: null }) : addRisk(p, "tp"))}
+              onClick={(e) => { e.stopPropagation(); if (p.takeProfit) onSetRisk(p.orderId, { takeProfit: null }); else addRisk(p, "tp"); }}
             >TP</button>
-            <button type="button" className="tv-ptag-btn close" data-tip="Close position at market" aria-label="Close position at market" onClick={() => closePosition(symbol, p.orderId)}><I name="close" size={12} /></button>
+            <button type="button" className="tv-ptag-btn close" data-tip="Close position at market" aria-label="Close position at market" onClick={(e) => { e.stopPropagation(); closePosition(symbol, p.orderId); }}><I name="close" size={12} /></button>
           </div>
         );
       })}
@@ -412,6 +461,8 @@ export default function BacktestChart({
   const maxSeenTime = useBacktest((s) => s.maxSeenTime);
   const jumpToLiveCandle = useBacktest((s) => s.jumpToLiveCandle);
   const playing = useBacktest((s) => s.playing);
+  const speed = useBacktest((s) => s.speed);
+  const { isPhone, isPhonePortrait, isPhoneLandscape } = usePhoneLayout();
   const dailyWindow = useBacktest((s) => s.dailyWindow);
   const dataLoading = useBacktest((s) => s.dataLoading) || isLoading;
   const config = useBacktest((s) => s.config);
@@ -693,8 +744,28 @@ export default function BacktestChart({
     });
     const detachController = controller.attach();
 
+    let lastW = 0;
+    let lastH = 0;
     const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) chart.resize(entry.contentRect.width, entry.contentRect.height);
+      for (const entry of entries) {
+        const w = Math.round(entry.contentRect.width);
+        const h = Math.round(entry.contentRect.height);
+        if (w <= 0 || h <= 0) continue;
+        const prevRange = lastW > 0 && lastH > 0 && (w !== lastW || h !== lastH)
+          ? chart.timeScale().getVisibleLogicalRange()
+          : null;
+        lastW = w;
+        lastH = h;
+        chart.resize(w, h);
+        // Keep zoom & replay position intact across portrait <-> landscape rotations.
+        if (prevRange && Number.isFinite(prevRange.from) && Number.isFinite(prevRange.to) && prevRange.to > prevRange.from) {
+          requestAnimationFrame(() => {
+            if (chartRef.current === chart) {
+              try { chart.timeScale().setVisibleLogicalRange(prevRange); } catch { /* ignore */ }
+            }
+          });
+        }
+      }
     });
     ro.observe(el);
 
@@ -1046,7 +1117,7 @@ export default function BacktestChart({
     savedRangeRef.current = null;
   }, [candles, allTimes, epoch, chartType, symbol, timeframe, anchorTime, dataLoading]);
 
-  /* ---------------- pause / resume mid-candle formation ---------------- */
+  /* ---------------- pause / resume & live speed rescaling ---------------- */
   useEffect(() => {
     const prev = wasPlayingRef.current;
     wasPlayingRef.current = playing;
@@ -1062,9 +1133,21 @@ export default function BacktestChart({
         livePxRef.current.paused = false;
         livePxRef.current.at = performance.now();
       }
-      animRef.current?.resume();
+      const interval = 1000 / Math.max(0.001, useBacktest.getState().speed);
+      const fillRatio = interval >= 4000 ? 0.99 : 0.97;
+      const dur = Math.min(60_000, Math.max(80, interval * fillRatio));
+      animRef.current?.resume(dur);
     }
   }, [playing, symbol]);
+
+  // Apply speed changes immediately to any in-flight forming candle without restarting or stalling.
+  useEffect(() => {
+    if (!animRef.current?.isActive) return;
+    const interval = 1000 / Math.max(0.001, speed);
+    const fillRatio = interval >= 4000 ? 0.99 : 0.97;
+    const dur = Math.min(60_000, Math.max(80, interval * fillRatio));
+    animRef.current.setDuration(dur);
+  }, [speed, playing]);
 
   /* ---------------- concepts → primitive ---------------- */
   const selectConceptCbRef = useRef(onSelectConcept);
@@ -1734,11 +1817,11 @@ export default function BacktestChart({
         {showFloatingLegend && (
           <div className="tv-legend" style={{ color: pal.text }}>
             {appearance.showLegend && (
-              <div className="tv-legend-row">
-                <span className="tv-legend-title">{spec?.name ?? symbol}</span>
+              <div className={`tv-legend-row${isPhone ? " is-phone" : ""}`}>
+                <span className="tv-legend-title">{isPhone ? symbol : (spec?.name ?? symbol)}</span>
                 <span className="tv-legend-dot">·</span>
                 <span className="tv-legend-meta">{tfLabel}</span>
-                {spec?.exchange && (
+                {!isPhone && spec?.exchange && (
                   <>
                     <span className="tv-legend-dot">·</span>
                     <span className="tv-legend-meta">{spec.exchange}</span>
@@ -1750,20 +1833,20 @@ export default function BacktestChart({
                     <span>H<b>{fmtPrice(bar.c.high)}</b></span>
                     <span>L<b>{fmtPrice(bar.c.low)}</b></span>
                     <span>C<b>{fmtPrice(bar.c.close)}</b></span>
-                    <span>{fmtSigned(bar.change)} ({bar.pct >= 0 ? "+" : "−"}{Math.abs(bar.pct).toFixed(2)}%)</span>
+                    {!isPhone && <span>{fmtSigned(bar.change)} ({bar.pct >= 0 ? "+" : "−"}{Math.abs(bar.pct).toFixed(2)}%)</span>}
                   </span>
                 )}
                 {bar && isPriceType(chartType) && (
                   <span className="tv-legend-ohlc" style={{ color: legendColor }}>
                     <span>C<b>{fmtPrice(bar.c.close)}</b></span>
-                    <span>{fmtSigned(bar.change)} ({bar.pct >= 0 ? "+" : "−"}{Math.abs(bar.pct).toFixed(2)}%)</span>
+                    {!isPhone && <span>{fmtSigned(bar.change)} ({bar.pct >= 0 ? "+" : "−"}{Math.abs(bar.pct).toFixed(2)}%)</span>}
                   </span>
                 )}
               </div>
             )}
 
-            {appearance.showTradePill && last !== null && (
-              <div className="tv-pill" onContextMenu={(e) => e.stopPropagation()}>
+            {appearance.showTradePill && last !== null && !isPhonePortrait && (
+              <div className={`tv-pill${isPhoneLandscape ? " is-phone-landscape" : ""}`} onContextMenu={(e) => e.stopPropagation()}>
                 {isRewound ? (
                   <button
                     type="button"

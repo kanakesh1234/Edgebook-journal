@@ -28,7 +28,8 @@ import SettingsDialog from "@/components/backtesting/settings-dialog";
 import SessionResults from "@/components/backtesting/session-results";
 import { emitChartCommand, onChartCommand } from "@/components/backtesting/chart-bus";
 import FavoritesBar from "@/components/backtesting/favorites-bar";
-import { useCompactDock } from "@/components/backtesting/mobile-sheet";
+import { useCompactDock, usePhoneLayout } from "@/components/backtesting/mobile-sheet";
+import { PhonePortraitDock, PhoneRangeSheet, PhoneToolsSheet } from "@/components/backtesting/mobile-chart-dock";
 import QRCode from "qrcode";
 import { useUiPrefs, getUiPrefs, setFavUI, setFavorites, subscribeUiPrefs } from "@/lib/backtesting/ui-prefs";
 import TooltipLayer from "@/components/backtesting/ej-tooltip";
@@ -135,6 +136,9 @@ function BacktestWorkspaceInner() {
   const setStatus = useBacktest((s) => s.setStatus);
   const speed = useBacktest((s) => s.speed);
   const compactDock = useCompactDock();
+  const { isPhone, isPhonePortrait, isPhoneLandscape } = usePhoneLayout();
+  const [toolsSheetOpen, setToolsSheetOpen] = useState(false);
+  const [rangeSheetOpen, setRangeSheetOpen] = useState(false);
   const favVisible = useUiPrefs((p) => p.fav.visible);
   const conceptEnabled = useConceptEngineUI((s) => s.enabled);
   const checklistOpen = useConceptEngineUI((s) => s.checklistOpen);
@@ -995,16 +999,84 @@ function BacktestWorkspaceInner() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config?.periodStartUtc, config?.periodEndUtc, retryNonce]);
 
-  // Playback timer — ONE interval, owned by this effect (no shared ref), so
-  // pausing / changing speed always clears exactly the interval that was started.
+  // Playback timer — single-owner setTimeout chain:
+  // 1) On Play (false -> true): fires first tick within <=16ms (<200ms guaranteed) so
+  //    movement is instant even at 30s or Real (60s) speeds, then continues at 1000/speed.
+  // 2) On live speed change while playing: rescales remaining time immediately without
+  //    creating duplicate timers or skipping bars.
+  const replayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const replayWasPlayingRef = useRef(false);
+  const replayLastTickAtRef = useRef(0);
   useEffect(() => {
-    if (!playing) return;
-    const id = setInterval(() => {
+    if (replayTimerRef.current) {
+      clearTimeout(replayTimerRef.current);
+      replayTimerRef.current = null;
+    }
+    if (!playing) {
+      replayWasPlayingRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    const intervalMs = Math.max(50, Math.round(1000 / speed));
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const justStarted = !replayWasPlayingRef.current;
+    replayWasPlayingRef.current = true;
+
+    let firstDelay: number;
+    if (justStarted) {
+      // Immediate visual movement on Play (<=16ms, well under 200ms target)
+      firstDelay = Math.min(intervalMs, 16);
+      if (typeof window !== "undefined") {
+        (window as unknown as Record<string, unknown>).__edgebookReplayTiming = {
+          playStartedAt: now,
+          firstTickAt: null,
+          resumeLatencyMs: null,
+          speed,
+          intervalMs,
+          ticks: 0,
+        };
+      }
+    } else {
+      // Speed changed while already playing: apply immediately based on elapsed time since last tick
+      const elapsed = replayLastTickAtRef.current > 0 ? now - replayLastTickAtRef.current : intervalMs;
+      firstDelay = Math.max(16, Math.round(intervalMs - elapsed));
+    }
+
+    const tick = () => {
+      if (cancelled) return;
+      replayTimerRef.current = null;
       const st = useBacktest.getState();
-      if (!st.playing) return;
+      if (!st.playing) {
+        replayWasPlayingRef.current = false;
+        return;
+      }
+      const tickNow = typeof performance !== "undefined" ? performance.now() : Date.now();
+      replayLastTickAtRef.current = tickNow;
       st.advanceClock();
-    }, 1000 / speed);
-    return () => clearInterval(id);
+      if (typeof window !== "undefined") {
+        const rec = (window as unknown as Record<string, Record<string, unknown>>).__edgebookReplayTiming;
+        if (rec) {
+          const ticks = (Number(rec.ticks) || 0) + 1;
+          rec.ticks = ticks;
+          if (rec.firstTickAt === null) {
+            rec.firstTickAt = tickNow;
+            rec.resumeLatencyMs = Math.round((tickNow - Number(rec.playStartedAt)) * 10) / 10;
+          }
+        }
+      }
+      if (!cancelled && useBacktest.getState().playing) {
+        replayTimerRef.current = setTimeout(tick, intervalMs);
+      }
+    };
+
+    replayTimerRef.current = setTimeout(tick, firstDelay);
+    return () => {
+      cancelled = true;
+      if (replayTimerRef.current) {
+        clearTimeout(replayTimerRef.current);
+        replayTimerRef.current = null;
+      }
+    };
   }, [playing, speed]);
 
   // Keyboard: TradingView shortcuts + the app's replay keys
@@ -1144,8 +1216,10 @@ function BacktestWorkspaceInner() {
     );
   }
 
+  const phoneLayoutAttr = isPhoneLandscape ? "landscape" : isPhonePortrait ? "portrait" : "none";
+
   return (
-    <div className="tv-root" data-tv-theme={theme}>
+    <div className="tv-root" data-tv-theme={theme} data-phone-layout={phoneLayoutAttr}>
       {!panelsHidden && <TopToolbar
         onToggleFocus={togglePanels}
         onBack={() => { void leave(); }}
@@ -1154,10 +1228,12 @@ function BacktestWorkspaceInner() {
         ticketOpen={ticketOpen}
         onToggleTicket={() => setTicketOpen((o) => !o)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenTools={() => setToolsSheetOpen(true)}
+        onOpenRange={() => setRangeSheetOpen(true)}
       />}
 
       <div className="tv-body">
-        {!panelsHidden && <LeftToolbar symbol={activeInstrument} />}
+        {!panelsHidden && !isPhone && <LeftToolbar symbol={activeInstrument} />}
 
         <div className="tv-main">
           {/* Favorites bar sits compactly above the chart frame — hidden in fullscreen (Esc exits) */}
@@ -1180,7 +1256,7 @@ function BacktestWorkspaceInner() {
             </div>
 
             {(compactDock || panelsHidden) && favVisible && <FavoritesBar />}
-            {replayOpen && <ReplayToolbar shifted={!!selectedDrawingId} onClose={() => setReplayOpen(false)} />}
+            {replayOpen && !isPhonePortrait && <ReplayToolbar shifted={!!selectedDrawingId} onClose={() => setReplayOpen(false)} />}
             {ticketOpen && compactDock && <OrderTicket onClose={() => setTicketOpen(false)} />}
             {conceptEnabled && checklistOpen && compactDock && !panelsHidden && (
               <NyOpenPanel compact onClose={() => setChecklistOpen(false)} />
@@ -1236,7 +1312,15 @@ function BacktestWorkspaceInner() {
             )}
           </div>
 
-          {!panelsHidden && <RangeBar />}
+          {!panelsHidden && !isPhone && <RangeBar />}
+          {!panelsHidden && isPhonePortrait && (
+            <PhonePortraitDock
+              symbol={activeInstrument}
+              onOpenTools={() => setToolsSheetOpen(true)}
+              onOpenTicket={() => setTicketOpen((o) => !o)}
+              onOpenPositions={() => useBacktest.getState().setTradePanelOpen(!useBacktest.getState().tradePanelOpen)}
+            />
+          )}
           {!panelsHidden && <PaperPanel />}
         </div>
 
@@ -1270,6 +1354,12 @@ function BacktestWorkspaceInner() {
       )}
 
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {isPhone && (
+        <>
+          <PhoneToolsSheet open={toolsSheetOpen} onClose={() => setToolsSheetOpen(false)} symbol={activeInstrument} />
+          <PhoneRangeSheet open={rangeSheetOpen} onClose={() => setRangeSheetOpen(false)} />
+        </>
+      )}
 
       {qrSession && (() => {
         const syncedPane = panes.find((p) => p.id === qrSession.paneId) ?? panes[0];
