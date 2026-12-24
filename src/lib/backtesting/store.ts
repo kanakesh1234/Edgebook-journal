@@ -985,7 +985,11 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   },
 
   loadSession: async (sessionId) => {
-    const { loadBacktestSession } = await import('./persistence');
+    const [{ loadBacktestSession }, { loadSessionRequests }, { advanceAllRequestsByTimestamp }] = await Promise.all([
+      import('./persistence'),
+      import('./payout-simulator/storage'),
+      import('./payout-simulator/lifecycle'),
+    ]);
     const session = await loadBacktestSession(sessionId);
     if (!session) return;
     const baseInstruments = session.config.instruments?.length
@@ -1043,8 +1047,6 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
     createEnginesForInstruments(instruments, session.config, hydratedFunded);
     scriptPositionId = null;
 
-    const { loadSessionRequests } = await import('./payout-simulator/storage');
-    const { advanceAllRequestsByTimestamp } = await import('./payout-simulator/lifecycle');
     const mergedSimRequests = advanceAllRequestsByTimestamp(
       loadSessionRequests(session.id, fundedStage?.payoutRequests),
       Date.now(),
@@ -1227,17 +1229,18 @@ export const useBacktest = create<BacktestStoreState>((set, get) => ({
   },
 
   loadSessionList: async () => {
-    set({ sessionsLoading: true });
+    if (get().sessions.length === 0) set({ sessionsLoading: true });
     try {
       const { listBacktestSessions, sessionToSummary, syncBacktestsWithCloud } = await import('./persistence');
       // 1. This device first (instant). Journal replays are swept out here and never listed.
       const local = await listBacktestSessions();
       set({ sessions: local.map(sessionToSummary), sessionsLoading: false });
-      // 2. Then Google Drive: pull sessions made on other devices, push the ones Drive hasn't got yet.
-      if (await syncBacktestsWithCloud()) {
+      // 2. Sync Google Drive in the background so clicks/navigation never wait on a Drive round-trip.
+      void syncBacktestsWithCloud().then(async (changed) => {
+        if (!changed) return;
         const merged = await listBacktestSessions();
         set({ sessions: merged.map(sessionToSummary) });
-      }
+      });
     } catch {
       set({ sessionsLoading: false });
     }

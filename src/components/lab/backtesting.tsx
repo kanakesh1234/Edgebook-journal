@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import type { BacktestSessionSummary } from "@/lib/backtesting/types";
 import { useApp } from "@/lib/store";
@@ -209,7 +210,7 @@ export function BacktestsView({
         </section>
       ) : (
         <div className="lb-grid">
-          <AnimatePresence initial={false} mode="popLayout">
+          <AnimatePresence initial={false}>
             {list.map((s, i) => (
               <CardMotion key={s.id} index={i}>
                 <SessionCard
@@ -329,18 +330,26 @@ function SessionCard({
               })()}
             </div>
             <h3 className="lb-title mt-2.5">
-              <button
-                type="button"
-                className="lb-hit"
-                onClick={(e) => {
-                  if (selectMode) onToggle(e.shiftKey);
-                  else lab.openSession(s.id);
-                }}
-                aria-pressed={selectMode ? selected : undefined}
-                aria-label={selectMode ? `${selected ? "Deselect" : "Select"} session ${s.sessionName}` : `Open session ${s.sessionName}`}
-              >
-                {s.sessionName}
-              </button>
+              {selectMode ? (
+                <button
+                  type="button"
+                  className="lb-hit"
+                  onClick={(e) => onToggle(e.shiftKey)}
+                  aria-pressed={selected}
+                  aria-label={`${selected ? "Deselect" : "Select"} session ${s.sessionName}`}
+                >
+                  {s.sessionName}
+                </button>
+              ) : (
+                <Link
+                  href={`/backtesting/detail?id=${encodeURIComponent(s.id)}`}
+                  prefetch
+                  className="lb-hit"
+                  aria-label={`Open session ${s.sessionName}`}
+                >
+                  {s.sessionName}
+                </Link>
+              )}
             </h3>
             <p className="lb-meta">
               {s.instruments.join(" + ")} · {s.timeframe} · {fmtDay(s.dateRange.start)}

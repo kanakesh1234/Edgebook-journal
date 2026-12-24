@@ -1,8 +1,11 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
+  computeBacktestFailureBreakdown,
+  computeBacktestTightestDays,
   computeMonthlyBacktestCadence,
   recommendBestPropFirm,
   type MonthPeriodGrade,
@@ -90,6 +93,14 @@ export const Sparkles = ({ className }: { className?: string }) => (
 export const ChevronRight = ({ className }: { className?: string }) => (
   <IconWrap className={className}>
     <path d="m9 18 6-6-6-6" />
+  </IconWrap>
+);
+
+export const AlertIcon = ({ className }: { className?: string }) => (
+  <IconWrap className={className}>
+    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+    <path d="M12 9v4" />
+    <path d="M12 17h.01" />
   </IconWrap>
 );
 
@@ -539,6 +550,8 @@ export function BacktestingInsightsView({
   const reduce = useReducedMotion();
   const firmRec = useMemo(() => recommendBestPropFirm(sessions), [sessions]);
   const cadence = useMemo(() => computeMonthlyBacktestCadence(sessions), [sessions]);
+  const tightestDays = useMemo(() => computeBacktestTightestDays(sessions, 4), [sessions]);
+  const failureBreakdown = useMemo(() => computeBacktestFailureBreakdown(sessions), [sessions]);
   const [expandedMonth, setExpandedMonth] = useState<string | null>(
     () => cadence.months[0]?.monthKey ?? null,
   );
@@ -565,6 +578,9 @@ export function BacktestingInsightsView({
   const maxGoodSetups = Math.max(1, ...cadence.months.map((m) => m.goodSetups));
   const bestKey = cadence.bestMonth?.monthKey ?? null;
   const lastKey = cadence.lastMonth?.monthKey ?? null;
+  const worstDay = tightestDays[0] ?? null;
+  const fmtSigned = (v: number) =>
+    Math.abs(v) < 0.005 ? "$0" : `${v > 0 ? "+" : "−"}${formatMoney(Math.abs(v))}`;
 
   return (
     <div className="space-y-5">
@@ -594,6 +610,9 @@ export function BacktestingInsightsView({
                     {tag}
                   </InsightChip>
                 ))}
+                <InsightChip tone="violet" className="font-medium">
+                  Honest {firmRec.integrity.cleanSessions}/{firmRec.integrity.totalSessions}
+                </InsightChip>
               </div>
             </div>
 
@@ -658,7 +677,7 @@ export function BacktestingInsightsView({
         </InsightHeroCard>
       )}
 
-      {/* 2. Cadence & Integrity Strip */}
+      {/* 2. Cadence & Survival 4-Tile Strip (matching Prop Insights) */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <MetricTile
           icon={<Flame className="h-3.5 w-3.5" />}
@@ -685,23 +704,108 @@ export function BacktestingInsightsView({
           iconTone="blue"
           label="Good / Week"
           value={cadence.monthsActive > 0 ? cadence.avgGoodSetupsPerWeek.toFixed(1) : "—"}
-          sub={`${cadence.monthsActive} mo tracked`}
+          sub={`${cadence.monthsActive} ${cadence.monthsActive === 1 ? "mo" : "mos"} tracked`}
         />
         <MetricTile
           icon={<ShieldCheck className="h-3.5 w-3.5" />}
-          iconTone="violet"
-          label="Honest Replay"
-          value={
-            firmRec
-              ? `${firmRec.integrity.cleanSessions}/${firmRec.integrity.totalSessions}`
-              : `${sessions.length}/${sessions.length}`
-          }
-          sub={
-            firmRec && firmRec.integrity.rewindBlockedTotal > 0
-              ? `${firmRec.integrity.rewindBlockedTotal} rewind blocked`
-              : "Zero hindsight"
-          }
+          iconTone={worstDay && worstDay.pnl < 0 ? "loss" : "violet"}
+          label="Tightest Day"
+          value={worstDay ? fmtSigned(worstDay.pnl) : "—"}
+          sub={worstDay ? `${worstDay.date} · ${worstDay.trades}t` : "Clean record"}
+          tone={worstDay && worstDay.pnl < 0 ? "bad" : "neutral"}
         />
+      </div>
+
+      {/* 2b. Tightest Days + What Ends Your Accounts (Prop Insights Parity) */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <InsightSectionCard>
+          <InsightSectionHeader
+            icon={<Zap className="h-3.5 w-3.5" />}
+            iconTone="gold"
+            title="Tightest Days"
+            right="Worst sessions"
+          />
+
+          {tightestDays.length === 0 ? (
+            <div className="rounded-[16px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-4 py-8 text-center text-[13px] text-faint">
+              No closed trades recorded yet.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {tightestDays.map((d) => (
+                <InsightRowShell key={d.date} className="overflow-hidden">
+                  <Link
+                    href={`/backtesting/detail?id=${encodeURIComponent(d.sessionId)}`}
+                    className="flex items-center justify-between gap-3 px-4 py-3 text-[13px]"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <InsightStatusDot
+                        tone={d.pnl < 0 ? "loss" : d.pnl > 0 ? "emerald" : "neutral"}
+                      />
+                      <span className="font-semibold text-ink tabular-nums">{d.date}</span>
+                    </div>
+                    <InsightChip tone="neutral" className="px-2 py-0 text-[10.5px] font-medium">
+                      {d.trades} {d.trades === 1 ? "trade" : "trades"}
+                    </InsightChip>
+                    <span
+                      className={cn(
+                        "min-w-[78px] text-right font-semibold tabular-nums",
+                        d.pnl > 0 ? "text-profit" : d.pnl < 0 ? "text-loss" : "text-muted",
+                      )}
+                    >
+                      {fmtSigned(d.pnl)}
+                    </span>
+                  </Link>
+                </InsightRowShell>
+              ))}
+            </div>
+          )}
+        </InsightSectionCard>
+
+        <InsightSectionCard>
+          <InsightSectionHeader
+            icon={<AlertIcon className="h-3.5 w-3.5" />}
+            iconTone="loss"
+            title="What Ends Your Accounts"
+            right={`${failureBreakdown.total} ${failureBreakdown.total === 1 ? "failure" : "failures"}`}
+          />
+
+          {failureBreakdown.total === 0 ? (
+            <div className="rounded-[16px] border border-[var(--inset-border)] bg-[var(--inset-bg)] px-4 py-8 text-center text-[13px] text-faint">
+              No failed accounts recorded yet.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {failureBreakdown.rows.map((r) => {
+                const pct = Math.round((r.count / failureBreakdown.total) * 100);
+                return (
+                  <InsightRowShell key={r.label} className="px-4 py-3">
+                    <div className="mb-2 flex items-center justify-between gap-2 text-[13px]">
+                      <div className="flex items-center gap-2">
+                        <InsightStatusDot tone={r.tone} />
+                        <span className="font-medium text-ink">{r.label}</span>
+                      </div>
+                      <span className="text-[12px] font-semibold text-muted tabular-nums">
+                        {r.count} of {failureBreakdown.total}
+                      </span>
+                    </div>
+                    <InsightProgressBar
+                      pct={pct}
+                      barClassName={
+                        r.tone === "loss"
+                          ? "bg-gradient-to-r from-rose-400 to-amber-400"
+                          : r.tone === "gold"
+                            ? "bg-gold"
+                            : "bg-muted/60"
+                      }
+                      zeroDashed
+                    />
+                  </InsightRowShell>
+                );
+              })}
+            </div>
+          )}
+        </InsightSectionCard>
       </div>
 
       {/* 3. Month-by-Month & Weekly Setup Breakdown */}

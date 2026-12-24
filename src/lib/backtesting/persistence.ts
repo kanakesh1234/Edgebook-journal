@@ -76,8 +76,11 @@ export function isJournalReplay(s: { config?: { replayTrade?: unknown; journalRe
 /** Replay ids that were discarded in this tab — a late auto-save must never bring them back. */
 const discarded = new Set<string>();
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -85,9 +88,23 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedDbPromise = null;
+      reject(req.error);
+    };
   });
+  return cachedDbPromise;
 }
 
 function idbPut(session: PersistedSession): Promise<void> {
@@ -272,61 +289,77 @@ function schedulePush() {
   pushTimer = setTimeout(() => { pushTimer = null; void flushBacktestsToCloud(); }, PUSH_DELAY_MS);
 }
 
+const CLOUD_SYNC_COOLDOWN_MS = 15_000;
+let cloudSyncInFlight: Promise<boolean> | null = null;
+let lastCloudSyncAt = 0;
+
 /**
  * Pull Drive's copy and merge it into IndexedDB (newest `updatedAt` wins, Drive deletions are honoured),
  * then upload anything that only exists locally (this is how sessions made before this fix reach Drive).
+ * Deduplicates overlapping calls and throttles bursts so focus/tab events never jam clicks.
  * Resolves true when the local list changed.
  */
-export async function syncBacktestsWithCloud(): Promise<boolean> {
-  if (typeof window === 'undefined') return false;
-  try {
-    const res = await cloudFetch();
-    if (!res.ok) return false; // 401 (guest) / 5xx — local only
-    const data = (await res.json()) as { sessions?: PersistedSession[]; deleted?: Record<string, number> };
-    const cloud = (data.sessions ?? []).filter((s) => s && s.id && s.config && !isJournalReplay(s));
-    const tomb = data.deleted ?? {};
-    const pendingDeletes = readSet(DELETE_KEY);
-    const dirty = readSet(DIRTY_KEY);
-
-    const local = await idbAll();
-    const localById = new Map(local.map((s) => [s.id, s]));
-    let changed = false;
-
-    // Drive → local
-    for (const c of cloud) {
-      if (pendingDeletes.has(c.id)) continue; // we are deleting it; don't resurrect
-      const l = localById.get(c.id);
-      if (!l || (c.updatedAt ?? 0) > (l.updatedAt ?? 0)) {
-        await idbPut(c);
-        dirty.delete(c.id);
-        changed = true;
-      }
-    }
-    // Deleted on another device
-    for (const [id, ts] of Object.entries(tomb)) {
-      const l = localById.get(id);
-      if (l && !dirty.has(id) && (l.updatedAt ?? 0) <= ts + 60_000) { await idbDelete(id); changed = true; }
-    }
-    // Strip any legacy journal replays that ever reached Drive before journalReplay flag existed
-    for (const s of data.sessions ?? []) {
-      if (s?.id && isJournalReplay(s)) pendingDeletes.add(s.id);
-    }
-    // local → Drive (never-uploaded sessions, or newer local edits)
-    const cloudById = new Map(cloud.map((s) => [s.id, s]));
-    for (const l of local) {
-      if (isJournalReplay(l)) { void idbDelete(l.id).catch(() => undefined); continue; }
-      if (pendingDeletes.has(l.id) || (tomb[l.id] != null && (tomb[l.id] ?? 0) + 60_000 >= (l.updatedAt ?? 0))) continue;
-      const c = cloudById.get(l.id);
-      if (!c || (l.updatedAt ?? 0) > (c.updatedAt ?? 0)) dirty.add(l.id);
-    }
-    writeSet(DIRTY_KEY, dirty);
-    writeSet(DELETE_KEY, pendingDeletes);
-    if (dirty.size || pendingDeletes.size) await flushBacktestsToCloud();
-    return changed;
-  } catch {
-    return false;
+export function syncBacktestsWithCloud(opts?: { force?: boolean }): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (cloudSyncInFlight) return cloudSyncInFlight;
+  if (!opts?.force && lastCloudSyncAt > 0 && Date.now() - lastCloudSyncAt < CLOUD_SYNC_COOLDOWN_MS) {
+    return Promise.resolve(false);
   }
+  cloudSyncInFlight = (async () => {
+    try {
+      const res = await cloudFetch();
+      if (!res.ok) return false; // 401 (guest) / 5xx — local only
+      lastCloudSyncAt = Date.now();
+      const data = (await res.json()) as { sessions?: PersistedSession[]; deleted?: Record<string, number> };
+      const cloud = (data.sessions ?? []).filter((s) => s && s.id && s.config && !isJournalReplay(s));
+      const tomb = data.deleted ?? {};
+      const pendingDeletes = readSet(DELETE_KEY);
+      const dirty = readSet(DIRTY_KEY);
+
+      const local = await idbAll();
+      const localById = new Map(local.map((s) => [s.id, s]));
+      let changed = false;
+
+      // Drive → local
+      for (const c of cloud) {
+        if (pendingDeletes.has(c.id)) continue; // we are deleting it; don't resurrect
+        const l = localById.get(c.id);
+        if (!l || (c.updatedAt ?? 0) > (l.updatedAt ?? 0)) {
+          await idbPut(c);
+          dirty.delete(c.id);
+          changed = true;
+        }
+      }
+      // Deleted on another device
+      for (const [id, ts] of Object.entries(tomb)) {
+        const l = localById.get(id);
+        if (l && !dirty.has(id) && (l.updatedAt ?? 0) <= ts + 60_000) { await idbDelete(id); changed = true; }
+      }
+      // Strip any legacy journal replays that ever reached Drive before journalReplay flag existed
+      for (const s of data.sessions ?? []) {
+        if (s?.id && isJournalReplay(s)) pendingDeletes.add(s.id);
+      }
+      // local → Drive (never-uploaded sessions, or newer local edits)
+      const cloudById = new Map(cloud.map((s) => [s.id, s]));
+      for (const l of local) {
+        if (isJournalReplay(l)) { void idbDelete(l.id).catch(() => undefined); continue; }
+        if (pendingDeletes.has(l.id) || (tomb[l.id] != null && (tomb[l.id] ?? 0) + 60_000 >= (l.updatedAt ?? 0))) continue;
+        const c = cloudById.get(l.id);
+        if (!c || (l.updatedAt ?? 0) > (c.updatedAt ?? 0)) dirty.add(l.id);
+      }
+      writeSet(DIRTY_KEY, dirty);
+      writeSet(DELETE_KEY, pendingDeletes);
+      if (dirty.size || pendingDeletes.size) void flushBacktestsToCloud();
+      return changed;
+    } catch {
+      return false;
+    } finally {
+      cloudSyncInFlight = null;
+    }
+  })();
+  return cloudSyncInFlight;
 }
+
 
 /** Fetch ONE session from Drive (another device opened a link to a session this browser hasn't synced yet). */
 async function fetchSessionFromCloud(id: string): Promise<PersistedSession | null> {

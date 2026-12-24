@@ -277,6 +277,7 @@ function SessionStatTile({
   sub,
   valueTone = "neutral",
   onClick,
+  href,
   className,
 }: {
   icon: ReactNode;
@@ -286,19 +287,16 @@ function SessionStatTile({
   sub?: string;
   valueTone?: "neutral" | "gold" | "good" | "bad";
   onClick?: () => void;
+  href?: string;
   className?: string;
 }) {
-  const Tag = onClick ? "button" : "div";
-  return (
-    <Tag
-      type={onClick ? "button" : undefined}
-      onClick={onClick}
-      className={cn(
-        "flex h-full flex-col rounded-[20px] border border-line bg-[var(--card-bg)] p-4 text-left shadow-[var(--shadow-rest)] backdrop-blur-xl transition-[transform,border-color,box-shadow] duration-[180ms] hover:-translate-y-0.5 hover:border-gold hover:shadow-[var(--card-shadow-hover)]",
-        onClick && "cursor-pointer",
-        className,
-      )}
-    >
+  const tileClass = cn(
+    "flex h-full flex-col rounded-[20px] border border-line bg-[var(--card-bg)] p-4 text-left shadow-[var(--shadow-rest)] backdrop-blur-xl transition-[transform,border-color,box-shadow] duration-[180ms] hover:-translate-y-0.5 hover:border-gold hover:shadow-[var(--card-shadow-hover)]",
+    (onClick || href) && "cursor-pointer",
+    className,
+  );
+  const inner = (
+    <>
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10.5px] font-medium uppercase tracking-[0.07em] text-faint">
           {label}
@@ -324,6 +322,19 @@ function SessionStatTile({
         </p>
         {sub && <p className="mt-0.5 text-[11px] text-muted tabular-nums">{sub}</p>}
       </div>
+    </>
+  );
+  if (href) {
+    return (
+      <Link href={href} prefetch className={tileClass}>
+        {inner}
+      </Link>
+    );
+  }
+  const Tag = onClick ? "button" : "div";
+  return (
+    <Tag type={onClick ? "button" : undefined} onClick={onClick} className={tileClass}>
+      {inner}
     </Tag>
   );
 }
@@ -378,10 +389,10 @@ function RuleStatusTile({
 
 function SlimTradesList({
   trades,
-  onInspectCharts,
+  chartsHref,
 }: {
   trades: SimTrade[];
-  onInspectCharts: () => void;
+  chartsHref: string;
 }) {
   const [showAll, setShowAll] = useState(false);
   const reversed = useMemo(() => [...trades].reverse(), [trades]);
@@ -398,13 +409,13 @@ function SlimTradesList({
             <div className="flex items-center gap-3">
               <span>{trades.length}</span>
               {trades.length > 0 && (
-                <button
-                  type="button"
-                  onClick={onInspectCharts}
+                <Link
+                  href={chartsHref}
+                  prefetch
                   className="text-[12px] font-medium text-gold hover:underline"
                 >
                   Charts
-                </button>
+                </Link>
               )}
             </div>
           }
@@ -508,11 +519,24 @@ function BacktestDetailInner() {
     });
   }, [rawSettings, allLiveEntries]);
 
+  const alreadyLoaded = Boolean(
+    sessionId &&
+      useBacktest.getState().sessionId === sessionId &&
+      useBacktest.getState().config,
+  );
   const [propTab, setPropTab] = useState<PropRailTab | null>(null);
   const [promoting, setPromoting] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!alreadyLoaded);
   const [notFound, setNotFound] = useState(false);
   const [simRequests, setSimRequests] = useState<SessionPayoutRequest[]>([]);
+
+  // Pre-warm charts and payout routes for this session so action clicks respond immediately.
+  useEffect(() => {
+    if (!sessionId) return;
+    const enc = encodeURIComponent(sessionId);
+    router.prefetch(`/backtesting/session?id=${enc}`);
+    router.prefetch(`/backtesting/payout?id=${enc}`);
+  }, [router, sessionId]);
 
   useEffect(() => {
     if (!sessionId) {
@@ -521,16 +545,19 @@ function BacktestDetailInner() {
       return;
     }
     let alive = true;
-    setLoading(true);
+    const isReady = () => {
+      const st = useBacktest.getState();
+      return st.sessionId === sessionId && Boolean(st.config);
+    };
+    if (!isReady()) setLoading(true);
     setNotFound(false);
     setPropTab(null);
     void (async () => {
-      if (useBacktest.getState().sessionId !== sessionId) {
+      if (!isReady()) {
         await loadSession(sessionId);
       }
       if (!alive) return;
-      const loaded =
-        useBacktest.getState().sessionId === sessionId && Boolean(useBacktest.getState().config);
+      const loaded = isReady();
       setNotFound(!loaded);
       setLoading(false);
     })();
@@ -749,7 +776,8 @@ function BacktestDetailInner() {
     .join(" · ");
 
   const instruments = config.instruments?.length ? config.instruments : [config.instrumentSymbol];
-  const openCharts = () => router.push(`/backtesting/session?id=${storeSessionId}`);
+  const chartsHref = `/backtesting/session?id=${encodeURIComponent(storeSessionId)}`;
+  const payoutHref = `/backtesting/payout?id=${encodeURIComponent(storeSessionId)}`;
   const scrollToTrades = () => {
     const el = document.getElementById("session-trades");
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -873,13 +901,13 @@ function BacktestDetailInner() {
               >
                 Review trades
               </button>
-              <button
-                type="button"
-                onClick={openCharts}
+              <Link
+                href={chartsHref}
+                prefetch
                 className={cn(btn, "h-10 rounded-full px-4 hover:border-gold")}
               >
                 Charts
-              </button>
+              </Link>
             </div>
           </div>
         </section>
@@ -902,13 +930,13 @@ function BacktestDetailInner() {
               </div>
 
               <div className="mt-5 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={openCharts}
+                <Link
+                  href={chartsHref}
+                  prefetch
                   className={cn(btnPrimary, "h-10 rounded-full px-5")}
                 >
                   {isFunded ? "Open Funded Charts" : "Open Charts"}
-                </button>
+                </Link>
 
                 {isPassed && (
                   <button
@@ -929,24 +957,23 @@ function BacktestDetailInner() {
                   </button>
                 )}
 
-                {isProp && isFunded && (
+                {isProp && isFunded && (canRequestPayout ? (
+                  <Link
+                    href={payoutHref}
+                    prefetch
+                    className={cn(btn, "h-10 rounded-full border-gold/40 px-5 text-gold hover:border-gold")}
+                  >
+                    Request Payout
+                  </Link>
+                ) : (
                   <button
                     type="button"
-                    disabled={!canRequestPayout}
-                    onClick={() =>
-                      router.push(`/backtesting/payout?id=${encodeURIComponent(storeSessionId)}`)
-                    }
-                    className={cn(
-                      btn,
-                      "h-10 rounded-full px-5",
-                      canRequestPayout
-                        ? "border-gold/40 text-gold hover:border-gold"
-                        : "cursor-not-allowed opacity-55",
-                    )}
+                    disabled
+                    className={cn(btn, "h-10 cursor-not-allowed rounded-full px-5 opacity-55")}
                   >
                     Request Payout
                   </button>
-                )}
+                ))}
               </div>
             </div>
 
@@ -1006,11 +1033,7 @@ function BacktestDetailInner() {
           value={formatMoney(withdrawable)}
           valueTone={withdrawable > 0 ? "gold" : "neutral"}
           className="col-span-2 sm:col-span-1"
-          onClick={
-            canRequestPayout
-              ? () => router.push(`/backtesting/payout?id=${encodeURIComponent(storeSessionId)}`)
-              : undefined
-          }
+          href={canRequestPayout ? payoutHref : undefined}
         />
       </div>
 
@@ -1109,7 +1132,7 @@ function BacktestDetailInner() {
       )}
 
       {/* 5. TRADES AS SLIM ROWS WITH DIRECTION ARROWS */}
-      <SlimTradesList trades={activeTrades} onInspectCharts={openCharts} />
+      <SlimTradesList trades={activeTrades} chartsHref={chartsHref} />
     </div>
   );
 }

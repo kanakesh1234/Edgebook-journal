@@ -126,6 +126,17 @@ export function FundedPayoutPanel({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [simRequests, setSimRequests] = useState<SessionPayoutRequest[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const hasActiveRequest = useMemo(
+    () => simRequests.some((r) => r.outcome === "active"),
+    [simRequests],
+  );
+
+  // Pre-warm payout flow route so Request payout responds immediately.
+  useEffect(() => {
+    if (sessionId) {
+      router.prefetch(`/backtesting/payout?id=${encodeURIComponent(sessionId)}`);
+    }
+  }, [router, sessionId]);
 
   useEffect(() => {
     const sync = () => {
@@ -147,13 +158,28 @@ export function FundedPayoutPanel({
     sync();
     window.addEventListener("focus", sync);
     window.addEventListener("storage", sync);
-    const id = window.setInterval(sync, 1000);
     return () => {
       window.removeEventListener("focus", sync);
       window.removeEventListener("storage", sync);
-      window.clearInterval(id);
     };
   }, [sessionId, fundedStage?.payoutRequests, syncPayoutRequests]);
+
+  // Only tick every 1s when there is an active in-flight payout request.
+  useEffect(() => {
+    if (!hasActiveRequest) return;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      const merged = loadSessionRequests(sessionId, fundedStage?.payoutRequests);
+      const { requests: advanced, changed } = advanceAllRequestsByTimestamp(merged, now);
+      if (changed) {
+        saveSessionRequestsBulk(sessionId, advanced);
+        void syncPayoutRequests(advanced);
+      }
+      setSimRequests(advanced);
+      setNowMs(now);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [hasActiveRequest, sessionId, fundedStage?.payoutRequests, syncPayoutRequests]);
 
   const firmSimConfig = useMemo(
     () => getFirmPayoutConfig(propRules?.firmId),
@@ -356,22 +382,24 @@ export function FundedPayoutPanel({
 
           <div className="mt-7 flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-2">
-              <motion.button
-                type="button"
-                disabled={!eligible}
-                whileHover={eligible ? { scale: 1.015 } : undefined}
-                whileTap={eligible ? { scale: 0.98 } : undefined}
-                onClick={() => router.push(`/backtesting/payout?id=${encodeURIComponent(sessionId)}`)}
-                className={cn(
-                  "inline-flex h-11 items-center gap-2 rounded-full px-6 text-[13.5px] font-semibold transition",
-                  eligible
-                    ? "bg-gold text-[#111] shadow-[0_8px_24px_rgba(226,184,102,0.28)] hover:brightness-105"
-                    : "cursor-not-allowed border border-line bg-[var(--inset-bg)] text-muted dark:border-white/[0.08] dark:bg-white/[0.05] dark:text-faint",
-                )}
-              >
-                {!eligible && <LockIcon className="h-3.5 w-3.5" />}
-                Request payout
-              </motion.button>
+              {eligible ? (
+                <Link
+                  href={`/backtesting/payout?id=${encodeURIComponent(sessionId)}`}
+                  prefetch
+                  className="inline-flex h-11 items-center gap-2 rounded-full bg-gold px-6 text-[13.5px] font-semibold text-[#111] shadow-[0_8px_24px_rgba(226,184,102,0.28)] transition hover:brightness-105 active:scale-[0.98]"
+                >
+                  Request payout
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  className="inline-flex h-11 cursor-not-allowed items-center gap-2 rounded-full border border-line bg-[var(--inset-bg)] px-6 text-[13.5px] font-semibold text-muted dark:border-white/[0.08] dark:bg-white/[0.05] dark:text-faint"
+                >
+                  <LockIcon className="h-3.5 w-3.5" />
+                  Request payout
+                </button>
+              )}
               {!eligible && (
                 <p className="text-[12.5px] text-[var(--tone-rose)]">{lockReason}</p>
               )}
@@ -471,22 +499,24 @@ export function FundedPayoutPanel({
         {/* Single primary Request payout button + History link */}
         <div className="mt-7 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-2">
-            <motion.button
-              type="button"
-              disabled={!eligible}
-              whileHover={eligible ? { scale: 1.015 } : undefined}
-              whileTap={eligible ? { scale: 0.98 } : undefined}
-              onClick={() => router.push(`/backtesting/payout?id=${encodeURIComponent(sessionId)}`)}
-              className={cn(
-                "inline-flex h-11 items-center gap-2 rounded-full px-6 text-[13.5px] font-semibold transition",
-                eligible
-                  ? "bg-gold text-[#111] shadow-[0_8px_24px_rgba(226,184,102,0.28)] hover:brightness-105"
-                  : "cursor-not-allowed border border-line bg-[var(--inset-bg)] text-muted dark:border-white/[0.08] dark:bg-white/[0.05] dark:text-faint",
-              )}
-            >
-              {!eligible && <LockIcon className="h-3.5 w-3.5" />}
-              Request payout
-            </motion.button>
+            {eligible ? (
+              <Link
+                href={`/backtesting/payout?id=${encodeURIComponent(sessionId)}`}
+                prefetch
+                className="inline-flex h-11 items-center gap-2 rounded-full bg-gold px-6 text-[13.5px] font-semibold text-[#111] shadow-[0_8px_24px_rgba(226,184,102,0.28)] transition hover:brightness-105 active:scale-[0.98]"
+              >
+                Request payout
+              </Link>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="inline-flex h-11 cursor-not-allowed items-center gap-2 rounded-full border border-line bg-[var(--inset-bg)] px-6 text-[13.5px] font-semibold text-muted dark:border-white/[0.08] dark:bg-white/[0.05] dark:text-faint"
+              >
+                <LockIcon className="h-3.5 w-3.5" />
+                Request payout
+              </button>
+            )}
             {!eligible && (
               <p className="text-[12.5px] text-[var(--tone-rose)]">{lockReason}</p>
             )}

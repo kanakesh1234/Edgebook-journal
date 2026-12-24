@@ -4,6 +4,7 @@
 /* ------------------------------------------------------------------ */
 
 import { AccountTracker } from "./engine/account-tracker";
+import { isSessionFailed } from "./engine/breach";
 import type { SimTrade } from "./engine/order-engine";
 import type { PersistedSession } from "./persistence";
 import { buildBacktestPlans, propMarketForInstruments, propRulesFromPreset } from "./prop-challenge";
@@ -1282,6 +1283,125 @@ export function computeMonthlyBacktestCadence(
     bestMonth,
     lastMonth,
     months,
+  };
+}
+
+/* ================================================================== */
+/*  Tightest Days & Account Failure Breakdown (Prop Insights Parity)  */
+/* ================================================================== */
+
+export interface BacktestTightestDay {
+  date: string;
+  pnl: number;
+  trades: number;
+  sessionId: string;
+  sessionName: string;
+}
+
+export function computeBacktestTightestDays(
+  sessions: PersistedSession[],
+  limit = 4,
+): BacktestTightestDay[] {
+  const byDay = new Map<
+    string,
+    {
+      date: string;
+      pnl: number;
+      trades: number;
+      perSessionPnl: Map<string, { pnl: number; name: string }>;
+    }
+  >();
+  const seenIds = new Set<string>();
+
+  for (const s of sessions) {
+    if (!s.trades?.length) continue;
+    const sName = s.config?.sessionName || "Untitled Session";
+    for (const t of s.trades) {
+      const key = `${s.id}::${t.id || t.orderId}`;
+      if (seenIds.has(key)) continue;
+      seenIds.add(key);
+      const ts = t.exitTime || t.entryTime || 0;
+      if (ts <= 0) continue;
+      const { year, month, day } = nyDateParts(ts);
+      const date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      let bucket = byDay.get(date);
+      if (!bucket) {
+        bucket = { date, pnl: 0, trades: 0, perSessionPnl: new Map() };
+        byDay.set(date, bucket);
+      }
+      bucket.pnl += t.netPnl;
+      bucket.trades += 1;
+      const prev = bucket.perSessionPnl.get(s.id) ?? { pnl: 0, name: sName };
+      prev.pnl += t.netPnl;
+      bucket.perSessionPnl.set(s.id, prev);
+    }
+  }
+
+  return [...byDay.values()]
+    .map((b) => {
+      let worstSessionId = "";
+      let worstSessionName = "Session";
+      let worstPnl = Infinity;
+      for (const [sid, info] of b.perSessionPnl.entries()) {
+        if (info.pnl < worstPnl) {
+          worstPnl = info.pnl;
+          worstSessionId = sid;
+          worstSessionName = info.name;
+        }
+      }
+      return {
+        date: b.date,
+        pnl: Math.round(b.pnl * 100) / 100,
+        trades: b.trades,
+        sessionId: worstSessionId,
+        sessionName: worstSessionName,
+      };
+    })
+    .sort((a, b) => a.pnl - b.pnl || a.date.localeCompare(b.date))
+    .slice(0, limit);
+}
+
+export interface BacktestFailureBreakdown {
+  total: number;
+  rows: Array<{
+    label: string;
+    count: number;
+    tone: "loss" | "gold" | "neutral";
+  }>;
+}
+
+export function computeBacktestFailureBreakdown(
+  sessions: PersistedSession[],
+): BacktestFailureBreakdown {
+  const failed = sessions.filter((s) => isSessionFailed(s.status, s.accountState));
+  const counts = { drawdown: 0, dailyLoss: 0, other: 0 };
+
+  for (const s of failed) {
+    const info = s.accountState?.breachInfo;
+    const kind = info?.kind;
+    const text = `${info?.rule ?? ""} ${info?.reason ?? ""}`.toLowerCase();
+    if (kind === "daily_loss" || text.includes("daily loss") || text.includes("dll")) {
+      counts.dailyLoss += 1;
+    } else if (
+      kind === "max_drawdown" ||
+      text.includes("drawdown") ||
+      text.includes("floor") ||
+      text.includes("mll") ||
+      (s.accountState?.drawdownRemaining != null && s.accountState.drawdownRemaining <= 0)
+    ) {
+      counts.drawdown += 1;
+    } else {
+      counts.other += 1;
+    }
+  }
+
+  return {
+    total: failed.length,
+    rows: [
+      { label: "Trailing / max drawdown", count: counts.drawdown, tone: "loss" },
+      { label: "Daily loss limit", count: counts.dailyLoss, tone: "gold" },
+      { label: "Manual / other", count: counts.other, tone: "neutral" },
+    ],
   };
 }
 

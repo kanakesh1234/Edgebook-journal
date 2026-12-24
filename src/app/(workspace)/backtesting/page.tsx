@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { useBacktest } from "@/lib/backtesting/store";
 import {
@@ -66,6 +67,7 @@ export default function BacktestingPage() {
 }
 
 function BacktestingWorkspace() {
+  const router = useRouter();
   const lab = useLab();
   const reduce = useReducedMotion();
   const setups = useApp((s) => s.settings.playbook ?? []);
@@ -77,28 +79,43 @@ function BacktestingWorkspace() {
   const [fullSessions, setFullSessions] = useState<PersistedSession[]>([]);
   const [syncError, setSyncError] = useState<BacktestSyncError | null>(null);
   const [retryingSync, setRetryingSync] = useState(false);
+  const lastFocusRefreshRef = useRef(0);
 
   useEffect(() => {
     setTabState(parseBtTabParam());
   }, []);
 
+  // Pre-warm backtesting sub-routes so clicking a session, charts, or payout navigates immediately.
+  useEffect(() => {
+    router.prefetch("/backtesting/detail");
+    router.prefetch("/backtesting/session");
+    router.prefetch("/backtesting/payout");
+    router.prefetch("/backtesting/create");
+  }, [router]);
+
   useEffect(() => subscribeBacktestSyncError(setSyncError), []);
+
+  const needsFullSessions = tab === "insights" || tab === "payouts";
 
   const reloadFullSessions = useCallback(async () => {
     await loadSessionList();
-    try {
-      const raw = await listBacktestSessions();
-      setFullSessions(raw);
-    } catch {
-      // ignore IndexedDB read error
+    if (needsFullSessions) {
+      try {
+        const raw = await listBacktestSessions();
+        setFullSessions(raw);
+      } catch {
+        // ignore IndexedDB read error
+      }
     }
-  }, [loadSessionList]);
+  }, [loadSessionList, needsFullSessions]);
 
   const setTab = useCallback(
     (next: BacktestingTab) => {
       haptic.selection();
       setTabState(next);
-      void reloadFullSessions();
+      if (next === "insights" || next === "payouts") {
+        void listBacktestSessions().then(setFullSessions).catch(() => undefined);
+      }
       if (typeof window !== "undefined") {
         const url = new URL(window.location.href);
         if (next === "sessions") url.searchParams.delete("tab");
@@ -106,33 +123,40 @@ function BacktestingWorkspace() {
         window.history.replaceState({}, "", url.toString());
       }
     },
-    [reloadFullSessions],
+    [],
   );
 
   useEffect(() => {
-    void reloadFullSessions();
-  }, [reloadFullSessions]);
+    void loadSessionList();
+  }, [loadSessionList]);
 
   useEffect(() => {
-    const onRefresh = () => {
+    const onExplicitRefresh = () => {
+      void reloadFullSessions();
+    };
+    const onThrottledRefresh = () => {
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < 5_000) return;
+      lastFocusRefreshRef.current = now;
       void reloadFullSessions();
     };
     const onVis = () => {
-      if (document.visibilityState === "visible") void reloadFullSessions();
+      if (document.visibilityState === "visible") onThrottledRefresh();
     };
-    window.addEventListener("focus", onRefresh);
-    window.addEventListener("storage", onRefresh);
-    window.addEventListener("edgebook:backtest-updated", onRefresh);
+    window.addEventListener("focus", onThrottledRefresh);
+    window.addEventListener("storage", onExplicitRefresh);
+    window.addEventListener("edgebook:backtest-updated", onExplicitRefresh);
     document.addEventListener("visibilitychange", onVis);
     return () => {
-      window.removeEventListener("focus", onRefresh);
-      window.removeEventListener("storage", onRefresh);
-      window.removeEventListener("edgebook:backtest-updated", onRefresh);
+      window.removeEventListener("focus", onThrottledRefresh);
+      window.removeEventListener("storage", onExplicitRefresh);
+      window.removeEventListener("edgebook:backtest-updated", onExplicitRefresh);
       document.removeEventListener("visibilitychange", onVis);
     };
   }, [reloadFullSessions]);
 
   useEffect(() => {
+    if (!needsFullSessions) return;
     let alive = true;
     void listBacktestSessions()
       .then((raw) => {
@@ -142,7 +166,7 @@ function BacktestingWorkspace() {
     return () => {
       alive = false;
     };
-  }, [sessions]);
+  }, [sessions, needsFullSessions]);
 
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<BtSort>("recent");

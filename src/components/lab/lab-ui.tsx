@@ -208,7 +208,10 @@ export function MenuItem({
       type="button"
       role={radio ? "menuitemradio" : "menuitem"}
       aria-checked={radio ? checked : undefined}
-      onClick={onClick}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
       className={cn(
         "flex h-9 w-full items-center gap-2 rounded-[8px] pl-1.5 pr-2.5 text-left text-[14px] outline-none transition-colors",
         "hover:bg-ink/[0.07] focus-visible:bg-ink/[0.07] active:bg-ink/[0.11]",
@@ -233,7 +236,7 @@ export type KebabItem = { label: string; onClick: () => void; danger?: boolean; 
 
 export function KebabMenu({ label, items, className }: { label: string; items: KebabItem[]; className?: string }) {
   return (
-    <div className={className}>
+    <div className={className} onPointerDown={(e) => e.stopPropagation()}>
       <Popover
         width={208}
         trigger={({ toggle, open }) => (
@@ -243,7 +246,10 @@ export function KebabMenu({ label, items, className }: { label: string; items: K
             title={label}
             aria-haspopup="menu"
             aria-expanded={open}
-            onClick={toggle}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggle();
+            }}
             className={cn(
               "grid h-11 w-11 place-items-center rounded-full text-faint outline-none transition-[background-color,color,transform] duration-150 sm:h-9 sm:w-9",
               "hover:bg-ink/[0.06] hover:text-ink active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-gold-strong/50",

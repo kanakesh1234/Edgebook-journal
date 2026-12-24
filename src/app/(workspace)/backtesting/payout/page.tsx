@@ -113,7 +113,12 @@ function PayoutPageInner() {
   const loadSession = useBacktest((s) => s.loadSession);
   const syncPayoutRequests = useBacktest((s) => s.syncPayoutRequests);
 
-  const [loading, setLoading] = useState(true);
+  const alreadyLoaded = Boolean(
+    sessionId &&
+      useBacktest.getState().sessionId === sessionId &&
+      useBacktest.getState().config,
+  );
+  const [loading, setLoading] = useState(!alreadyLoaded);
   const [notFound, setNotFound] = useState(false);
 
   const [stepIdx, setStepIdx] = useState(0);
@@ -164,11 +169,15 @@ function PayoutPageInner() {
       return;
     }
     let alive = true;
-    setLoading(true);
+    const isReady = () => {
+      const st = useBacktest.getState();
+      return st.sessionId === sessionId && Boolean(st.config);
+    };
+    if (!isReady()) setLoading(true);
     setNotFound(false);
     queryInitDoneRef.current = false;
     void (async () => {
-      if (useBacktest.getState().sessionId !== sessionId) {
+      if (!isReady()) {
         await loadSession(sessionId);
       }
       if (!alive) return;
@@ -192,11 +201,17 @@ function PayoutPageInner() {
     };
   }, [sessionId, loadSession, syncPayoutRequests]);
 
-  // Tick every 1s to drive countdown display and timestamp-based stage advancement
+  const hasActiveRequest = useMemo(
+    () => requests.some((r) => r.outcome === "active"),
+    [requests],
+  );
+
+  // Only tick every 1s when an active payout countdown is running.
   useEffect(() => {
+    if (!hasActiveRequest) return;
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [hasActiveRequest]);
 
   // Re-sync from storage on window focus or cross-tab storage event
   useEffect(() => {
