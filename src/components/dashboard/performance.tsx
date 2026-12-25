@@ -20,16 +20,17 @@ import { useUi } from "@/lib/ui-store";
 import { cn } from "@/lib/utils";
 import { EASE } from "@/components/landing/reveal";
 import { EquityCurve, type CurvePoint, type CurveTone } from "@/components/charts/equity-curve";
-import { Segmented } from "@/components/journal/flow-ui";
 import { EdgeScoreMiniPill } from "@/components/analytics/edge-score-card";
+import { haptic } from "@/lib/haptics";
 
-type RangeId = "1w" | "1m" | "3m" | "all";
+type RangeId = "1w" | "1m" | "all";
 const RANGES: { id: RangeId; label: string; days: number | null; phrase: string }[] = [
   { id: "1w", label: "1W", days: 7, phrase: "past week" },
   { id: "1m", label: "1M", days: 30, phrase: "past month" },
-  { id: "3m", label: "3M", days: 90, phrase: "past 3 months" },
   { id: "all", label: "All", days: null, phrase: "since start" },
 ];
+
+const RAIL_EASE = [0.32, 0.72, 0, 1] as const;
 
 export function Performance({
   stats,
@@ -165,14 +166,44 @@ export function Performance({
                 </Link>
               )}
               {available.length > 1 && (
-                <Segmented
-                  compact
-                  label="Period"
-                  layoutId="perf-range"
-                  value={activeId}
-                  options={available.map((r) => ({ id: r.id, label: r.label }))}
-                  onChange={(id) => setRange(id)}
-                />
+                <div
+                  role="tablist"
+                  aria-label="Equity curve timeframe"
+                  className={cn(
+                    "inline-flex items-center rounded-full border p-1 backdrop-blur-md transition-all duration-200",
+                    "border-line bg-canvas/80 hover:border-amber-600/75 hover:shadow-[0_0_12px_-3px_rgba(183,142,62,0.3)] dark:hover:border-gold/75 dark:hover:shadow-[0_0_14px_-3px_rgba(216,179,106,0.28)]",
+                    "in-[[data-theme='light']]:border-[#e4ddd0] in-[[data-theme='light']]:bg-[#f3ede2]",
+                  )}
+                >
+                  {available.map((r) => {
+                    const selected = activeId === r.id;
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => {
+                          haptic.selection();
+                          setRange(r.id);
+                        }}
+                        className={cn(
+                          "relative flex h-8 items-center justify-center rounded-full px-3.5 text-[12px] font-semibold tracking-[-0.01em] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60 sm:h-7 sm:px-3",
+                          selected ? "text-[#14120e]" : "text-muted hover:text-ink",
+                        )}
+                      >
+                        {selected && (
+                          <motion.span
+                            layoutId="perf-range-rail"
+                            transition={{ duration: 0.24, ease: RAIL_EASE }}
+                            className="absolute inset-0 rounded-full bg-gold shadow-[0_2px_10px_-2px_rgba(216,179,106,0.52)]"
+                          />
+                        )}
+                        <span className="relative z-10">{r.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
           )}
