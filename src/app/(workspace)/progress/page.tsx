@@ -119,6 +119,8 @@ export default function ProgressPage() {
         "",
         `${window.location.pathname}${qs ? `?${qs}` : ""}`,
       );
+      window.scrollTo({ top: 0, behavior: "auto" });
+      document.querySelector("main")?.scrollTo({ top: 0, behavior: "auto" });
     }
   }, []);
 

@@ -1597,7 +1597,7 @@ function PropLiveAnalytics({
       {activeEval && (
         <motion.div {...enterMotion(0)}>
           <InsightHeroCard>
-            <div className="flex flex-wrap items-start justify-between gap-5">
+            <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-start">
               <div className="min-w-0 flex-1">
                 <InsightHeroBadge
                   icon={<Trophy className="h-3.5 w-3.5 text-[var(--tone-amber)]" />}
@@ -1649,7 +1649,7 @@ function PropLiveAnalytics({
               </div>
 
               {/* Compact 4-tile KPI Cluster with hover popovers */}
-              <div className="grid shrink-0 grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="grid w-full shrink-0 grid-cols-2 gap-2.5 sm:grid-cols-4 lg:w-auto lg:min-w-[440px]">
                 <InsightHeroStatBox
                   tabIndex={0}
                   role="button"

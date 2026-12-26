@@ -104,7 +104,7 @@ export default function PaperPanel() {
           compactDock ? (open ? " is-mobile-open" : " is-mobile-hidden") : ""
         }`}
       >
-        <div className={`tv-paper-bar${propMeta ? " is-prop-bar" : ""}`}>
+        <div className={`tv-paper-bar${propMeta ? " is-prop-bar" : ""}${compactDock ? " is-mobile-bar" : ""}`}>
           {compactDock && (
             <div
               aria-hidden="true"
@@ -119,6 +119,7 @@ export default function PaperPanel() {
             />
           )}
 
+          <div className={compactDock ? "tv-paper-mobile-head" : "contents"}>
           {!propMeta ? (
             /* Standard Real replay ("Paper Trading") */
             <button
@@ -168,12 +169,13 @@ export default function PaperPanel() {
             <button
               type="button"
               className="tv-linkbtn"
-              style={{ marginLeft: "auto", marginRight: 8, minHeight: 36, padding: "0 10px" }}
+              style={{ marginLeft: "auto", marginRight: 4, minHeight: 36, padding: "0 10px", flexShrink: 0 }}
               onClick={() => setOpen(false)}
             >
               Done
             </button>
           )}
+          </div>
 
           {account && !propMeta && (
             <div className="tv-paper-stats">

@@ -1503,7 +1503,7 @@ export function OverviewView({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <span className="disc-caps block truncate text-[10.5px] font-medium leading-tight text-faint">
+                        <span className="disc-caps block text-[10px] font-medium leading-snug text-faint sm:text-[10.5px]">
                           {metric.label}
                         </span>
                         {isWeakest && (
@@ -1512,7 +1512,7 @@ export function OverviewView({
                           </InsightChip>
                         )}
                       </div>
-                      <InsightIconCircle tone={tone} size="sm">
+                      <InsightIconCircle tone={tone} size="sm" className="shrink-0">
                         {icon}
                       </InsightIconCircle>
                     </div>

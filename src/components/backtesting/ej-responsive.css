@@ -284,6 +284,46 @@
     box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.65) !important;
     animation: ej-sheet-in 240ms var(--ej-spring);
   }
+  .tv-paper-bar.is-mobile-bar {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    height: auto !important;
+    gap: 6px !important;
+    padding: 6px 12px 8px !important;
+  }
+  .tv-paper-mobile-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .tv-paper-mobile-head .tv-prop-identity,
+  .tv-paper-mobile-head .tv-paper-title {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    padding-left: 4px;
+    padding-right: 6px;
+  }
+  .tv-paper-mobile-head .tv-prop-firm-name {
+    flex-shrink: 0;
+  }
+  .tv-paper-mobile-head .tv-prop-firm-plan {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tv-paper-mobile-head .ej-chev {
+    flex-shrink: 0;
+  }
+  .tv-paper-bar.is-mobile-bar .tv-prop-stats-scroll,
+  .tv-paper-bar.is-mobile-bar .tv-paper-stats {
+    width: 100%;
+    margin-left: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
 
   /* Order Ticket rises above dock & sheets */
   .tv-ticket {

@@ -1316,10 +1316,10 @@ export function FirmEdgeView({ entriesOverride }: { entriesOverride?: JournalEnt
                   : { layout: { type: "spring", stiffness: 420, damping: 34 }, duration: 0.16 }
               }
               onClick={(e) => toggleTapPopover(item, e)}
-              className="group flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-[16px] border border-line bg-[var(--card-bg)] px-4 py-3 shadow-[var(--shadow-rest)] transition-[border-color,box-shadow] duration-[180ms] hover:border-gold hover:shadow-[var(--card-shadow-hover)] dark:border-line-soft dark:bg-surface/70 dark:shadow-none sm:flex-nowrap"
+              className="group flex cursor-pointer flex-col gap-2.5 rounded-[16px] border border-line bg-[var(--card-bg)] px-4 py-3 shadow-[var(--shadow-rest)] transition-[border-color,box-shadow] duration-[180ms] hover:border-gold hover:shadow-[var(--card-shadow-hover)] dark:border-line-soft dark:bg-surface/70 dark:shadow-none sm:flex-row sm:flex-nowrap sm:items-center sm:justify-between sm:gap-3"
             >
               {/* Left: Rank + Difficulty + Firm & Plan */}
-              <div className="flex min-w-0 flex-1 items-center gap-3">
+              <div className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto sm:flex-1 sm:gap-3">
                 <span className="w-6 shrink-0 font-mono text-[12.5px] font-semibold text-faint tabular-nums">
                   #{item.rank}
                 </span>
@@ -1362,7 +1362,7 @@ export function FirmEdgeView({ entriesOverride }: { entriesOverride?: JournalEnt
               </div>
 
               {/* Right: Compact Colored Icon + Number Columns */}
-              <div className="flex shrink-0 items-center gap-4 text-[12.5px] tabular-nums sm:gap-5">
+              <div className="flex w-full shrink-0 items-center justify-between gap-3 border-t border-line-soft/60 pt-2 text-[12.5px] tabular-nums sm:w-auto sm:justify-end sm:gap-5 sm:border-t-0 sm:pt-0">
                 {sim ? (
                   <>
                     <div className="flex items-center gap-1.5">
@@ -1439,7 +1439,7 @@ export function FirmEdgeView({ entriesOverride }: { entriesOverride?: JournalEnt
                 )}
 
                 {/* Score Pill */}
-                <span className="inline-flex w-11 items-center justify-center rounded-full border border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] py-0.5 text-[12.5px] font-bold text-[var(--tone-amber)] dark:border-gold/30 dark:bg-gold/[0.10] dark:text-gold">
+                <span className="ml-auto inline-flex w-11 shrink-0 items-center justify-center rounded-full border border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] py-0.5 text-[12.5px] font-bold text-[var(--tone-amber)] dark:border-gold/30 dark:bg-gold/[0.10] dark:text-gold sm:ml-0">
                   {item.score}
                 </span>
               </div>
