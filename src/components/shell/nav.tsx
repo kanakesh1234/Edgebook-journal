@@ -31,7 +31,7 @@ import { cn } from "@/lib/utils";
 export const NAV_ITEMS = [
   { href: "/dashboard", label: "Home", short: "Home", icon: ChartLineIcon, blurb: "Equity, risk and today" },
   { href: "/journal", label: "Journal", short: "Journal", icon: BookOpenIcon, blurb: "Trades, lessons and study feed" },
-  { href: "/progress", label: "Analytics", short: "Stats", icon: TrendingUpIcon, blurb: "Overview, behaviour, prop and practise" },
+  { href: "/progress", label: "Analytics", short: "Stats", icon: TrendingUpIcon, blurb: "Overview, behaviour, prop and practice" },
   { href: "/lab", label: "Trading Lab", short: "Lab", icon: FlaskIcon, blurb: "Accounts, fees and playbook" },
   { href: "/backtesting", label: "Backtesting", short: "Replay", icon: CandlestickIcon, blurb: "Market replay and sessions" },
   { href: "/friends", label: "Friends", short: "Friends", icon: UserIcon, blurb: "Compete and compare" },
@@ -466,7 +466,7 @@ export function MobileTopBar({ title }: { title?: string }) {
       : pathname.startsWith("/feed")
         ? "Feed"
         : pathname.startsWith("/practice")
-          ? "Practise"
+          ? "Practice"
           : pathname.startsWith("/lab")
             ? "Lab"
             : pathname.startsWith("/backtesting")

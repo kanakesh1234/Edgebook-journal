@@ -74,7 +74,7 @@ export const ANALYTICS_GROUPS: AnalyticsGroup[] = [
     children: [
       { id: "strategies", label: "Strategies", icon: "strategies" },
       { id: "what-if", label: "What if", icon: "whatif" },
-      { id: "practice", label: "Practise", icon: "practice" },
+      { id: "practice", label: "Practice", icon: "practice" },
     ],
   },
   {
