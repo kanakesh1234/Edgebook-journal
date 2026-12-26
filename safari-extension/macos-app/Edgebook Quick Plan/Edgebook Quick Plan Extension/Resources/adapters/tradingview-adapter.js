@@ -574,12 +574,25 @@
 
       if (kind === "SL") {
         if (pos.sl != null && Math.abs(pos.sl - newPrice) <= EPS) return null;
+        const isSnapshotSource = /pos|snapshot|dom/.test(String(traceSource || ""));
+        if (
+          isSnapshotSource &&
+          !info.explicitModify &&
+          pos.slPrev != null &&
+          pos.slUpdatedAt != null &&
+          now - pos.slUpdatedAt <= 2500 &&
+          Math.abs(pos.slPrev - newPrice) <= EPS
+        ) {
+          return null;
+        }
         const oldPrice = pos.sl;
         const isExplicitModify = Boolean(info.explicitModify);
         const type =
           isExplicitModify || oldPrice != null
             ? EM.EVENT_TYPES.SL_MODIFIED
             : EM.EVENT_TYPES.SL_SET;
+        pos.slPrev = oldPrice;
+        pos.slUpdatedAt = now;
         pos.sl = newPrice;
         return emit(
           {
@@ -603,12 +616,25 @@
 
       if (kind === "TP") {
         if (pos.tp != null && Math.abs(pos.tp - newPrice) <= EPS) return null;
+        const isSnapshotSource = /pos|snapshot|dom/.test(String(traceSource || ""));
+        if (
+          isSnapshotSource &&
+          !info.explicitModify &&
+          pos.tpPrev != null &&
+          pos.tpUpdatedAt != null &&
+          now - pos.tpUpdatedAt <= 2500 &&
+          Math.abs(pos.tpPrev - newPrice) <= EPS
+        ) {
+          return null;
+        }
         const oldPrice = pos.tp;
         const isExplicitModify = Boolean(info.explicitModify);
         const type =
           isExplicitModify || oldPrice != null
             ? EM.EVENT_TYPES.TP_MODIFIED
             : EM.EVENT_TYPES.TP_SET;
+        pos.tpPrev = oldPrice;
+        pos.tpUpdatedAt = now;
         pos.tp = newPrice;
         return emit(
           {
@@ -784,44 +810,70 @@
           );
         }
 
+        let nextSl = prev.sl;
+        let nextSlPrev = prev.slPrev;
+        let nextSlUpdatedAt = prev.slUpdatedAt;
         if (sl != null && (prev.sl == null || Math.abs(sl - prev.sl) > EPS)) {
-          emit(
-            {
-              type: prev.sl == null ? EM.EVENT_TYPES.SL_SET : EM.EVENT_TYPES.SL_MODIFIED,
-              symbol,
-              rawSymbol: prev.rawSymbol,
-              side,
-              qty,
-              oldPrice: prev.sl,
-              newPrice: sl,
-              price: sl,
-              marketPrice: lastPrice ?? prev.lastPrice ?? avgPrice,
-              positionId: prev.positionId || null,
-              tsMs: now,
-            },
-            source,
-            item
-          );
+          const isStaleSlRevert =
+            prev.slPrev != null &&
+            prev.slUpdatedAt != null &&
+            now - prev.slUpdatedAt <= 2500 &&
+            Math.abs(prev.slPrev - sl) <= EPS;
+          if (!isStaleSlRevert) {
+            emit(
+              {
+                type: prev.sl == null ? EM.EVENT_TYPES.SL_SET : EM.EVENT_TYPES.SL_MODIFIED,
+                symbol,
+                rawSymbol: prev.rawSymbol,
+                side,
+                qty,
+                oldPrice: prev.sl,
+                newPrice: sl,
+                price: sl,
+                marketPrice: lastPrice ?? prev.lastPrice ?? avgPrice,
+                positionId: prev.positionId || null,
+                tsMs: now,
+              },
+              source,
+              item
+            );
+            nextSlPrev = prev.sl;
+            nextSlUpdatedAt = now;
+            nextSl = sl;
+          }
         }
 
+        let nextTp = prev.tp;
+        let nextTpPrev = prev.tpPrev;
+        let nextTpUpdatedAt = prev.tpUpdatedAt;
         if (tp != null && (prev.tp == null || Math.abs(tp - prev.tp) > EPS)) {
-          emit(
-            {
-              type: prev.tp == null ? EM.EVENT_TYPES.TP_SET : EM.EVENT_TYPES.TP_MODIFIED,
-              symbol,
-              rawSymbol: prev.rawSymbol,
-              side,
-              qty,
-              oldPrice: prev.tp,
-              newPrice: tp,
-              price: tp,
-              marketPrice: lastPrice ?? prev.lastPrice ?? avgPrice,
-              positionId: prev.positionId || null,
-              tsMs: now,
-            },
-            source,
-            item
-          );
+          const isStaleTpRevert =
+            prev.tpPrev != null &&
+            prev.tpUpdatedAt != null &&
+            now - prev.tpUpdatedAt <= 2500 &&
+            Math.abs(prev.tpPrev - tp) <= EPS;
+          if (!isStaleTpRevert) {
+            emit(
+              {
+                type: prev.tp == null ? EM.EVENT_TYPES.TP_SET : EM.EVENT_TYPES.TP_MODIFIED,
+                symbol,
+                rawSymbol: prev.rawSymbol,
+                side,
+                qty,
+                oldPrice: prev.tp,
+                newPrice: tp,
+                price: tp,
+                marketPrice: lastPrice ?? prev.lastPrice ?? avgPrice,
+                positionId: prev.positionId || null,
+                tsMs: now,
+              },
+              source,
+              item
+            );
+            nextTpPrev = prev.tp;
+            nextTpUpdatedAt = now;
+            nextTp = tp;
+          }
         }
 
         trackedPositions.set(symbol, {
@@ -830,8 +882,12 @@
           side,
           qty,
           avgPrice,
-          sl: sl != null ? sl : prev.sl,
-          tp: tp != null ? tp : prev.tp,
+          sl: nextSl,
+          slPrev: nextSlPrev,
+          slUpdatedAt: nextSlUpdatedAt,
+          tp: nextTp,
+          tpPrev: nextTpPrev,
+          tpUpdatedAt: nextTpUpdatedAt,
           lastPrice: lastPrice ?? prev.lastPrice ?? avgPrice,
           positionId: item.positionId || item.id || prev.positionId,
         });

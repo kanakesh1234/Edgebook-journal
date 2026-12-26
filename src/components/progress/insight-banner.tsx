@@ -6,6 +6,11 @@ import { cn } from "@/lib/utils";
 
 export type ProgressTabId =
   | "overview"
+  | "math-edge"
+  | "math-statistics"
+  | "math-probability"
+  | "math-risk"
+  | "math-decisions"
   | "execution"
   | "context"
   | "behaviour"

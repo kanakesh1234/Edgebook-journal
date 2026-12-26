@@ -1,8 +1,6 @@
-/* EdgeBook Silent Journal — Apple-Premium Dashboard Controller
- * Connects to MV3 background via long-lived port (eb-dashboard-port) for <500ms live ticks,
- * implements flicker-free fixed-width tabular digit roller, slim SL-to-TP / No-TP R-scale bar,
- * inset grouped detail sheet with smart-scaled Replay chart, Insights charts, Cmd+K palette,
- * CSV/JSON export, Undo delete, and dark/light theme switching.
+/* Edgebook Extension Dashboard Controller
+ * Matches Edgebook Journal Web App aesthetic while preserving 100% of MV3 port,
+ * live ticks, sync, replay, bottom sheet, Cmd+K, CSV/JSON export, and undo delete logic.
  */
 (function () {
   "use strict";
@@ -15,6 +13,7 @@
     openTrades: [],
     pendingSyncCount: 0,
     hasAuthToken: false,
+    authExpired: false,
     debugEnabled: false,
     debugEntries: [],
     eventTrace: [],
@@ -23,15 +22,16 @@
   };
 
   let activeTab = "live";
+  let activeInsightsSub = "performance";
   let openSheetTradeId = null;
   let replayTimer = null;
   let lastDeletedTrade = null;
   let undoTimer = null;
   const rollerPrevVals = new Map();
+
   const filters = {
+    quick: "all", // all | win | loss | starred
     platform: "all",
-    outcome: "all",
-    starred: false,
     symbol: "all",
     date: "all",
     tag: "all",
@@ -55,6 +55,14 @@
     if (typeof v !== "number" || !Number.isFinite(v)) return "—";
     const sign = v < 0 ? "-" : signed && v > 0 ? "+" : "";
     return `${sign}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function fmtCompactMoney(v) {
+    if (typeof v !== "number" || !Number.isFinite(v)) return "";
+    const abs = Math.abs(v);
+    const sign = v < 0 ? "-" : v > 0 ? "+" : "";
+    if (abs >= 1000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
+    return `${sign}$${Math.round(abs)}`;
   }
 
   function fmtPrice(v) {
@@ -103,6 +111,17 @@
     month: "short",
     day: "numeric",
   });
+  const nyFullDateFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: NY_TIMEZONE,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  const nyMonthFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: NY_TIMEZONE,
+    month: "long",
+    year: "numeric",
+  });
 
   function getNyParts(tsMs) {
     const d = new Date(tsMs);
@@ -128,12 +147,16 @@
     return `${p.year}-${p.month}-${p.day}`;
   }
 
+  function fmtTimeShort(tsMs) {
+    if (typeof tsMs !== "number" || !Number.isFinite(tsMs)) return "—";
+    const p = getNyParts(tsMs);
+    return `${p.hour}:${p.minute}`;
+  }
+
   function fmtTimeSec(tsMs, withMs) {
     if (typeof tsMs !== "number" || !Number.isFinite(tsMs)) return "—";
     const p = getNyParts(tsMs);
-    if (withMs) {
-      return `${p.hour}:${p.minute}:${p.second}.${p.ms} NY`;
-    }
+    if (withMs) return `${p.hour}:${p.minute}:${p.second}.${p.ms} NY`;
     return `${p.hour}:${p.minute}:${p.second} NY`;
   }
 
@@ -142,11 +165,34 @@
     return `${nyShortDateFmt.format(new Date(tsMs))} · ${fmtTimeSec(tsMs, false)}`;
   }
 
-  function humanBand(band) {
-    if (band === "AT_BREAK_EVEN") return "At Break-Even";
-    if (band === "IN_PROFIT") return "In Profit";
-    if (band === "BEYOND_ENTRY") return "Beyond Entry";
-    return band || "—";
+  function fmtDayHeading(dateKey) {
+    const today = nyDateKey(Date.now());
+    if (dateKey === today) return "Today";
+    const yest = nyDateKey(Date.now() - 86400000);
+    if (dateKey === yest) return "Yesterday";
+    const parts = String(dateKey || "").split("-").map(Number);
+    if (parts.length === 3 && parts.every(Number.isFinite)) {
+      const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12, 0, 0));
+      return nyFullDateFmt.format(dt);
+    }
+    return dateKey || "Session";
+  }
+
+  function deriveTrade(t) {
+    if (window.EdgeBookTradeAnalytics && typeof window.EdgeBookTradeAnalytics.analyzeTrade === "function") {
+      return window.EdgeBookTradeAnalytics.analyzeTrade(t);
+    }
+    return null;
+  }
+
+  function humanBand(band, widened) {
+    if (widened) return "Widened";
+    if (band === "INITIAL") return "Initial stop";
+    if (band === "CANCELLED") return "Stop removed";
+    if (band === "AT_BREAK_EVEN") return "Breakeven";
+    if (band === "IN_PROFIT") return "Locked profit";
+    if (band === "BEYOND_ENTRY") return "Tightened";
+    return band || "SL moved";
   }
 
   // ─── FLICKER-FREE TABULAR DIGIT ROLLER ─────────────────────────────────────
@@ -180,11 +226,6 @@
     if (!el.dataset.rollerInit || structureChanged || largeJump) {
       el.innerHTML = buildRollerMarkup(formatted);
       el.dataset.rollerInit = "1";
-      if (largeJump) {
-        el.classList.remove("crossfade");
-        void el.offsetWidth;
-        el.classList.add("crossfade");
-      }
     } else {
       const cols = el.querySelectorAll(".digit-col");
       for (let i = 0; i < formatted.length; i++) {
@@ -205,7 +246,7 @@
     rollerPrevVals.set(key, { val: numericVal, str: formatted });
   }
 
-  // ─── THEME & SEGMENTED NAV ─────────────────────────────────────────────────
+  // ─── THEME, POPOVERS & NAVIGATION ──────────────────────────────────────────
 
   function applyTheme(theme) {
     const next = theme === "light" ? "light" : "dark";
@@ -237,21 +278,63 @@
     applyTheme(prefersLight ? "light" : "dark");
   }
 
+  function closeAllPopovers() {
+    ["gearMenu", "filterPopover", "moreMenu"].forEach((id) => {
+      const el = $(id);
+      if (el) el.classList.add("hidden");
+    });
+    ["gearMenuBtn", "filterToggleBtn", "moreMenuBtn"].forEach((id) => {
+      const btn = $(id);
+      if (btn) btn.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  function togglePopover(menuId, btnId) {
+    const menu = $(menuId);
+    const btn = $(btnId);
+    if (!menu || !btn) return;
+    const wasHidden = menu.classList.contains("hidden");
+    closeAllPopovers();
+    if (wasHidden) {
+      menu.classList.remove("hidden");
+      btn.setAttribute("aria-expanded", "true");
+    }
+  }
+
   function positionSegmentedThumb() {
     const nav = $("segmentedNav");
     const thumb = $("segmentedThumb");
-    const activeBtn = nav && nav.querySelector(".seg-btn.active");
+    const activeBtn = nav && nav.querySelector(".rail-tab.active");
     if (!nav || !thumb || !activeBtn) return;
     thumb.style.width = `${activeBtn.offsetWidth}px`;
-    thumb.style.transform = `translateX(${activeBtn.offsetLeft - 3}px)`;
+    thumb.style.transform = `translateX(${activeBtn.offsetLeft - 4}px)`;
+  }
+
+  function syncSubRailVisibility() {
+    const wrap = $("subRailWrap");
+    const jRail = $("journalSubRail");
+    const iRail = $("insightsSubRail");
+    if (!wrap || !jRail || !iRail) return;
+    if (activeTab === "journal") {
+      wrap.classList.remove("hidden");
+      jRail.classList.remove("hidden");
+      iRail.classList.add("hidden");
+    } else if (activeTab === "insights") {
+      wrap.classList.remove("hidden");
+      jRail.classList.add("hidden");
+      iRail.classList.remove("hidden");
+    } else {
+      wrap.classList.add("hidden");
+      jRail.classList.add("hidden");
+      iRail.classList.add("hidden");
+    }
   }
 
   function switchTab(tab) {
     if (!["live", "journal", "insights"].includes(tab)) return;
     activeTab = tab;
-    const titles = { live: "Live", journal: "Journal", insights: "Insights" };
-    if ($("pageLargeTitle")) $("pageLargeTitle").textContent = titles[tab];
-    document.querySelectorAll(".seg-btn").forEach((b) => {
+    closeAllPopovers();
+    document.querySelectorAll(".rail-tab").forEach((b) => {
       const isAct = b.dataset.tab === tab;
       b.classList.toggle("active", isAct);
       b.setAttribute("aria-selected", isAct ? "true" : "false");
@@ -260,329 +343,335 @@
       const panel = $(`panel-${t}`);
       if (panel) panel.classList.toggle("hidden", t !== tab);
     });
-    positionSegmentedThumb();
+    syncSubRailVisibility();
+    requestAnimationFrame(positionSegmentedThumb);
     if (tab === "insights") renderInsights();
     if (tab === "journal") renderJournal();
     if (tab === "live") renderLive();
   }
 
-  // ─── CONNECTION DOCTOR & HEADER KPIs ───────────────────────────────────────
+  function switchInsightsSub(sub) {
+    if (!["performance", "behaviour", "time"].includes(sub)) return;
+    activeInsightsSub = sub;
+    document.querySelectorAll("#insightsSubRail .sub-pill").forEach((b) => {
+      const isAct = b.dataset.isub === sub;
+      b.classList.toggle("active", isAct);
+      b.setAttribute("aria-selected", isAct ? "true" : "false");
+    });
+    ["performance", "behaviour", "time"].forEach((v) => {
+      const el = $(`insView-${v}`);
+      if (el) el.classList.toggle("hidden", v !== sub);
+    });
+    renderInsights();
+  }
 
-  function renderHeaderAndDoctor() {
-    const trades = appState.trades || [];
+  // ─── TOP RAIL STATUS CHIP, SYNC & DIAGNOSTICS COUNTS ───────────────────────
+
+  function renderTopRailStatus() {
     const openTrades = appState.openTrades || [];
-
-    const totalPnl = trades.reduce((acc, t) => acc + (typeof t.pnl === "number" ? t.pnl : 0), 0);
-    const scored = trades.filter((t) => t.psychology && typeof t.psychology.disciplineScore === "number");
-    const avgScore = scored.length
-      ? Math.round(scored.reduce((a, t) => a + t.psychology.disciplineScore, 0) / scored.length)
-      : null;
-
-    $("kpiCount").textContent = String(trades.length);
-    const kpiPnl = $("kpiPnl");
-    kpiPnl.textContent = fmtMoney(totalPnl, true);
-    kpiPnl.className = `num ${totalPnl > 0.01 ? "pos" : totalPnl < -0.01 ? "neg" : ""}`;
-    $("kpiScore").textContent = avgScore != null ? `${avgScore}` : "—";
-    $("kpiOpen").textContent = String(openTrades.length);
-
-    // Live indicator dot + island pill
     const segDot = $("segLiveDot");
     if (segDot) segDot.classList.toggle("hidden", openTrades.length === 0);
-    const island = $("islandPill");
-    if (island) {
-      if (openTrades.length > 0 && activeTab !== "live") {
-        const t = openTrades[0];
-        const pnl = (t.live && t.live.totalOpenNet) ?? 0;
-        $("islandSym").textContent = t.symbol || "OPEN";
-        const pnlEl = $("islandPnl");
-        pnlEl.textContent = fmtMoney(pnl, true);
-        pnlEl.className = `island-pnl num ${pnl >= 0 ? "pos" : "neg"}`;
-        island.classList.remove("hidden");
-      } else {
-        island.classList.add("hidden");
-      }
+
+    // Compact Status Chip: green "Capturing" | clickable red "Open chart"
+    const chip = $("statusChip");
+    const chipText = $("statusChipText");
+    const doc = appState.connectionDoctor;
+    const siteBanner = $("siteAccessBanner");
+    if (chip && chipText) {
+      const st = doc ? doc.state || doc.status : null;
+      const isCapturing = st === "green" || openTrades.length > 0;
+      chip.classList.toggle("capturing", isCapturing);
+      chip.classList.toggle("disconnected", !isCapturing);
+      chipText.textContent = isCapturing ? "Capturing" : "Open chart";
+      const actType = (doc && ((doc.action && doc.action.type) || doc.actionType)) || "open_tradingview";
+      chip.dataset.actionType = isCapturing ? "none" : actType;
+    }
+    if (siteBanner) {
+      siteBanner.classList.toggle("hidden", !(doc && doc.siteAccessLimited));
     }
 
-    // Calm Sync Chip + One-Login Drive Banner
+    // Sync Chip
     const syncChip = $("syncBadge");
     const syncText = $("syncChipText");
-    const driveBanner = $("driveConnectBanner");
-    const driveBannerText = $("driveConnectText");
     const driveConnected = Boolean(appState.hasAuthToken) && !Boolean(appState.authExpired);
     const pendingCount = Number(appState.pendingSyncCount || 0);
-    const userEmail = appState.authUser && appState.authUser.email ? appState.authUser.email : "";
-
     if (syncChip && syncText) {
       syncChip.classList.remove("synced", "needs-auth", "syncing");
       if (driveConnected) {
         if (pendingCount === 0) {
-          syncText.textContent = "Drive Synced";
+          syncText.textContent = "Synced";
           syncChip.classList.add("synced");
-          syncChip.title = userEmail
-            ? `Synced to Google Drive (${userEmail}) — click to open EdgeBook Journal`
-            : "Synced to Google Drive — click to open EdgeBook Journal";
         } else {
-          syncText.textContent = `Syncing ${pendingCount}…`;
+          syncText.textContent = `Sync ${pendingCount}`;
           syncChip.classList.add("syncing");
-          syncChip.title = `${pendingCount} trade(s) queued — click to sync to Google Drive now`;
         }
       } else {
-        syncText.textContent = appState.authExpired ? "Reconnect Drive" : "Sign in to Drive";
+        syncText.textContent = "Sign in";
         syncChip.classList.add("needs-auth");
-        syncChip.title = "Sign in once to persist every trade live to Google Drive & EdgeBook Journal";
-      }
-    }
-    if (driveBanner) {
-      driveBanner.classList.toggle("hidden", driveConnected);
-      if (!driveConnected && driveBannerText) {
-        driveBannerText.textContent = appState.authExpired
-          ? "Your EdgeBook Drive session expired. Sign in once to resume live Google Drive sync."
-          : pendingCount > 0
-            ? `${pendingCount} trade${pendingCount === 1 ? "" : "s"} saved safely on this device. Sign in once to back them up live to Google Drive and see them in EdgeBook Journal.`
-            : "Sign in once to back up every trade live to your Google Drive and reflect it in EdgeBook Journal.";
-      }
-    }
-
-    // Connection Doctor
-    const doc = appState.connectionDoctor;
-    const dot = $("dashDoctorDot");
-    const head = $("dashDoctorHeadline");
-    const badge = $("dashDoctorBadge");
-    const fix = $("dashDoctorFix");
-    const actionsWrap = $("dashDoctorActions");
-    const actionBtn = $("dashDoctorActionBtn");
-    const siteBanner = $("siteAccessBanner");
-
-    if (doc) {
-      const st = doc.state || doc.status;
-      const tone = st === "green" ? "green" : st === "amber" ? "amber" : "red";
-      if (dot) dot.className = `doctor-dot ${tone}`;
-      if (head) head.textContent = doc.headline || "Connected";
-      if (badge) {
-        badge.className = `status-pill ${tone}`;
-        badge.textContent = tone === "green" ? "Live" : tone === "amber" ? "Standby" : "Action Needed";
-      }
-      if (fix) fix.textContent = doc.fix || doc.detail || "";
-      if (siteBanner) siteBanner.classList.toggle("hidden", !doc.siteAccessLimited);
-      const actLabel = (doc.action && doc.action.label) || doc.actionLabel;
-      const actType = (doc.action && doc.action.type) || doc.actionType;
-      if (actionsWrap && actionBtn) {
-        if (actLabel && actType) {
-          actionBtn.textContent = actLabel;
-          actionBtn.dataset.actionType = actType;
-          actionsWrap.classList.remove("hidden");
-        } else {
-          actionsWrap.classList.add("hidden");
-        }
       }
     }
 
     if ($("framesCount")) $("framesCount").textContent = String(appState.rawFramesCount || 0);
     if ($("traceCount")) $("traceCount").textContent = String((appState.eventTrace || []).length);
-    if ($("loadingSkeleton")) $("loadingSkeleton").classList.add("hidden");
   }
 
-  // ─── LIVE TAB RENDERER ─────────────────────────────────────────────────────
+  // ─── LIVE TAB RENDERER (IDLE RING + 4 TILES | IN-TRADE R RING + LADDER + TIMELINE) ─
+
+  function renderLiveIdleTiles() {
+    const trades = appState.trades || [];
+    const totalPnl = trades.reduce((a, t) => a + (typeof t.pnl === "number" ? t.pnl : 0), 0);
+    const wins = trades.filter((t) => (t.pnl || 0) > 0.01).length;
+    const winRate = trades.length ? `${Math.round((wins / trades.length) * 100)}%` : "—";
+    const scored = trades.filter((t) => t.psychology && typeof t.psychology.disciplineScore === "number");
+    const avgDisc = scored.length ? `${Math.round(scored.reduce((a, t) => a + t.psychology.disciplineScore, 0) / scored.length)}` : "—";
+
+    const pnlEl = $("liveTilePnl");
+    if (pnlEl) {
+      pnlEl.textContent = fmtMoney(totalPnl, true);
+      pnlEl.className = `stat-tile-val num ${totalPnl > 0.01 ? "pos" : totalPnl < -0.01 ? "neg" : ""}`;
+    }
+    if ($("liveTileTrades")) $("liveTileTrades").textContent = String(trades.length);
+    if ($("liveTileWinRate")) $("liveTileWinRate").textContent = winRate;
+    if ($("liveTileDisc")) $("liveTileDisc").textContent = avgDisc;
+
+    const doc = appState.connectionDoctor;
+    const st = doc ? doc.state || doc.status : null;
+    if ($("idleStatusLabel")) {
+      $("idleStatusLabel").textContent = st === "green" ? "Listening for trades" : "Standing by";
+    }
+  }
+
+  function dirArrowSvg(isShort) {
+    return isShort
+      ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="7" x2="17" y2="17"></line><polyline points="17 7 17 17 7 17"></polyline></svg>`
+      : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>`;
+  }
+
+  function buildPriceLadderHtml(trade, mkt) {
+    const isShort = trade.side === "short";
+    const rungs = [];
+    if (typeof trade.currentTp === "number" && trade.currentTp > 0) {
+      rungs.push({ kind: "tp", tag: "TP", price: trade.currentTp });
+    }
+    if (typeof mkt === "number" && Number.isFinite(mkt)) {
+      rungs.push({ kind: "live-px", tag: "Live", price: mkt });
+    }
+    if (typeof trade.averageEntry === "number" && Number.isFinite(trade.averageEntry)) {
+      rungs.push({ kind: "entry", tag: "Entry", price: trade.averageEntry });
+    }
+    if (typeof trade.currentSl === "number" && trade.currentSl > 0) {
+      rungs.push({ kind: "sl", tag: "SL", price: trade.currentSl });
+    }
+    // Sort descending by price (top = higher price, bottom = lower price)
+    rungs.sort((a, b) => b.price - a.price);
+
+    return `
+      <div class="ladder-header">
+        <span>Price Ladder</span>
+        <span>${isShort ? "Short" : "Long"}</span>
+      </div>
+      <div class="ladder-track-wrap">
+        <div class="ladder-rail" aria-hidden="true"></div>
+        ${rungs
+          .map(
+            (r) => `
+          <div class="ladder-rung ${r.kind}">
+            <span class="ladder-tag">${r.tag}</span>
+            <span class="ladder-price num">${fmtPrice(r.price)}</span>
+          </div>`
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  function buildLiveTimelineHtml(trade) {
+    const items = [];
+    if (trade.entryTimeMs) {
+      items.push({
+        ts: trade.entryTimeMs,
+        dot: "gold",
+        label: `Entered ${trade.totalQuantity ?? trade.remainingQuantity ?? 1}`,
+        val: fmtPrice(trade.averageEntry),
+      });
+    }
+    (trade.slModifications || []).forEach((m, idx) => {
+      items.push({
+        ts: m.commitTime || m.tsMs || 0,
+        dot: "violet",
+        label: `SL ${idx + 1} · ${humanBand(m.positionBand, m.widened)}`,
+        val: fmtPrice(m.toPrice ?? m.newPrice),
+      });
+    });
+    (trade.partials || []).forEach((p, idx) => {
+      items.push({
+        ts: p.tsMs || 0,
+        dot: "teal",
+        label: `Partial ${p.partialNumber || idx + 1} (-${p.qty})`,
+        val: fmtMoney(p.pnl, true),
+      });
+    });
+    (trade.scaleIns || []).forEach((s, idx) => {
+      items.push({
+        ts: s.tsMs || 0,
+        dot: "blue",
+        label: `Add ${idx + 1} (+${s.qty})`,
+        val: fmtPrice(s.price),
+      });
+    });
+    items.sort((a, b) => b.ts - a.ts);
+
+    return `
+      <div class="ladder-header">
+        <span>Actions</span>
+        <span class="num">${items.length}</span>
+      </div>
+      <div class="action-timeline">
+        ${items
+          .slice(0, 6)
+          .map(
+            (it) => `
+          <div class="timeline-item">
+            <div class="timeline-item-left">
+              <span class="timeline-dot ${it.dot}" aria-hidden="true"></span>
+              <span class="timeline-label">${esc(it.label)}</span>
+            </div>
+            <span class="timeline-val num">${esc(it.val)}</span>
+          </div>`
+          )
+          .join("")}
+      </div>
+    `;
+  }
 
   function renderLive() {
     const list = $("openPositionsList");
-    const empty = $("liveEmptyState");
-    if (!list || !empty) return;
+    const idle = $("liveIdleState");
+    if (!list || !idle) return;
 
     const openTrades = appState.openTrades || [];
     if (openTrades.length === 0) {
       list.innerHTML = "";
-      empty.classList.remove("hidden");
+      idle.classList.remove("hidden");
+      renderLiveIdleTiles();
       return;
     }
-    empty.classList.add("hidden");
 
-    const existingIds = new Set(Array.from(list.children).map((c) => c.dataset.tradeId));
+    idle.classList.add("hidden");
     const currentIds = new Set(openTrades.map((t) => t.id));
-
-    // Remove closed cards
     for (const child of Array.from(list.children)) {
       if (!currentIds.has(child.dataset.tradeId)) child.remove();
     }
 
+    const RING_C = 2 * Math.PI * 60; // 376.99
+
     for (const t of openTrades) {
       const live = t.live || {};
       const pnl = typeof live.totalOpenNet === "number" ? live.totalOpenNet : typeof live.unrealizedPnl === "number" ? live.unrealizedPnl : 0;
-      const hasTp = Boolean(live.hasTp && t.currentTp != null && t.currentTp > 0);
-      const sl = t.currentSl;
-      const tp = hasTp ? t.currentTp : null;
-      const entry = t.averageEntry;
-      const mkt = live.price ?? t.lastMarketPrice ?? entry;
+      const liveR = typeof live.liveR === "number" && Number.isFinite(live.liveR) ? live.liveR : null;
+      const mkt = live.price ?? t.lastMarketPrice ?? t.averageEntry;
       const holdMs = t.entryTimeMs ? Math.max(0, Date.now() - t.entryTimeMs) : 0;
       const adjusting = t.adjusting || live.adjusting || null;
-
-      // Calculate bar percentages: SL-to-TP when TP exists; R-scale (-1R to +3R) when No TP
-      let entryPct = 25;
-      let markerPct = 25;
-      let leftLabel = sl != null ? `SL ${fmtPrice(sl)}` : "No SL";
-      let rightLabel = hasTp ? `TP ${fmtPrice(tp)}` : "+3R";
-
-      if (hasTp && sl != null && Math.abs(tp - sl) > 1e-6) {
-        const span = tp - sl;
-        entryPct = Math.max(4, Math.min(96, ((entry - sl) / span) * 100));
-        markerPct = Math.max(0, Math.min(100, ((mkt - sl) / span) * 100));
-      } else {
-        // R-scale: -1R at 0%, 0R (Entry) at 25%, +3R at 100%
-        const r = typeof live.liveR === "number" ? live.liveR : 0;
-        entryPct = 25;
-        markerPct = Math.max(0, Math.min(100, ((r + 1) / 4) * 100));
-        leftLabel = sl != null ? `SL ${fmtPrice(sl)} (-1R)` : "-1R";
-        rightLabel = "No TP · +3R scale";
-      }
-
-      const fillLeft = Math.min(entryPct, markerPct);
-      const fillWidth = Math.abs(markerPct - entryPct);
-      const fillTone = markerPct >= entryPct ? "pos" : "neg";
+      const isShort = t.side === "short";
 
       let card = list.querySelector(`[data-trade-id="${CSS.escape(t.id)}"]`);
       if (!card) {
         card = document.createElement("article");
-        card.className = "live-hero-card";
+        card.className = "eb-card live-trade-card";
         card.dataset.tradeId = t.id;
         card.innerHTML = `
-          <div class="live-top-meta">
-            <div class="live-sym-row">
+          <div class="live-trade-head">
+            <div class="live-sym-group">
+              <span class="dir-circle ${isShort ? "short" : "long"}">${dirArrowSvg(isShort)}</span>
               <span class="live-symbol">${esc(t.symbol)}</span>
-              <span class="dir-pill ${t.side === "short" ? "short" : "long"}">${t.side === "short" ? "Short" : "Long"} &middot; <span class="js-qty">${t.remainingQuantity}</span></span>
-              <span class="status-pill">${t.platform === "vest" ? "Vest" : "TradingView"}</span>
+              <span class="live-qty-tag num js-qty">${t.remainingQuantity ?? t.totalQuantity ?? 1}</span>
+              <span class="live-qty-tag">${t.platform === "vest" ? "Vest" : "TV"}</span>
             </div>
             <div class="js-adjusting-slot"></div>
           </div>
 
-          <div class="live-pnl-stage">
-            <div class="hero-pnl-roller js-roller" aria-live="polite"></div>
-            <div class="hero-sub-metrics num">
-              <span class="js-pts"></span>
-              <span class="js-r"></span>
+          <div class="live-body-grid">
+            <div class="live-r-panel">
+              <div class="live-r-ring-wrap">
+                <svg class="live-r-svg" viewBox="0 0 144 144" width="144" height="144">
+                  <circle class="live-r-track" cx="72" cy="72" r="60"></circle>
+                  <circle class="live-r-arc js-r-arc" cx="72" cy="72" r="60"></circle>
+                </svg>
+                <div class="live-r-center">
+                  <strong class="live-r-big num js-r-big">0.00R</strong>
+                  <span class="label-xs num js-hold">0s</span>
+                </div>
+              </div>
+              <div class="live-pnl-roller js-roller" aria-live="polite"></div>
+              <div class="live-mini-meta num js-excursion"></div>
             </div>
-          </div>
 
-          <div class="range-section">
-            <div class="range-labels num">
-              <span class="js-left-label"></span>
-              <span class="js-mid-label"></span>
-              <span class="js-right-label"></span>
-            </div>
-            <div class="range-track">
-              <div class="range-fill js-range-fill"></div>
-              <div class="range-notch js-range-notch" title="Entry"></div>
-              <div class="range-marker js-range-marker" title="Live price"></div>
-            </div>
+            <div class="ladder-panel js-ladder"></div>
+            <div class="timeline-panel js-timeline"></div>
           </div>
-
-          <div class="live-facts-grid">
-            <div class="inset-group compact">
-              <div class="inset-row"><span class="row-label">Avg Entry</span><span class="row-value num js-entry"></span></div>
-              <div class="inset-row"><span class="row-label">Stop Loss</span><span class="row-value num js-sl"></span></div>
-              <div class="inset-row"><span class="row-label">Take Profit</span><span class="row-value num js-tp"></span></div>
-            </div>
-            <div class="inset-group compact">
-              <div class="inset-row"><span class="row-label">Initial Risk</span><span class="row-value num js-risk"></span></div>
-              <div class="inset-row"><span class="row-label">MFE / MAE</span><span class="row-value num js-excursion"></span></div>
-              <div class="inset-row"><span class="row-label">Hold Time</span><span class="row-value num js-hold"></span></div>
-            </div>
-          </div>
-
-          <div class="js-live-timeline"></div>
         `;
         list.appendChild(card);
       }
 
-      // Smooth in-place updates (zero DOM teardown -> smooth roller & gliding markers)
       card.querySelector(".js-qty").textContent = String(t.remainingQuantity ?? t.totalQuantity ?? 1);
       const adjSlot = card.querySelector(".js-adjusting-slot");
       if (adjusting && adjusting.kind) {
-        adjSlot.innerHTML = `<span class="adjusting-pill">Adjusting ${esc(adjusting.kind)}… ${fmtPrice(adjusting.previewPrice)}</span>`;
+        adjSlot.innerHTML = `<span class="adjusting-pill">Adjusting ${esc(adjusting.kind)} · ${fmtPrice(adjusting.previewPrice)}</span>`;
       } else {
         adjSlot.innerHTML = `<span class="label-xs num">${fmtPrice(mkt)}</span>`;
       }
 
-      updateDigitRoller(card.querySelector(".js-roller"), t.id, pnl);
-      const ptsEl = card.querySelector(".js-pts");
-      ptsEl.textContent = fmtPts(live.unrealizedPoints ?? 0);
-      ptsEl.className = `js-pts ${(live.unrealizedPoints ?? 0) >= 0 ? "pos" : "neg"}`;
-      const rEl = card.querySelector(".js-r");
-      rEl.textContent = live.liveR != null ? fmtR(live.liveR) : "";
-
-      card.querySelector(".js-left-label").textContent = leftLabel;
-      card.querySelector(".js-mid-label").textContent = `Entry ${fmtPrice(entry)}`;
-      card.querySelector(".js-right-label").textContent = rightLabel;
-
-      const fillEl = card.querySelector(".js-range-fill");
-      fillEl.className = `range-fill js-range-fill ${fillTone}`;
-      fillEl.style.left = `${fillLeft}%`;
-      fillEl.style.width = `${fillWidth}%`;
-      card.querySelector(".js-range-notch").style.left = `${entryPct}%`;
-      card.querySelector(".js-range-marker").style.left = `${markerPct}%`;
-
-      card.querySelector(".js-entry").textContent = fmtPrice(entry);
-      card.querySelector(".js-sl").textContent = sl != null ? fmtPrice(sl) : "None";
-      card.querySelector(".js-tp").textContent = hasTp ? fmtPrice(tp) : "No TP";
-      card.querySelector(".js-risk").textContent = t.initialRiskMoney != null ? fmtMoney(t.initialRiskMoney, false) : "—";
-      card.querySelector(".js-excursion").textContent = `${fmtPts(live.mfePoints ?? 0)} / ${fmtPts(-(live.maePoints ?? 0))}`;
-      card.querySelector(".js-hold").textContent = fmtDuration(holdMs);
-
-      // Compact live timeline of committed management events
-      const mods = t.slModifications || [];
-      const parts = t.partials || [];
-      const scales = t.scaleIns || [];
-      const timelineWrap = card.querySelector(".js-live-timeline");
-      const items = [];
-      mods.forEach((m, idx) => {
-        items.push({
-          ts: m.commitTime || m.tsMs || 0,
-          label: `SL Move ${idx + 1} · ${humanBand(m.positionBand)}`,
-          val: `${fmtPrice(m.fromPrice ?? m.oldPrice)} → ${fmtPrice(m.toPrice ?? m.newPrice)}`,
-        });
-      });
-      parts.forEach((p, idx) => {
-        items.push({
-          ts: p.tsMs || 0,
-          label: `Partial ${p.partialNumber || idx + 1} (${p.qty} @ ${fmtPrice(p.price)})`,
-          val: fmtMoney(p.pnl, true),
-        });
-      });
-      scales.forEach((s, idx) => {
-        items.push({
-          ts: s.tsMs || 0,
-          label: `Scale-In ${idx + 1} (+${s.qty} @ ${fmtPrice(s.price)})`,
-          val: s.classification === "CONVICTION" ? "Conviction" : "Averaging",
-        });
-      });
-      items.sort((a, b) => b.ts - a.ts);
-
-      if (items.length > 0) {
-        timelineWrap.innerHTML = `
-          <h3 class="section-heading" style="margin-top:16px;">Live Management</h3>
-          <div class="inset-group compact">
-            ${items
-              .slice(0, 6)
-              .map(
-                (it) => `<div class="inset-row"><span class="row-label">${esc(it.label)}</span><span class="row-value num">${esc(it.val)}</span></div>`
-              )
-              .join("")}
-          </div>
-        `;
+      // Update Live R Ring (0..3R scale for arc fill)
+      const rValEl = card.querySelector(".js-r-big");
+      const rArc = card.querySelector(".js-r-arc");
+      if (liveR != null) {
+        rValEl.textContent = fmtR(liveR);
+        rValEl.className = `live-r-big num js-r-big ${liveR > 0.005 ? "pos" : liveR < -0.005 ? "neg" : ""}`;
+        const frac = Math.min(1, Math.max(0.06, Math.abs(liveR) / 2.5));
+        rArc.style.strokeDasharray = String(RING_C);
+        rArc.style.strokeDashoffset = String(RING_C * (1 - frac));
+        rArc.classList.toggle("pos", liveR > 0.005);
+        rArc.classList.toggle("neg", liveR < -0.005);
       } else {
-        timelineWrap.innerHTML = "";
+        rValEl.textContent = "—";
+        rValEl.className = "live-r-big num js-r-big";
+        rArc.style.strokeDashoffset = String(RING_C * 0.85);
+        rArc.classList.remove("pos", "neg");
       }
+
+      card.querySelector(".js-hold").textContent = fmtDuration(holdMs);
+      updateDigitRoller(card.querySelector(".js-roller"), t.id, pnl);
+      card.querySelector(".js-excursion").textContent = `MFE ${fmtPts(live.mfePoints ?? 0)} · MAE ${fmtPts(-(live.maePoints ?? 0))}`;
+      card.querySelector(".js-ladder").innerHTML = buildPriceLadderHtml(t, mkt);
+      card.querySelector(".js-timeline").innerHTML = buildLiveTimelineHtml(t);
     }
   }
 
-  // ─── JOURNAL TAB RENDERER ──────────────────────────────────────────────────
+  // ─── JOURNAL TAB RENDERER (GROUPED BY DAY) ─────────────────────────────────
+
+  function updateFilterActiveDot() {
+    const active =
+      filters.platform !== "all" ||
+      filters.symbol !== "all" ||
+      filters.date !== "all" ||
+      filters.tag !== "all" ||
+      Boolean(filters.search) ||
+      filters.sort !== "newest";
+    const dot = $("filterActiveDot");
+    const btn = $("filterToggleBtn");
+    if (dot) dot.classList.toggle("hidden", !active);
+    if (btn) btn.classList.toggle("active", active);
+  }
 
   function getFilteredTrades() {
     const now = Date.now();
     const list = (appState.trades || []).filter((t) => {
       if (!t) return false;
+      if (filters.quick === "win" && !((t.pnl || 0) > 0.01 || t.outcome === "win")) return false;
+      if (filters.quick === "loss" && !((t.pnl || 0) < -0.01 || t.outcome === "loss")) return false;
+      if (filters.quick === "starred" && !t.starred) return false;
+
       if (filters.platform !== "all" && (t.brokerSource || (t.captureSource && t.captureSource.platform)) !== filters.platform) return false;
-      if (filters.outcome !== "all" && t.outcome !== filters.outcome) return false;
-      if (filters.starred && !t.starred) return false;
       if (filters.symbol !== "all" && t.instrument !== filters.symbol) return false;
       if (filters.tag !== "all" && !(Array.isArray(t.tags) && t.tags.includes(filters.tag))) return false;
       if (filters.date !== "all") {
@@ -631,8 +720,25 @@
     }
   }
 
+  function renderScoreRingSvg(score, tooShort) {
+    const C = 2 * Math.PI * 14; // 87.96
+    const pct = !tooShort && typeof score === "number" ? Math.max(0, Math.min(100, score)) / 100 : 0;
+    const offset = C * (1 - pct);
+    const label = !tooShort && typeof score === "number" ? String(score) : "—";
+    return `
+      <div class="row-score-ring" aria-label="Discipline ${label}">
+        <svg viewBox="0 0 34 34" width="34" height="34">
+          <circle class="row-score-track" cx="17" cy="17" r="14"></circle>
+          <circle class="row-score-arc" cx="17" cy="17" r="14" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"></circle>
+        </svg>
+        <span class="row-score-val num">${label}</span>
+      </div>
+    `;
+  }
+
   function renderJournal() {
     populateFilterSelects();
+    updateFilterActiveDot();
     const listEl = $("tradesList");
     const emptyEl = $("emptyState");
     if (!listEl || !emptyEl) return;
@@ -647,46 +753,457 @@
     listEl.classList.remove("hidden");
     emptyEl.classList.add("hidden");
 
-    listEl.innerHTML = filtered
-      .map((t) => {
-        const pnl = typeof t.pnl === "number" ? t.pnl : 0;
-        const pnlClass = pnl > 0.01 ? "pos" : pnl < -0.01 ? "neg" : "";
-        const score = t.psychology && typeof t.psychology.disciplineScore === "number" ? t.psychology.disciplineScore : null;
-        const tooShort = Boolean(t.psychology && t.psychology.tooShort);
-        const verified = t.reconciliation && t.reconciliation.status === "verified";
-        const holdMs = t.execution && t.execution.timing ? t.execution.timing.timeInTradeMs : null;
-        const entryTs = (t.captureSource && t.captureSource.entryTimeMs) || t.createdAt;
-        const slCount = (t.execution && t.execution.slModifications && t.execution.slModifications.length) || 0;
-        const partCount = (t.execution && t.execution.partials && t.execution.partials.length) || 0;
+    // Group trades by NY date preserving sort order of first appearance
+    const dayOrder = [];
+    const byDay = new Map();
+    for (const t of filtered) {
+      const entryTs = (t.captureSource && t.captureSource.entryTimeMs) || t.createdAt || Date.now();
+      const dKey = t.date || nyDateKey(entryTs);
+      if (!byDay.has(dKey)) {
+        byDay.set(dKey, []);
+        dayOrder.push(dKey);
+      }
+      byDay.get(dKey).push(t);
+    }
+
+    listEl.innerHTML = dayOrder
+      .map((dKey) => {
+        const dayTrades = byDay.get(dKey) || [];
+        const dayPnl = dayTrades.reduce((a, t) => a + (typeof t.pnl === "number" ? t.pnl : 0), 0);
+        const dayPnlCls = dayPnl > 0.01 ? "pos" : dayPnl < -0.01 ? "neg" : "muted";
+
+        const rowsHtml = dayTrades
+          .map((t) => {
+            const pnl = typeof t.pnl === "number" ? t.pnl : 0;
+            const pnlClass = pnl > 0.01 ? "pos" : pnl < -0.01 ? "neg" : "";
+            const isShort = t.direction === "short";
+            const score = t.psychology && typeof t.psychology.disciplineScore === "number" ? t.psychology.disciplineScore : null;
+            const tooShort = Boolean(t.psychology && t.psychology.tooShort);
+            const holdMs = t.execution && t.execution.timing ? t.execution.timing.timeInTradeMs : null;
+            const entryTs = (t.captureSource && t.captureSource.entryTimeMs) || t.createdAt;
+            const derived = deriveTrade(t);
+            const slCount = derived ? derived.slMoveCount : ((t.execution && t.execution.slModifications && t.execution.slModifications.length) || 0);
+            const partCount = (t.execution && t.execution.partials && t.execution.partials.length) || 0;
+            const isTracking = Boolean(t.postExit && t.postExit.status === "tracking");
+            const rInit = derived ? derived.risk.rInitial : null;
+            const rMax = derived ? derived.risk.rMaxRisk : null;
+            const rHeadlineText = rInit != null ? fmtR(rInit) : "unknown";
+            const rMaxLine = rInit != null && rMax != null && Math.abs(rMax - rInit) >= 0.01 ? `<span class="trade-r-sub num muted" style="font-size:10.5px;">Max ${fmtR(rMax)}</span>` : "";
+
+            const chips = [];
+            chips.push(`
+              <span class="icon-chip blue num">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                ${fmtTimeShort(entryTs)}${holdMs != null ? ` · ${fmtDuration(holdMs)}` : ""}
+              </span>
+            `);
+            if (slCount > 0) {
+              chips.push(`
+                <span class="icon-chip violet num">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line></svg>
+                  ${slCount} SL
+                </span>
+              `);
+            }
+            if (partCount > 0) {
+              chips.push(`
+                <span class="icon-chip teal num">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline></svg>
+                  ${partCount}P
+                </span>
+              `);
+            }
+            if (isTracking) {
+              chips.push(`<span class="icon-chip tracking">Tracking</span>`);
+            }
+
+            return `
+              <button class="trade-row-card" data-open-trade="${esc(t.id)}" type="button">
+                <div class="trade-row-left">
+                  <span class="dir-circle ${isShort ? "short" : "long"}">${dirArrowSvg(isShort)}</span>
+                  <div class="trade-sym-block">
+                    <div class="trade-sym-line">
+                      <span class="trade-sym">${esc(t.instrument || "TRADE")}</span>
+                      <span class="trade-qty num">&times;${t.quantity || 1}</span>
+                      ${t.starred ? `<span class="gold" aria-label="Starred">★</span>` : ""}
+                    </div>
+                    <div class="trade-chips-row">${chips.join("")}</div>
+                  </div>
+                </div>
+                <div class="trade-row-right">
+                  ${renderScoreRingSvg(score, tooShort)}
+                  <div class="trade-pnl-col">
+                    <span class="trade-pnl-main num ${pnlClass}">${fmtMoney(pnl, true)}</span>
+                    <span class="trade-r-sub num">${rHeadlineText}</span>
+                    ${rMaxLine}
+                  </div>
+                </div>
+              </button>
+            `;
+          })
+          .join("");
 
         return `
-          <button class="trade-row" data-open-trade="${esc(t.id)}" type="button">
-            <div class="trade-row-left">
-              <div class="trade-row-top">
-                <span class="trade-sym">${esc(t.instrument || "TRADE")}</span>
-                <span class="dir-pill ${t.direction === "short" ? "short" : "long"}">${t.direction === "short" ? "Short" : "Long"} ${t.quantity || 1}</span>
-                ${verified ? `<span class="status-pill green">Verified</span>` : `<span class="status-pill">Estimated</span>`}
-                ${tooShort ? `<span class="status-pill">Quick (&lt;15s)</span>` : score != null ? `<span class="status-pill ${score >= 75 ? "gold" : score >= 50 ? "amber" : "red"}">${score}/100</span>` : ""}
-                ${t.starred ? `<span class="gold" aria-label="Starred">★</span>` : ""}
-              </div>
-              <div class="trade-meta num">
-                ${fmtDateTime(entryTs)} &middot; ${fmtPrice(t.entryPrice)} → ${fmtPrice(t.exitPrice)} &middot; ${fmtDuration(holdMs)}${slCount ? ` &middot; ${slCount} SL` : ""}${partCount ? ` &middot; ${partCount} Partial${partCount > 1 ? "s" : ""}` : ""}
+          <div class="day-group">
+            <div class="day-group-head">
+              <span class="day-group-date">${esc(fmtDayHeading(dKey))}</span>
+              <div class="day-group-right num">
+                <span class="muted">${dayTrades.length} trade${dayTrades.length === 1 ? "" : "s"}</span>
+                <span class="${dayPnlCls}">${fmtMoney(dayPnl, true)}</span>
               </div>
             </div>
-            <div class="trade-row-right">
-              <div class="trade-pnl-col">
-                <span class="trade-pnl-main num ${pnlClass}">${fmtMoney(pnl, true)}</span>
-                <span class="label-xs num">${t.rr != null ? fmtR(t.rr) : (t.exitReason || "manual").toUpperCase()}</span>
-              </div>
-              <span class="trade-chevron" aria-hidden="true">›</span>
-            </div>
-          </button>
+            <div class="day-rows-list">${rowsHtml}</div>
+          </div>
         `;
       })
       .join("");
   }
 
-  // ─── REPLAY CHART (SMART SCALING + EDGE ARROWS + NON-COLLIDING ENTRY LABEL) ──
+  // ─── INSIGHTS TAB RENDERER (PERFORMANCE | BEHAVIOUR | TIME) ────────────────
+
+  function renderSplitEquityCurve(trades) {
+    const host = $("equityChartContainer");
+    if (!host) return;
+    if (trades.length === 0) {
+      host.innerHTML = `<div style="height:130px;display:flex;align-items:center;justify-content:center;" class="label-xs">No closed trades</div>`;
+      return;
+    }
+
+    let cum = 0;
+    const pts = [{ x: 0, y: 0 }];
+    trades.forEach((t, i) => {
+      cum += t.pnl || 0;
+      pts.push({ x: i + 1, y: cum });
+    });
+
+    const W = 760;
+    const H = 152;
+    const padX = 12;
+    const padY = 14;
+    const minY = Math.min(0, ...pts.map((p) => p.y));
+    const maxY = Math.max(0, ...pts.map((p) => p.y));
+    const span = Math.max(maxY - minY, 10);
+
+    const sx = (i) => padX + (i / Math.max(1, pts.length - 1)) * (W - padX * 2);
+    const sy = (v) => padY + (1 - (v - minY) / span) * (H - padY * 2);
+    const zeroY = sy(0);
+
+    const polyPts = pts.map((p) => `${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" ");
+    const areaPts = `${sx(0).toFixed(1)},${zeroY.toFixed(1)} ${polyPts} ${sx(pts.length - 1).toFixed(1)},${zeroY.toFixed(1)}`;
+    const last = pts[pts.length - 1];
+    const lastCol = last.y >= 0 ? "var(--eb-profit)" : "var(--eb-loss)";
+
+    host.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;" role="img" aria-label="Equity curve">
+        <defs>
+          <clipPath id="ebEqAbove">
+            <rect x="0" y="0" width="${W}" height="${Math.max(0, zeroY).toFixed(1)}" />
+          </clipPath>
+          <clipPath id="ebEqBelow">
+            <rect x="0" y="${zeroY.toFixed(1)}" width="${W}" height="${Math.max(0, H - zeroY).toFixed(1)}" />
+          </clipPath>
+          <linearGradient id="ebEqGradPos" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--eb-profit)" stop-opacity="0.28" />
+            <stop offset="100%" stop-color="var(--eb-profit)" stop-opacity="0.02" />
+          </linearGradient>
+          <linearGradient id="ebEqGradNeg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--eb-loss)" stop-opacity="0.02" />
+            <stop offset="100%" stop-color="var(--eb-loss)" stop-opacity="0.28" />
+          </linearGradient>
+        </defs>
+        <line x1="${padX}" y1="${zeroY.toFixed(1)}" x2="${W - padX}" y2="${zeroY.toFixed(1)}" stroke="var(--eb-line-strong)" stroke-dasharray="3 4" />
+        <g clip-path="url(#ebEqAbove)">
+          <polygon points="${areaPts}" fill="url(#ebEqGradPos)" />
+          <polyline points="${polyPts}" fill="none" stroke="var(--eb-profit)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+        </g>
+        <g clip-path="url(#ebEqBelow)">
+          <polygon points="${areaPts}" fill="url(#ebEqGradNeg)" />
+          <polyline points="${polyPts}" fill="none" stroke="var(--eb-loss)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+        </g>
+        <circle cx="${sx(last.x).toFixed(1)}" cy="${sy(last.y).toFixed(1)}" r="4.5" fill="${lastCol}" stroke="var(--eb-surface)" stroke-width="2" />
+      </svg>
+    `;
+  }
+
+  function renderDailyCalendarBoxes(byDay, trades) {
+    const grid = $("dailyCalendarBoxes");
+    const monthLbl = $("calMonthLabel");
+    if (!grid) return;
+
+    // Anchor calendar to latest trade date or today (NY)
+    const latestTs = trades.length
+      ? Math.max(...trades.map((t) => (t.captureSource && t.captureSource.entryTimeMs) || t.createdAt || 0))
+      : Date.now();
+    const anchorParts = getNyParts(latestTs || Date.now());
+    const year = Number(anchorParts.year);
+    const monthIdx = Number(anchorParts.month) - 1;
+    const anchorDate = new Date(Date.UTC(year, monthIdx, 1, 12, 0, 0));
+    if (monthLbl) monthLbl.textContent = nyMonthFmt.format(anchorDate);
+
+    const firstDow = new Date(Date.UTC(year, monthIdx, 1)).getUTCDay();
+    const daysInMonth = new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
+    const cells = [];
+
+    for (let b = 0; b < firstDow; b++) {
+      cells.push(`<div class="cal-box" style="opacity:0.25;pointer-events:none;"></div>`);
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const key = `${year}-${String(monthIdx + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const info = byDay.get(key);
+      const val = info ? info.pnl : null;
+      const cls = val == null ? "" : val > 0.01 ? "pos" : val < -0.01 ? "neg" : "";
+      const valCls = val == null ? "muted" : val > 0.01 ? "pos" : val < -0.01 ? "neg" : "muted";
+      cells.push(`
+        <div class="cal-box ${cls}">
+          <span class="cal-box-day num">${d}</span>
+          <span class="cal-box-val num ${valCls}">${val != null ? fmtCompactMoney(val) : ""}</span>
+        </div>
+      `);
+    }
+    grid.innerHTML = cells.join("");
+  }
+
+  function renderBehaviourCards(trades) {
+    const grid = $("behaviourCardsGrid");
+    if (!grid) return;
+
+    const summary = window.EdgeBookTradeAnalytics && typeof window.EdgeBookTradeAnalytics.computeBehaviourSummary === "function"
+      ? window.EdgeBookTradeAnalytics.computeBehaviourSummary(trades)
+      : null;
+
+    const emptyStat = { count: 0, cost: null };
+    const s = summary || {
+      slWidened: emptyStat,
+      earlyPartials: emptyStat,
+      averagingDown: emptyStat,
+      prematureBe: emptyStat,
+      profitTrail: emptyStat,
+      overManaged: emptyStat,
+    };
+
+    const cards = [
+      {
+        name: "SL Widened",
+        count: s.slWidened.count,
+        cost: s.slWidened.cost,
+        tone: "violet",
+        icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`,
+      },
+      {
+        name: "Early Partials",
+        count: s.earlyPartials.count,
+        cost: s.earlyPartials.cost,
+        tone: "blue",
+        icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline></svg>`,
+      },
+      {
+        name: "Averaging Down",
+        count: s.averagingDown.count,
+        cost: s.averagingDown.cost,
+        tone: "violet",
+        icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><polyline points="19 12 12 19 5 12"></polyline></svg>`,
+      },
+      {
+        name: "Premature BE",
+        count: s.prematureBe.count,
+        cost: s.prematureBe.cost,
+        tone: "gold",
+        icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"></line></svg>`,
+      },
+      {
+        name: "Profit Trail",
+        count: s.profitTrail.count,
+        cost: s.profitTrail.cost,
+        tone: "teal",
+        icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`,
+      },
+      {
+        name: "3+ SL Moves",
+        count: s.overManaged.count,
+        cost: s.overManaged.cost,
+        tone: "blue",
+        icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="20" y1="21" x2="20" y2="16"></line></svg>`,
+      },
+    ];
+
+    grid.innerHTML = cards
+      .map((c) => {
+        const hasCost = typeof c.cost === "number" && Number.isFinite(c.cost);
+        const costText = c.count === 0 ? "—" : hasCost ? fmtMoney(c.cost, true) : "unknown";
+        const costCls = !hasCost || c.count === 0 ? "muted" : c.cost > 0.01 ? "pos" : c.cost < -0.01 ? "neg" : "muted";
+        return `
+          <article class="eb-card behaviour-card">
+            <div class="behaviour-head">
+              <span class="behaviour-name">${esc(c.name)}</span>
+              <span class="icon-badge ${c.tone}" aria-hidden="true">${c.icon}</span>
+            </div>
+            <div class="behaviour-stats">
+              <strong class="behaviour-count num">${c.count}</strong>
+              <span class="behaviour-cost num ${costCls}">${costText}</span>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  function renderInsights() {
+    const trades = (appState.trades || []).slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    const scored = trades.filter((t) => t.psychology && typeof t.psychology.disciplineScore === "number");
+    const avgScore = scored.length ? Math.round(scored.reduce((a, t) => a + t.psychology.disciplineScore, 0) / scored.length) : 0;
+
+    const wins = trades.filter((t) => (t.pnl || 0) > 0.01);
+    const losses = trades.filter((t) => (t.pnl || 0) < -0.01);
+    const winRate = trades.length ? Math.round((wins.length / trades.length) * 100) : null;
+    const totalPnl = trades.reduce((a, t) => a + (t.pnl || 0), 0);
+    const rs = trades
+      .map((t) => {
+        const d = deriveTrade(t);
+        return d ? d.risk.rInitial : null;
+      })
+      .filter((v) => typeof v === "number" && Number.isFinite(v));
+    const avgR = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null;
+    const expectancy = trades.length ? totalPnl / trades.length : null;
+    const totalFees = trades.reduce((a, t) => a + (t.fees || 0), 0);
+    const grossWin = wins.reduce((a, t) => a + (t.pnl || 0), 0);
+    const grossLoss = Math.abs(losses.reduce((a, t) => a + (t.pnl || 0), 0));
+    const profitFactor = grossLoss > 0.01 ? (grossWin / grossLoss).toFixed(2) : grossWin > 0 ? "∞" : "—";
+
+    // Gold Hero
+    const heroPnl = $("insHeroPnl");
+    if (heroPnl) {
+      heroPnl.textContent = fmtMoney(totalPnl, true);
+      heroPnl.className = `gold-hero-pnl num ${totalPnl > 0.01 ? "pos" : totalPnl < -0.01 ? "neg" : ""}`;
+    }
+    if ($("insHeroSub")) {
+      $("insHeroSub").textContent = `${trades.length} trade${trades.length === 1 ? "" : "s"} · ${wins.length}W / ${losses.length}L`;
+    }
+
+    const RING_C = 2 * Math.PI * 34; // 213.63
+    const winRing = $("insWinRingCircle");
+    if (winRing) {
+      winRing.style.strokeDasharray = String(RING_C);
+      winRing.style.strokeDashoffset = String(RING_C * (1 - (winRate != null ? winRate / 100 : 0)));
+    }
+    if ($("insWinRingVal")) $("insWinRingVal").textContent = winRate != null ? `${winRate}%` : "—";
+
+    const discRing = $("insDiscRingCircle");
+    if (discRing) {
+      discRing.style.strokeDasharray = String(RING_C);
+      discRing.style.strokeDashoffset = String(RING_C * (1 - (scored.length ? avgScore / 100 : 0)));
+    }
+    if ($("insDiscRingVal")) $("insDiscRingVal").textContent = scored.length ? String(avgScore) : "—";
+
+    renderSplitEquityCurve(trades);
+
+    // 4 Stat Tiles
+    const avgREl = $("insAvgR");
+    if (avgREl) {
+      avgREl.textContent = avgR != null ? fmtR(avgR) : "—";
+      avgREl.className = `stat-tile-val num ${avgR != null && avgR > 0 ? "pos" : avgR != null && avgR < 0 ? "neg" : ""}`;
+    }
+    const expEl = $("insExpectancy");
+    if (expEl) {
+      expEl.textContent = expectancy != null ? fmtMoney(expectancy, true) : "—";
+      expEl.className = `stat-tile-val num ${expectancy != null && expectancy > 0 ? "pos" : expectancy != null && expectancy < 0 ? "neg" : ""}`;
+    }
+    if ($("insProfitFactor")) $("insProfitFactor").textContent = profitFactor;
+    if ($("insTotalFees")) $("insTotalFees").textContent = fmtMoney(totalFees, false);
+
+    // Group by NY day
+    const byDay = new Map();
+    trades.forEach((t) => {
+      const ts = (t.captureSource && t.captureSource.entryTimeMs) || t.createdAt || Date.now();
+      const key = t.date || nyDateKey(ts);
+      const prev = byDay.get(key) || { pnl: 0, count: 0 };
+      prev.pnl += t.pnl || 0;
+      prev.count += 1;
+      byDay.set(key, prev);
+    });
+    renderDailyCalendarBoxes(byDay, trades);
+
+    // Behaviour sub-view
+    renderBehaviourCards(trades);
+
+    const tagCounts = new Map();
+    trades.forEach((t) => (t.tags || []).forEach((tag) => tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1)));
+    const topTags = Array.from(tagCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const maxTag = topTags.length ? topTags[0][1] : 1;
+    if ($("topTagsList")) {
+      $("topTagsList").innerHTML = topTags.length
+        ? topTags
+            .map(
+              ([tag, cnt]) => `
+            <div class="bar-item">
+              <div class="bar-item-head"><span>${esc(tag)}</span><span class="num muted">${cnt}</span></div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.round((cnt / maxTag) * 100)}%"></div></div>
+            </div>`
+            )
+            .join("")
+        : `<span class="label-xs">No tags yet</span>`;
+    }
+
+    // Time sub-view: NY Sessions
+    const buckets = [
+      { label: "Pre-Market", pnl: 0, count: 0, wins: 0 },
+      { label: "NY Open · 9:30–11:30", pnl: 0, count: 0, wins: 0 },
+      { label: "Midday · 11:30–14:00", pnl: 0, count: 0, wins: 0 },
+      { label: "PM Close · 14:00+", pnl: 0, count: 0, wins: 0 },
+    ];
+    trades.forEach((t) => {
+      const p = getNyParts((t.captureSource && t.captureSource.entryTimeMs) || t.createdAt || Date.now());
+      const mins = Number(p.hour) * 60 + Number(p.minute);
+      const idx = mins < 9 * 60 + 30 ? 0 : mins < 11 * 60 + 30 ? 1 : mins < 14 * 60 ? 2 : 3;
+      buckets[idx].pnl += t.pnl || 0;
+      buckets[idx].count += 1;
+      if ((t.pnl || 0) > 0.01) buckets[idx].wins += 1;
+    });
+    const maxTod = Math.max(10, ...buckets.map((b) => Math.abs(b.pnl)));
+    if ($("todList")) {
+      $("todList").innerHTML = buckets
+        .map((b) => {
+          const wr = b.count ? `${Math.round((b.wins / b.count) * 100)}%` : "—";
+          const cls = b.count === 0 ? "muted" : b.pnl >= 0 ? "pos" : "neg";
+          const fill = b.pnl >= 0 ? "var(--eb-profit)" : "var(--eb-loss)";
+          return `
+            <div class="session-card">
+              <div class="session-card-head">
+                <span>${esc(b.label)}</span>
+                <span class="num ${cls}">${b.count ? fmtMoney(b.pnl, true) : "—"}</span>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${b.count ? Math.max(6, Math.round((Math.abs(b.pnl) / maxTod) * 100)) : 0}%;background:${fill}"></div></div>
+              <span class="label-xs num">${b.count} trade${b.count === 1 ? "" : "s"} · ${wr} win</span>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    // 35-Day Activity Boxes
+    const heat = $("calendarHeatmap");
+    if (heat) {
+      const cells = [];
+      const nowMs = Date.now();
+      for (let i = 34; i >= 0; i--) {
+        const ts = nowMs - i * 86400000;
+        const p = getNyParts(ts);
+        const key = `${p.year}-${p.month}-${p.day}`;
+        const info = byDay.get(key);
+        const val = info ? info.pnl : null;
+        const cls = val == null ? "" : val > 0.01 ? "pos" : val < -0.01 ? "neg" : "";
+        const valCls = val == null ? "muted" : val > 0.01 ? "pos" : val < -0.01 ? "neg" : "muted";
+        cells.push(`
+          <div class="cal-box ${cls}">
+            <span class="cal-box-day num">${Number(p.day)}</span>
+            <span class="cal-box-val num ${valCls}">${val != null ? fmtCompactMoney(val) : ""}</span>
+          </div>
+        `);
+      }
+      heat.innerHTML = cells.join("");
+    }
+  }
+
+  // ─── REPLAY CHART & DETAIL BOTTOM SHEET ────────────────────────────────────
 
   function renderReplaySvg(trade, scrubIndex) {
     const exec = trade.execution || {};
@@ -719,12 +1236,7 @@
     const idx = Math.max(0, Math.min(path.length - 1, scrubIndex != null ? scrubIndex : path.length - 1));
     const visiblePath = path.slice(0, idx + 1);
 
-    const W = 720;
-    const H = 210;
-    const padL = 16;
-    const padR = 94;
-    const padT = 22;
-    const padB = 24;
+    const W = 720, H = 200, padL = 16, padR = 94, padT = 20, padB = 22;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
@@ -737,25 +1249,12 @@
 
     const t0 = path[0].tsMs;
     const t1 = Math.max(path[path.length - 1].tsMs, t0 + 1);
-    const safeDenomT = Math.max(1, t1 - t0);
-    const safeDenomP = Math.max(1e-6, maxP - minP);
-    const xOf = (ts) => {
-      const n = Number(ts);
-      if (!Number.isFinite(n)) return padL;
-      const ratio = Math.max(0, Math.min(1, (n - t0) / safeDenomT));
-      return padL + ratio * plotW;
-    };
-    const yOf = (px) => {
-      const n = Number(px);
-      if (!Number.isFinite(n)) return padT + plotH / 2;
-      const ratio = Math.max(0, Math.min(1, (n - minP) / safeDenomP));
-      return padT + (1 - ratio) * plotH;
-    };
+    const xOf = (ts) => padL + Math.max(0, Math.min(1, (Number(ts) - t0) / Math.max(1, t1 - t0))) * plotW;
+    const yOf = (px) => padT + (1 - Math.max(0, Math.min(1, (Number(px) - minP) / Math.max(1e-6, maxP - minP)))) * plotH;
 
     const rp = exec.riskPlan || {};
     const sl = rp.finalSl ?? rp.initialSl ?? trade.stopLoss;
     const tp = rp.finalTp ?? rp.initialTp ?? trade.takeProfit;
-
     const edgeBadges = [];
     const lines = [];
 
@@ -778,7 +1277,6 @@
       }
     }
 
-    // Entry reference line + collision-free Entry pill on right gutter (never overlapped by price line!)
     const yEntry = yOf(fallbackEntryPrice);
     lines.push(`<line x1="${padL}" y1="${yEntry.toFixed(1)}" x2="${W - padR}" y2="${yEntry.toFixed(1)}" stroke="var(--eb-muted)" stroke-dasharray="2 3" stroke-opacity="0.55" />`);
     lines.push(`<rect x="${W - padR + 4}" y="${(yEntry - 9).toFixed(1)}" width="78" height="18" rx="9" fill="var(--eb-raised)" stroke="var(--eb-line-strong)" />`);
@@ -792,21 +1290,20 @@
     const areaStr = `${firstX},${H - padB} ${ptsStr} ${lastX},${H - padB}`;
     const strokeCol = (trade.pnl || 0) >= 0 ? "var(--eb-profit)" : "var(--eb-loss)";
 
-    // Event markers (SL moves, Partials, Scale-ins)
     const markers = [];
     (exec.slModifications || []).forEach((m) => {
       const mx = xOf(m.commitTime || m.tsMs || t0);
       const my = yOf(Number.isFinite(Number(m.marketPrice)) ? Number(m.marketPrice) : fallbackEntryPrice);
-      markers.push(`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4" fill="var(--eb-gold)" stroke="var(--eb-surface)" stroke-width="1.5"><title>SL → ${fmtPrice(m.toPrice ?? m.newPrice)}</title></circle>`);
+      markers.push(`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4" fill="var(--eb-gold)" stroke="var(--eb-surface)" stroke-width="1.5" />`);
     });
     (exec.partials || []).forEach((p) => {
       const mx = xOf(p.tsMs || t0);
       const my = yOf(Number.isFinite(Number(p.price)) ? Number(p.price) : fallbackEntryPrice);
-      markers.push(`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4.5" fill="var(--eb-accent)" stroke="var(--eb-surface)" stroke-width="1.5"><title>Partial ${p.partialNumber || ""} @ ${fmtPrice(p.price)}</title></circle>`);
+      markers.push(`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4.5" fill="var(--eb-teal)" stroke="var(--eb-surface)" stroke-width="1.5" />`);
     });
 
     const svg = `
-      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;" role="img" aria-label="Trade price path replay">
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;" role="img" aria-label="Trade replay">
         <defs>
           <linearGradient id="ebReplayGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="${strokeCol}" stop-opacity="0.22" />
@@ -821,10 +1318,8 @@
       </svg>
     `;
 
-    return { svg, edgeBadges: edgeBadges.join(""), pathLen: path.length, currentPt: lastPt, t0, t1 };
+    return { svg, edgeBadges: edgeBadges.join(""), pathLen: path.length, currentPt: lastPt };
   }
-
-  // ─── DETAIL BOTTOM SHEET ───────────────────────────────────────────────────
 
   function openTradeSheet(tradeId) {
     const trade = (appState.trades || []).find((t) => t && t.id === tradeId);
@@ -838,19 +1333,27 @@
     const res = exec.result || {};
     const psy = trade.psychology || {};
     const rec = trade.reconciliation || {};
+    const pe = trade.postExit || null;
     const pnl = typeof trade.pnl === "number" ? trade.pnl : 0;
     const pnlClass = pnl > 0.01 ? "pos" : pnl < -0.01 ? "neg" : "";
     const replay = renderReplaySvg(trade);
-
-    const slMods = exec.slModifications || [];
+    const derived = deriveTrade(trade);
+    const risk = derived ? derived.risk : { initialRiskMoney: null, maxRiskMoney: null, rInitial: null, rMaxRisk: null };
+    const split = derived ? derived.pnlSplit : null;
+    const slTimeline = derived ? derived.slTimeline : [];
+    const slMoveCount = derived ? derived.slMoveCount : ((exec.slModifications || []).length);
     const partials = exec.partials || [];
     const scaleIns = exec.scaleIns || [];
+    const headlineRText = risk.rInitial != null ? fmtR(risk.rInitial) : "unknown";
+    const maxRiskRLine = risk.rInitial != null && risk.rMaxRisk != null && Math.abs(risk.rMaxRisk - risk.rInitial) >= 0.01
+      ? `<span class="label-xs num muted">Max-risk R: ${fmtR(risk.rMaxRisk)}</span>`
+      : "";
 
     const sheetHtml = `
       <div class="sheet-header">
         <div class="sheet-header-left">
-          <div class="trade-row-top">
-            <h2 class="large-title" id="sheetTitle" style="font-size:24px;">${esc(trade.instrument || "Trade")}</h2>
+          <div class="trade-sym-line">
+            <h2 class="card-title" id="sheetTitle" style="font-size:22px;">${esc(trade.instrument || "Trade")}</h2>
             <span class="dir-pill ${trade.direction === "short" ? "short" : "long"}">${trade.direction === "short" ? "Short" : "Long"} &middot; ${trade.quantity || 1}</span>
             ${rec.status === "verified" ? `<span class="status-pill green">Verified</span>` : `<span class="status-pill">Estimated</span>`}
           </div>
@@ -858,17 +1361,17 @@
         </div>
         <div class="sheet-header-right">
           <strong class="sheet-pnl num ${pnlClass}">${fmtMoney(pnl, true)}</strong>
-          <span class="label-sm num">${res.rMultiple != null ? fmtR(res.rMultiple) : ""}${rp.plannedRR != null ? ` / Planned ${rp.plannedRR}R` : ""}</span>
+          <span class="label-sm num">${headlineRText}${rp.plannedRR != null ? ` / ${rp.plannedRR}R` : ""}</span>
+          ${maxRiskRLine}
         </div>
       </div>
 
-      <!-- Replay Chart -->
       <div class="replay-box">
         <div class="replay-top">
-          <span class="heading-md" style="font-size:14px;">Trade Replay</span>
+          <span class="card-title" style="font-size:13.5px;">Replay</span>
           <div class="replay-edge-badges">${replay.edgeBadges || `<span class="label-xs num">MFE ${fmtPts(res.mfe && res.mfe.points)} · MAE ${fmtPts(res.mae && -res.mae.points)}</span>`}</div>
         </div>
-        <div class="replay-svg-wrap" id="replaySvgHost">${replay.svg}</div>
+        <div id="replaySvgHost">${replay.svg}</div>
         <div class="replay-controls">
           <button class="pill-btn subtle" id="replayPlayBtn" type="button">Play</button>
           <input type="range" id="replayScrubber" class="replay-scrubber" min="0" max="${Math.max(0, replay.pathLen - 1)}" value="${Math.max(0, replay.pathLen - 1)}" aria-label="Replay scrubber" />
@@ -876,99 +1379,110 @@
         </div>
       </div>
 
-      <!-- 1. Summary -->
       <div>
         <h3 class="section-heading">Summary</h3>
         <div class="inset-group">
           <div class="inset-row"><span class="row-label">Entry → Exit</span><span class="row-value num">${fmtPrice(trade.entryPrice)} → ${fmtPrice(trade.exitPrice)}</span></div>
-          <div class="inset-row"><span class="row-label">Stop Loss / Take Profit</span><span class="row-value num">${rp.finalSl != null ? fmtPrice(rp.finalSl) : "None"} / ${rp.finalTp != null ? fmtPrice(rp.finalTp) : "No TP"}</span></div>
-          <div class="inset-row"><span class="row-label">Gross P&amp;L / Fees</span><span class="row-value num">${fmtMoney(res.grossPnl ?? pnl, true)} / -${fmtMoney(trade.fees ?? 0, false)}</span></div>
-          <div class="inset-row"><span class="row-label">MFE / MAE</span><span class="row-value num">${fmtPts(res.mfe && res.mfe.points)} (${fmtMoney(res.mfe && res.mfe.money, true)}) / ${fmtPts(res.mae && -res.mae.points)}</span></div>
+          <div class="inset-row"><span class="row-label">Initial / Max Risk</span><span class="row-value num">${risk.initialRiskMoney != null ? fmtMoney(risk.initialRiskMoney, false) : "unknown"} / ${risk.maxRiskMoney != null ? fmtMoney(risk.maxRiskMoney, false) : "unknown"}</span></div>
+          <div class="inset-row"><span class="row-label">SL / TP</span><span class="row-value num">${rp.finalSl != null ? fmtPrice(rp.finalSl) : "None"} / ${rp.finalTp != null ? fmtPrice(rp.finalTp) : "No TP"}</span></div>
+          <div class="inset-row"><span class="row-label">Gross / Fees</span><span class="row-value num">${fmtMoney(res.grossPnl ?? pnl, true)} / -${fmtMoney(trade.fees ?? 0, false)}</span></div>
+          <div class="inset-row"><span class="row-label">Hold Time</span><span class="row-value num">${fmtDuration(timing.timeInTradeMs)}</span></div>
         </div>
       </div>
 
-      <!-- 2. Timing -->
+      ${split ? `
       <div>
-        <h3 class="section-heading">Timing</h3>
+        <h3 class="section-heading">P&amp;L Split <span class="label-xs muted" style="font-weight:400;">(partials vs ${split.partialBaselineKind === "initial_sl" ? "original SL" : "final exit"})</span></h3>
         <div class="inset-group">
-          <div class="inset-row"><span class="row-label">Entry / Exit (NY)</span><span class="row-value num" title="${fmtTimeSec(trade.captureSource && trade.captureSource.entryTimeMs, true)} → ${fmtTimeSec(trade.captureSource && trade.captureSource.exitTimeMs, true)}">${fmtTimeSec(trade.captureSource && trade.captureSource.entryTimeMs, false)} → ${fmtTimeSec(trade.captureSource && trade.captureSource.exitTimeMs, false)}</span></div>
-          <div class="inset-row"><span class="row-label">Total Hold Time</span><span class="row-value num">${fmtDuration(timing.timeInTradeMs)}</span></div>
-          <div class="inset-row"><span class="row-label">Time in Profit / Drawdown</span><span class="row-value num">${fmtDuration(timing.timeInProfitMs)} / ${fmtDuration(timing.timeInDrawdownMs)}</span></div>
-          <div class="inset-row"><span class="row-label">Time to 1st SL Move / 1st Partial</span><span class="row-value num">${fmtDuration(timing.timeToFirstSlMoveMs)} / ${fmtDuration(timing.timeToFirstPartialMs)}</span></div>
-          <div class="inset-row"><span class="row-label">Time from MFE to Exit</span><span class="row-value num">${fmtDuration(timing.timeFromMfeToExitMs)}</span></div>
-        </div>
-      </div>
-
-      <!-- 3. SL Management -->
-      ${slMods.length > 0 ? `
-      <div>
-        <h3 class="section-heading">SL Management (${slMods.length})</h3>
-        <div class="inset-group">
-          ${slMods.map((m, i) => `
-            <div class="inset-row stack">
-              <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
-                <strong class="num" style="font-size:14px;">SL ${i + 1}: ${fmtPrice(m.fromPrice ?? m.oldPrice)} → ${fmtPrice(m.toPrice ?? m.newPrice)}</strong>
-                <span class="status-pill ${m.widened ? "red" : m.positionBand === "IN_PROFIT" ? "green" : "gold"}">${humanBand(m.positionBand)}${m.positionBand === "IN_PROFIT" && m.lockedR != null ? ` (+${m.lockedR}R)` : ""}</span>
-              </div>
-              <div class="row-sub num">
-                ${fmtTimeSec(m.commitTime || m.tsMs, false)}${m.timeGapSincePrevMs != null ? ` · +${fmtDuration(m.timeGapSincePrevMs)} since prev` : ` · +${fmtDuration(m.timeSinceEntryMs)} after entry`} · ${fmtPts(m.distanceSignedPoints ?? m.distancePoints)} (${fmtMoney(m.distanceDollars, false)} / ${m.distanceR != null ? m.distanceR + "R" : "—"})${m.progressTowardTpPct != null ? ` · ${m.progressTowardTpPct}% to TP` : m.rProgressAtMove != null ? ` · ${fmtR(m.rProgressAtMove)}` : ""}${m.rawStepCount > 1 ? ` · coalesced ${m.rawStepCount} steps (${fmtDuration(m.dragDuration)})` : ""}
-              </div>
-            </div>
-          `).join("")}
+          <div class="inset-row"><span class="row-label">Entry</span><span class="row-value num ${split.entry > 0.01 ? "pos" : split.entry < -0.01 ? "neg" : ""}">${fmtMoney(split.entry, true)}</span></div>
+          <div class="inset-row"><span class="row-label">Adds</span><span class="row-value num ${split.adds > 0.01 ? "pos" : split.adds < -0.01 ? "neg" : "muted"}">${fmtMoney(split.adds, true)}</span></div>
+          <div class="inset-row"><span class="row-label">Partials</span><span class="row-value num ${split.partials > 0.01 ? "pos" : split.partials < -0.01 ? "neg" : "muted"}">${fmtMoney(split.partials, true)}</span></div>
+          <div class="inset-row"><span class="row-label">Stop widening</span><span class="row-value num ${split.stopWidening == null ? "muted" : split.stopWidening < -0.01 ? "neg" : split.stopWidening > 0.01 ? "pos" : "muted"}">${split.stopWidening != null ? fmtMoney(split.stopWidening, true) : "unknown"}</span></div>
+          <div class="inset-row"><span class="row-label">Fees</span><span class="row-value num ${split.fees < -0.01 ? "neg" : "muted"}">${fmtMoney(split.fees, true)}</span></div>
+          <div class="inset-row"><span class="row-label"><strong>Net P&amp;L</strong></span><span class="row-value num ${pnlClass}"><strong>${fmtMoney(split.netPnl, true)}</strong></span></div>
         </div>
       </div>` : ""}
 
-      <!-- 4. Partials & Scale-Ins -->
+      ${slTimeline.length > 0 ? `
+      <div>
+        <h3 class="section-heading">SL Timeline (${slMoveCount} move${slMoveCount === 1 ? "" : "s"})</h3>
+        <div class="inset-group">
+          ${(() => {
+            let moveIdx = 0;
+            return slTimeline.map((m) => {
+              if (!m.isMove) {
+                return `
+                  <div class="inset-row stack">
+                    <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+                      <strong class="num" style="font-size:13.5px;">Initial stop: ${fmtPrice(m.toPrice)}</strong>
+                      <span class="status-pill">Initial stop</span>
+                    </div>
+                    <div class="row-sub num">${fmtTimeSec(m.tsMs, false)}</div>
+                  </div>`;
+              }
+              moveIdx += 1;
+              const pillCls = m.widened ? "red" : m.kind === "LOCKED_PROFIT" ? "green" : "gold";
+              return `
+                <div class="inset-row stack">
+                  <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+                    <strong class="num" style="font-size:13.5px;">SL Move ${moveIdx}: ${fmtPrice(m.fromPrice)} → ${m.toPrice != null ? fmtPrice(m.toPrice) : "Removed"}</strong>
+                    <span class="status-pill ${pillCls}">${esc(m.label)}</span>
+                  </div>
+                  <div class="row-sub num">${fmtTimeSec(m.tsMs, false)}${m.raw && m.raw.rawStepCount > 1 ? ` · ${m.raw.rawStepCount} steps coalesced` : ""}</div>
+                </div>`;
+            }).join("");
+          })()}
+        </div>
+      </div>` : ""}
+
       ${partials.length > 0 || scaleIns.length > 0 ? `
       <div>
-        <h3 class="section-heading">Partials &amp; Scale-Ins</h3>
+        <h3 class="section-heading">Partials &amp; Adds</h3>
         <div class="inset-group">
           ${partials.map((p, i) => `
-            <div class="inset-row stack">
-              <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
-                <strong class="num" style="font-size:14px;">Partial ${p.partialNumber || i + 1}: ${p.qty} @ ${fmtPrice(p.price)} (${fmtMoney(p.pnl, true)})</strong>
-                <span class="status-pill ${p.classification === "PLANNED" ? "green" : p.classification === "FEAR" ? "red" : "blue"}">${esc(p.classification || "NEUTRAL")}</span>
-              </div>
-              <div class="row-sub">${esc(p.evidence || `${p.pctOfPositionClosed || 0}% closed at ${fmtR(p.rAtPartial)} · ${fmtDuration(p.timeSinceEntryMs)} after entry`)}${p.runnerComparison && p.runnerComparison.summary ? ` · ${esc(p.runnerComparison.summary)}` : ""}</div>
+            <div class="inset-row">
+              <span class="row-label">Partial ${p.partialNumber || i + 1} (${p.qty} @ ${fmtPrice(p.price)})</span>
+              <span class="row-value num ${(p.pnl || 0) >= 0 ? "pos" : "neg"}">${fmtMoney(p.pnl, true)}</span>
             </div>
           `).join("")}
           ${scaleIns.map((s, i) => `
-            <div class="inset-row stack">
-              <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
-                <strong class="num" style="font-size:14px;">Scale-In ${i + 1}: +${s.qty} @ ${fmtPrice(s.price)}</strong>
-                <span class="status-pill ${s.classification === "CONVICTION" ? "green" : "red"}">${s.classification === "CONVICTION" ? "Conviction" : "Averaging Risk"}</span>
-              </div>
-              <div class="row-sub num">${fmtTimeSec(s.tsMs, false)} · ${fmtR(s.rAtScaleIn)} · New avg ${fmtPrice(s.newAverageEntry)}</div>
+            <div class="inset-row">
+              <span class="row-label">Add ${i + 1} (+${s.qty} @ ${fmtPrice(s.price)})</span>
+              <span class="row-value num">${fmtPrice(s.newAverageEntry ?? s.avgEntryAfter)}</span>
             </div>
           `).join("")}
         </div>
       </div>` : ""}
 
-      <!-- 5. Psychology Verdict -->
+      ${pe ? `
       <div>
-        <h3 class="section-heading">Psychology</h3>
+        <h3 class="section-heading">Post-Exit Tracking</h3>
+        <div class="inset-group">
+          <div class="inset-row"><span class="row-label">Status</span><span class="row-value">${esc(pe.status || "complete")}</span></div>
+          ${pe.sameDay && pe.sameDay.outcome ? `<div class="inset-row"><span class="row-label">Same Day</span><span class="row-value">${esc(pe.sameDay.outcome)}${pe.sameDay.untouchedR != null ? ` (${fmtR(pe.sameDay.untouchedR)})` : ""}</span></div>` : ""}
+        </div>
+      </div>` : ""}
+
+      <div>
+        <h3 class="section-heading">Discipline</h3>
         <div class="inset-group">
           <div class="inset-row">
             <span class="row-label">${esc(psy.verdict || "Unclassified")}</span>
-            <span class="row-value num">${psy.tooShort ? "Quick Trade" : `${psy.disciplineScore ?? "—"} / 100`}</span>
+            <span class="row-value num">${psy.tooShort ? "Quick" : `${psy.disciplineScore ?? "—"} / 100`}</span>
           </div>
-          ${psy.tooShort && Array.isArray(psy.factualItems) && psy.factualItems.length
-            ? psy.factualItems.map((item) => `<div class="inset-row"><span class="body-sm muted">${esc(item)}</span></div>`).join("")
-            : `<div class="inset-row stack"><p class="body-sm">${esc(psy.narrative || "No behavioral flags.")}</p></div>`
-          }
+          ${psy.narrative ? `<div class="inset-row"><span class="body-sm muted">${esc(psy.narrative)}</span></div>` : ""}
         </div>
       </div>
 
-      <!-- 6. Notes & Actions -->
       <div>
-        <h3 class="section-heading">Notes &amp; Actions</h3>
+        <h3 class="section-heading">Notes</h3>
         <div class="inset-group">
           <div class="inset-row stack">
-            <textarea id="sheetNotesInput" class="notes-textarea" placeholder="Add your reflection or execution note…">${esc(trade.userNotes || "")}</textarea>
+            <textarea id="sheetNotesInput" class="notes-textarea" placeholder="Add a note…">${esc(trade.userNotes || "")}</textarea>
             <div class="sheet-actions-row">
               <div style="display:flex;gap:8px;">
                 <button class="pill-btn" id="sheetStarBtn" type="button">${trade.starred ? "★ Starred" : "☆ Star"}</button>
-                <button class="pill-btn primary" id="sheetSaveNotesBtn" type="button">Save Note</button>
+                <button class="pill-btn primary" id="sheetSaveNotesBtn" type="button">Save</button>
               </div>
               <button class="pill-btn subtle" id="sheetDeleteBtn" type="button" style="color:var(--eb-loss);">Delete</button>
             </div>
@@ -987,7 +1501,6 @@
       sheet.classList.add("open");
     });
 
-    // Wire replay scrubber & play button
     const scrubber = $("replayScrubber");
     const playBtn = $("replayPlayBtn");
     if (scrubber) {
@@ -1021,17 +1534,9 @@
       });
     }
 
-    // Wire Save Note, Star, Delete
-    $("sheetSaveNotesBtn")?.addEventListener("click", () => {
-      const userNotes = $("sheetNotesInput").value;
-      updateTradeMeta(trade.id, { userNotes });
-    });
-    $("sheetStarBtn")?.addEventListener("click", () => {
-      updateTradeMeta(trade.id, { starred: !trade.starred });
-    });
-    $("sheetDeleteBtn")?.addEventListener("click", () => {
-      deleteTrade(trade.id);
-    });
+    $("sheetSaveNotesBtn")?.addEventListener("click", () => updateTradeMeta(trade.id, { userNotes: $("sheetNotesInput").value }));
+    $("sheetStarBtn")?.addEventListener("click", () => updateTradeMeta(trade.id, { starred: !trade.starred }));
+    $("sheetDeleteBtn")?.addEventListener("click", () => deleteTrade(trade.id));
   }
 
   function stopReplay() {
@@ -1056,186 +1561,10 @@
         backdrop.classList.add("hidden");
         sheet.classList.add("hidden");
       }
-    }, 320);
+    }, 300);
   }
 
-  // ─── INSIGHTS TAB RENDERER ─────────────────────────────────────────────────
-
-  function renderInsights() {
-    const trades = (appState.trades || []).slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    const scored = trades.filter((t) => t.psychology && typeof t.psychology.disciplineScore === "number");
-    const avgScore = scored.length ? Math.round(scored.reduce((a, t) => a + t.psychology.disciplineScore, 0) / scored.length) : 0;
-
-    // Activity Ring
-    $("ringSubtitle").textContent = `${trades.length} trade${trades.length === 1 ? "" : "s"}`;
-    $("ringScoreVal").textContent = scored.length ? String(avgScore) : "—";
-    const ring = $("disciplineRingCircle");
-    if (ring) {
-      const circ = 2 * Math.PI * 48;
-      ring.style.strokeDashoffset = String(circ * (1 - (scored.length ? avgScore / 100 : 0)));
-    }
-
-    const wins = trades.filter((t) => (t.pnl || 0) > 0.01).length;
-    const winRate = trades.length ? Math.round((wins / trades.length) * 100) : null;
-    const rs = trades.map((t) => t.rr).filter((v) => typeof v === "number" && Number.isFinite(v));
-    const avgR = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null;
-    const totalPnl = trades.reduce((a, t) => a + (t.pnl || 0), 0);
-    const expectancy = trades.length ? totalPnl / trades.length : null;
-    const totalFees = trades.reduce((a, t) => a + (t.fees || 0), 0);
-
-    $("insWinRate").textContent = winRate != null ? `${winRate}%` : "—";
-    $("insAvgR").textContent = avgR != null ? fmtR(avgR) : "—";
-    $("insExpectancy").textContent = expectancy != null ? fmtMoney(expectancy, true) : "—";
-    $("insTotalFees").textContent = fmtMoney(totalFees, false);
-
-    // Equity Curve SVG
-    const eqLabel = $("equityTotalLabel");
-    eqLabel.textContent = fmtMoney(totalPnl, true);
-    eqLabel.className = `label-sm num ${totalPnl >= 0 ? "pos" : "neg"}`;
-
-    const eqHost = $("equityChartContainer");
-    if (eqHost) {
-      if (trades.length === 0) {
-        eqHost.innerHTML = `<p class="body-sm muted" style="padding:32px 0;text-align:center;">Close a trade to plot your equity curve.</p>`;
-      } else {
-        let cum = 0;
-        const pts = [{ x: 0, y: 0 }];
-        trades.forEach((t, i) => {
-          cum += t.pnl || 0;
-          pts.push({ x: i + 1, y: cum });
-        });
-        const W = 520, H = 164, pad = 16;
-        const minY = Math.min(0, ...pts.map((p) => p.y));
-        const maxY = Math.max(0, ...pts.map((p) => p.y));
-        const span = Math.max(maxY - minY, 10);
-        const sx = (i) => pad + (i / Math.max(1, pts.length - 1)) * (W - pad * 2);
-        const sy = (v) => pad + (1 - (v - minY) / span) * (H - pad * 2);
-        const zeroY = sy(0);
-        const poly = pts.map((p) => `${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" ");
-        const area = `${sx(0).toFixed(1)},${zeroY.toFixed(1)} ${poly} ${sx(pts.length - 1).toFixed(1)},${zeroY.toFixed(1)}`;
-        const col = totalPnl >= 0 ? "var(--eb-profit)" : "var(--eb-loss)";
-        eqHost.innerHTML = `
-          <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
-            <defs>
-              <linearGradient id="ebEqGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="${col}" stop-opacity="0.28" />
-                <stop offset="100%" stop-color="${col}" stop-opacity="0" />
-              </linearGradient>
-            </defs>
-            <line x1="${pad}" y1="${zeroY.toFixed(1)}" x2="${W - pad}" y2="${zeroY.toFixed(1)}" stroke="var(--eb-line-strong)" stroke-dasharray="3 3" />
-            <polygon points="${area}" fill="url(#ebEqGrad)" />
-            <polyline class="equity-path" points="${poly}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        `;
-      }
-    }
-
-    // Daily P&L Bars
-    const byDay = new Map();
-    trades.forEach((t) => {
-      const ts = (t.captureSource && t.captureSource.entryTimeMs) || t.createdAt || Date.now();
-      const key = t.date || nyDateKey(ts);
-      byDay.set(key, (byDay.get(key) || 0) + (t.pnl || 0));
-    });
-    const days = Array.from(byDay.entries()).sort((a, b) => a[0].localeCompare(b[0])).slice(-14);
-    const barsHost = $("dailyBarsContainer");
-    if (barsHost) {
-      if (days.length === 0) {
-        barsHost.innerHTML = `<p class="body-sm muted" style="padding:20px 0;text-align:center;">No daily sessions yet.</p>`;
-      } else {
-        const W = 720, H = 120, pad = 18;
-        const maxAbs = Math.max(10, ...days.map((d) => Math.abs(d[1])));
-        const midY = H / 2;
-        const bw = Math.min(34, (W - pad * 2) / days.length - 8);
-        const step = (W - pad * 2) / days.length;
-        const rects = days.map(([day, val], i) => {
-          const h = Math.max(4, (Math.abs(val) / maxAbs) * (midY - pad));
-          const x = pad + i * step + (step - bw) / 2;
-          const y = val >= 0 ? midY - h : midY;
-          const fill = val >= 0 ? "var(--eb-profit)" : "var(--eb-loss)";
-          return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="6" fill="${fill}"><title>${day}: ${fmtMoney(val, true)}</title></rect>`;
-        }).join("");
-        barsHost.innerHTML = `
-          <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
-            <line x1="${pad}" y1="${midY}" x2="${W - pad}" y2="${midY}" stroke="var(--eb-line-strong)" />
-            ${rects}
-          </svg>
-        `;
-      }
-    }
-
-    // Behavioral Patterns Inset List
-    const insightsGrid = $("insightCardsGrid");
-    if (insightsGrid) {
-      const patterns = [];
-      const slWidened = trades.filter((t) => (t.tags || []).includes("HOPE_AND_HOLD")).length;
-      const goodBe = trades.filter((t) => (t.tags || []).includes("DISCIPLINED_TRAIL")).length;
-      const fearPartials = trades.filter((t) => (t.tags || []).includes("PROFIT_ANXIETY")).length;
-      if (goodBe > 0) patterns.push({ title: "Disciplined Protection", desc: `${goodBe} trade${goodBe > 1 ? "s" : ""} trailed SL only after >=50% to TP or >=1R.` });
-      if (slWidened > 0) patterns.push({ title: "Stop Widening Alert", desc: `${slWidened} trade${slWidened > 1 ? "s" : ""} widened the stop loss beyond initial risk.` });
-      if (fearPartials > 0) patterns.push({ title: "Early Profit Taking", desc: `${fearPartials} trade${fearPartials > 1 ? "s" : ""} took fear-driven partials below 1R.` });
-      if (patterns.length === 0) patterns.push({ title: "Building Baseline", desc: "Complete a few trades to surface behavioral patterns and discipline trends." });
-      insightsGrid.innerHTML = patterns
-        .map((p) => `<div class="inset-row stack"><strong style="font-size:14px;">${esc(p.title)}</strong><span class="row-sub">${esc(p.desc)}</span></div>`)
-        .join("");
-    }
-
-    // 35-day Calendar Heatmap (New York dates)
-    const heat = $("calendarHeatmap");
-    if (heat) {
-      const cells = [];
-      const nowMs = Date.now();
-      for (let i = 34; i >= 0; i--) {
-        const ts = nowMs - i * 86400000;
-        const p = getNyParts(ts);
-        const key = `${p.year}-${p.month}-${p.day}`;
-        const val = byDay.get(key) || 0;
-        const cls = val > 50 ? "pos-2" : val > 0.01 ? "pos-1" : val < -50 ? "neg-2" : val < -0.01 ? "neg-1" : "";
-        cells.push(`<div class="heat-cell ${cls}" title="${key} (NY): ${fmtMoney(val, true)}">${Number(p.day)}</div>`);
-      }
-      heat.innerHTML = cells.join("");
-    }
-
-    // Top Tags
-    const tagCounts = new Map();
-    trades.forEach((t) => (t.tags || []).forEach((tag) => tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1)));
-    const topTags = Array.from(tagCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    const maxTag = topTags.length ? topTags[0][1] : 1;
-    $("topTagsList").innerHTML = topTags.length
-      ? topTags
-          .map(
-            ([tag, cnt]) => `
-            <div class="bar-item">
-              <div class="bar-item-head"><span>${esc(tag)}</span><span class="num muted">${cnt}</span></div>
-              <div class="bar-track"><div class="bar-fill" style="width:${Math.round((cnt / maxTag) * 100)}%"></div></div>
-            </div>`
-          )
-          .join("")
-      : `<p class="body-sm muted">No tags recorded yet.</p>`;
-
-    // Time of Day (New York session buckets)
-    const buckets = { "Pre-Market": 0, "NY Open (9:30–11:30)": 0, "Midday": 0, "PM / Close": 0 };
-    trades.forEach((t) => {
-      const p = getNyParts((t.captureSource && t.captureSource.entryTimeMs) || t.createdAt || Date.now());
-      const mins = Number(p.hour) * 60 + Number(p.minute);
-      if (mins < 9 * 60 + 30) buckets["Pre-Market"] += t.pnl || 0;
-      else if (mins < 11 * 60 + 30) buckets["NY Open (9:30–11:30)"] += t.pnl || 0;
-      else if (mins < 14 * 60) buckets["Midday"] += t.pnl || 0;
-      else buckets["PM / Close"] += t.pnl || 0;
-    });
-    const maxTod = Math.max(10, ...Object.values(buckets).map((v) => Math.abs(v)));
-    $("todList").innerHTML = Object.entries(buckets)
-      .map(
-        ([label, val]) => `
-        <div class="bar-item">
-          <div class="bar-item-head"><span>${label}</span><span class="num ${val >= 0 ? "pos" : "neg"}">${fmtMoney(val, true)}</span></div>
-          <div class="bar-track"><div class="bar-fill" style="width:${Math.round((Math.abs(val) / maxTod) * 100)}%;background:${val >= 0 ? "var(--eb-profit)" : "var(--eb-loss)"}"></div></div>
-        </div>`
-      )
-      .join("");
-  }
-
-  // ─── ACTIONS & MESSAGING ───────────────────────────────────────────────────
+  // ─── ACTIONS, EXPORTS & CMD+K ──────────────────────────────────────────────
 
   function sendMsg(msg) {
     return new Promise((resolve) => {
@@ -1296,6 +1625,7 @@
   }
 
   function exportCsv() {
+    closeAllPopovers();
     const rows = getFilteredTrades();
     const header = ["Date (NY)", "Entry Time (NY)", "Exit Time (NY)", "Symbol", "Direction", "Qty", "Entry", "Exit", "Net P&L", "Fees", "R", "Discipline", "Verdict"];
     const lines = [header.join(",")].concat(
@@ -1325,16 +1655,12 @@
   }
 
   function exportJson() {
-    downloadFile(
-      `edgebook-trades-${nyDateKey(Date.now())}.json`,
-      JSON.stringify(getFilteredTrades(), null, 2),
-      "application/json"
-    );
+    closeAllPopovers();
+    downloadFile(`edgebook-trades-${nyDateKey(Date.now())}.json`, JSON.stringify(getFilteredTrades(), null, 2), "application/json");
   }
 
-  // ─── CMD+K PALETTE ─────────────────────────────────────────────────────────
-
   function openPalette() {
+    closeAllPopovers();
     $("paletteBackdrop").classList.remove("hidden");
     $("commandPalette").classList.remove("hidden");
     const inp = $("paletteInput");
@@ -1351,12 +1677,14 @@
   function renderPaletteItems(q) {
     const ql = (q || "").toLowerCase().trim();
     const cmds = [
-      { label: "Go to Live Tab", hint: "Tab", run: () => switchTab("live") },
-      { label: "Go to Journal Tab", hint: "Tab", run: () => switchTab("journal") },
-      { label: "Go to Insights Tab", hint: "Tab", run: () => switchTab("insights") },
-      { label: "Toggle Dark / Light Theme", hint: "Theme", run: () => applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark") },
-      { label: "Export Filtered Trades (CSV)", hint: "Export", run: exportCsv },
-      { label: "Export Filtered Trades (JSON)", hint: "Export", run: exportJson },
+      { label: "Live", hint: "Tab", run: () => switchTab("live") },
+      { label: "Journal", hint: "Tab", run: () => switchTab("journal") },
+      { label: "Insights · Performance", hint: "Tab", run: () => { switchTab("insights"); switchInsightsSub("performance"); } },
+      { label: "Insights · Behaviour", hint: "Tab", run: () => { switchTab("insights"); switchInsightsSub("behaviour"); } },
+      { label: "Insights · Time", hint: "Tab", run: () => { switchTab("insights"); switchInsightsSub("time"); } },
+      { label: "Toggle Theme", hint: "Theme", run: () => applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark") },
+      { label: "Export CSV", hint: "Export", run: exportCsv },
+      { label: "Export JSON", hint: "Export", run: exportJson },
     ];
     const tradeMatches = (appState.trades || [])
       .filter((t) => !ql || `${t.instrument} ${t.direction} ${t.date}`.toLowerCase().includes(ql))
@@ -1386,7 +1714,7 @@
   // ─── MASTER RENDER & PORT CONNECTION ───────────────────────────────────────
 
   function renderAll() {
-    renderHeaderAndDoctor();
+    renderTopRailStatus();
     renderLive();
     renderJournal();
     if (activeTab === "insights") renderInsights();
@@ -1406,7 +1734,10 @@
       applyState(window.__EB_PREVIEW_STATE__);
       return;
     }
-    if (!hasRuntime) return;
+    if (!hasRuntime) {
+      renderAll();
+      return;
+    }
     try {
       const port = api.runtime.connect({ name: "eb-dashboard-port" });
       port.onMessage.addListener((msg) => {
@@ -1415,7 +1746,7 @@
           applyState(msg.state);
         } else if (msg.type === "LIVE_TICK" && Array.isArray(msg.openTrades)) {
           appState.openTrades = msg.openTrades;
-          renderHeaderAndDoctor();
+          renderTopRailStatus();
           if (activeTab === "live") renderLive();
         }
       });
@@ -1430,112 +1761,133 @@
   // ─── EVENT WIRING ──────────────────────────────────────────────────────────
 
   function initEvents() {
-    document.querySelectorAll(".seg-btn").forEach((btn) => {
+    document.querySelectorAll(".rail-tab").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
     window.addEventListener("resize", positionSegmentedThumb);
 
-    $("islandPill")?.addEventListener("click", () => switchTab("live"));
+    // Status chip click (reinject or open chart when disconnected)
+    $("statusChip")?.addEventListener("click", (e) => {
+      const act = e.currentTarget.dataset.actionType;
+      if (act === "none") return;
+      if (act === "reinject") {
+        sendMsg({ type: "EB_REINJECT_TRADING_TABS" }).then((r) => r && r.state && applyState(r.state));
+      } else {
+        const tvChartUrl = ["https:/", "www.tradingview.com", "chart", ""].join("/");
+        sendMsg({ type: "EB_OPEN_URL", url: tvChartUrl });
+      }
+    });
+
+    $("syncBadge")?.addEventListener("click", () => {
+      const connected = Boolean(appState.hasAuthToken) && !Boolean(appState.authExpired);
+      if (!connected) sendMsg({ type: "EB_START_LOGIN" });
+      else if ((appState.pendingSyncCount || 0) > 0) sendMsg({ type: "EB_SYNC_NOW" });
+      else sendMsg({ type: "EB_OPEN_WEB_JOURNAL" });
+    });
+
     $("themeToggleBtn")?.addEventListener("click", () => {
       const cur = document.documentElement.getAttribute("data-theme");
       applyTheme(cur === "dark" ? "light" : "dark");
     });
-    $("syncBadge")?.addEventListener("click", () => {
-      const connected = Boolean(appState.hasAuthToken) && !Boolean(appState.authExpired);
-      if (!connected) {
-        sendMsg({ type: "EB_START_LOGIN" });
-      } else if ((appState.pendingSyncCount || 0) > 0) {
-        sendMsg({ type: "EB_SYNC_NOW" });
-      } else {
-        sendMsg({ type: "EB_OPEN_WEB_JOURNAL" });
-      }
-    });
-    $("dashSignInDriveBtn")?.addEventListener("click", () => sendMsg({ type: "EB_START_LOGIN" }));
+
     $("cmdKBtn")?.addEventListener("click", openPalette);
     $("paletteBackdrop")?.addEventListener("click", closePalette);
     $("paletteInput")?.addEventListener("input", (e) => renderPaletteItems(e.target.value));
 
-    $("sheetBackdrop")?.addEventListener("click", closeTradeSheet);
-    $("sheetDragHandle")?.addEventListener("click", closeTradeSheet);
-
-    $("tradesList")?.addEventListener("click", (e) => {
-      const row = e.target.closest("[data-open-trade]");
-      if (row) openTradeSheet(row.dataset.openTrade);
+    // Popovers
+    $("gearMenuBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      togglePopover("gearMenu", "gearMenuBtn");
+    });
+    $("filterToggleBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      togglePopover("filterPopover", "filterToggleBtn");
+    });
+    $("moreMenuBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      togglePopover("moreMenu", "moreMenuBtn");
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".popover-anchor")) closeAllPopovers();
     });
 
-    $("journalSearch")?.addEventListener("input", (e) => {
-      filters.search = e.target.value;
-      renderJournal();
-    });
-    $("sortSelect")?.addEventListener("change", (e) => {
-      filters.sort = e.target.value;
-      renderJournal();
-    });
-    $("symbolFilter")?.addEventListener("change", (e) => {
-      filters.symbol = e.target.value;
-      renderJournal();
-    });
-    $("dateFilter")?.addEventListener("change", (e) => {
-      filters.date = e.target.value;
-      renderJournal();
-    });
-    $("tagFilter")?.addEventListener("change", (e) => {
-      filters.tag = e.target.value;
-      renderJournal();
+    // Journal Sub-Rail pills
+    document.querySelectorAll("#journalSubRail .sub-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        filters.quick = btn.dataset.jfilter || "all";
+        document.querySelectorAll("#journalSubRail .sub-pill").forEach((b) => b.classList.toggle("active", b === btn));
+        renderJournal();
+      });
     });
 
-    $("filterChips")?.addEventListener("click", (e) => {
-      const chip = e.target.closest(".chip");
-      if (!chip) return;
-      const ft = chip.dataset.filterType;
-      const val = chip.dataset.value;
-      if (ft === "platform") {
-        filters.platform = val;
-        document.querySelectorAll('.chip[data-filter-type="platform"]').forEach((c) => c.classList.toggle("active", c.dataset.value === val));
-      } else if (ft === "outcome") {
-        filters.outcome = filters.outcome === val ? "all" : val;
-        document.querySelectorAll('.chip[data-filter-type="outcome"]').forEach((c) => c.classList.toggle("active", filters.outcome === c.dataset.value));
-      } else if (ft === "starred") {
-        filters.starred = !filters.starred;
-        chip.classList.toggle("active", filters.starred);
-      }
+    // Insights Sub-Rail pills
+    document.querySelectorAll("#insightsSubRail .sub-pill").forEach((btn) => {
+      btn.addEventListener("click", () => switchInsightsSub(btn.dataset.isub));
+    });
+
+    // Filter Popover controls
+    $("journalSearch")?.addEventListener("input", (e) => { filters.search = e.target.value; renderJournal(); });
+    $("platformFilter")?.addEventListener("change", (e) => { filters.platform = e.target.value; renderJournal(); });
+    $("symbolFilter")?.addEventListener("change", (e) => { filters.symbol = e.target.value; renderJournal(); });
+    $("dateFilter")?.addEventListener("change", (e) => { filters.date = e.target.value; renderJournal(); });
+    $("tagFilter")?.addEventListener("change", (e) => { filters.tag = e.target.value; renderJournal(); });
+    $("sortSelect")?.addEventListener("change", (e) => { filters.sort = e.target.value; renderJournal(); });
+    $("resetFiltersBtn")?.addEventListener("click", () => {
+      filters.platform = "all";
+      filters.symbol = "all";
+      filters.date = "all";
+      filters.tag = "all";
+      filters.search = "";
+      filters.sort = "newest";
+      if ($("journalSearch")) $("journalSearch").value = "";
+      if ($("platformFilter")) $("platformFilter").value = "all";
+      if ($("symbolFilter")) $("symbolFilter").value = "all";
+      if ($("dateFilter")) $("dateFilter").value = "all";
+      if ($("tagFilter")) $("tagFilter").value = "all";
+      if ($("sortSelect")) $("sortSelect").value = "newest";
       renderJournal();
     });
 
     $("exportCsvBtn")?.addEventListener("click", exportCsv);
     $("exportJsonBtn")?.addEventListener("click", exportJson);
 
+    $("tradesList")?.addEventListener("click", (e) => {
+      const row = e.target.closest("[data-open-trade]");
+      if (row) openTradeSheet(row.dataset.openTrade);
+    });
+
+    $("sheetBackdrop")?.addEventListener("click", closeTradeSheet);
+    $("sheetDragHandle")?.addEventListener("click", closeTradeSheet);
+
     $("undoDeleteBtn")?.addEventListener("click", async () => {
       if (!lastDeletedTrade) return;
       const entry = lastDeletedTrade;
       lastDeletedTrade = null;
       $("undoToast").classList.add("hidden");
-      if (hasRuntime) {
-        await sendMsg({ type: "EB_RESTORE_TRADE", entry });
-      } else {
-        appState.trades.unshift(entry);
-      }
+      if (hasRuntime) await sendMsg({ type: "EB_RESTORE_TRADE", entry });
+      else appState.trades.unshift(entry);
       renderAll();
     });
 
-    $("dashDoctorActionBtn")?.addEventListener("click", (e) => {
-      const act = e.currentTarget.dataset.actionType;
-      if (act === "reinject") sendMsg({ type: "EB_REINJECT_TRADING_TABS" }).then((r) => r && r.state && applyState(r.state));
-      else if (act === "open_tradingview") sendMsg({ type: "EB_OPEN_URL", url: "https://www.tradingview.com/chart/" });
-    });
-
+    // Diagnostics inside Gear Menu
     $("debugToggle")?.addEventListener("change", (e) => {
       $("debugSection").classList.toggle("hidden", !e.target.checked);
       sendMsg({ type: "EB_TOGGLE_DEBUG", enabled: e.target.checked });
       renderAll();
     });
     $("dumpEventsBtn")?.addEventListener("click", async () => {
+      closeAllPopovers();
       const res = await sendMsg({ type: "EB_DUMP_EVENT_TRACE" });
       downloadFile("edgebook-events-200.json", JSON.stringify(res, null, 2), "application/json");
     });
     $("dumpFramesBtn")?.addEventListener("click", async () => {
+      closeAllPopovers();
       const res = await sendMsg({ type: "EB_DUMP_SANITIZED_FRAMES" });
       downloadFile("edgebook-sanitized-frames.json", JSON.stringify(res, null, 2), "application/json");
+    });
+    $("openWebBtn")?.addEventListener("click", () => {
+      closeAllPopovers();
+      sendMsg({ type: "EB_OPEN_WEB_JOURNAL" });
     });
     $("clearDebugBtn")?.addEventListener("click", () => sendMsg({ type: "EB_CLEAR_DEBUG" }).then(() => renderAll()));
 
@@ -1544,15 +1896,16 @@
         e.preventDefault();
         openPalette();
       } else if (e.key === "Escape") {
+        closeAllPopovers();
         if (!$("commandPalette").classList.contains("hidden")) closePalette();
         else if (openSheetTradeId) closeTradeSheet();
       }
     });
 
-    // Expose hook for deterministic Safari animation/preview harness
     window.__EB_DASH__ = {
       applyState,
       switchTab,
+      switchInsightsSub,
       openTradeSheet,
       closeTradeSheet,
       applyTheme,
@@ -1562,13 +1915,15 @@
 
   initTheme();
   initEvents();
-  positionSegmentedThumb();
+  syncSubRailVisibility();
+  requestAnimationFrame(positionSegmentedThumb);
   connectBackground();
 
-  // Handle URL query params (?tab=journal&sheet=trade_1) for preview harness
   const params = new URLSearchParams(location.search);
   const qTab = params.get("tab");
   if (qTab) switchTab(qTab);
+  const qSub = params.get("sub");
+  if (qSub && qTab === "insights") switchInsightsSub(qSub);
   const qSheet = params.get("sheet");
   if (qSheet) setTimeout(() => openTradeSheet(qSheet), 80);
 })();

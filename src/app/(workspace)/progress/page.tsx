@@ -12,7 +12,7 @@ import {
   type AnalyticsFilter,
   type StatUnit,
 } from "@/lib/stats";
-import { generateDemoAnalyticsBundle } from "@/lib/seed";
+import { generateDemoBundleByScenario, type DemoScenario } from "@/lib/seed";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 import { PlusIcon, SparklesIcon } from "@/components/ui/icons";
@@ -30,6 +30,7 @@ import { StrategiesView } from "@/components/progress/strategies-view";
 import { WhatIfView } from "@/components/progress/what-if-view";
 import { MarketContextView } from "@/components/progress/market-context-view";
 import { ExecutionMemoryView } from "@/components/progress/execution-memory-view";
+import { MathEdgeView } from "@/components/progress/math-edge-view";
 import PracticePage from "@/app/(workspace)/practice/page";
 import {
   DEFAULT_ANALYTICS_FILTER,
@@ -46,6 +47,8 @@ function parseTabParam(): ProgressTabId {
   if (typeof window === "undefined") return "overview";
   const raw = new URLSearchParams(window.location.search).get("tab")?.toLowerCase() ?? "";
   if (raw === "mindset") return "behaviour";
+  if (raw === "math-statistics" || raw === "math-probability") return "math-edge";
+  if (raw === "math-decisions") return "math-risk";
   return VALID_TABS.has(raw) ? (raw as ProgressTabId) : "overview";
 }
 
@@ -69,19 +72,30 @@ export default function ProgressPage() {
   const [tab, setTabState] = useState<ProgressTabId>("overview");
   const [filter, setFilterState] = useState<AnalyticsFilter>(DEFAULT_ANALYTICS_FILTER);
   const [unit] = useState<StatUnit>("currency");
-  const [previewSample, setPreviewSample] = useState(false);
+  const [sampleScenario, setSampleScenario] = useState<DemoScenario | null>(null);
+  const previewSample = sampleScenario !== null;
+  const setPreviewSample = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setSampleScenario((prev) => {
+      const boolVal = typeof next === "function" ? next(prev !== null) : next;
+      return boolVal ? (prev ?? "1") : null;
+    });
+  }, []);
 
   // Lazily memoize the full mathematically populated sample bundle only when preview is enabled
   const sampleBundle = useMemo(
-    () => (previewSample ? generateDemoAnalyticsBundle() : null),
-    [previewSample],
+    () => (sampleScenario ? generateDemoBundleByScenario(sampleScenario) : null),
+    [sampleScenario],
   );
 
-  // Sync ?tab= and filter query params on mount and browser back/forward
+  // Sync ?tab=, ?sample=1|2, and filter query params on mount and browser back/forward
   useEffect(() => {
     const syncFromUrl = () => {
       setTabState(parseTabParam());
       setFilterState(parseFilterParams(window.location.search));
+      const s = new URLSearchParams(window.location.search).get("sample");
+      if (s === "1" || s === "2") {
+        setSampleScenario(s);
+      }
     };
     syncFromUrl();
     window.addEventListener("popstate", syncFromUrl);
@@ -258,8 +272,8 @@ export default function ProgressPage() {
         </div>
       )}
 
-      {/* Clean Empty State when < 10 real trades and not previewing (except Prop, Context, Execution, Practise, and Strategies with replay sessions) */}
-      {isLowData && !previewSample && tab !== "prop" && tab !== "prop-roi" && tab !== "prop-edge" && tab !== "context" && tab !== "execution" && tab !== "discipline" && tab !== "practice" && !(tab === "strategies" && replaySessions.length > 0) ? (
+      {/* Clean Empty State when < 10 real trades and not previewing (except Prop, Context, Execution, Math Edge sub-tabs, Practise, and Strategies with replay sessions) */}
+      {isLowData && !previewSample && tab !== "prop" && tab !== "prop-roi" && tab !== "prop-edge" && tab !== "context" && tab !== "execution" && tab !== "math-edge" && tab !== "math-statistics" && tab !== "math-probability" && tab !== "math-risk" && tab !== "math-decisions" && tab !== "discipline" && tab !== "practice" && !(tab === "strategies" && replaySessions.length > 0) ? (
         <section className="panel mx-auto max-w-xl px-6 py-14 text-center sm:px-12">
           <div className="relative mx-auto grid w-fit place-items-center">
             <Ring value={scopedEntries.length / MIN_TRADES_THRESHOLD} size={112} stroke={9} />
@@ -299,7 +313,7 @@ export default function ProgressPage() {
           ) : (
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
-                key={`${tab}:${previewSample ? "sample" : "live"}`}
+                key={`${tab === "math-edge" || tab === "math-statistics" || tab === "math-probability" || tab === "math-risk" || tab === "math-decisions" ? "math-edge" : tab}:${previewSample ? "sample" : "live"}`}
                 initial={reduce ? false : { opacity: 0, y: 8, scale: 0.994 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={reduce ? { opacity: 0 } : { opacity: 0, y: -5, scale: 0.996 }}
@@ -314,6 +328,21 @@ export default function ProgressPage() {
                     challenge={effectiveChallenge}
                     dayLogs={effectiveDayLogs}
                     replaySessions={filteredReplaySessions}
+                  />
+                )}
+
+                {(tab === "math-edge" ||
+                  tab === "math-statistics" ||
+                  tab === "math-probability" ||
+                  tab === "math-risk" ||
+                  tab === "math-decisions") && (
+                  <MathEdgeView
+                    section={tab === "math-risk" || tab === "math-decisions" ? "risk" : "score"}
+                    entries={filteredEntries}
+                    replaySessions={effectiveReplaySessions}
+                    activeChallenge={effectiveChallenge}
+                    isSamplePreview={previewSample}
+                    onNavigateSection={(next) => setTab(next)}
                   />
                 )}
 

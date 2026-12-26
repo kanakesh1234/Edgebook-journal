@@ -70,8 +70,8 @@ test("SL drag burst (40 frames over 2s) coalesces to 1 SL_MODIFIED with metadata
   assert.ok(liveMid.adjusting && liveMid.adjusting.kind === "SL", "live card should show adjusting SL");
   assert.equal(liveMid.slModifications.length, 0, "no committed rows while drag is in flight");
 
-  // 750ms after last step -> flush commits ONE SL_MODIFIED
-  const committed = b.flushPendingDrags(t0 + 15000 + 2000 + 750);
+  // 1600ms after last step -> flush commits ONE SL_MODIFIED
+  const committed = b.flushPendingDrags(t0 + 15000 + 2000 + 1600);
   assert.equal(committed.length, 1, "should commit exactly 1 drag");
   const liveAfter = b.getOpenTrades()[0];
   assert.equal(liveAfter.adjusting, null, "adjusting cleared after commit");
@@ -114,7 +114,7 @@ test("SL drag out and back to start price records zero events", () => {
     }));
   });
 
-  const committed = b.flushPendingDrags(t0 + 5000 + 600 + 800);
+  const committed = b.flushPendingDrags(t0 + 5000 + 600 + 1600);
   assert.equal(committed.length, 0, "drag returning to start price must commit 0 events");
   assert.equal(b.getOpenTrades()[0].slModifications.length, 0);
 });
@@ -144,7 +144,7 @@ test("Two deliberate SL moves 3s apart record exactly 2 events with time gap", (
     marketPrice: 25030,
     tsMs: t0 + 20000,
   }));
-  b.flushPendingDrags(t0 + 21000);
+  b.flushPendingDrags(t0 + 21600);
 
   b.processEvent(EM.createEvent({
     platform: "tradingview",
@@ -155,7 +155,7 @@ test("Two deliberate SL moves 3s apart record exactly 2 events with time gap", (
     marketPrice: 25045,
     tsMs: t0 + 23000,
   }));
-  b.flushPendingDrags(t0 + 24000);
+  b.flushPendingDrags(t0 + 24600);
 
   const mods = b.getOpenTrades()[0].slModifications;
   assert.equal(mods.length, 2);
@@ -182,7 +182,7 @@ test("TP drag and pending ENTRY_MODIFIED drag coalesce cleanly", () => {
       tsMs: t0 + i * 50,
     }));
   }
-  const entryCommitted = b.flushPendingDrags(t0 + 1500);
+  const entryCommitted = b.flushPendingDrags(t0 + 2000);
   assert.equal(entryCommitted.length, 1);
   assert.equal(entryCommitted[0].kind, "ENTRY");
   assert.equal(entryCommitted[0].fromPrice, 25000);
@@ -478,7 +478,7 @@ test("Live TradingView echo (positions orderId:null + orders orderId:3952992127 
     marketPrice: 27015.0,
     tsMs: t0 + 12168,
   }));
-  const committed = b.flushPendingDrags(t0 + 13000);
+  const committed = b.flushPendingDrags(t0 + 14000);
   assert.equal(committed.length, 1, "must commit exactly 1 TP_MODIFIED, never 2");
   const open = b.getOpenTrades()[0];
   assert.equal(open.tpModifications.length, 1);
@@ -527,4 +527,40 @@ test("Vest Markets v3 live-observed schema (@ticker, openPrice/isLong, numeric o
   assert.equal(closed[0].exitReason, "TP");
 });
 
-console.log(`\nAll Phase 4/5 unit & replay tests passed: ${passed}/11`);
+// 12. Slow SL drag with 1.1s pauses + stale ws_pos revert echo -> 1 SL move (regression for +$49 6-SL-moves check)
+test("Slow SL drag (6 steps 1.1s apart) + stale ws_pos revert echo commits exactly 1 SL move", () => {
+  const emitted = [];
+  const adapter = TVAdapter.createTradingViewAdapter({ onEmit: (e) => emitted.push(e) });
+  const b = TradeBuilder.createTradeBuilder();
+  const t0 = 1765902000000;
+
+  adapter.applyFill({ symbol: "MNQ", side: "long", qty: 1, price: 25000, sl: 24980, tsMs: t0 }, "ws_exec", {});
+  // 6 intermediate drag frames spaced 1.1s apart (exceeded old 700ms debounce!)
+  const dragPrices = [24984, 24988, 24992, 24995, 24998, 25000];
+  dragPrices.forEach((px, idx) => {
+    adapter.applyBracketUpdate(
+      "SL",
+      { symbol: "MNQ", price: px, orderId: "sl_slow_1", explicitModify: true, tsMs: t0 + 10000 + idx * 1100 },
+      "ws_order",
+      {}
+    );
+  });
+  // Stale ws_pos echo arrives 900ms after final step with an older price (24998)
+  adapter.applyBracketUpdate(
+    "SL",
+    { symbol: "MNQ", price: 24998, tsMs: t0 + 10000 + 5 * 1100 + 900 },
+    "ws_pos",
+    {}
+  );
+  for (const ev of emitted) {
+    if (ev.type !== "BROKER_NET_SEEN") b.processEvent(ev);
+  }
+  b.flushPendingDrags(t0 + 10000 + 5 * 1100 + 2500);
+  const open = b.getOpenTrades()[0];
+  assert.equal(open.slModifications.length, 1, "slow drag + stale echo must commit exactly 1 SL move, not 6");
+  assert.equal(open.slModifications[0].fromPrice, 24980);
+  assert.equal(open.slModifications[0].toPrice, 25000);
+  assert.equal(open.slModifications[0].rawStepCount, 6);
+});
+
+console.log(`\nAll Phase 4/5 unit & replay tests passed: ${passed}/12`);

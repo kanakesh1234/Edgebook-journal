@@ -13,6 +13,7 @@ importScripts(
   "core/reconciler.js",
   "core/trade-builder.js",
   "core/psychology-engine.js",
+  "core/post-exit-tracker.js",
   "core/journal-writer.js",
   "core/connection-doctor.js"
 );
@@ -23,6 +24,7 @@ const DebugLog = globalThis.EdgeBookDebugLog;
 const Reconciler = globalThis.EdgeBookReconciler;
 const TradeBuilder = globalThis.EdgeBookTradeBuilder;
 const PsychologyEngine = globalThis.EdgeBookPsychologyEngine;
+const PostExitTracker = globalThis.EdgeBookPostExitTracker;
 const JournalWriter = globalThis.EdgeBookJournalWriter;
 const ConnectionDoctor = globalThis.EdgeBookConnectionDoctor;
 
@@ -74,6 +76,7 @@ const storageSession = wrapStorageArea(api.storage && api.storage.session);
 
 let builder = null;
 let writer = null;
+let postExitTracker = null;
 let readyPromise = null;
 
 /** @type {Record<string, { url: string, platform: string, injectedAt: number, lastHeartbeatAt: number, mainWorldConfirmed: boolean, brokerEventCount: number, lastBrokerEventAt: number | null }>} */
@@ -587,6 +590,9 @@ function ensureInitialized() {
       });
     }
 
+    const postExitLoc = await storageLocal.get([PostExitTracker.STORAGE_KEY_POST_EXIT_TRACKERS]);
+    const savedPostExit = postExitLoc && postExitLoc[PostExitTracker.STORAGE_KEY_POST_EXIT_TRACKERS] ? postExitLoc[PostExitTracker.STORAGE_KEY_POST_EXIT_TRACKERS] : null;
+    postExitTracker = PostExitTracker.createPostExitTracker(savedPostExit);
     builder = TradeBuilder.createTradeBuilder(savedState || null);
     writer = JournalWriter.createJournalWriter({
       storage: storageLocal,
@@ -637,6 +643,21 @@ async function persistBuilderState() {
   await Promise.all(writes);
 }
 
+async function persistPostExitState() {
+  if (!postExitTracker) return;
+  const snap = postExitTracker.exportState();
+  await storageLocal.set({ [PostExitTracker.STORAGE_KEY_POST_EXIT_TRACKERS]: snap });
+}
+
+async function applyPostExitTransitions(transitions) {
+  if (!Array.isArray(transitions) || transitions.length === 0) return;
+  await persistPostExitState();
+  for (const tr of transitions) {
+    await writer.updateTradePostExit(tr.tradeId, tr.summary);
+  }
+  broadcastFullState().catch(() => {});
+}
+
 async function openDashboardTab() {
   const url = api.runtime.getURL("dashboard.html");
   const existing = await safeQueryTabs({ url });
@@ -676,14 +697,15 @@ function scheduleDragFlush() {
     dragFlushTimer = null;
     return;
   }
-  const waitMs = (TradeBuilder.DEFAULT_DRAG_DEBOUNCE_MS || 700) + 60;
+  const waitMs = (TradeBuilder.DEFAULT_DRAG_DEBOUNCE_MS || 1500) + 60;
   dragFlushTimer = setTimeout(async () => {
     dragFlushTimer = null;
     if (!builder || typeof builder.flushPendingDrags !== "function") return;
-    const committed = builder.flushPendingDrags(Date.now(), false);
+    const committed = builder.flushPendingDrags(Date.now(), { force: false });
     if (committed && committed.length > 0) {
       for (const c of committed) {
-        DebugLog.log("info", "drag-coalescer", `Committed ${c.kind} drag (${c.fromPrice} -> ${c.toPrice}, ${c.rawStepCount} steps, ${c.dragDurationMs}ms)`, c);
+        const rec = c.record || c;
+        DebugLog.log("info", "drag-coalescer", `Committed ${c.kind} drag (${rec.fromPrice} -> ${rec.toPrice}, ${rec.rawStepCount} steps, ${rec.dragDuration}ms)`, rec);
       }
       await persistBuilderState();
       broadcastFullState().catch(() => {});
@@ -794,8 +816,20 @@ async function handleTradeEvent(rawEvent, senderTab) {
     return { ok: true, dragPending: true, openCount: builder.getOpenTrades().length };
   }
 
-  // Fast path for PRICE_TICK: throttle UI broadcast at 4/sec, light session mirror
+  // Fast path for PRICE_TICK: throttle UI broadcast at 4/sec, light session mirror, + feed post-exit trackers
   if (outcome.isTick) {
+    if (postExitTracker && cleanEvent && cleanEvent.price != null) {
+      const transitions = postExitTracker.processTick({
+        platform: cleanEvent.platform,
+        symbol: cleanEvent.symbol,
+        rawSymbol: cleanEvent.rawSymbol || cleanEvent.symbol,
+        price: cleanEvent.price,
+        tsMs: cleanEvent.tsMs || Date.now(),
+      });
+      if (transitions.length > 0) {
+        await applyPostExitTransitions(transitions);
+      }
+    }
     const symKey = cleanEvent ? `${cleanEvent.platform}:${cleanEvent.symbol}` : "tick";
     const now = Date.now();
     const lastSent = lastUiTickBroadcastAt.get(symKey) || 0;
@@ -831,7 +865,11 @@ async function handleTradeEvent(rawEvent, senderTab) {
   const savedEntries = [];
   for (const closedTrade of outcome.closedTrades) {
     const psychology = PsychologyEngine.analyzeTrade(closedTrade);
-    const entry = await writer.saveEntry(closedTrade, psychology);
+    const postExitSummary = postExitTracker ? postExitTracker.registerClosedTrade(closedTrade) : null;
+    if (postExitSummary) {
+      await persistPostExitState();
+    }
+    const entry = await writer.saveEntry(closedTrade, psychology, postExitSummary);
     savedEntries.push(entry);
   }
 
@@ -949,6 +987,13 @@ if (api.alarms) {
   api.alarms.onAlarm.addListener(async (alarm) => {
     if (alarm && alarm.name === SYNC_ALARM_NAME) {
       await ensureInitialized();
+      if (postExitTracker) {
+        const expired = postExitTracker.sweepExpired(Date.now());
+        if (expired.length > 0) {
+          await applyPostExitTransitions(expired);
+        }
+        postExitTracker.pruneCompleted();
+      }
       const meta = await writer.getSyncMeta().catch(() => null);
       const tokenAgeMs = meta && meta.authSyncedAt ? Date.now() - meta.authSyncedAt : Infinity;
       if (!meta || !meta.hasAuthToken || meta.authExpired || tokenAgeMs > 12 * 60 * 60 * 1000) {
@@ -1199,6 +1244,40 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         DebugLog.clearEventTrace();
         DebugLog.clearSanitizedFrames();
         safeReply(sendResponse, { ok: true });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_POST_EXIT_BACKFILL") {
+    ensureInitialized()
+      .then(async () => {
+        if (!postExitTracker) {
+          safeReply(sendResponse, { ok: false, error: "tracker_unavailable" });
+          return;
+        }
+        const transitions = postExitTracker.processBars({
+          platform: msg.platform,
+          symbol: msg.symbol,
+          rawSymbol: msg.rawSymbol,
+          bars: Array.isArray(msg.bars) ? msg.bars : [],
+        });
+        if (transitions.length > 0) {
+          await applyPostExitTransitions(transitions);
+        } else {
+          await persistPostExitState();
+        }
+        safeReply(sendResponse, { ok: true, transitionsCount: transitions.length });
+      })
+      .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "EB_GET_POST_EXIT_BACKFILL_REQUESTS") {
+    ensureInitialized()
+      .then(() => {
+        const requests = postExitTracker ? postExitTracker.getBackfillRequests(Date.now()) : [];
+        safeReply(sendResponse, { ok: true, requests });
       })
       .catch((err) => safeReply(sendResponse, { ok: false, error: String(err) }));
     return true;

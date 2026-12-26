@@ -65,3 +65,5 @@ import "./journal/discipline-rules.test.ts";
 import "./journal/edge-score.test.ts";
 import "./journal/playbook-pro.test.ts";
 import "./journal/partial-exits.test.ts";
+import "./journal/dashboard-advice.test.ts";
+import "./math-edge.test.ts";

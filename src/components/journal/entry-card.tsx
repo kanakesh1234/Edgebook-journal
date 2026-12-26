@@ -169,6 +169,15 @@ export function EntryCard({
               <span>grade</span>
             </span>
           )}
+          {entry.postExitTracking?.status === "tracking" && (
+            <span
+              title="Tracking price post-exit against original SL & TP"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-gold/40 bg-gold/[0.12] px-2 py-px text-[10.5px] font-semibold text-gold"
+            >
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-gold" aria-hidden />
+              <span>Tracking</span>
+            </span>
+          )}
           {isIncomplete && (
             <span className="shrink-0 rounded-full border border-gold/25 bg-gold/[0.08] px-2 py-px text-[11px] font-medium text-gold">
               Complete

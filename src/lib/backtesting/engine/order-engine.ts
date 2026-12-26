@@ -19,6 +19,23 @@ import type { InstrumentSpec } from '../types';
 import type { CandleData } from '../data/types';
 import type { OrderSide, OrderType, OrderStatus } from '../types';
 
+export type SimTradeEventType = 'sl_change' | 'tp_change' | 'add' | 'partial_exit';
+
+export interface SimTradeEvent {
+  type: SimTradeEventType;
+  /** Wall-clock timestamp in epoch milliseconds. */
+  at: number;
+  /** Simulated market candle timestamp in UTC epoch seconds. */
+  marketTime: number;
+  oldPrice?: number | null;
+  newPrice?: number | null;
+  price?: number;
+  quantity?: number;
+  remainingQty?: number;
+  avgEntryAfter?: number;
+  realizedPnl?: number;
+}
+
 export interface SimOrder {
   id: string;
   symbol: string;
@@ -33,6 +50,8 @@ export interface SimOrder {
   filledAt: number | null;
   filledPrice: number | null;
   cancelledAt: number | null;
+  setupId?: string | null;
+  setupName?: string | null;
 }
 
 export interface SimTrade {
@@ -47,6 +66,29 @@ export interface SimTrade {
   exitTime: number | null;
   stopLoss: number | null;
   takeProfit: number | null;
+  /**
+   * Original stop loss set at entry (or first added after entry).
+   * `undefined` on legacy trades recorded before this field existed ("original SL unknown").
+   * `null` on trades recorded without any stop loss.
+   */
+  initialStopLoss?: number | null;
+  /** Original take profit set at entry (or first added after entry). Never overwritten. */
+  initialTakeProfit?: number | null;
+  /** Wall-clock ms when SL was first added AFTER entry (null if set at entry or never set). */
+  initialStopLossAddedAt?: number | null;
+  /** Market candle UTC epoch sec when SL was first added AFTER entry. */
+  initialStopLossAddedMarketTime?: number | null;
+  /** Wall-clock ms when TP was first added AFTER entry (null if set at entry or never set). */
+  initialTakeProfitAddedAt?: number | null;
+  /** Market candle UTC epoch sec when TP was first added AFTER entry. */
+  initialTakeProfitAddedMarketTime?: number | null;
+  /** Chronological log of SL/TP changes, adds, and partial exits. */
+  events?: SimTradeEvent[];
+  /** Playbook / strategy setup used for this trade. */
+  setupId?: string | null;
+  setupName?: string | null;
+  /** True when this trade row represents a partial close of a larger position. */
+  isPartialExit?: boolean;
   grossPnl: number;
   commission: number;
   fees: number;
@@ -66,10 +108,24 @@ export interface SimPosition {
   entryTime: number;
   stopLoss: number | null;
   takeProfit: number | null;
+  initialStopLoss?: number | null;
+  initialTakeProfit?: number | null;
+  initialStopLossAddedAt?: number | null;
+  initialStopLossAddedMarketTime?: number | null;
+  initialTakeProfitAddedAt?: number | null;
+  initialTakeProfitAddedMarketTime?: number | null;
+  events?: SimTradeEvent[];
+  setupId?: string | null;
+  setupName?: string | null;
   unrealizedPnl: number;
   mae: number;
   mfe: number;
   orderId: string;
+}
+
+/** True when a trade predates initialStopLoss tracking and its original SL is unknown. */
+export function isOriginalSlUnknown(trade: Pick<SimTrade, 'initialStopLoss'>): boolean {
+  return trade.initialStopLoss === undefined;
 }
 
 let _nextId = 1;
@@ -116,19 +172,39 @@ export class OrderEngine {
 
   get pendingOrders(): SimOrder[] { return this._pendingOrders.map(o => ({ ...o })); }
   get filledOrders(): SimOrder[] { return this._filledOrders.map(o => ({ ...o })); }
-  get openPositions(): SimPosition[] { return this._openPositions.map(p => ({ ...p })); }
-  get closedTrades(): SimTrade[] { return [...this._closedTrades]; }
+  get openPositions(): SimPosition[] {
+    return this._openPositions.map(p => ({
+      ...p,
+      ...(p.events ? { events: p.events.map(e => ({ ...e })) } : {}),
+    }));
+  }
+  get closedTrades(): SimTrade[] {
+    return this._closedTrades.map(t => ({
+      ...t,
+      ...(t.events ? { events: t.events.map(e => ({ ...e })) } : {}),
+    }));
+  }
 
-  /** Restore open positions, pending orders, and closed trades when re-opening a persisted session. */
+  /**
+   * Restore open positions, pending orders, and closed trades when re-opening a persisted session.
+   * Never backfills or guesses `initialStopLoss` / `initialTakeProfit` on legacy records —
+   * if `initialStopLoss` is `undefined`, it stays `undefined` ("original SL unknown").
+   */
   hydrateState(state: {
     openPositions?: SimPosition[];
     pendingOrders?: SimOrder[];
     closedTrades?: SimTrade[];
   }): void {
-    this._openPositions = (state.openPositions ?? []).map(p => ({ ...p }));
+    this._openPositions = (state.openPositions ?? []).map(p => ({
+      ...p,
+      ...(p.events ? { events: p.events.map(e => ({ ...e })) } : {}),
+    }));
     this._pendingOrders = (state.pendingOrders ?? []).map(o => ({ ...o }));
     if (state.closedTrades !== undefined) {
-      this._closedTrades = state.closedTrades.map(t => ({ ...t }));
+      this._closedTrades = state.closedTrades.map(t => ({
+        ...t,
+        ...(t.events ? { events: t.events.map(e => ({ ...e })) } : {}),
+      }));
     }
   }
 
@@ -141,6 +217,7 @@ export class OrderEngine {
     price?: number,
     stopLoss?: number,
     takeProfit?: number,
+    setup?: { setupId?: string | null; setupName?: string | null },
   ): SimOrder {
     const order: SimOrder = {
       id: genId('ord'),
@@ -156,6 +233,8 @@ export class OrderEngine {
       filledAt: null,
       filledPrice: null,
       cancelledAt: null,
+      setupId: setup?.setupId ?? null,
+      setupName: setup?.setupName ?? null,
     };
     this._pendingOrders.push(order);
     return order;
@@ -188,6 +267,7 @@ export class OrderEngine {
     time: number,
     stopLoss?: number,
     takeProfit?: number,
+    setup?: { setupId?: string | null; setupName?: string | null },
   ): SimTrade[] {
     const order: SimOrder = {
       id: genId('ord'),
@@ -203,6 +283,8 @@ export class OrderEngine {
       filledAt: time,
       filledPrice: price,
       cancelledAt: null,
+      setupId: setup?.setupId ?? null,
+      setupName: setup?.setupName ?? null,
     };
     this._filledOrders.push(order);
     return this.applyFill(order, price, time);
@@ -224,12 +306,15 @@ export class OrderEngine {
   /**
    * Apply a fill: close opposite positions first (FIFO), open a new position
    * with whatever quantity is left. Returns trades realised by the closes.
+   * Logs `'partial_exit'` events on partial closes and `'add'` events when
+   * scaling into an existing same-direction position.
    */
   private applyFill(order: SimOrder, fillPrice: number, time: number): SimTrade[] {
     const trades: SimTrade[] = [];
     const roundQty = (q: number) => Math.round(q * 1e6) / 1e6;
     const QTY_EPS = 1e-8;
     let remaining = roundQty(order.quantity);
+    const wallNow = Date.now();
 
     const opposing = this._openPositions
       .filter(p => p.side !== order.side)
@@ -237,13 +322,30 @@ export class OrderEngine {
     for (const pos of opposing) {
       if (remaining <= QTY_EPS) break;
       const closeQty = roundQty(Math.min(pos.quantity, remaining));
-      const trade = this.createTrade(pos, fillPrice, time, closeQty);
+      const isPartial = closeQty < pos.quantity - QTY_EPS;
+      const remainQty = isPartial ? roundQty(pos.quantity - closeQty) : 0;
+
+      if (isPartial) {
+        const previewPnl = calculateFuturesPnl(pos.entryPrice, fillPrice, closeQty, pos.side, this._spec);
+        const partialEv: SimTradeEvent = {
+          type: 'partial_exit',
+          at: wallNow,
+          marketTime: time,
+          price: fillPrice,
+          quantity: closeQty,
+          remainingQty: remainQty,
+          realizedPnl: previewPnl.netPnl,
+        };
+        if (!pos.events) pos.events = [];
+        pos.events.push(partialEv);
+      }
+
+      const trade = this.createTrade(pos, fillPrice, time, closeQty, isPartial);
       trades.push(trade);
       this._closedTrades.push(trade);
-      if (closeQty >= pos.quantity - QTY_EPS) {
+      if (!isPartial) {
         this._openPositions = this._openPositions.filter(p => p !== pos);
       } else {
-        const remainQty = roundQty(pos.quantity - closeQty);
         const ratio = remainQty / pos.quantity;
         pos.quantity = remainQty;
         pos.mae *= ratio;
@@ -254,6 +356,28 @@ export class OrderEngine {
     }
 
     if (remaining > QTY_EPS) {
+      const sameSide = this._openPositions.filter(p => p.side === order.side);
+      const newEvents: SimTradeEvent[] = [];
+      if (sameSide.length > 0) {
+        const prevQty = sameSide.reduce((s, p) => s + p.quantity, 0);
+        const prevNotional = sameSide.reduce((s, p) => s + p.entryPrice * p.quantity, 0);
+        const totalQty = roundQty(prevQty + remaining);
+        const avgEntryAfter = totalQty > 0 ? (prevNotional + fillPrice * remaining) / totalQty : fillPrice;
+        const addEv: SimTradeEvent = {
+          type: 'add',
+          at: wallNow,
+          marketTime: time,
+          price: fillPrice,
+          quantity: remaining,
+          avgEntryAfter,
+        };
+        for (const existing of sameSide) {
+          if (!existing.events) existing.events = [];
+          existing.events.push({ ...addEv });
+        }
+        newEvents.push({ ...addEv });
+      }
+
       this._openPositions.push({
         symbol: order.symbol,
         side: order.side,
@@ -262,6 +386,15 @@ export class OrderEngine {
         entryTime: time,
         stopLoss: order.stopLoss,
         takeProfit: order.takeProfit,
+        initialStopLoss: order.stopLoss,
+        initialTakeProfit: order.takeProfit,
+        initialStopLossAddedAt: null,
+        initialStopLossAddedMarketTime: null,
+        initialTakeProfitAddedAt: null,
+        initialTakeProfitAddedMarketTime: null,
+        events: newEvents,
+        setupId: order.setupId ?? null,
+        setupName: order.setupName ?? null,
         unrealizedPnl: 0,
         mae: 0,
         mfe: 0,
@@ -275,15 +408,66 @@ export class OrderEngine {
    * Modify the stop loss and/or take profit of an open position (e.g. from
    * dragging its line on the chart). Pass `null` to remove a level, pass
    * `undefined` to leave it unchanged.
+   *
+   * - `initialStopLoss` / `initialTakeProfit` are saved ONCE and never overwritten.
+   * - If SL/TP was absent at entry (`null`) and added later, we record when
+   *   (`initialStopLossAddedAt`, `initialStopLossAddedMarketTime`).
+   * - Legacy positions with `initialStopLoss === undefined` are never backfilled.
+   * - Every change is appended to `pos.events` with wall-clock time, market time,
+   *   old price, and new price.
    */
   updatePositionRisk(
     positionOrderId: string,
     updates: { stopLoss?: number | null; takeProfit?: number | null },
+    meta?: { marketTime?: number; wallTime?: number },
   ): boolean {
     const pos = this._openPositions.find(p => p.orderId === positionOrderId);
     if (!pos) return false;
-    if (updates.stopLoss !== undefined) pos.stopLoss = updates.stopLoss;
-    if (updates.takeProfit !== undefined) pos.takeProfit = updates.takeProfit;
+    const at = meta?.wallTime ?? Date.now();
+    const marketTime = meta?.marketTime ?? pos.entryTime;
+
+    if (updates.stopLoss !== undefined) {
+      const oldPrice = pos.stopLoss;
+      const newPrice = updates.stopLoss;
+      if (oldPrice !== newPrice) {
+        if (pos.initialStopLoss === null && newPrice !== null) {
+          pos.initialStopLoss = newPrice;
+          pos.initialStopLossAddedAt = at;
+          pos.initialStopLossAddedMarketTime = marketTime;
+        }
+        if (!pos.events) pos.events = [];
+        pos.events.push({
+          type: 'sl_change',
+          at,
+          marketTime,
+          oldPrice,
+          newPrice,
+        });
+        pos.stopLoss = newPrice;
+      }
+    }
+
+    if (updates.takeProfit !== undefined) {
+      const oldPrice = pos.takeProfit;
+      const newPrice = updates.takeProfit;
+      if (oldPrice !== newPrice) {
+        if (pos.initialTakeProfit === null && newPrice !== null) {
+          pos.initialTakeProfit = newPrice;
+          pos.initialTakeProfitAddedAt = at;
+          pos.initialTakeProfitAddedMarketTime = marketTime;
+        }
+        if (!pos.events) pos.events = [];
+        pos.events.push({
+          type: 'tp_change',
+          at,
+          marketTime,
+          oldPrice,
+          newPrice,
+        });
+        pos.takeProfit = newPrice;
+      }
+    }
+
     return true;
   }
 
@@ -431,7 +615,13 @@ export class OrderEngine {
     }
   }
 
-  private createTrade(pos: SimPosition, exitPrice: number, exitTime: number, quantity: number = pos.quantity): SimTrade {
+  private createTrade(
+    pos: SimPosition,
+    exitPrice: number,
+    exitTime: number,
+    quantity: number = pos.quantity,
+    isPartialExit?: boolean,
+  ): SimTrade {
     const pnl = calculateFuturesPnl(
       pos.entryPrice, exitPrice, quantity, pos.side, this._spec,
     );
@@ -447,6 +637,16 @@ export class OrderEngine {
       exitTime,
       stopLoss: pos.stopLoss,
       takeProfit: pos.takeProfit,
+      ...(pos.initialStopLoss !== undefined ? { initialStopLoss: pos.initialStopLoss } : {}),
+      ...(pos.initialTakeProfit !== undefined ? { initialTakeProfit: pos.initialTakeProfit } : {}),
+      ...(pos.initialStopLossAddedAt !== undefined ? { initialStopLossAddedAt: pos.initialStopLossAddedAt } : {}),
+      ...(pos.initialStopLossAddedMarketTime !== undefined ? { initialStopLossAddedMarketTime: pos.initialStopLossAddedMarketTime } : {}),
+      ...(pos.initialTakeProfitAddedAt !== undefined ? { initialTakeProfitAddedAt: pos.initialTakeProfitAddedAt } : {}),
+      ...(pos.initialTakeProfitAddedMarketTime !== undefined ? { initialTakeProfitAddedMarketTime: pos.initialTakeProfitAddedMarketTime } : {}),
+      ...(pos.events !== undefined ? { events: pos.events.map(e => ({ ...e })) } : {}),
+      ...(pos.setupId !== undefined ? { setupId: pos.setupId } : {}),
+      ...(pos.setupName !== undefined ? { setupName: pos.setupName } : {}),
+      ...(isPartialExit ? { isPartialExit: true } : {}),
       grossPnl: pnl.grossPnl,
       commission: pnl.commission,
       fees: pnl.fees,

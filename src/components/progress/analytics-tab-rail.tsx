@@ -8,7 +8,7 @@ import { type ProgressTabId } from "@/components/progress/insight-banner";
 
 export type AnalyticsGroupId =
   | "overview"
-  | "execution"
+  | "math-edge"
   | "mindset"
   | "strategies"
   | "prop";
@@ -17,6 +17,11 @@ export interface AnalyticsSubTab {
   id: ProgressTabId;
   label: string;
   icon:
+    | "score"
+    | "stats"
+    | "prob"
+    | "risk"
+    | "decisions"
     | "flow"
     | "context"
     | "patterns"
@@ -43,10 +48,12 @@ export const ANALYTICS_GROUPS: AnalyticsGroup[] = [
     defaultTab: "overview",
   },
   {
-    id: "execution",
-    label: "Execution",
-    defaultTab: "execution",
+    id: "math-edge",
+    label: "Math Edge",
+    defaultTab: "math-edge",
     children: [
+      { id: "math-edge", label: "Score", icon: "score" },
+      { id: "math-risk", label: "Risk", icon: "risk" },
       { id: "execution", label: "Order Flow", icon: "flow" },
       { id: "context", label: "Context", icon: "context" },
     ],
@@ -84,6 +91,11 @@ export const ANALYTICS_GROUPS: AnalyticsGroup[] = [
 
 export const ALL_PROGRESS_TAB_IDS: ProgressTabId[] = [
   "overview",
+  "math-edge",
+  "math-statistics",
+  "math-probability",
+  "math-risk",
+  "math-decisions",
   "execution",
   "context",
   "behaviour",
@@ -113,6 +125,46 @@ function SubTabIcon({
 }) {
   const cls = cn("h-[15px] w-[15px] shrink-0", className);
   switch (name) {
+    case "score":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </svg>
+      );
+    case "stats":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+          <path d="M3 18c3 0 4.5-12 9-12s6 12 9 12" />
+        </svg>
+      );
+    case "prob":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+          <rect x="4" y="4" width="7" height="7" rx="1.5" />
+          <rect x="13" y="4" width="7" height="7" rx="1.5" />
+          <rect x="4" y="13" width="7" height="7" rx="1.5" />
+          <rect x="13" y="13" width="7" height="7" rx="1.5" />
+        </svg>
+      );
+    case "risk":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+          <path d="M12 3 5 6v6c0 4.6 3 8.1 7 9 4-.9 7-4.4 7-9V6l-7-3Z" />
+          <path d="M12 8v4" />
+          <circle cx="12" cy="16" r="0.8" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case "decisions":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+          <circle cx="6" cy="6" r="2.5" />
+          <circle cx="18" cy="6" r="2.5" />
+          <circle cx="12" cy="18" r="2.5" />
+          <path d="M6 8.5v2a3.5 3.5 0 0 0 3.5 3.5H12v1.5" />
+          <path d="M18 8.5v2a3.5 3.5 0 0 1-3.5 3.5H12" />
+        </svg>
+      );
     case "flow":
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
@@ -407,7 +459,7 @@ export function AnalyticsTabRail({
             transition={springFast}
             role="tablist"
             aria-label={`${activeGroup.label} views`}
-            className="inline-flex max-w-full items-center gap-1 rounded-full p-1"
+            className="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1"
             style={{
               background: "color-mix(in srgb, var(--surface) 88%, transparent)",
               backdropFilter: "saturate(1.6) blur(18px)",
@@ -426,7 +478,7 @@ export function AnalyticsTabRail({
                   aria-selected={selected}
                   onClick={() => handleSubTabSelect(child.id)}
                   className={cn(
-                    "relative isolate inline-flex min-h-[40px] sm:min-h-[32px] items-center justify-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap transition-colors",
+                    "relative isolate inline-flex min-h-[40px] sm:min-h-[32px] items-center justify-center gap-1.5 rounded-full border border-transparent px-3.5 text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap transition-all duration-200 hover:border-amber-600/80 hover:shadow-[0_0_12px_-1px_rgba(183,142,62,0.36)] dark:hover:border-gold/85 dark:hover:shadow-[0_0_14px_-1px_rgba(216,179,106,0.36)]",
                     selected ? "text-ink" : "text-muted hover:text-ink",
                   )}
                 >

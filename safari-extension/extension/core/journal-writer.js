@@ -61,7 +61,7 @@
     return rm > 0 ? `${h}h ${rm}m` : `${h}h`;
   }
 
-  function toJournalEntry(trade, psychology) {
+  function toJournalEntry(trade, psychology, postExitTracking) {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const res = trade.result || {};
@@ -161,6 +161,7 @@
       stopLoss: rp.initialSl != null ? rp.initialSl : rp.finalSl != null ? rp.finalSl : null,
       initialStopLoss: rp.initialSl != null ? rp.initialSl : null,
       takeProfit: rp.initialTp != null ? rp.initialTp : rp.finalTp != null ? rp.finalTp : null,
+      initialTakeProfit: rp.initialTp != null ? rp.initialTp : null,
       ...(nativeStopAdjustments.length > 0 ? { stopAdjustments: nativeStopAdjustments } : {}),
       ...(nativePartialExits.length > 0 ? { partialExits: nativePartialExits } : {}),
       ...(res.mfe && typeof res.mfe.money === "number"
@@ -203,6 +204,7 @@
         platform: trade.platform || "unknown",
         rawSymbol: trade.rawSymbol || trade.symbol || "",
         pointValue: trade.pointValue || 1,
+        tickSize: trade.tickSize || null,
         capturedAutomatically: true,
         timezone: "America/New_York",
         entryTimeMs: trade.entryTimeMs,
@@ -226,6 +228,8 @@
         riskPlan: {
           initialSl: rp.initialSl ?? null,
           initialTp: rp.initialTp ?? null,
+          initialSlAddedAtMs: rp.initialSlAddedAtMs ?? null,
+          initialTpAddedAtMs: rp.initialTpAddedAtMs ?? null,
           finalSl: rp.finalSl ?? null,
           finalTp: rp.finalTp ?? null,
           initialRiskPoints: rp.initialRiskPoints ?? null,
@@ -286,6 +290,8 @@
         matchedRows: [],
       },
 
+      ...(postExitTracking ? { postExitTracking } : {}),
+
       // Sync state tracked locally
       syncStatus: "pending",
     };
@@ -343,9 +349,9 @@
 
     let writeChain = Promise.resolve();
 
-    function saveEntry(trade, psychology) {
+    function saveEntry(trade, psychology, postExitTracking) {
       const task = writeChain.then(async () => {
-        let entry = toJournalEntry(trade, psychology);
+        let entry = toJournalEntry(trade, psychology, postExitTracking);
         const balanceRows = await loadBalanceRows();
         if (Reconciler && balanceRows.length > 0) {
           const rec = Reconciler.reconcileTradeEntry(entry, balanceRows);
@@ -455,6 +461,30 @@
           notes: nextNotes || cur.notes || "",
           emotionRating: patch.emotionRating !== undefined ? patch.emotionRating : cur.emotionRating ?? null,
           starred: typeof patch.starred === "boolean" ? patch.starred : Boolean(cur.starred),
+          updatedAt: Date.now(),
+        });
+        trades[idx] = next;
+        const queue = await loadQueue();
+        if (!queue.includes(tradeId)) queue.push(tradeId);
+        await storage.set({
+          [STORAGE_KEY_TRADES]: trades,
+          [STORAGE_KEY_SYNC_QUEUE]: queue,
+        });
+        syncPending().catch(() => {});
+        return next;
+      });
+      writeChain = task.catch(() => {});
+      return task;
+    }
+
+    function updateTradePostExit(tradeId, postExitTracking) {
+      const task = writeChain.then(async () => {
+        if (!tradeId || !postExitTracking) return null;
+        const trades = await loadTrades();
+        const idx = trades.findIndex((t) => t && t.id === tradeId);
+        if (idx < 0) return null;
+        const next = Object.assign({}, trades[idx], {
+          postExitTracking,
           updatedAt: Date.now(),
         });
         trades[idx] = next;
@@ -798,6 +828,7 @@
       saveEntry,
       recordBalanceRowsAndReconcile,
       updateTradeMeta,
+      updateTradePostExit,
       restoreTrade,
       syncPending,
       loadTrades,

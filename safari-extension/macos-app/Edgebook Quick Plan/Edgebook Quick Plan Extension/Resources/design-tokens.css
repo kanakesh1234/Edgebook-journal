@@ -53,6 +53,17 @@
   --eb-warn: #e5a93c;
   --eb-warn-tint: rgba(229, 169, 60, 0.13);
 
+  /* Colored Icon Accents (matching Edgebook website) */
+  --eb-violet: #a78bfa;
+  --eb-violet-tint: rgba(167, 139, 250, 0.13);
+  --eb-blue: #60a5fa;
+  --eb-blue-tint: rgba(96, 165, 250, 0.13);
+  --eb-teal: #2dd4bf;
+  --eb-teal-tint: rgba(45, 212, 191, 0.13);
+  --eb-gold-border: rgba(216, 179, 106, 0.42);
+  --eb-gold-border-hover: rgba(216, 179, 106, 0.68);
+  --eb-gold-glow: 0 10px 28px -12px rgba(216, 179, 106, 0.22);
+
   /* Elevation */
   --eb-shadow-rest: 0 1px 2px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --eb-shadow-lift: 0 16px 40px -14px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.055);
@@ -130,6 +141,17 @@
   --eb-accent-tint: rgba(140, 109, 46, 0.11);
   --eb-warn: #9a6700;
   --eb-warn-tint: rgba(154, 103, 0, 0.11);
+
+  /* Colored Icon Accents (Light Warm Paper) */
+  --eb-violet: #6d28d9;
+  --eb-violet-tint: rgba(109, 40, 217, 0.10);
+  --eb-blue: #2563eb;
+  --eb-blue-tint: rgba(37, 99, 235, 0.10);
+  --eb-teal: #0d9488;
+  --eb-teal-tint: rgba(13, 148, 136, 0.10);
+  --eb-gold-border: rgba(140, 109, 46, 0.36);
+  --eb-gold-border-hover: rgba(140, 109, 46, 0.68);
+  --eb-gold-glow: 0 10px 26px -12px rgba(140, 109, 46, 0.22);
 
   /* Elevation */
   --eb-shadow-rest: 0 1px 2px rgba(48, 40, 24, 0.05), 0 1px 3px rgba(48, 40, 24, 0.03);

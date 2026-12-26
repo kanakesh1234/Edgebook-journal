@@ -38,7 +38,8 @@
   const MAX_PRICE_PATH_POINTS = 240;
   const PRICE_PATH_MIN_INTERVAL_MS = 1000;
   const MULTI_TAB_DEDUPE_WINDOW_MS = 2500;
-  const DEFAULT_DRAG_DEBOUNCE_MS = 700;
+  const DEFAULT_DRAG_DEBOUNCE_MS = 1500;
+  const STALE_REVERT_WINDOW_MS = 2500;
   const EPS = 1e-8;
 
   const DEFAULT_ANALYSIS_CONFIG = Object.freeze({
@@ -138,14 +139,19 @@
     }
 
     let positionRelativeToEntry;
+    let actionLabel;
     if (movedAgainst) {
       positionRelativeToEntry = "widened";
+      actionLabel = "Widened";
     } else if (positionBand === "AT_BREAK_EVEN") {
       positionRelativeToEntry = "breakeven";
+      actionLabel = "Breakeven";
     } else if (positionBand === "IN_PROFIT") {
       positionRelativeToEntry = "profit_locked";
+      actionLabel = "Locked profit";
     } else {
       positionRelativeToEntry = "risk_reduced";
+      actionLabel = "Tightened";
     }
 
     const initRiskPts = typeof o.initialRiskPoints === "number" && o.initialRiskPoints > EPS ? o.initialRiskPoints : null;
@@ -158,6 +164,7 @@
       widened: movedAgainst,
       positionRelativeToEntry,
       positionBand,
+      actionLabel,
       lockedPoints,
       lockedR,
       lockedDollars,
@@ -432,6 +439,18 @@
       computeLiveMetrics(trade);
     }
 
+    function updateMaxRisk(trade) {
+      if (!trade || trade.currentSl == null || trade.remainingQuantity <= EPS) return;
+      const sign = directionSign(trade.side);
+      const pts = (trade.averageEntry - trade.currentSl) * sign;
+      if (pts > EPS) {
+        const riskNow = round2(pts * trade.remainingQuantity * trade.pointValue);
+        if (trade.maxRiskMoney == null || riskNow > trade.maxRiskMoney) {
+          trade.maxRiskMoney = riskNow;
+        }
+      }
+    }
+
     function recomputeRiskPlan(trade) {
       const sign = directionSign(trade.side);
       if (trade.initialSl != null && trade.initialEntryPrice != null) {
@@ -439,8 +458,12 @@
         if (riskPts > 0) {
           trade.initialRiskPoints = round4(riskPts);
           trade.initialRiskMoney = round2(riskPts * trade.initialQuantity * trade.pointValue);
+          if (trade.maxRiskMoney == null || trade.initialRiskMoney > trade.maxRiskMoney) {
+            trade.maxRiskMoney = trade.initialRiskMoney;
+          }
         }
       }
+      updateMaxRisk(trade);
       if (
         trade.initialTp != null &&
         trade.initialEntryPrice != null &&
@@ -504,10 +527,13 @@
 
         initialSl: cleanSl,
         initialTp: cleanTp,
+        initialSlAddedAtMs: null,
+        initialTpAddedAtMs: null,
         currentSl: cleanSl,
         currentTp: cleanTp,
         initialRiskPoints: null,
         initialRiskMoney: null,
+        maxRiskMoney: null,
         plannedRR: null,
         plannedDurationMs: ev.plannedDurationMs || null,
 
@@ -547,20 +573,42 @@
       return trade;
     }
 
+    function computeExcursionRSoFar(trade) {
+      if (trade.initialRiskPoints == null || trade.initialRiskPoints <= EPS) {
+        return { bestRSoFar: null, worstRSoFar: null };
+      }
+      return {
+        bestRSoFar: round2((trade.mfePoints || 0) / trade.initialRiskPoints),
+        worstRSoFar: round2(-Math.abs(trade.maePoints || 0) / trade.initialRiskPoints),
+      };
+    }
+
+    function timeSinceLastAction(trade, tsMs) {
+      const prevTs =
+        trade.actionTimestampsMs.length > 0
+          ? trade.actionTimestampsMs[trade.actionTimestampsMs.length - 1]
+          : trade.entryTimeMs;
+      return Math.max(0, tsMs - prevTs);
+    }
+
     function applyScaleIn(trade, ev) {
       if (ev.qty == null || ev.qty <= 0 || ev.price == null) return;
       const sign = directionSign(trade.side);
       const marketPrice = ev.marketPrice != null ? ev.marketPrice : ev.price;
+      updateExcursions(trade, marketPrice, ev.tsMs, true);
       const unrealizedPointsAtAdd = round4((marketPrice - trade.averageEntry) * sign);
       const rAtTime =
         trade.initialRiskPoints != null && trade.initialRiskPoints > EPS
           ? round2(unrealizedPointsAtAdd / trade.initialRiskPoints)
           : null;
+      const { bestRSoFar, worstRSoFar } = computeExcursionRSoFar(trade);
+      const timeSinceLastActionMs = timeSinceLastAction(trade, ev.tsMs);
       const inProfitAtAdd = unrealizedPointsAtAdd > EPS;
       const beTolerance = Math.max(trade.tickSize || 0.01, Math.abs(trade.averageEntry) * 1e-5);
       const slAtOrBeyondBeAtAdd =
         trade.currentSl != null ? (trade.currentSl - trade.averageEntry) * sign >= -beTolerance : false;
 
+      const sizeBefore = trade.remainingQuantity;
       trade.totalEntryCost += ev.price * ev.qty;
       trade.totalQuantity = round6(trade.totalQuantity + ev.qty);
       trade.remainingQuantity = round6(trade.remainingQuantity + ev.qty);
@@ -582,6 +630,8 @@
         scaleInNumber: trade.scaleIns.length + 1,
         price: ev.price,
         qty: ev.qty,
+        sizeBefore,
+        sizeLeft: trade.remainingQuantity,
         tsMs: ev.tsMs,
         tsUtc: ev.tsUtc,
         tsLocal: ev.tsLocal,
@@ -589,18 +639,22 @@
         marketPrice,
         unrealizedPointsAtAdd,
         rAtTime,
+        bestRSoFar,
+        worstRSoFar,
         inProfitAtAdd,
         classification: inProfitAtAdd ? "CONVICTION" : "AVERAGING_RISK",
         classificationLabel: inProfitAtAdd ? "Conviction Add" : "Averaging Risk",
         slAtOrBeyondBeAtAdd,
         timeSinceEntryMs: Math.max(0, ev.tsMs - trade.entryTimeMs),
+        timeSinceLastActionMs,
       });
 
       trade.addedToPosition = true;
       trade.addedToPositionLabel = "added to position";
       trade.actionTimestampsMs.push(ev.tsMs);
       trade.events.push(ev);
-      updateExcursions(trade, marketPrice, ev.tsMs, true);
+      updateMaxRisk(trade);
+      computeLiveMetrics(trade);
     }
 
     function applyPartialClose(trade, ev, overrideQty) {
@@ -611,7 +665,9 @@
         return finalizeTrade(trade, ev);
       }
 
+      updateExcursions(trade, ev.price, ev.tsMs, true);
       const closedQty = round6(rawQty);
+      const sizeBefore = trade.remainingQuantity;
       const sign = directionSign(trade.side);
       const pts = round4((ev.price - trade.averageEntry) * sign);
       const computedPnl = round2(pts * closedQty * trade.pointValue);
@@ -624,6 +680,8 @@
         trade.initialRiskPoints != null && trade.initialRiskPoints > EPS
           ? round2(pts / trade.initialRiskPoints)
           : null;
+      const { bestRSoFar, worstRSoFar } = computeExcursionRSoFar(trade);
+      const timeSinceLastActionMs = timeSinceLastAction(trade, ev.tsMs);
       const pctOfPositionClosed =
         trade.totalQuantity > EPS ? round2((closedQty / trade.totalQuantity) * 100) : 0;
       const partialNumber = trade.partials.length + 1;
@@ -638,6 +696,8 @@
         price: ev.price,
         level: ev.price,
         qty: closedQty,
+        sizeBefore,
+        sizeLeft: trade.remainingQuantity,
         tsMs: ev.tsMs,
         tsUtc: ev.tsUtc,
         tsLocal: ev.tsLocal,
@@ -645,6 +705,8 @@
         pnl,
         lockedPnl: pnl,
         rAtTime,
+        bestRSoFar,
+        worstRSoFar,
         pctOfPositionClosed,
         fees: ev.fees || 0,
         atKeyLevel: Boolean(ev.atKeyLevel),
@@ -652,6 +714,7 @@
         plannedLevel: Boolean(ev.plannedLevel),
         progressTowardTpPct,
         timeSinceEntryMs: Math.max(0, ev.tsMs - trade.entryTimeMs),
+        timeSinceLastActionMs,
       };
 
       const cls = classifyPartial(partialRecord, trade, cfg);
@@ -662,7 +725,7 @@
       trade.partials.push(partialRecord);
       trade.actionTimestampsMs.push(ev.tsMs);
       trade.events.push(ev);
-      updateExcursions(trade, ev.price, ev.tsMs, true);
+      computeLiveMetrics(trade);
       return null;
     }
 
@@ -730,6 +793,8 @@
 
       const prevMod = trade.slModifications.length > 0 ? trade.slModifications[trade.slModifications.length - 1] : null;
       const timeGapSincePrevMs = prevMod ? Math.max(0, commitTime - prevMod.tsMs) : null;
+      const timeSinceLastActionMs = timeSinceLastAction(trade, commitTime);
+      const { bestRSoFar, worstRSoFar } = computeExcursionRSoFar(trade);
       const tsInfo = EventModel.makeTimestamps(commitTime);
 
       const modRecord = {
@@ -750,6 +815,7 @@
         widened: cls.widened,
         positionRelativeToEntry: cls.positionRelativeToEntry,
         positionBand: cls.positionBand,
+        actionLabel: cls.actionLabel,
         lockedPoints: cls.lockedPoints,
         lockedR: cls.lockedR,
         lockedDollars: cls.lockedDollars,
@@ -758,14 +824,19 @@
         distanceDollars,
         distanceR,
         rProgressAtMove,
+        bestRSoFar,
+        worstRSoFar,
+        sizeLeft: trade.remainingQuantity,
         hasTpAtMove,
         progressTowardTpPct,
         timeSinceEntryMs: Math.max(0, commitTime - trade.entryTimeMs),
         timeGapSincePrevMs,
+        timeSinceLastActionMs,
       };
 
       trade.slModifications.push(modRecord);
       trade.currentSl = toPrice;
+      updateMaxRisk(trade);
       trade.actionTimestampsMs.push(commitTime);
 
       // Push ONE clean coalesced event into the trade timeline (never intermediate steps)
@@ -814,8 +885,29 @@
         recomputeRiskPlan(trade);
       }
 
+      const marketPrice =
+        drag.marketPrice != null
+          ? drag.marketPrice
+          : lastPrices.get(trade.key) != null
+            ? lastPrices.get(trade.key)
+            : trade.lastMarketPrice;
+      updateExcursions(trade, marketPrice, commitTime, true);
+
+      const sign = directionSign(trade.side);
+      const distSignedPts = fromPrice != null ? round4((toPrice - fromPrice) * sign) : 0;
+      const distancePoints = fromPrice != null ? round4(Math.abs(toPrice - fromPrice)) : 0;
+      const distanceR =
+        trade.initialRiskPoints != null && trade.initialRiskPoints > EPS
+          ? round2(distancePoints / trade.initialRiskPoints)
+          : null;
+      const rProgressAtMove =
+        trade.initialRiskPoints != null && trade.initialRiskPoints > EPS && marketPrice != null
+          ? round2(((marketPrice - trade.averageEntry) * sign) / trade.initialRiskPoints)
+          : null;
+      const { bestRSoFar, worstRSoFar } = computeExcursionRSoFar(trade);
       const prevMod = trade.tpModifications.length > 0 ? trade.tpModifications[trade.tpModifications.length - 1] : null;
       const timeGapSincePrevMs = prevMod ? Math.max(0, commitTime - prevMod.tsMs) : null;
+      const timeSinceLastActionMs = timeSinceLastAction(trade, commitTime);
       const tsInfo = EventModel.makeTimestamps(commitTime);
 
       const modRecord = {
@@ -831,9 +923,17 @@
         dragDuration,
         rawStepCount,
         orderId: drag.orderId || null,
-        distancePoints: fromPrice != null ? round4(Math.abs(toPrice - fromPrice)) : 0,
+        marketPrice,
+        distancePoints,
+        distanceSignedPoints: distSignedPts,
+        distanceR,
+        rProgressAtMove,
+        bestRSoFar,
+        worstRSoFar,
+        sizeLeft: trade.remainingQuantity,
         timeSinceEntryMs: Math.max(0, commitTime - trade.entryTimeMs),
         timeGapSincePrevMs,
+        timeSinceLastActionMs,
       };
 
       trade.tpModifications.push(modRecord);
@@ -1001,6 +1101,21 @@
         return { ignored: true, reason: "no_op_same_price" };
       }
 
+      // Suppress stale snapshot echo reverting to the just-replaced SL/TP within STALE_REVERT_WINDOW_MS
+      if (trade && (kind === "SL" || kind === "TP") && !ev.explicitModify) {
+        const mods = kind === "SL" ? trade.slModifications : trade.tpModifications;
+        const prevMod = mods && mods.length > 0 ? mods[mods.length - 1] : null;
+        if (
+          prevMod &&
+          !prevMod.cancelled &&
+          prevMod.fromPrice != null &&
+          Math.abs(newPrice - prevMod.fromPrice) <= jitTol &&
+          Math.abs(ev.tsMs - (prevMod.commitTime || prevMod.tsMs || 0)) <= STALE_REVERT_WINDOW_MS
+        ) {
+          return { ignored: true, reason: "stale_revert_echo" };
+        }
+      }
+
       const drag = {
         dragKey: dKey,
         tradeKey: tKey,
@@ -1077,11 +1192,17 @@
       if (newSl == null) return { ignored: true };
 
       const isInitialSet =
-        ev.type === EVENT_TYPES.SL_SET && trade.initialSl == null && trade.currentSl == null && ev.oldPrice == null;
+        (ev.type === EVENT_TYPES.SL_SET || ev.type === EVENT_TYPES.SL_MODIFIED) &&
+        trade.initialSl == null &&
+        trade.currentSl == null &&
+        ev.oldPrice == null;
 
       if (isInitialSet) {
         trade.initialSl = newSl;
         trade.currentSl = newSl;
+        if (ev.tsMs != null && ev.tsMs > trade.entryTimeMs) {
+          trade.initialSlAddedAtMs = ev.tsMs;
+        }
         recomputeRiskPlan(trade);
         trade.events.push(ev);
         computeLiveMetrics(trade);
@@ -1105,7 +1226,9 @@
           tsMs: ev.tsMs,
           tsUtc: ev.tsUtc,
           tsLocal: ev.tsLocal,
+          sizeLeft: trade.remainingQuantity,
           timeSinceEntryMs: Math.max(0, ev.tsMs - trade.entryTimeMs),
+          timeSinceLastActionMs: timeSinceLastAction(trade, ev.tsMs),
         });
         trade.currentTp = null;
         trade.actionTimestampsMs.push(ev.tsMs);
@@ -1118,11 +1241,17 @@
       if (newTp == null) return { ignored: true };
 
       const isInitialSet =
-        ev.type === EVENT_TYPES.TP_SET && trade.initialTp == null && trade.currentTp == null && ev.oldPrice == null;
+        (ev.type === EVENT_TYPES.TP_SET || ev.type === EVENT_TYPES.TP_MODIFIED) &&
+        trade.initialTp == null &&
+        trade.currentTp == null &&
+        ev.oldPrice == null;
 
       if (isInitialSet) {
         trade.initialTp = newTp;
         trade.currentTp = newTp;
+        if (ev.tsMs != null && ev.tsMs > trade.entryTimeMs) {
+          trade.initialTpAddedAtMs = ev.tsMs;
+        }
         recomputeRiskPlan(trade);
         trade.events.push(ev);
         computeLiveMetrics(trade);
@@ -1205,6 +1334,10 @@
       const rMultiple =
         trade.initialRiskMoney != null && trade.initialRiskMoney > EPS
           ? round2(netPnl / trade.initialRiskMoney)
+          : null;
+      const rMultipleMaxRisk =
+        trade.maxRiskMoney != null && trade.maxRiskMoney > EPS
+          ? round2(netPnl / trade.maxRiskMoney)
           : null;
 
       // Timing metrics
@@ -1293,10 +1426,13 @@
         riskPlan: {
           initialSl: plannedSl,
           initialTp: plannedTp,
+          initialSlAddedAtMs: trade.initialSlAddedAtMs ?? null,
+          initialTpAddedAtMs: trade.initialTpAddedAtMs ?? null,
           finalSl,
           finalTp,
           initialRiskPoints: trade.initialRiskPoints,
           initialRiskMoney: trade.initialRiskMoney,
+          maxRiskMoney: trade.maxRiskMoney,
           plannedRR: trade.plannedRR,
         },
 
@@ -1328,6 +1464,7 @@
           fees: totalFees,
           netPnl,
           rMultiple,
+          rMultipleMaxRisk,
           mfe: {
             points: trade.mfePoints,
             money: trade.mfeMoney,
