@@ -27,6 +27,7 @@ import PaperPanel from "@/components/backtesting/paper-panel";
 import OrderTicket from "@/components/backtesting/order-ticket";
 import SettingsDialog from "@/components/backtesting/settings-dialog";
 import SessionResults from "@/components/backtesting/session-results";
+import { PracticeReplayGuide } from "@/components/practice/practice-replay-guide";
 import { emitChartCommand, onChartCommand } from "@/components/backtesting/chart-bus";
 import FavoritesBar from "@/components/backtesting/favorites-bar";
 import { useCompactDock, usePhoneLayout } from "@/components/backtesting/mobile-sheet";
@@ -150,7 +151,7 @@ function BacktestWorkspaceInner() {
 
   // Leaving the workspace. A session opened from the journal ("Replay this trade" / "Open day") is throw-away:
   // never saved to IndexedDB or Drive; reset memory and return to the journal. Normal backtests are saved and return to the Lab.
-  const isJournalReplaySession = Boolean(config?.journalReplay || config?.replayTrade);
+  const isJournalReplaySession = Boolean(config?.journalReplay || config?.replayTrade || config?.practiceReplay);
   const [qrSession, setQrSession] = useState<{
     paneId: string;
     token: string;
@@ -434,11 +435,12 @@ function BacktestWorkspaceInner() {
   const leave = () => {
     endQrSession();
     const st = useBacktest.getState();
-    if (st.config?.journalReplay || st.config?.replayTrade) {
+    if (st.config?.journalReplay || st.config?.replayTrade || st.config?.practiceReplay) {
+      const returnTo = st.config?.practiceReplay ? "/practice" : "/journal";
       const id = st.sessionId;
       try { sessionStorage.removeItem("edgebook.backtesting.pendingConfig"); } catch { /* ignore */ }
       st.reset();
-      router.push("/journal");
+      router.push(returnTo);
       void import("@/lib/backtesting/persistence").then(({ discardReplaySession }) =>
         discardReplaySession(id),
       );
@@ -1126,9 +1128,9 @@ function BacktestWorkspaceInner() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Auto-save periodically + debounced on edits + flush on tab hide/leave (skip throw-away journal replays)
+  // Auto-save periodically + debounced on edits + flush on tab hide/leave (skip throw-away journal/practice replays)
   useEffect(() => {
-    if (!config || config.journalReplay || config.replayTrade) return;
+    if (!config || config.journalReplay || config.replayTrade || config.practiceReplay) return;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     let prevDrawings = useBacktest.getState().drawings;
     let prevClosed = useBacktest.getState().closedTrades;
@@ -1177,7 +1179,7 @@ function BacktestWorkspaceInner() {
     document.addEventListener("visibilitychange", onVis);
 
     const timer = setInterval(() => {
-      if (config && !config.journalReplay && !config.replayTrade) void saveSession();
+      if (config && !config.journalReplay && !config.replayTrade && !config.practiceReplay) void saveSession();
     }, 30_000);
 
     return () => {
@@ -1258,6 +1260,9 @@ function BacktestWorkspaceInner() {
               ))}
             </div>
 
+            {config.practiceReplay && (
+              <PracticeReplayGuide spec={config.practiceReplay} onBackToLesson={() => { void leave(); }} />
+            )}
             {(compactDock || panelsHidden) && favVisible && <FavoritesBar />}
             {replayOpen && !isPhonePortrait && <ReplayToolbar shifted={!!selectedDrawingId} onClose={() => setReplayOpen(false)} />}
             {ticketOpen && compactDock && <OrderTicket onClose={() => setTicketOpen(false)} />}

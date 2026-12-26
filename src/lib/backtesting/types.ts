@@ -265,6 +265,8 @@ export interface BacktestConfig {
   replayTrade?: ReplayTradeRef;
   /** True for any throw-away replay launched from the Journal (both trade and day modes). */
   journalReplay?: boolean;
+  /** Set when this session was opened from Learn -> "Let's practice" guided replay. */
+  practiceReplay?: import("@/lib/practice/replay-examples").PracticeReplaySpec;
   /** Optional user-overridden purchase cost (USD) for backtest ROI tracking. */
   purchaseCostUsd?: number | null;
   /** Optional user-overridden funded activation fee paid (USD). */
