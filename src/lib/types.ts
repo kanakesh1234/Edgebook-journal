@@ -178,6 +178,8 @@ export interface JournalEntry {
   /** Ordered log of SL/TP placements and trails (SL1 -> SL2 -> ...), with interactive reasons. */
   stopAdjustments?: StopAdjustment[];
   takeProfit?: number | null;
+  /** Initial take profit before any TP adjustments. */
+  initialTakeProfit?: number | null;
   /** Maximum unrealized profit achieved during the trade (account currency). */
   maxProfit?: number | null;
   /** Best favorable price reached during the trade. */
@@ -256,6 +258,7 @@ export interface JournalEntry {
     platform: string;
     rawSymbol: string;
     pointValue: number;
+    tickSize?: number | null;
     capturedAutomatically: boolean;
     timezone?: string;
     entryTimeMs: number;
@@ -289,6 +292,8 @@ export interface JournalEntry {
     riskPlan: {
       initialSl: number | null;
       initialTp: number | null;
+      initialSlAddedAtMs?: number | null;
+      initialTpAddedAtMs?: number | null;
       finalSl: number | null;
       finalTp: number | null;
       initialRiskPoints: number | null;
@@ -322,10 +327,14 @@ export interface JournalEntry {
       distanceDollars?: number;
       distanceR?: number | null;
       rProgressAtMove?: number | null;
+      bestRSoFar?: number | null;
+      worstRSoFar?: number | null;
+      sizeLeft?: number;
       hasTpAtMove?: boolean;
       progressTowardTpPct: number | null;
       timeSinceEntryMs: number;
       timeGapSincePrevMs?: number | null;
+      timeSinceLastActionMs?: number | null;
     }>;
     tpModifications: Array<{
       oldPrice: number | null;
@@ -341,9 +350,17 @@ export interface JournalEntry {
       dragDuration?: number;
       rawStepCount?: number;
       orderId?: string | null;
+      marketPrice?: number | null;
       distancePoints?: number;
+      distanceSignedPoints?: number;
+      distanceR?: number | null;
+      rProgressAtMove?: number | null;
+      bestRSoFar?: number | null;
+      worstRSoFar?: number | null;
+      sizeLeft?: number;
       timeSinceEntryMs: number;
       timeGapSincePrevMs?: number | null;
+      timeSinceLastActionMs?: number | null;
     }>;
     partials: Array<{
       partialNumber?: number;
@@ -351,6 +368,8 @@ export interface JournalEntry {
       price: number;
       level: number;
       qty: number;
+      sizeBefore?: number;
+      sizeLeft?: number;
       tsMs: number;
       tsUtc: string;
       tsLocal: string;
@@ -358,6 +377,8 @@ export interface JournalEntry {
       pnl: number;
       lockedPnl?: number;
       rAtTime?: number | null;
+      bestRSoFar?: number | null;
+      worstRSoFar?: number | null;
       pctOfPositionClosed?: number;
       fees: number;
       atKeyLevel: boolean;
@@ -365,6 +386,7 @@ export interface JournalEntry {
       plannedLevel: boolean;
       progressTowardTpPct: number | null;
       timeSinceEntryMs: number;
+      timeSinceLastActionMs?: number | null;
       classification?: "PLANNED" | "FEAR" | "NEUTRAL";
       classificationLabel?: string;
       classificationEvidence?: string;
@@ -383,6 +405,8 @@ export interface JournalEntry {
       scaleInNumber?: number;
       price: number;
       qty: number;
+      sizeBefore?: number;
+      sizeLeft?: number;
       tsMs: number;
       tsUtc: string;
       tsLocal: string;
@@ -390,11 +414,14 @@ export interface JournalEntry {
       marketPrice: number | null;
       unrealizedPointsAtAdd: number;
       rAtTime?: number | null;
+      bestRSoFar?: number | null;
+      worstRSoFar?: number | null;
       inProfitAtAdd: boolean;
       classification?: "CONVICTION" | "AVERAGING_RISK";
       classificationLabel?: string;
       slAtOrBeyondBeAtAdd: boolean;
       timeSinceEntryMs: number;
+      timeSinceLastActionMs?: number | null;
     }>;
     addedToPosition: boolean;
     addedToPositionLabel: string | null;
@@ -453,10 +480,76 @@ export interface JournalEntry {
     deltas: Record<string, number> | null;
     matchedRows: Array<Record<string, unknown>>;
   };
+  /** Persistent post-exit tracking against ORIGINAL SL and ORIGINAL TP (same-day + separate next-day). */
+  postExitTracking?: PostExitTracking;
   /** Extension-side sync indicator. */
   syncStatus?: "pending" | "synced";
   createdAt: number;
   updatedAt: number;
+}
+
+export type PostExitExitType =
+  | "original_sl"
+  | "moved_sl"
+  | "breakeven"
+  | "profit_stop"
+  | "tp"
+  | "manual"
+  | "partial";
+
+export type PostExitFirstHit = "original_tp" | "original_sl" | "neither" | "unknown";
+
+export interface PostExitWindowResult {
+  status: "tracking" | "complete";
+  firstHit: PostExitFirstHit | null;
+  hitPrice: number | null;
+  hitAtMs: number | null;
+  timeToOutcomeMs: number | null;
+  wentOnToTp: boolean | null;
+  maxPastStopPoints: number;
+  maxPastStopR: number | null;
+  survivingStopSizeR: number | null;
+  breakevenVerdict: "saved_loss" | "cut_winner" | "neither" | "unknown" | null;
+  breakevenDeltaR: number | null;
+  maxFavorableAfterExitPoints: number;
+  maxFavorableAfterExitR: number | null;
+  worstPullbackBeforePeakPoints: number;
+  worstPullbackBeforePeakR: number | null;
+  endClosePrice: number | null;
+  endCloseR: number | null;
+  untouchedResultR: number | null;
+  finestResolution: string | null;
+}
+
+export interface PostExitLegRecord {
+  legId: string;
+  exitType: PostExitExitType;
+  isPartial: boolean;
+  partialIndex: number | null;
+  qty: number;
+  exitPrice: number;
+  exitR: number | null;
+  exitTimeMs: number;
+  originalSl: number | null;
+  originalTp: number | null;
+  sameDay: PostExitWindowResult;
+  nextDay: PostExitWindowResult;
+}
+
+export interface PostExitTracking {
+  status: "tracking" | "complete";
+  sameDayStatus: "tracking" | "complete";
+  nextDayStatus: "tracking" | "complete";
+  startedAtMs: number;
+  updatedAtMs: number;
+  exitType: PostExitExitType;
+  originalSl: number | null;
+  originalTp: number | null;
+  main: PostExitLegRecord | null;
+  partials: PostExitLegRecord[];
+  firstHit: PostExitFirstHit | null;
+  timeToOutcomeMs: number | null;
+  untouchedResultR: number | null;
 }
 
 export interface JournalSettings {

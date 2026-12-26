@@ -1655,3 +1655,321 @@ export function generateDemoAnalyticsBundle(): DemoAnalyticsBundle {
 export function generateDemoEntries(): JournalEntry[] {
   return generateDemoAnalyticsBundle().entries;
 }
+
+export type DemoScenario = "1" | "2";
+
+/**
+ * Second read-only demo dataset ("Apex 50K · Drawdown Stress", ~84 trades):
+ * Engineered to exercise drawdown pressure, Adams & MacKay edge decay,
+ * post-exit breakeven winner-cutting, tight stop-outs running to TP,
+ * 4th-trade overtrading, and a negative-expectancy setup cell.
+ */
+export function generateStressDemoAnalyticsBundle(): DemoAnalyticsBundle {
+  const rand = mulberry32(20261225);
+
+  const tradingDates: string[] = [];
+  const cursor = new Date();
+  cursor.setDate(cursor.getDate() - 1);
+  while (tradingDates.length < 44) {
+    const dow = cursor.getDay();
+    if (dow !== 0 && dow !== 6) {
+      tradingDates.push(toIsoDate(cursor));
+    }
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  tradingDates.reverse();
+
+  const firstDate = tradingDates[0]!;
+  const challenge: Challenge = {
+    id: "demo-ch-apex-stress",
+    name: "Apex 50K Funded #2",
+    firmId: "apex",
+    firmName: "Apex Trader Funding",
+    planName: "50K PA",
+    accountKind: "funded",
+    accountStatus: "active",
+    startingBalance: 50000,
+    targetBalance: 53000,
+    maxDrawdown: 2000,
+    drawdownMode: "dynamic",
+    trailingBasis: "eod",
+    dailyLossLimit: 1000,
+    dailyLossMode: "soft",
+    profitSplitPct: 90,
+    startDate: firstDate,
+    createdAt: nyDateTimeMs(firstDate, 8 * 60),
+  };
+
+  const entries: JournalEntry[] = [];
+  const plans: TradePlan[] = [];
+  const dailyPlans: Record<string, TradePlan> = {};
+  const dayLogs: NoTradeLog[] = [];
+  const manualRuleChecks: Record<string, Record<string, boolean>> = {};
+
+  let tradeCounter = 1;
+  let bePostExitCount = 0;
+  let stopOutPostExitCount = 0;
+
+  for (let dayIdx = 0; dayIdx < tradingDates.length; dayIdx++) {
+    const date = tradingDates[dayIdx]!;
+    const inDecayPhase = dayIdx >= 28;
+    const isOvertradeDay = inDecayPhase && dayIdx % 3 === 0;
+    const tradesToday = isOvertradeDay ? 4 : dayIdx % 4 === 0 ? 1 : 2;
+
+    const daySetup = inDecayPhase && dayIdx % 2 === 0
+      ? DEMO_PLAYBOOK[3]!
+      : DEMO_PLAYBOOK[dayIdx % 3]!;
+    const dayQuality: SetupQuality = inDecayPhase ? "B" : dayIdx % 2 === 0 ? "A+" : "A";
+    const plan = buildDemoPlan(date, challenge.id, daySetup, dayQuality, rand, !inDecayPhase);
+    plans.push(plan);
+    dailyPlans[date] = plan;
+
+    manualRuleChecks[date] = {
+      "demo-rule-prep": !inDecayPhase || dayIdx % 2 === 0,
+      "demo-rule-cooldown": !inDecayPhase,
+      "demo-rule-review": !inDecayPhase || dayIdx % 3 === 0,
+    };
+
+    let cursorMin = 9 * 60 + 35 + Math.floor(rand() * 12);
+    let prevExitMs: number | null = null;
+
+    for (let t = 1; t <= tradesToday; t++) {
+      const isFourthTrade = t >= 4;
+      const setup = isFourthTrade
+        ? DEMO_PLAYBOOK[3]!
+        : t === 1
+          ? daySetup
+          : DEMO_PLAYBOOK[(dayIdx + t) % DEMO_PLAYBOOK.length]!;
+      const inst = t % 2 === 1 ? INSTRUMENTS[0]! : INSTRUMENTS[1]!;
+
+      if (t > 1) {
+        cursorMin += isFourthTrade ? 18 : 22 + Math.floor(rand() * 20);
+      }
+      const entryMin = Math.min(cursorMin, 14 * 60 + 45);
+      const entryTimeMs = nyDateTimeMs(date, entryMin);
+      const gapFromPreviousMs = prevExitMs != null ? Math.max(60_000, entryTimeMs - prevExitMs) : null;
+      const holdMin = 12 + Math.floor(rand() * 22);
+
+      const isWeakSetup = setup.id === "demo-pb-sb";
+      let targetOutcome: "win" | "loss" | "breakeven";
+      let forceApproxR: number | undefined;
+
+      if (isFourthTrade) {
+        targetOutcome = "loss";
+        forceApproxR = -1.05;
+      } else if (isWeakSetup && inDecayPhase) {
+        targetOutcome = rand() < 0.18 ? "win" : "loss";
+        forceApproxR = targetOutcome === "win" ? 1.2 : -1.0;
+      } else if (inDecayPhase) {
+        const roll = rand();
+        if (roll < 0.24) {
+          targetOutcome = "win";
+          forceApproxR = 1.15;
+        } else if (roll < 0.44) {
+          targetOutcome = "breakeven";
+          forceApproxR = 0;
+        } else {
+          targetOutcome = "loss";
+          forceApproxR = -0.92;
+        }
+      } else {
+        const roll = rand();
+        if (roll < 0.58) {
+          targetOutcome = "win";
+          forceApproxR = 1.85 + rand() * 0.5;
+        } else if (roll < 0.72) {
+          targetOutcome = "breakeven";
+          forceApproxR = 0;
+        } else {
+          targetOutcome = "loss";
+          forceApproxR = -0.88;
+        }
+      }
+
+      const quantity = inst.symbol === "MNQ" ? 2 : 1;
+      const direction: TradeDirection = isWeakSetup ? "long" : dayIdx % 2 === 0 ? "long" : "short";
+      const entry = buildExactTrade({
+        id: `stress-tr-${String(tradeCounter++).padStart(3, "0")}`,
+        date,
+        challengeId: challenge.id,
+        planId: plan.id,
+        setup,
+        inst,
+        direction,
+        entryMin,
+        holdMin,
+        gapFromPreviousMs,
+        tradeIndexOfDay: t,
+        quality: isFourthTrade || isWeakSetup ? "C" : dayQuality,
+        quantity,
+        targetOutcome,
+        isRuleBreak: isFourthTrade,
+        forceApproxR,
+        rand,
+      });
+
+      // Attach realistic post-exit tracking to breakeven exits (cutting winners early)
+      if (targetOutcome === "breakeven" && bePostExitCount < 12) {
+        const cutWinner = bePostExitCount < 9;
+        const exitMs = entry.captureSource?.exitTimeMs ?? entryTimeMs + holdMin * 60_000;
+        const winWindow = {
+          status: "complete" as const,
+          firstHit: (cutWinner ? "original_tp" : "original_sl") as "original_tp" | "original_sl",
+          hitPrice: cutWinner ? entry.takeProfit ?? null : entry.initialStopLoss ?? null,
+          hitAtMs: exitMs + 18 * 60_000,
+          timeToOutcomeMs: 18 * 60_000,
+          wentOnToTp: cutWinner,
+          maxPastStopPoints: 0,
+          maxPastStopR: 0,
+          survivingStopSizeR: null,
+          breakevenVerdict: (cutWinner ? "cut_winner" : "saved_loss") as "cut_winner" | "saved_loss",
+          breakevenDeltaR: cutWinner ? -2.0 : 1.0,
+          maxFavorableAfterExitPoints: cutWinner ? 40 : 4,
+          maxFavorableAfterExitR: cutWinner ? 2.1 : 0.2,
+          worstPullbackBeforePeakPoints: 6,
+          worstPullbackBeforePeakR: 0.3,
+          endClosePrice: entry.exitPrice ?? null,
+          endCloseR: cutWinner ? 2.0 : -1.0,
+          untouchedResultR: cutWinner ? 2.0 : -1.0,
+          finestResolution: "1m",
+        };
+        entry.postExitTracking = {
+          status: "complete",
+          sameDayStatus: "complete",
+          nextDayStatus: "complete",
+          startedAtMs: exitMs,
+          updatedAtMs: exitMs + 30 * 60_000,
+          exitType: "breakeven",
+          originalSl: entry.initialStopLoss ?? null,
+          originalTp: entry.takeProfit ?? null,
+          main: {
+            legId: `${entry.id}-main`,
+            exitType: "breakeven",
+            isPartial: false,
+            partialIndex: null,
+            qty: quantity,
+            exitPrice: entry.exitPrice ?? entry.entryPrice ?? 0,
+            exitR: 0,
+            exitTimeMs: exitMs,
+            originalSl: entry.initialStopLoss ?? null,
+            originalTp: entry.takeProfit ?? null,
+            sameDay: winWindow,
+            nextDay: winWindow,
+          },
+          partials: [],
+          firstHit: winWindow.firstHit,
+          timeToOutcomeMs: winWindow.timeToOutcomeMs,
+          untouchedResultR: winWindow.untouchedResultR,
+        };
+        bePostExitCount++;
+      } else if (targetOutcome === "loss" && !isFourthTrade && stopOutPostExitCount < 9) {
+        const ranToTp = stopOutPostExitCount < 6;
+        const exitMs = entry.captureSource?.exitTimeMs ?? entryTimeMs + holdMin * 60_000;
+        const extraR = 0.24 + (stopOutPostExitCount % 4) * 0.06;
+        const stopWindow = {
+          status: "complete" as const,
+          firstHit: (ranToTp ? "original_tp" : "original_sl") as "original_tp" | "original_sl",
+          hitPrice: ranToTp ? entry.takeProfit ?? null : entry.initialStopLoss ?? null,
+          hitAtMs: exitMs + 24 * 60_000,
+          timeToOutcomeMs: 24 * 60_000,
+          wentOnToTp: ranToTp,
+          maxPastStopPoints: round2((entry.execution?.riskPlan.initialRiskPoints ?? 10) * extraR),
+          maxPastStopR: round2(extraR),
+          survivingStopSizeR: round2(1 + extraR),
+          breakevenVerdict: null,
+          breakevenDeltaR: null,
+          maxFavorableAfterExitPoints: ranToTp ? 42 : 5,
+          maxFavorableAfterExitR: ranToTp ? 2.1 : 0.2,
+          worstPullbackBeforePeakPoints: round2((entry.execution?.riskPlan.initialRiskPoints ?? 10) * extraR),
+          worstPullbackBeforePeakR: round2(extraR),
+          endClosePrice: entry.exitPrice ?? null,
+          endCloseR: ranToTp ? 2.0 : -1.0,
+          untouchedResultR: -1.0,
+          finestResolution: "1m",
+        };
+        entry.postExitTracking = {
+          status: "complete",
+          sameDayStatus: "complete",
+          nextDayStatus: "complete",
+          startedAtMs: exitMs,
+          updatedAtMs: exitMs + 30 * 60_000,
+          exitType: "original_sl",
+          originalSl: entry.initialStopLoss ?? null,
+          originalTp: entry.takeProfit ?? null,
+          main: {
+            legId: `${entry.id}-main`,
+            exitType: "original_sl",
+            isPartial: false,
+            partialIndex: null,
+            qty: quantity,
+            exitPrice: entry.exitPrice ?? entry.entryPrice ?? 0,
+            exitR: -1,
+            exitTimeMs: exitMs,
+            originalSl: entry.initialStopLoss ?? null,
+            originalTp: entry.takeProfit ?? null,
+            sameDay: stopWindow,
+            nextDay: stopWindow,
+          },
+          partials: [],
+          firstHit: stopWindow.firstHit,
+          timeToOutcomeMs: stopWindow.timeToOutcomeMs,
+          untouchedResultR: -1,
+        };
+        stopOutPostExitCount++;
+      }
+
+      entries.push(entry);
+      prevExitMs = nyDateTimeMs(date, entryMin + holdMin);
+      cursorMin = entryMin + holdMin;
+    }
+  }
+
+  const disciplineRules: DisciplineRulesConfig = {
+    tradingDays: [1, 2, 3, 4, 5],
+    tradingHours: { enabled: true, start: "09:30", end: "11:30" },
+    startMyDayCutoff: { enabled: true, time: "09:20" },
+    requirePlaybook: true,
+    requireStopLoss: true,
+    maxLossPerTrade: { enabled: true, mode: "usd", value: 350 },
+    maxLossPerDayAllAccounts: { enabled: true, value: 750 },
+    manualRules: [
+      { id: "demo-rule-prep", label: "Mark HTF liquidity & Daily Bias before 9:20 AM", days: [1, 2, 3, 4, 5], enabled: true },
+      { id: "demo-rule-cooldown", label: "Wait 15 minutes after any stop-out", days: [1, 2, 3, 4, 5], enabled: true },
+      { id: "demo-rule-review", label: "Complete post-session trade review", days: [1, 2, 3, 4, 5], enabled: true },
+    ],
+    manualRuleChecks,
+  };
+
+  return {
+    entries,
+    plans,
+    dailyPlans,
+    dayLogs,
+    challenges: [challenge],
+    activeChallenge: challenge,
+    feeLedger: [
+      {
+        id: "stress-fee-1",
+        kind: "activation",
+        amount: 140,
+        date: firstDate,
+        challengeId: challenge.id,
+        firmName: "Apex Trader Funding",
+        note: "50K PA activation",
+        autoSource: "manual",
+        createdAt: nyDateTimeMs(firstDate, 8 * 60),
+        updatedAt: nyDateTimeMs(firstDate, 8 * 60),
+      },
+    ],
+    playbook: DEMO_PLAYBOOK,
+    disciplineRules,
+    replaySessions: [],
+    startingEquity: 50000,
+    targetEquity: 53000,
+    maxDrawdown: 2000,
+  };
+}
+
+export function generateDemoBundleByScenario(scenario: DemoScenario): DemoAnalyticsBundle {
+  return scenario === "2" ? generateStressDemoAnalyticsBundle() : generateDemoAnalyticsBundle();
+}
