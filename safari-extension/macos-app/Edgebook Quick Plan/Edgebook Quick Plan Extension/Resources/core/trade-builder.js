@@ -1195,7 +1195,8 @@
         (ev.type === EVENT_TYPES.SL_SET || ev.type === EVENT_TYPES.SL_MODIFIED) &&
         trade.initialSl == null &&
         trade.currentSl == null &&
-        ev.oldPrice == null;
+        ev.oldPrice == null &&
+        !ev.explicitModify;
 
       if (isInitialSet) {
         trade.initialSl = newSl;
@@ -1244,7 +1245,8 @@
         (ev.type === EVENT_TYPES.TP_SET || ev.type === EVENT_TYPES.TP_MODIFIED) &&
         trade.initialTp == null &&
         trade.currentTp == null &&
-        ev.oldPrice == null;
+        ev.oldPrice == null &&
+        !ev.explicitModify;
 
       if (isInitialSet) {
         trade.initialTp = newTp;

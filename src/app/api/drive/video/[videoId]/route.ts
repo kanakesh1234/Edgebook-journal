@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
+import { clientKey, rateLimited } from "@/lib/server/auth";
 import { getAuthedDrive, newRequestId, withDrive } from "@/lib/server/authed-drive";
 import {
   deleteFile,
   getFileStream,
   recordingFileName,
 } from "@/lib/server/drive";
+import { tooManyRequestsResponse } from "@/lib/server/validate";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -20,6 +22,9 @@ const VIDEO_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 export async function GET(request: Request, ctx: { params: Promise<{ videoId: string }> }) {
   const authed = await getAuthedDrive();
   if (!authed.ok) return NextResponse.json({ error: authed.error }, { status: authed.status });
+  if (rateLimited(`drive:vid:get:${clientKey(request, authed.drive.session.email)}`, 120, 60_000)) {
+    return tooManyRequestsResponse(30);
+  }
 
   const { videoId } = await ctx.params;
   if (!VIDEO_ID_RE.test(videoId)) {
@@ -62,9 +67,12 @@ export async function PUT() {
   return NextResponse.json({ error: "recording_discontinued" }, { status: 410 });
 }
 
-export async function DELETE(_request: Request, ctx: { params: Promise<{ videoId: string }> }) {
+export async function DELETE(request: Request, ctx: { params: Promise<{ videoId: string }> }) {
   const authed = await getAuthedDrive();
   if (!authed.ok) return NextResponse.json({ error: authed.error }, { status: authed.status });
+  if (rateLimited(`drive:vid:del:${clientKey(request, authed.drive.session.email)}`, 30, 60_000)) {
+    return tooManyRequestsResponse(30);
+  }
 
   const { videoId } = await ctx.params;
   if (!VIDEO_ID_RE.test(videoId)) {

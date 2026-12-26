@@ -1,12 +1,20 @@
 import { NextResponse } from "next/server";
 import { clientKey, rateLimited, sessionEmail } from "@/lib/server/auth";
+import { getCircuitBreaker, CircuitOpenError } from "@/lib/server/circuit-breaker";
+import { fetchWithTimeout } from "@/lib/server/fetch-timeout";
+import { logWarn, serverTimingHeader } from "@/lib/server/logger";
 import { getLseApiKey } from "@/lib/server/lse-key";
+import { tooManyRequestsResponse } from "@/lib/server/validate";
 
 /* ------------------------------------------------------------------ */
 /*  LSE catalog proxy — discover available symbols                     */
 /* ------------------------------------------------------------------ */
 
 const LSE_BASE = "https://api.londonstrategicedge.com/vault";
+const catalogBreaker = getCircuitBreaker("lse-catalog", {
+  failureThreshold: 4,
+  cooldownMs: 30_000,
+});
 
 let cachedSymbols: string[] | null = null;
 let cachedEarliestDates: Record<string, string> = {};
@@ -20,10 +28,11 @@ function extractIsoDatePrefix(val: unknown): string | null {
 }
 
 export async function GET(request: Request) {
+  const started = performance.now();
   const me = sessionEmail(request);
   if (!me) return NextResponse.json({ error: "not_logged_in", symbols: [] }, { status: 401 });
   if (rateLimited(`market-catalog:${clientKey(request, me)}`, 30, 60_000)) {
-    return NextResponse.json({ error: "rate_limited", symbols: [] }, { status: 429 });
+    return tooManyRequestsResponse(30);
   }
 
   const apiKey = getLseApiKey();
@@ -35,20 +44,29 @@ export async function GET(request: Request) {
   }
 
   if (cachedSymbols && Date.now() - cachedAt < CACHE_TTL_MS) {
-    return NextResponse.json({
-      symbols: cachedSymbols,
-      ...(Object.keys(cachedEarliestDates).length > 0 ? { earliestDates: cachedEarliestDates } : {}),
-    });
+    return NextResponse.json(
+      {
+        symbols: cachedSymbols,
+        ...(Object.keys(cachedEarliestDates).length > 0 ? { earliestDates: cachedEarliestDates } : {}),
+      },
+      { headers: { "Server-Timing": serverTimingHeader({ cache: performance.now() - started }) } },
+    );
   }
 
   try {
-    const res = await fetch(`${LSE_BASE}/catalog`, {
-      headers: { "x-api-key": apiKey },
-      cache: "no-store",
-      signal: AbortSignal.timeout(10_000),
-    });
+    const res = await catalogBreaker.exec(() =>
+      fetchWithTimeout(
+        `${LSE_BASE}/catalog`,
+        {
+          headers: { "x-api-key": apiKey },
+          cache: "no-store",
+        },
+        10_000,
+      ),
+    );
 
     if (!res.ok) {
+      logWarn("lse_catalog_upstream_error", { status: res.status });
       return NextResponse.json(
         { error: `LSE catalog error (${res.status})`, symbols: [] },
         { status: 502 },
@@ -114,11 +132,22 @@ const TRADABLE_DATASETS = new Set([
     cachedEarliestDates = earliestDates;
     cachedAt = Date.now();
 
-    return NextResponse.json({
-      symbols,
-      ...(Object.keys(cachedEarliestDates).length > 0 ? { earliestDates: cachedEarliestDates } : {}),
-    });
-  } catch {
+    return NextResponse.json(
+      {
+        symbols,
+        ...(Object.keys(cachedEarliestDates).length > 0 ? { earliestDates: cachedEarliestDates } : {}),
+      },
+      { headers: { "Server-Timing": serverTimingHeader({ upstream: performance.now() - started }) } },
+    );
+  } catch (err) {
+    if (err instanceof CircuitOpenError) {
+      logWarn("lse_catalog_circuit_open", { retryAfterMs: err.retryAfterMs });
+      return NextResponse.json(
+        { error: "Market data provider temporarily unavailable.", symbols: [] },
+        { status: 503, headers: { "Retry-After": String(Math.ceil(err.retryAfterMs / 1000)) } },
+      );
+    }
+    logWarn("lse_catalog_fetch_failed", { reason: err instanceof Error ? err.name : "unknown" });
     return NextResponse.json(
       { error: "Failed to fetch catalog from market data provider.", symbols: [] },
       { status: 502 },

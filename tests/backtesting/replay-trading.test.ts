@@ -47,7 +47,7 @@ assert.equal(S().closedTrades[0].grossPnl, (30840 - 30771.25) * 20);
 assert.equal(S().accountState!.openPnl, 0);
 
 // 4) SELL after BUY flattens instead of leaving a hedged long + short with a wrong P&L
-useBacktest.setState({ currentTime: 60, status: "paused" });
+useBacktest.setState({ currentTime: 60, maxSeenTime: 60, status: "paused" });
 S().updateVisibleCandles();
 S().placeOrder("buy", 1);
 S().placeOrder("sell", 1);
@@ -65,7 +65,7 @@ assert.equal(S().openPositions[0].orderId, a.orderId, "only the clicked one clos
 S().closePositionForSymbol("NQ");
 
 // 6) live intra-bar instant price execution (active & paused mid-candle) + clean close fallback
-useBacktest.setState({ currentTime: 60, status: "running" });
+useBacktest.setState({ currentTime: 60, maxSeenTime: 60, status: "running" });
 S().updateVisibleCandles();
 publishLiveTick("NQ", 30789.37, 60, 60, false); // snaps to 0.25 tick -> 30789.25
 S().placeOrder("buy", 1);
@@ -82,7 +82,7 @@ assert.equal(instantClosed.grossPnl, (30795 - 30789.25) * 20);
 
 // Clearing live ticks (or mismatching replayTime) falls back cleanly to candle close (30771.25)
 clearAllLiveTicks();
-useBacktest.setState({ currentTime: 60, status: "paused" });
+useBacktest.setState({ currentTime: 60, maxSeenTime: 60, status: "paused" });
 S().placeOrder("sell", 1);
 assert.equal(S().openPositions[0].entryPrice, 30771.25, "falls back to settled close when idle");
 

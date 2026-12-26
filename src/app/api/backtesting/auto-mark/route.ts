@@ -3,6 +3,9 @@ import { getAuthedDrive, newRequestId, withDrive } from "@/lib/server/authed-dri
 import { getFile, putFile } from "@/lib/server/drive";
 import type { DriveError } from "@/lib/server/drive";
 import { sanitizeAutoMarkSidecar, type AutoMarkSidecar } from "@/lib/concept-engine/auto-mark";
+import { clientKey, rateLimited } from "@/lib/server/auth";
+import { readBoundedJson, tooManyRequestsResponse } from "@/lib/server/validate";
+import { logError } from "@/lib/server/logger";
 
 export const dynamic = "force-dynamic";
 
@@ -25,9 +28,7 @@ type Doc = {
 function driveErrorResponse(err: unknown, requestId: string, operation: string): NextResponse | null {
   const de = (err as { driveError?: DriveError }).driveError;
   if (!de) return null;
-  console.error(
-    `[DRIVE] OP_FAILED requestId=${requestId} operation=${operation} status=${de.status} reason=${de.reason}`,
-  );
+  logError("drive.auto_mark_failed", { requestId, operation, status: de.status, reason: de.reason });
   const status = de.status >= 400 && de.status <= 599 ? de.status : 502;
   return NextResponse.json(
     { error: "drive_failed", detail: de.reason, googleStatus: de.status },
@@ -51,6 +52,8 @@ async function readDoc(token: string, folderId: string): Promise<Doc> {
 }
 
 export async function GET(request: Request) {
+  if (rateLimited(`auto-mark:get:${clientKey(request)}`, 60, 60_000)) return tooManyRequestsResponse(60);
+
   const authed = await getAuthedDrive();
   if (!authed.ok) return NextResponse.json({ error: authed.error }, { status: authed.status });
 
@@ -74,16 +77,17 @@ export async function GET(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  if (rateLimited(`auto-mark:put:${clientKey(request)}`, 30, 60_000)) return tooManyRequestsResponse(60);
+
   const authed = await getAuthedDrive();
   if (!authed.ok) return NextResponse.json({ error: authed.error }, { status: authed.status });
   const requestId = newRequestId();
 
-  let body: { sidecar?: unknown };
-  try {
-    body = (await request.json()) as { sidecar?: unknown };
-  } catch {
-    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+  const parsed = await readBoundedJson<{ sidecar?: unknown }>(request, MAX_BYTES);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: parsed.status });
   }
+  const body = parsed.value;
 
   const rawSidecar = body.sidecar as Partial<AutoMarkSidecar> | undefined;
   const sessionId = typeof rawSidecar?.sessionId === "string" ? rawSidecar.sessionId.trim() : "";

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { getGoogleConfig } from "@/lib/server/google-config";
-import { sessionOf } from "@/lib/server/auth";
+import { clientKey, rateLimited, sessionOf } from "@/lib/server/auth";
 import { verifyDriveConnection } from "@/lib/server/authed-drive";
+import { logInfo, logWarn } from "@/lib/server/logger";
+import { tooManyRequestsResponse } from "@/lib/server/validate";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +20,9 @@ export const dynamic = "force-dynamic";
  * happens only when needed, so returning-user bootstrap stays fast.
  */
 export async function GET(request: Request) {
+  if (rateLimited(`auth:session:${clientKey(request)}`, 120, 60_000)) {
+    return tooManyRequestsResponse(30);
+  }
   const config = getGoogleConfig();
   const session = sessionOf(request);
 
@@ -30,7 +35,7 @@ export async function GET(request: Request) {
     });
   }
 
-  console.log(`[BOOTSTRAP] session_check_success email_domain=${session.email.split("@")[1] ?? "?"}`);
+  logInfo("auth.session.check", { hasConfig: !!config });
   let state: "connected" | "auth_required" | "not_authorized" | "temporarily_unavailable" = "temporarily_unavailable";
   let reason = "account_store_unavailable";
   try {
@@ -38,9 +43,9 @@ export async function GET(request: Request) {
     state = verified.state;
     reason = verified.reason;
   } catch (err) {
-    console.warn(`[BOOTSTRAP] verifyDriveConnection_error message=${err instanceof Error ? err.message : String(err)}`);
+    logWarn("auth.session.verify_error", { message: err instanceof Error ? err.message : String(err) });
   }
-  console.log(`[BOOTSTRAP] drive_state=${state} reason=${reason}`);
+  logInfo("auth.session.drive_state", { state, reason });
 
   return NextResponse.json({
     configured: !!config,

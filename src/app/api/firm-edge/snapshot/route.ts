@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { clientKey, rateLimited } from "@/lib/server/auth";
+import { readBoundedJson, tooManyRequestsResponse } from "@/lib/server/validate";
 import {
   approvePendingRuleChange,
   dismissPendingRuleChange,
@@ -8,18 +10,28 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
+  if (rateLimited(`firm-edge-get:${clientKey(req)}`, 120, 60_000)) {
+    return tooManyRequestsResponse(60);
+  }
   const snapshot = await loadFirmEdgeSnapshot();
   return NextResponse.json({ ok: true, snapshot });
 }
 
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as {
-    action?: "approve" | "dismiss";
-    changeId?: string;
-  };
+  if (rateLimited(`firm-edge-post:${clientKey(req)}`, 30, 60_000)) {
+    return tooManyRequestsResponse(60);
+  }
+  const parsed = await readBoundedJson<{
+    action?: unknown;
+    changeId?: unknown;
+  }>(req, 16 * 1024);
+  if (!parsed.ok) {
+    return NextResponse.json({ ok: false, error: parsed.error }, { status: parsed.status });
+  }
+  const body = parsed.value;
 
-  const changeId = typeof body?.changeId === "string" ? body.changeId.trim() : "";
+  const changeId = typeof body.changeId === "string" ? body.changeId.trim().slice(0, 128) : "";
   if (!changeId) {
     return NextResponse.json({ ok: false, error: "changeId is required" }, { status: 400 });
   }

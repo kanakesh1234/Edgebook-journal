@@ -266,6 +266,7 @@
           addTag(TAGS.PREMATURE_BE);
           const reason = `SL moved to ${targetDesc} early at ${progressDesc} (${elapsedStr} after entry).`;
           reasons.push(reason);
+          reasons.push("SL was tightened before price proved the move because of reluctance to take the loss.");
           addEvidence(`early SL to ${band === "IN_PROFIT" ? fmtPx(mod.newPrice) : "BE"} at ${progressDesc} (${elapsedStr})`);
           addFactorOnce("FEAR_OF_LOSS", TAGS.FEAR_OF_LOSS, cfg.deltas.FEAR_OF_LOSS, reason);
           if (!primaryActionSummary) {
@@ -469,7 +470,7 @@
           (trade.finalExitPrice - trade.averageEntry) * sign < 0 &&
           (trade.finalExitPrice - riskPlan.initialSl) * sign > 0;
 
-        if (drawdownScare || isLossBeforeSl) {
+        if (drawdownScare || isLossBeforeSl || (isFarFromTp && (tags.includes(TAGS.PROFIT_ANXIETY) || tags.includes(TAGS.FEAR_OF_LOSS)))) {
           addTag(TAGS.EMOTIONAL_EXIT);
           if (isFarFromTp) addTag(TAGS.EARLY_EXIT);
           const reason = `Emotional manual exit (${evidenceSummary}) after ${totalHoldStr} before final SL (${fmtPx(realFinalSl)}) or TP (${fmtPx(realFinalTp)}).`;

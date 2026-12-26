@@ -5,6 +5,8 @@ import {
   isExtensionBrowser,
   type ExtensionBrowser,
 } from "@/lib/server/extension-zip";
+import { clientKey, rateLimited } from "@/lib/server/auth";
+import { tooManyRequestsResponse } from "@/lib/server/validate";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +24,8 @@ function detectBrowserFromUa(ua: string): ExtensionBrowser {
  *   GET /api/extension/download?browser=chrome  -> compressed PKZIP download
  */
 export async function GET(request: Request) {
+  if (rateLimited(`ext-download:${clientKey(request)}`, 30, 60_000)) return tooManyRequestsResponse(60);
+
   const url = new URL(request.url);
   if (url.searchParams.get("meta") === "1") {
     return NextResponse.json(

@@ -142,7 +142,11 @@ export default function DashboardPage() {
         <EmptyState
           icon={<BookOpenIcon className="h-7 w-7" />}
           title="Your dashboard is waiting for data"
-          body="Add your first session — or load a demo journal with four months of realistic trades to explore every feature instantly."
+          body={
+            ALLOW_DEV_SAMPLE
+              ? "Add your first session — or load a demo journal with four months of realistic trades to explore every feature instantly."
+              : "Log or plan your first trading session to unlock your equity curve, calendar, and risk metrics."
+          }
           action={
             <>
               <Button variant="gold" disabled={isNoSetupToday} title={noSetupTitle} onClick={openNewEntry}>
@@ -152,10 +156,12 @@ export default function DashboardPage() {
               <Button variant="outline" disabled={isNoSetupToday} title={noSetupTitle} onClick={() => setPlanOpen(true)}>
                 Plan a trade
               </Button>
-              <Button variant="outline" onClick={() => void useApp.getState().loadDemoData()}>
-                <SparklesIcon className="h-4 w-4" />
-                Load demo data
-              </Button>
+              {ALLOW_DEV_SAMPLE && (
+                <Button variant="outline" onClick={() => void useApp.getState().loadDemoData()}>
+                  <SparklesIcon className="h-4 w-4" />
+                  Load demo data
+                </Button>
+              )}
             </>
           }
         />

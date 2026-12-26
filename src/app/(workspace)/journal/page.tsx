@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useApp, persistFailedSince } from "@/lib/store";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { strategyColor } from "@/lib/strategies";
 import { buildFirmFilterOptions } from "@/components/lab/lab-model";
 import { useUi } from "@/lib/ui-store";
@@ -81,6 +82,7 @@ export default function JournalPage() {
   const [lens, setLens] = useState<Lens>({ kind: "all" });
   const [path, setPathState] = useState(""); // "" | YYYY | YYYY-MM | YYYY-MM-DD
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 150);
   const [outcome, setOutcome] = useState<Outcome>("all");
   const [instrument, setInstrument] = useState("all");
   const [strategyFilter, setStrategyFilter] = useState("all");
@@ -240,8 +242,8 @@ export default function JournalPage() {
               const ch = challenges.find((c) => c.id === e.challengeId);
               return Boolean(ch && (ch.firmId === firmFilter || ch.firmName === firmFilter));
             });
-    return sortEntries(filterEntries(byFirm, { outcome, instrument, query }), sort);
-  }, [scoped, playbook, effLens.kind, strategyFilter, firmFilter, settings.challenges, mistake, outcome, instrument, query, sort]);
+    return sortEntries(filterEntries(byFirm, { outcome, instrument, query: debouncedQuery }), sort);
+  }, [scoped, playbook, effLens.kind, strategyFilter, firmFilter, settings.challenges, mistake, outcome, instrument, debouncedQuery, sort]);
 
   const strategyOptions = useMemo(() => {
     return playbook.map((st) => ({ id: st.id, name: st.name, color: strategyColor(st) }));

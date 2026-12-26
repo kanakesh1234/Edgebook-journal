@@ -394,6 +394,8 @@ function readMinifiedExtensionFiles(browser: ExtensionBrowser): ZipFile[] {
     "core/reconciler.js",
     "core/trade-builder.js",
     "core/psychology-engine.js",
+    "core/post-exit-tracker.js",
+    "core/trade-analytics.js",
     "core/journal-writer.js",
     "core/connection-doctor.js",
     "adapters/config-tradingview.js",

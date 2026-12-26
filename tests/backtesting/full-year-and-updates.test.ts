@@ -176,6 +176,8 @@ import { generateBashScript, generatePowerShellScript, mergeCliBundles, type Exp
     "core/event-model.js",
     "core/trade-builder.js",
     "core/psychology-engine.js",
+    "core/post-exit-tracker.js",
+    "core/trade-analytics.js",
     "core/journal-writer.js",
     "adapters/tradingview-adapter.js",
     "adapters/vestmarkets-adapter.js",
@@ -195,15 +197,20 @@ import { generateBashScript, generatePowerShellScript, mergeCliBundles, type Exp
     const str = bytes.toString("latin1");
     assert.ok(!str.includes(".DS_Store"), `${browser} zip must exclude .DS_Store`);
     assert.ok(!str.includes("offscreen.js"), `${browser} zip must exclude unused offscreen.js`);
+    assert.ok(str.includes("core/post-exit-tracker.js"), `${browser} zip must include core/post-exit-tracker.js`);
+    assert.ok(str.includes("core/trade-analytics.js"), `${browser} zip must include core/trade-analytics.js`);
     if (browser !== "safari") {
-      assert.ok(bytes.byteLength < 85_000, `${browser} zip (${bytes.byteLength} B) must stay compact (< 85 KB)`);
+      assert.ok(bytes.byteLength < 150_000, `${browser} zip (${bytes.byteLength} B) must stay compact (< 150 KB)`);
     }
   }
 
   // Verify dashboard CSS minification preserves selectors cleanly
   const rawCss = fs.readFileSync(path.join(process.cwd(), "safari-extension", "extension", "dashboard.css"), "utf8");
   const minCss = minifyCss(rawCss);
-  assert.ok(minCss.includes(".trade-card"), "minifyCss must preserve dashboard selectors");
+  assert.ok(
+    minCss.includes(".trade-row-card") && minCss.includes(".eb-card"),
+    "minifyCss must preserve dashboard selectors",
+  );
 
   const chromeBytes = buildExtensionZip("chrome").bytes;
   const nameIdx = chromeBytes.indexOf("edgebook-quick-plan-chrome/manifest.json");

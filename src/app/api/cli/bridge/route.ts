@@ -21,6 +21,8 @@ import {
   mergeCliBundles,
   type ExportBundle,
 } from "@/lib/server/cli-bridge-scripts";
+import { clientKey, rateLimited } from "@/lib/server/auth";
+import { readBoundedJson, tooManyRequestsResponse } from "@/lib/server/validate";
 
 export const dynamic = "force-dynamic";
 
@@ -163,8 +165,13 @@ async function loadServerDriveBundle(session: AppSession): Promise<ExportBundle 
 }
 
 export async function POST(request: Request) {
+  if (rateLimited(`cli-bridge:post:${clientKey(request)}`, 20, 60_000)) return tooManyRequestsResponse(60);
+
+  const parsed = await readBoundedJson<Partial<ExportBundle> & { syncDrive?: boolean }>(request, 8 * 1024 * 1024);
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: parsed.status });
+
   try {
-    const body = (await request.json()) as Partial<ExportBundle> & { syncDrive?: boolean };
+    const body = parsed.value;
     const key = crypto.randomBytes(12).toString("hex");
 
     const bundle: ExportBundle = {
@@ -232,6 +239,8 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
+  if (rateLimited(`cli-bridge:get:${clientKey(request)}`, 60, 60_000)) return tooManyRequestsResponse(60);
+
   const ua = request.headers.get("user-agent") || "";
   const uaLow = ua.toLowerCase();
   const isCurl = uaLow.includes("curl");

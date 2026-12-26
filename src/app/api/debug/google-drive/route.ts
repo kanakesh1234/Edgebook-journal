@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getGoogleConfig } from "@/lib/server/google-config";
 import { getAuthedDrive } from "@/lib/server/authed-drive";
 import { readJournalDoc } from "@/lib/server/drive";
+import { fetchWithTimeout } from "@/lib/server/fetch-timeout";
 
 export const dynamic = "force-dynamic";
 
@@ -40,7 +41,7 @@ export async function GET() {
   const H = { Authorization: `Bearer ${drive.accessToken}` };
   let rootStatus: number | null = null;
   try {
-    rootStatus = (await fetch(`https://www.googleapis.com/drive/v3/files/${drive.folders.root}?fields=id,name`, { headers: H })).status;
+    rootStatus = (await fetchWithTimeout(`https://www.googleapis.com/drive/v3/files/${drive.folders.root}?fields=id,name`, { headers: H }, 10_000)).status;
   } catch { rootStatus = 0; }
 
   let journalStatus: number | null = null;

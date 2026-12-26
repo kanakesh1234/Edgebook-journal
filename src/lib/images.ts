@@ -52,8 +52,14 @@ function loadImageBitmap(file: File): Promise<HTMLImageElement> {
   });
 }
 
-/** Decode, optionally downscale, and re-encode. Transparent areas are flattened onto white (JPEG has no alpha). */
-async function renderToBlob(file: File, maxEdge: number, quality: number): Promise<{ blob: Blob; width: number; height: number }> {
+/** Decode, optionally downscale, and re-encode as WebP (falling back to JPEG if unsupported). */
+export const PREFERRED_IMAGE_MIME = "image/webp";
+
+async function renderToBlob(
+  file: File,
+  maxEdge: number,
+  quality: number,
+): Promise<{ blob: Blob; width: number; height: number; ext: "webp" | "jpg"; mime: "image/webp" | "image/jpeg" }> {
   const img = await loadImageBitmap(file);
   const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
   const width = Math.max(1, Math.round(img.naturalWidth * scale));
@@ -69,9 +75,14 @@ async function renderToBlob(file: File, maxEdge: number, quality: number): Promi
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, 0, 0, width, height);
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-  if (!blob) throw new ImageError("Could not encode the image.");
-  return { blob, width, height };
+  const webpBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, PREFERRED_IMAGE_MIME, quality));
+  if (webpBlob && webpBlob.type === PREFERRED_IMAGE_MIME && webpBlob.size > 0) {
+    return { blob: webpBlob, width, height, ext: "webp", mime: "image/webp" };
+  }
+
+  const jpegBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+  if (!jpegBlob) throw new ImageError("Could not encode the image.");
+  return { blob: jpegBlob, width, height, ext: "jpg", mime: "image/jpeg" };
 }
 
 export async function processImageFile(file: File): Promise<ProcessedImage> {
@@ -82,13 +93,13 @@ export async function processImageFile(file: File): Promise<ProcessedImage> {
     throw new ImageError("Image is larger than 12 MB.");
   }
 
-  const { blob, width, height } = await renderToBlob(file, MAX_EDGE, QUALITY);
+  const { blob, width, height, ext } = await renderToBlob(file, MAX_EDGE, QUALITY);
 
   return {
     blob,
     meta: {
       id: uid("img"),
-      name: file.name.replace(/\.[^.]+$/, "") + ".jpg",
+      name: file.name.replace(/\.[^.]+$/, "") + `.${ext}`,
       width,
       height,
       size: blob.size,
@@ -99,9 +110,9 @@ export async function processImageFile(file: File): Promise<ProcessedImage> {
 /**
  * Prepare an image for the Lessons media upload.
  * - GIFs are sent untouched (re-encoding would kill the animation).
- * - PNG / JPEG / WebP that are already small are sent untouched.
- * - Everything else (HEIC on Safari, AVIF, BMP, or anything too big for a request body)
- *   is converted to a JPEG that fits comfortably under common 4.5 MB request limits.
+ * - Small WebP images are sent untouched.
+ * - Everything else (HEIC on Safari, AVIF, BMP, PNG/JPEG, or oversized images)
+ *   is converted to WebP (with JPEG fallback) so lesson cards load fast under 4 MB.
  */
 /** Hosting rejects request bodies above ~4.5 MB, so lesson media stays under 4 MB. */
 export const MAX_LESSON_MEDIA_BYTES = 4 * 1024 * 1024;
@@ -115,14 +126,12 @@ export async function prepareLessonImage(file: File): Promise<File> {
     if (file.size > MAX_LESSON_MEDIA_BYTES) throw new ImageError("That GIF is over 4 MB. Use a shorter or smaller GIF.");
     return file;
   }
-  const direct = type === "image/png" || type === "image/jpeg" || type === "image/webp";
-  if (direct && file.size <= LESSON_PASSTHROUGH_BYTES) {
-    // Make sure the server sees a usable MIME type even when the browser left it empty.
+  if (type === "image/webp" && file.size <= LESSON_PASSTHROUGH_BYTES) {
     return file.type === type ? file : new File([file], file.name, { type });
   }
-  let { blob } = await renderToBlob(file, LESSON_MAX_EDGE, 0.84);
-  if (blob.size > 1_200_000) ({ blob } = await renderToBlob(file, 1400, 0.78));
-  return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  let encoded = await renderToBlob(file, LESSON_MAX_EDGE, 0.84);
+  if (encoded.blob.size > 1_200_000) encoded = await renderToBlob(file, 1400, 0.78);
+  return new File([encoded.blob], file.name.replace(/\.[^.]+$/, "") + `.${encoded.ext}`, { type: encoded.mime });
 }
 
 /* --------------------------- object-URL cache --------------------------- */

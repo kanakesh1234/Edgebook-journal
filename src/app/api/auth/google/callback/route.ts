@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { clientIp, rateLimited } from "@/lib/server/auth";
 import { getGoogleConfig } from "@/lib/server/google-config";
 import { verifyState } from "@/lib/server/tokens";
 import { APP_SESSION_COOKIE, OAUTH_STATE_COOKIE, readCookie, safeNextPath, sealAppSession, sessionCookieOptions } from "@/lib/server/session";
 import { upsertAccount } from "@/lib/server/accounts";
 import { ensureAppFolders, exchangeCode } from "@/lib/server/drive";
+import { tooManyRequestsResponse } from "@/lib/server/validate";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +42,9 @@ function getPublicOrigin(request: Request): string {
 }
 
 export async function GET(request: Request) {
+  if (rateLimited(`auth:callback:${clientIp(request)}`, 20, 60_000)) {
+    return tooManyRequestsResponse(60);
+  }
   const origin = getPublicOrigin(request);
   console.log(`[AUTH-TRACE] stage=OAUTH_CALLBACK_ENTERED origin=${origin} stateCookiePresent=${request.headers.get("cookie")?.includes(OAUTH_STATE_COOKIE) ? "yes" : "no"}`);
   const config = getGoogleConfig();

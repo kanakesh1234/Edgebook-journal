@@ -6,6 +6,7 @@ import type { AnalyticsFilter } from "@/lib/stats";
 import type { ProgressTabId } from "@/components/progress/insight-banner";
 import { STANDARD_SESSIONS, WINDOW_OPTIONS } from "@/components/progress/filter-bar";
 import { haptic } from "@/lib/haptics";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { cn } from "@/lib/utils";
 
 type Result = {
@@ -40,6 +41,7 @@ export function AppleSearch({
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 120);
   const [open, setOpen] = useState(false);
   const [cursor, setCursor] = useState(0);
 
@@ -112,16 +114,16 @@ export function AppleSearch({
   }, [tabs, instruments, filter, onTab, onFilter]);
 
   const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     const pool = q
       ? all.filter((r) => r.label.toLowerCase().includes(q) || r.group.toLowerCase().includes(q))
       : all.filter((r) => r.group === "Sections" || r.group === "Instruments");
     return [...pool]
       .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group))
       .slice(0, 9);
-  }, [all, query]);
+  }, [all, debouncedQuery]);
 
-  useEffect(() => setCursor(0), [query]);
+  useEffect(() => setCursor(0), [debouncedQuery]);
 
   /* ⌘K / Ctrl+K or "/" focuses the box from anywhere */
   useEffect(() => {

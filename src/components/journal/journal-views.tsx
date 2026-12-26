@@ -88,7 +88,7 @@ export const TradeRow = memo(function TradeRow({ entry, showDate, p }: { entry: 
       {p.selectMode ? <SelectDot on={selected} /> : <ReviewMark entry={entry} />}
       <div className="relative h-[42px] w-[62px] shrink-0 overflow-hidden rounded-[9px] bg-ink/[0.05]">
         {thumb.url ? (
-          <img src={thumb.url} alt="" decoding="async" draggable={false} className="h-full w-full object-cover" />
+          <img src={thumb.url} alt="" width={62} height={42} loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" />
         ) : thumb.loading ? (
           <div className="grid h-full w-full animate-pulse place-items-center bg-gold/[0.07] text-gold/45">
             <Sym name="photo" className="h-3.5 w-3.5" />
@@ -186,7 +186,7 @@ export const TradeTile = memo(function TradeTile({ entry, showDate, p, anchor }:
         selected && "ring-[3px] ring-gold-strong",
       )}>
         {thumb.url ? (
-          <img src={thumb.url} alt="" decoding="async" draggable={false} className="h-full w-full object-cover" />
+          <img src={thumb.url} alt="" loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" />
         ) : thumb.loading ? (
           <div className="grid h-full w-full animate-pulse place-items-center bg-gold/[0.07] text-gold/45">
             <Sym name="photo" className="h-5 w-5" />

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getFileResponse, screenshotFileName } from "@/lib/server/drive";
 import { authorizeFriendMedia } from "@/lib/server/friend-drive";
+import { clientKey, rateLimited } from "@/lib/server/auth";
+import { tooManyRequestsResponse } from "@/lib/server/validate";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +10,8 @@ const IMAGE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 
 /** Stream an accepted friend's shared trade screenshot from their Google Drive. */
 export async function GET(request: Request, ctx: { params: Promise<{ imageId: string }> }) {
+  if (rateLimited(`friend-img:${clientKey(request)}`, 120, 60_000)) return tooManyRequestsResponse(60);
+
   const { imageId } = await ctx.params;
   if (!IMAGE_ID_RE.test(imageId)) {
     return NextResponse.json({ error: "invalid_id" }, { status: 400 });

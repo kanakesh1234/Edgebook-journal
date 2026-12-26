@@ -1573,7 +1573,14 @@
         return;
       }
       try {
-        api.runtime.sendMessage(msg, (res) => resolve(res || { ok: false }));
+        api.runtime.sendMessage(msg, (res) => {
+          const err = api.runtime.lastError;
+          if (err) {
+            resolve({ ok: false, error: err.message || "runtime_error" });
+            return;
+          }
+          resolve(res || { ok: false });
+        });
       } catch {
         resolve({ ok: false });
       }

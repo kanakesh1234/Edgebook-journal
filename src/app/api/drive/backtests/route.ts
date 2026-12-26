@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
+import { clientKey, rateLimited } from "@/lib/server/auth";
 import { getAuthedDrive, newRequestId, withDrive } from "@/lib/server/authed-drive";
 import { getFile, putFile } from "@/lib/server/drive";
+import { readBoundedJson, tooManyRequestsResponse } from "@/lib/server/validate";
+import { logError, logInfo } from "@/lib/server/logger";
 import type { DriveError } from "@/lib/server/drive";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +30,7 @@ const ID = /^[A-Za-z0-9_.:-]{1,120}$/;
 function driveErrorResponse(err: unknown, requestId: string, operation: string): NextResponse | null {
   const de = (err as { driveError?: DriveError }).driveError;
   if (!de) return null;
-  console.error(`[DRIVE] OP_FAILED requestId=${requestId} operation=${operation} status=${de.status} reason=${de.reason} message="${de.message}"`);
+  logError("drive.backtests_op_failed", { requestId, operation, status: de.status, reason: de.reason });
   const status = de.status >= 400 && de.status <= 599 ? de.status : 502;
   return NextResponse.json({ error: "drive_failed", detail: de.reason, googleStatus: de.status, message: de.message }, { status });
 }
@@ -44,9 +47,12 @@ async function readDoc(token: string, folderId: string): Promise<Doc> {
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const authed = await getAuthedDrive();
   if (!authed.ok) return NextResponse.json({ error: authed.error }, { status: authed.status });
+  if (rateLimited(`drive:backtests:get:${clientKey(request, authed.drive.session.email)}`, 60, 60_000)) {
+    return tooManyRequestsResponse(30);
+  }
   const requestId = newRequestId();
   try {
     const doc = await withDrive(authed.drive, "readBacktests", requestId, (t) => readDoc(t, authed.drive.folders.journals));
@@ -61,10 +67,16 @@ export async function GET() {
 export async function PUT(request: Request) {
   const authed = await getAuthedDrive();
   if (!authed.ok) return NextResponse.json({ error: authed.error }, { status: authed.status });
+  if (rateLimited(`drive:backtests:put:${clientKey(request, authed.drive.session.email)}`, 30, 60_000)) {
+    return tooManyRequestsResponse(30);
+  }
   const requestId = newRequestId();
 
-  let body: { upserts?: unknown; deletes?: unknown };
-  try { body = (await request.json()) as typeof body; } catch { return NextResponse.json({ error: "invalid_json" }, { status: 400 }); }
+  const parsed = await readBoundedJson<{ upserts?: unknown; deletes?: unknown }>(request, MAX_BYTES);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: parsed.status });
+  }
+  const body = parsed.value ?? {};
   const upserts = Array.isArray(body.upserts) ? (body.upserts as Session[]) : [];
   const deletes = Array.isArray(body.deletes) ? (body.deletes as unknown[]).filter((x): x is string => typeof x === "string" && ID.test(x)) : [];
   for (const s of upserts) {
@@ -95,7 +107,7 @@ export async function PUT(request: Request) {
       await putFile(t, authed.drive.folders.journals, BACKTESTS_FILE, Buffer.from(json), "application/json");
       return next;
     });
-    console.log(`[DRIVE] PUT_BACKTESTS_OK requestId=${requestId} handle=${authed.drive.handle} sessions=${doc.sessions.length}`);
+    logInfo("drive.put_backtests_ok", { requestId, sessions: doc.sessions.length });
     return NextResponse.json({ ok: true, count: doc.sessions.length });
   } catch (err) {
     const resp = driveErrorResponse(err, requestId, "writeBacktests");

@@ -29,6 +29,7 @@ import { cookies, headers } from "next/headers";
 import { getGoogleConfig, type GoogleConfig } from "./google-config";
 import { APP_SESSION_COOKIE, openAppSession, readCookie, readEmbedBearer, type AppSession } from "./session";
 import { accountRefreshToken, getAccount, upsertAccount } from "./accounts";
+import { logInfo } from "./logger";
 import {
   createFolder, driveFetch, ensureFolder, findAppRoot, refreshAccessTokenDetailed,
   type DriveError, type EdgeBookFolders,
@@ -79,12 +80,9 @@ export function newRequestId(): string {
   return crypto.randomBytes(6).toString("hex");
 }
 
-/** Structured diagnostic line (Rule #2/#3) — never contains tokens/secrets. */
+/** Structured diagnostic line (Rule #2/#3) — routed through PII-scrubbing JSON logger. */
 function diag(event: string, fields: Record<string, unknown>): void {
-  const flat = Object.entries(fields)
-    .map(([k, v]) => `${k}=${typeof v === "string" && v.includes(" ") ? `"${v}"` : String(v)}`)
-    .join(" ");
-  console.log(`[DRIVE] ${event} ${flat}`);
+  logInfo(`drive.${event.toLowerCase()}`, fields);
 }
 
 async function getAccessToken(

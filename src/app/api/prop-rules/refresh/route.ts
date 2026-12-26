@@ -5,6 +5,7 @@ import {
   type PropRefreshState,
 } from "@/lib/prop-refresh";
 import { isAdminDriveConfigured, readMetaJson, writeMetaJson } from "@/lib/server/admin-drive";
+import { requireCronAuth } from "@/lib/server/cron-auth";
 import { runLivePropRulesSync } from "@/lib/server/prop-scraper";
 
 export const runtime = "nodejs";
@@ -84,6 +85,9 @@ async function performDailyRefresh(opts?: {
 }
 
 export async function GET(req: Request) {
+  const denied = requireCronAuth(req);
+  if (denied) return denied;
+
   const url = new URL(req.url);
   const isCron = req.headers.get("x-vercel-cron") != null || url.searchParams.get("run") === "1";
   const force = url.searchParams.get("force") === "1";
@@ -103,6 +107,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const denied = requireCronAuth(req);
+  if (denied) return denied;
+
   const body = (await req.json().catch(() => ({}))) as {
     force?: boolean;
     firmId?: string;

@@ -660,7 +660,13 @@
     }
 
     async function syncPending(opts) {
-      if (syncInFlight) return syncInFlight;
+      if (syncInFlight) {
+        try {
+          return await syncInFlight;
+        } catch {
+          // Prior in-flight sync failed; proceed with a fresh attempt.
+        }
+      }
       const run = (async () => {
         const force = Boolean(opts && opts.force);
         const respectBackoff = Boolean(opts && opts.respectBackoff) && !force;
@@ -801,6 +807,7 @@
           }
           return result;
         } catch (err) {
+          if (syncInFlight === run) syncInFlight = null;
           backoffAttempt = Math.min(backoffAttempt + 1, 6);
           const delayMs = Math.min(15_000 * Math.pow(2, backoffAttempt - 1), 300_000);
           nextRetryAtMs = Date.now() + delayMs;
@@ -813,10 +820,11 @@
         }
       })();
       syncInFlight = run;
+      run.catch(() => {});
       try {
         return await run;
       } finally {
-        syncInFlight = null;
+        if (syncInFlight === run) syncInFlight = null;
       }
     }
 

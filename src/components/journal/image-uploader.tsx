@@ -370,7 +370,7 @@ export function ImageUploader({
                   className="relative aspect-square overflow-hidden rounded-[14px] border border-gold/40 bg-canvas"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={pend.preview} alt="" className="h-full w-full object-cover opacity-80" draggable={false} />
+                  <img src={pend.preview} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover opacity-80" draggable={false} />
                   <div className="absolute inset-0 grid place-items-center bg-black/25 backdrop-blur-[1px]">
                     <Spinner className="h-5 w-5 text-white" />
                   </div>
@@ -428,7 +428,7 @@ export function ImageUploader({
               >
                 {url ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={url} alt={item.meta.name} className="h-full w-full object-cover" draggable={false} />
+                  <img src={url} alt={item.meta.name} loading="lazy" decoding="async" className="h-full w-full object-cover" draggable={false} />
                 ) : (
                   <div className="grid h-full place-items-center">
                     <Spinner className="h-4 w-4 text-faint" />
@@ -589,7 +589,7 @@ export function ImageUploader({
                         className="block h-full w-full focus-visible:outline-none"
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={url} alt={item.meta.caption || item.meta.name} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" draggable={false} />
+                        <img src={url} alt={item.meta.caption || item.meta.name} loading="lazy" decoding="async" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" draggable={false} />
                       </button>
                     ) : (
                       <div className="grid h-full place-items-center">
@@ -647,7 +647,7 @@ export function ImageUploader({
                 className="relative aspect-[16/10] overflow-hidden rounded-[22px] border border-gold/45 bg-surface dark:bg-raised"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={pend.preview} alt="" className="h-full w-full object-cover opacity-65 blur-[1px]" draggable={false} />
+                <img src={pend.preview} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover opacity-65 blur-[1px]" draggable={false} />
                 <div className="absolute inset-0 grid place-items-center bg-black/25">
                   <ProgressRing />
                 </div>

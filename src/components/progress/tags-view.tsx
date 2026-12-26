@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import type { CurrencyCode, JournalEntry } from "@/lib/types";
 import { sortEntriesChronologically, type StatUnit } from "@/lib/stats";
 import { formatSignedMoney } from "@/lib/format";
@@ -103,6 +104,7 @@ export function TagsView({
   const reduce = useReducedMotion();
   const [filter, setFilter] = useState<TagCategory>("all");
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 150);
   const [sortKey, setSortKey] = useState<SortKey>("net");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
 
@@ -202,7 +204,7 @@ export function TagsView({
   };
 
   const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     const filtered = allRows.filter((r) => {
       if (filter !== "all" && r.category !== filter) return false;
       if (q && !r.label.toLowerCase().includes(q)) return false;
@@ -237,7 +239,7 @@ export function TagsView({
       if (cmp !== 0) return sortDir === "desc" ? -cmp : cmp;
       return a.id.localeCompare(b.id);
     });
-  }, [allRows, filter, query, sortKey, sortDir, unit]);
+  }, [allRows, filter, debouncedQuery, sortKey, sortDir, unit]);
 
   return (
     <motion.section

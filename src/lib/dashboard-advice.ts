@@ -27,6 +27,120 @@ import { mistakeIndex } from "./mistakes";
 import { setupStats } from "./setup-stats";
 
 export const MIN_ACTION_TRADES = 20;
+export const MIN_KELLY_TRADES = 30;
+
+const FUTURES_POINT_VALUE: Record<string, number> = {
+  MNQ: 2,
+  NQ: 20,
+  MES: 5,
+  ES: 50,
+  MYM: 0.5,
+  YM: 5,
+  M2K: 5,
+  RTY: 50,
+  MGC: 10,
+  GC: 100,
+  MCL: 100,
+  CL: 1000,
+};
+
+export interface SizingGuidance {
+  riskDollars: number | null;
+  source: "kelly_and_dd" | "dd_cap_only" | "none";
+  kellyUsed: boolean;
+  contracts: number | null;
+  typicalStopRiskDollars: number | null;
+}
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+function estimatePerContractStopRisk(entries: JournalEntry[]): number | null {
+  const perContract: number[] = [];
+  for (const e of entries) {
+    const qty = typeof e.quantity === "number" && Number.isFinite(e.quantity) && e.quantity > 0 ? e.quantity : 1;
+    const sl = e.initialStopLoss ?? e.stopLoss;
+    if (typeof e.entryPrice === "number" && typeof sl === "number" && Number.isFinite(e.entryPrice) && Number.isFinite(sl)) {
+      const stopPts = Math.abs(e.entryPrice - sl);
+      if (stopPts > 1e-8) {
+        const sym = (e.instrument ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const pv = FUTURES_POINT_VALUE[sym];
+        if (pv) {
+          perContract.push(stopPts * pv);
+          continue;
+        }
+      }
+    }
+    if (typeof e.rMultiple === "number" && Number.isFinite(e.rMultiple) && Math.abs(e.rMultiple) > 1e-6 && typeof e.pnl === "number" && Number.isFinite(e.pnl)) {
+      const tradeRisk = Math.abs(e.pnl / e.rMultiple);
+      if (tradeRisk > 0 && Number.isFinite(tradeRisk)) {
+        perContract.push(tradeRisk / qty);
+      }
+    }
+  }
+  return median(perContract);
+}
+
+/**
+ * Phase 0B sizing rule:
+ * - Risk = min(cautious quarter-Kelly, safe share of drawdown room).
+ * - Fewer than 30 trades with R -> drawdown cap only (never Kelly).
+ * - No positive edge (mean R <= 0) -> drawdown cap only (no Kelly suggestion).
+ * - Computes exact contract count for the trader's typical stop when stop/instrument data exists.
+ */
+export function computeSizingGuidance(args: {
+  entries: JournalEntry[];
+  remainingRoomDollars: number | null;
+  urgent: boolean;
+  rTradeCount: number;
+  meanR: number | null;
+  kellySafeDollars: number | null;
+}): SizingGuidance {
+  const { entries, remainingRoomDollars, urgent, rTradeCount, meanR, kellySafeDollars } = args;
+  const ddCap =
+    remainingRoomDollars != null && remainingRoomDollars > 0
+      ? remainingRoomDollars * (urgent ? 0.06 : 0.08)
+      : null;
+
+  const hasPositiveEdge = meanR != null && Number.isFinite(meanR) && meanR > 0;
+  const kellyEligible = rTradeCount >= MIN_KELLY_TRADES && hasPositiveEdge;
+  const validKelly =
+    kellyEligible && kellySafeDollars != null && Number.isFinite(kellySafeDollars) && kellySafeDollars > 0
+      ? kellySafeDollars
+      : null;
+
+  let riskDollars: number | null = null;
+  let source: SizingGuidance["source"] = "none";
+  let kellyUsed = false;
+
+  if (validKelly != null) {
+    riskDollars = ddCap != null ? Math.min(validKelly, ddCap) : validKelly;
+    source = "kelly_and_dd";
+    kellyUsed = true;
+  } else if (ddCap != null) {
+    riskDollars = ddCap;
+    source = "dd_cap_only";
+    kellyUsed = false;
+  }
+
+  const typicalStopRiskDollars = estimatePerContractStopRisk(entries);
+  const contracts =
+    riskDollars != null && typicalStopRiskDollars != null && typicalStopRiskDollars > 0
+      ? Math.floor(riskDollars / typicalStopRiskDollars)
+      : null;
+
+  return {
+    riskDollars,
+    source,
+    kellyUsed,
+    contracts: contracts != null && contracts >= 1 ? contracts : null,
+    typicalStopRiskDollars,
+  };
+}
 
 /** Red = urgent, Gold = improve. */
 export type AdviceTone = "urgent" | "improve";
@@ -341,18 +455,23 @@ export function buildDashboardAdvice(
 
   const kellySafeDollars = mathReport?.advanced.constrainedKelly.safeRiskDollars ?? null;
   const kellySafePct = mathReport?.advanced.constrainedKelly.constrainedFraction ?? null;
+  const rTradeCount = mathReport?.coreStats.n ?? 0;
+  const meanR = mathReport?.coreStats.expectancy ?? null;
 
-  /** Best exact per-trade risk cap in currency (constrained Kelly, or conservative 8% of remaining DD room). */
-  const computeSafeRiskCap = (remaining: number | null, urgent: boolean): number | null => {
-    if (kellySafeDollars != null && kellySafeDollars > 0) {
-      return remaining != null && remaining > 0
-        ? Math.min(kellySafeDollars, remaining * (urgent ? 0.1 : 0.15))
-        : kellySafeDollars;
-    }
-    if (remaining != null && remaining > 0) {
-      return remaining * (urgent ? 0.06 : 0.08);
-    }
-    return null;
+  const getSizing = (remaining: number | null, urgent: boolean): SizingGuidance =>
+    computeSizingGuidance({
+      entries,
+      remainingRoomDollars: remaining,
+      urgent,
+      rTradeCount,
+      meanR,
+      kellySafeDollars,
+    });
+
+  const formatRiskAction = (sizing: SizingGuidance, fallback: string): string => {
+    if (sizing.riskDollars == null || sizing.riskDollars <= 0) return fallback;
+    const ctPart = sizing.contracts != null ? ` (${sizing.contracts} ${sizing.contracts === 1 ? "ct" : "cts"})` : "";
+    return `Risk max ${fmtMoney(sizing.riskDollars, currency)}/trade${ctPart}`;
   };
 
   /* ---- 1. Prop / Drawdown Risk Warnings (ALWAYS FIRST, PINNED, NO MINIMUM) ---- */
@@ -377,7 +496,7 @@ export function buildDashboardAdvice(
         conflictTags: ["stop-trading", "risk-sizing", "cut-size"],
       });
     } else if (ddContext.budgetUsed >= 0.65) {
-      const cap = computeSafeRiskCap(ddContext.remaining, true);
+      const sizing = getSizing(ddContext.remaining, true);
       const roomLabel = fmtMoney(Math.max(0, ddContext.remaining), currency);
       pushCandidate({
         id: `${prefix}-dd-critical`,
@@ -386,7 +505,7 @@ export function buildDashboardAdvice(
         pinned: true,
         severity: round2(ddContext.budgetUsed * 100),
         icon: "drawdown",
-        action: cap != null ? `Risk max ${fmtMoney(cap, currency)}/trade` : "Cut size",
+        action: formatRiskAction(sizing, "Cut size"),
         reason: `${roomLabel} drawdown room left`,
         relevantTrades: entries.length,
         href: "/progress?tab=prop",
@@ -394,7 +513,7 @@ export function buildDashboardAdvice(
         conflictTags: ["risk-sizing", "cut-size"],
       });
     } else if (ddContext.budgetUsed >= 0.4) {
-      const cap = computeSafeRiskCap(ddContext.remaining, false);
+      const sizing = getSizing(ddContext.remaining, false);
       const roomLabel = fmtMoney(Math.max(0, ddContext.remaining), currency);
       pushCandidate({
         id: `${prefix}-dd-watch`,
@@ -403,7 +522,7 @@ export function buildDashboardAdvice(
         pinned: true,
         severity: round2(ddContext.budgetUsed * 100),
         icon: "drawdown",
-        action: cap != null ? `Risk max ${fmtMoney(cap, currency)}/trade` : "Trim risk size",
+        action: formatRiskAction(sizing, "Trim risk size"),
         reason: `${roomLabel} drawdown room left`,
         relevantTrades: entries.length,
         href: "/progress?tab=prop",
@@ -416,15 +535,16 @@ export function buildDashboardAdvice(
   /* ---- 2. Math Edge (Survival, BOCPD, Decision Edge, Setup Map, PBO, SL Coverage) ---- */
   if (mathReport) {
     const ror = mathReport.risk.riskOfRuin;
-    const safeDollars = kellySafeDollars;
+    const urgentSizing = getSizing(remainingRoomDollars, true);
+    const steadySizing = getSizing(remainingRoomDollars, false);
+    const safeDollars = steadySizing.riskDollars;
     const pctNote =
-      kellySafePct != null && kellySafePct > 0
+      steadySizing.kellyUsed && kellySafePct != null && kellySafePct > 0
         ? ` (${(kellySafePct * 100).toFixed(1)}% of DD)`
         : "";
 
     // 2a. Risk of Ruin (risk warning — no minimum sample)
     if (ror != null && ror > 0.15) {
-      const cap = computeSafeRiskCap(remainingRoomDollars, true);
       pushCandidate({
         id: "math-ruin-critical",
         tone: "urgent",
@@ -432,14 +552,14 @@ export function buildDashboardAdvice(
         pinned: true,
         severity: round2(ror * 100),
         icon: "size",
-        action: cap != null ? `Risk max ${fmtMoney(cap, currency)}/trade` : "Cut size",
+        action: formatRiskAction(urgentSizing, "Cut size"),
         reason: `${Math.round(ror * 100)}% breach risk${pctNote}`,
         relevantTrades: mathReport.coreStats.n,
         href: "/progress?tab=math-risk",
         priority: 940,
         conflictTags: ["risk-sizing", "cut-size"],
       });
-    } else if (ror != null && ror > 0.05 && safeDollars != null && safeDollars > 0) {
+    } else if (ror != null && ror > 0.05 && steadySizing.riskDollars != null && steadySizing.riskDollars > 0) {
       pushCandidate({
         id: "math-ruin-important",
         tone: "improve",
@@ -447,7 +567,7 @@ export function buildDashboardAdvice(
         pinned: true,
         severity: round2(ror * 100),
         icon: "size",
-        action: `Risk max ${fmtMoney(safeDollars, currency)}/trade`,
+        action: formatRiskAction(steadySizing, "Trim risk size"),
         reason: `${Math.round(ror * 100)}% breach risk${pctNote}`,
         relevantTrades: mathReport.coreStats.n,
         href: "/progress?tab=math-risk",

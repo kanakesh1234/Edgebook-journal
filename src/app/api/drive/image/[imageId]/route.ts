@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
+import { clientKey, rateLimited } from "@/lib/server/auth";
 import { getAuthedDrive, newRequestId, withDrive } from "@/lib/server/authed-drive";
 import { deleteFile, getFileResponse, putFile, screenshotFileName } from "@/lib/server/drive";
+import { tooManyRequestsResponse } from "@/lib/server/validate";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -16,9 +18,12 @@ const IMAGE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
  * Isolation: imageId resolves strictly inside the caller's own
  * session-bound screenshots folder.
  */
-export async function GET(_request: Request, ctx: { params: Promise<{ imageId: string }> }) {
+export async function GET(request: Request, ctx: { params: Promise<{ imageId: string }> }) {
   const authed = await getAuthedDrive();
   if (!authed.ok) return NextResponse.json({ error: authed.error }, { status: authed.status });
+  if (rateLimited(`drive:img:get:${clientKey(request, authed.drive.session.email)}`, 180, 60_000)) {
+    return tooManyRequestsResponse(30);
+  }
 
   const { imageId } = await ctx.params;
   if (!IMAGE_ID_RE.test(imageId)) {
@@ -50,6 +55,9 @@ export async function GET(_request: Request, ctx: { params: Promise<{ imageId: s
 export async function PUT(request: Request, ctx: { params: Promise<{ imageId: string }> }) {
   const authed = await getAuthedDrive();
   if (!authed.ok) return NextResponse.json({ error: authed.error }, { status: authed.status });
+  if (rateLimited(`drive:img:put:${clientKey(request, authed.drive.session.email)}`, 60, 60_000)) {
+    return tooManyRequestsResponse(30);
+  }
 
   const { imageId } = await ctx.params;
   if (!IMAGE_ID_RE.test(imageId)) {
@@ -84,9 +92,12 @@ export async function PUT(request: Request, ctx: { params: Promise<{ imageId: st
   }
 }
 
-export async function DELETE(_request: Request, ctx: { params: Promise<{ imageId: string }> }) {
+export async function DELETE(request: Request, ctx: { params: Promise<{ imageId: string }> }) {
   const authed = await getAuthedDrive();
   if (!authed.ok) return NextResponse.json({ error: authed.error }, { status: authed.status });
+  if (rateLimited(`drive:img:del:${clientKey(request, authed.drive.session.email)}`, 60, 60_000)) {
+    return tooManyRequestsResponse(30);
+  }
 
   const { imageId } = await ctx.params;
   if (!IMAGE_ID_RE.test(imageId)) {

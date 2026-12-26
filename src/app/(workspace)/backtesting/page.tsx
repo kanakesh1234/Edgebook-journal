@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { motion, useReducedMotion } from "motion/react";
 import { useBacktest } from "@/lib/backtesting/store";
 import {
@@ -169,6 +170,7 @@ function BacktestingWorkspace() {
   }, [sessions, needsFullSessions]);
 
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 150);
   const [sort, setSort] = useState<BtSort>("recent");
   const [status, setStatus] = useState<BtFilter>("all");
   const [strategy, setStrategy] = useState<string>("all");
@@ -359,7 +361,7 @@ function BacktestingWorkspace() {
             <BacktestsView
               sessions={sessions}
               loading={sessionsLoading}
-              query={query}
+              query={debouncedQuery}
               sort={sort}
               status={status}
               strategy={strategy}

@@ -1373,7 +1373,7 @@ class JournalWriteQueue {
     const job = this.pending;
     this.pending = null;
     try {
-      const storedAt = await this.writeWithRetry(job.payload);
+      const storedAt = await this.writeWithRetry(job.userId, job.payload);
       job.waiters.forEach(({ resolve }) => resolve(storedAt));
     } catch (err) {
       job.waiters.forEach(({ reject }) => reject(err));
@@ -1386,28 +1386,61 @@ class JournalWriteQueue {
     }
   }
 
-  private async writeWithRetry(payload: JournalPayload): Promise<number | null> {
-    const body = JSON.stringify(payload);
-    const bytes = new TextEncoder().encode(body).byteLength;
-    if (bytes > MAX_JOURNAL_BYTES)
-      throw new DriveSyncError(413, `Journal payload is ${(bytes / 1024 / 1024).toFixed(2)} MB; the 4 MB sync limit was exceeded`, "payload_too_large");
+  private async writeWithRetry(userId: string, payload: JournalPayload): Promise<number | null> {
+    let activePayload = payload;
+    let mergedAfterConflict = false;
     let last: DriveSyncError | null = null;
+
     for (let attempt = 0; attempt < 3; attempt++) {
+      const body = JSON.stringify(activePayload);
+      const bytes = new TextEncoder().encode(body).byteLength;
+      if (bytes > MAX_JOURNAL_BYTES)
+        throw new DriveSyncError(413, `Journal payload is ${(bytes / 1024 / 1024).toFixed(2)} MB; the 4 MB sync limit was exceeded`, "payload_too_large");
+
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const expected = _lastKnownStoredAt ?? activePayload.storedAt ?? null;
+      if (typeof expected === "number" && Number.isFinite(expected) && expected > 0) {
+        headers["x-expected-stored-at"] = String(expected);
+      }
+
       try {
-        let res = await fetchWithTimeout("/api/drive/data", { method: "PUT", headers: { "Content-Type": "application/json" }, body });
+        let res = await fetchWithTimeout("/api/drive/data", { method: "PUT", headers, body });
         if (res.status === 401 && _authSessionRefreshHandler) {
           const refreshed = await _authSessionRefreshHandler().catch(() => false);
           if (refreshed) {
-            res = await fetchWithTimeout("/api/drive/data", { method: "PUT", headers: { "Content-Type": "application/json" }, body });
+            res = await fetchWithTimeout("/api/drive/data", { method: "PUT", headers, body });
           }
         }
         if (res.ok) {
           const json = (await res.json().catch(() => ({}))) as { storedAt?: number };
+          if (json.storedAt) setLastKnownStoredAt(json.storedAt);
           return json.storedAt ?? null;
         }
-        const detail = (await res.json().catch(() => ({}))) as { message?: string; detail?: string; googleStatus?: number };
+        const detail = (await res.json().catch(() => ({}))) as {
+          message?: string;
+          detail?: string;
+          error?: string;
+          googleStatus?: number;
+          currentStoredAt?: number | null;
+          currentPayload?: JournalPayload | null;
+        };
+
+        // Optimistic concurrency conflict: merge latest Drive payload once and retry with fresh storedAt
+        if (res.status === 409 && !mergedAfterConflict && detail.currentPayload) {
+          mergedAfterConflict = true;
+          activePayload = mergeJournalPayloads(activePayload, detail.currentPayload);
+          const nextStoredAt = detail.currentStoredAt ?? detail.currentPayload.storedAt ?? null;
+          if (nextStoredAt) {
+            setLastKnownStoredAt(nextStoredAt);
+            activePayload = { ...activePayload, storedAt: nextStoredAt };
+          }
+          saveJournalMirror(userId, activePayload);
+          await set(journalKey(userId), activePayload).catch(() => undefined);
+          continue;
+        }
+
         const status = detail.googleStatus ?? res.status;
-        last = new DriveSyncError(status, detail.message ?? `Drive write failed (${status})`, detail.detail);
+        last = new DriveSyncError(status, detail.message ?? `Drive write failed (${status})`, detail.detail ?? detail.error);
       } catch (err) {
         last = new DriveSyncError(0, err instanceof Error ? err.message : "Network error while saving to Drive", "network_error");
       }

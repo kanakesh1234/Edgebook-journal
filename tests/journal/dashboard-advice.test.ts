@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   MIN_ACTION_TRADES,
+  MIN_KELLY_TRADES,
   buildDashboardAdvice,
+  computeSizingGuidance,
   resolveAdviceConflicts,
   type AdviceCandidate,
 } from "@/lib/dashboard-advice";

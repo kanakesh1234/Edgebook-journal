@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { btn, btnPrimary } from "@/components/lessons/buttons";
@@ -92,19 +93,27 @@ export default function LessonsPage() {
   }, []);
   useEffect(load, [load]);
 
-  /** Optimistic: the control flips instantly, then the server state is re-synced. */
+  /** Optimistic: the control flips instantly, and rolls back to the pre-click snapshot if the server rejects it. */
   const act = useCallback(
     async (id: string, action: LessonAction) => {
-      setItems((cur) =>
-        cur &&
-        cur.map((l) => {
-          if (l.id !== id) return l;
-          if (action === "like") return { ...l, likedByMe: !l.likedByMe, likes: l.likes + (l.likedByMe ? -1 : 1) };
-          if (action === "repost") return { ...l, repostedByMe: !l.repostedByMe, reposts: l.reposts + (l.repostedByMe ? -1 : 1) };
-          return { ...l, savedByMe: !l.savedByMe };
-        }),
-      );
-      await lessonsPost({ action, id });
+      let snapshot: LessonView[] | null = null;
+      setItems((cur) => {
+        snapshot = cur;
+        return (
+          cur &&
+          cur.map((l) => {
+            if (l.id !== id) return l;
+            if (action === "like") return { ...l, likedByMe: !l.likedByMe, likes: l.likes + (l.likedByMe ? -1 : 1) };
+            if (action === "repost") return { ...l, repostedByMe: !l.repostedByMe, reposts: l.reposts + (l.repostedByMe ? -1 : 1) };
+            return { ...l, savedByMe: !l.savedByMe };
+          })
+        );
+      });
+      const ok = await lessonsPost({ action, id });
+      if (!ok && snapshot) {
+        setItems(snapshot);
+        return;
+      }
       load();
     },
     [load],
@@ -143,7 +152,8 @@ export default function LessonsPage() {
   const readCount = all.filter((l) => statusOf(entries[l.id]) === "read").length;
   const inProgress = all.some((l) => statusOf(entries[l.id]) === "reading");
 
-  const q = f.query.trim().toLowerCase();
+  const debouncedQuery = useDebouncedValue(f.query, 150);
+  const q = debouncedQuery.trim().toLowerCase();
   const filtered = useMemo(() => {
     const terms = q.split(/\s+/).filter(Boolean);
     const list = all.filter((l) => {

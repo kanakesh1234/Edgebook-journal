@@ -946,15 +946,17 @@ function DataPane({ usage }: { usage: number | null }) {
       </Group>
 
       <Group title="Tools">
-        <Row
-          icon={<SparklesIcon />}
-          tone="gold"
-          title="Load Demo Data"
-          subtitle={demoBusy ? "Generating…" : "About 80 sample sessions to explore"}
-          busy={demoBusy}
-          onClick={() => (entryCount > 0 ? setDemoOpen(true) : void loadDemo())}
-          chevron
-        />
+        {process.env.NODE_ENV !== "production" && (
+          <Row
+            icon={<SparklesIcon />}
+            tone="gold"
+            title="Load Demo Data"
+            subtitle={demoBusy ? "Generating…" : "About 80 sample sessions to explore"}
+            busy={demoBusy}
+            onClick={() => (entryCount > 0 ? setDemoOpen(true) : void loadDemo())}
+            chevron
+          />
+        )}
         <Row
           icon={<ClockRewindGlyph />}
           tone="ink"
@@ -987,14 +989,16 @@ function DataPane({ usage }: { usage: number | null }) {
         actions={[{ label: "Replace Journal", destructive: true, onClick: () => void confirmImport() }]}
       />
 
-      <ActionSheet
-        open={demoOpen}
-        onClose={() => setDemoOpen(false)}
-        busy={demoBusy}
-        title="Replace your journal with demo data?"
-        message={`This swaps your ${entryCount} ${entryCount === 1 ? "entry" : "entries"} for sample sessions and resets your starting balance, target and drawdown. Export a backup first if you want to keep your journal.`}
-        actions={[{ label: "Load Demo Data", destructive: true, onClick: () => void loadDemo() }]}
-      />
+      {process.env.NODE_ENV !== "production" && (
+        <ActionSheet
+          open={demoOpen}
+          onClose={() => setDemoOpen(false)}
+          busy={demoBusy}
+          title="Replace your journal with demo data?"
+          message={`This swaps your ${entryCount} ${entryCount === 1 ? "entry" : "entries"} for sample sessions and resets your starting balance, target and drawdown. Export a backup first if you want to keep your journal.`}
+          actions={[{ label: "Load Demo Data", destructive: true, onClick: () => void loadDemo() }]}
+        />
+      )}
     </>
   );
 }

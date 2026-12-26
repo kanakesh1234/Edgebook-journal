@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
-import { sessionEmail, rateLimited } from "@/lib/server/auth";
+import { clientKey, sessionEmail, rateLimited } from "@/lib/server/auth";
 import { listAccounts } from "@/lib/server/accounts";
 import { listFor } from "@/lib/server/friends";
 import { readLessons, updateLessons, removeMedia, removeUnusedMedia, isCoverUrl, uid, type Lesson } from "@/lib/server/lessons-store";
 import { blocksToHtml, cleanHtml, coverOf, hookOf, readMinutes, textOf } from "@/lib/server/lessons-html";
+import { readBoundedJson, tooManyRequestsResponse } from "@/lib/server/validate";
+import { logError, serverTimingHeader } from "@/lib/server/logger";
 
 export const dynamic = "force-dynamic";
 
@@ -62,26 +64,63 @@ function present(l: Lesson, me: string, who: Names, brief = false) {
 }
 
 const unavailable = (err: unknown) => {
-  console.error("[lessons] storage error:", err instanceof Error ? err.message : err);
+  logError("lessons.storage_error", { message: err instanceof Error ? err.message : String(err) });
   return NextResponse.json({ error: "storage_unavailable" }, { status: 503 });
 };
 
 export async function GET(request: Request) {
+  const t0 = performance.now();
   const me = sessionEmail(request);
   if (!me) return NextResponse.json({ error: "not_logged_in" }, { status: 401 });
+  if (rateLimited(`lessons-get:${clientKey(request, me)}`, 120, 60_000)) {
+    return tooManyRequestsResponse(60);
+  }
   try {
+    const url = new URL(request.url);
     const [ok, all, who] = await Promise.all([circle(me), readLessons(), nameLookup()]);
-    const id = new URL(request.url).searchParams.get("id");
+    const id = url.searchParams.get("id");
     const visible = all.filter((l) => ok.has(l.author));
 
     if (id) {
       const l = visible.find((x) => x.id === id);
       if (!l) return NextResponse.json({ error: "not_found" }, { status: 404 });
-      return NextResponse.json({ lesson: present(l, me, who) });
+      return NextResponse.json(
+        { lesson: present(l, me, who) },
+        { headers: { "Server-Timing": serverTimingHeader({ total: performance.now() - t0 }) } },
+      );
     }
     visible.sort((a, b) => b.createdAt - a.createdAt);
-    const brief = new URL(request.url).searchParams.get("brief") === "1";
-    return NextResponse.json({ lessons: visible.map((l) => present(l, me, who, brief)) });
+    const brief = url.searchParams.get("brief") === "1";
+
+    // Optional backward-compatible cursor pagination (?limit=N&cursor=lessonId|offset)
+    const total = visible.length;
+    const limitParam = url.searchParams.get("limit");
+    const cursorParam = url.searchParams.get("cursor");
+    let startIdx = 0;
+    if (cursorParam) {
+      const byId = visible.findIndex((l) => l.id === cursorParam);
+      if (byId >= 0) startIdx = byId + 1;
+      else if (/^\d+$/.test(cursorParam)) startIdx = Math.min(Number(cursorParam), total);
+    }
+    let slice = visible.slice(startIdx);
+    let hasMore = false;
+    let nextCursor: string | null = null;
+    if (limitParam !== null) {
+      const limit = Math.max(1, Math.min(200, Math.floor(Number(limitParam) || 40)));
+      hasMore = startIdx + limit < total;
+      slice = slice.slice(0, limit);
+      nextCursor = hasMore && slice.length > 0 ? slice[slice.length - 1]!.id : null;
+    }
+
+    return NextResponse.json(
+      {
+        lessons: slice.map((l) => present(l, me, who, brief)),
+        total,
+        hasMore,
+        nextCursor,
+      },
+      { headers: { "Server-Timing": serverTimingHeader({ total: performance.now() - t0 }) } },
+    );
   } catch (err) {
     return unavailable(err);
   }
@@ -90,18 +129,22 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const me = sessionEmail(request);
   if (!me) return NextResponse.json({ error: "not_logged_in" }, { status: 401 });
-  if (rateLimited(`lessons:${me}`, 120, 60_000)) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+  if (rateLimited(`lessons:${clientKey(request, me)}`, 120, 60_000)) return tooManyRequestsResponse(60);
 
-  const b = (await request.json().catch(() => ({}))) as {
+  const parsed = await readBoundedJson<{
     action?: unknown; id?: unknown; title?: unknown; subtitle?: unknown; html?: unknown; body?: unknown; ids?: unknown; bylines?: unknown;
     settings?: { comments?: unknown; reposts?: unknown };
     cover?: unknown;
-  };
+  }>(request, MAX_HTML + 64 * 1024);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: "invalid_body", message: parsed.error }, { status: parsed.status });
+  }
+  const b = parsed.value;
   const str = (v: unknown) => (typeof v === "string" ? v : "");
 
   try {
     if (b.action === "create") {
-      if (rateLimited(`lessons-create:${me}`, 20, 60 * 60_000)) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+      if (rateLimited(`lessons-create:${me}`, 20, 60 * 60_000)) return tooManyRequestsResponse(3600);
       const title = str(b.title).trim();
       if (!title) return NextResponse.json({ error: "title_required" }, { status: 400 });
       if (str(b.html).length > MAX_HTML) return NextResponse.json({ error: "too_long" }, { status: 413 });

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import { clientIp, rateLimited } from "@/lib/server/auth";
 import { getGoogleConfig, googleAuthUrl } from "@/lib/server/google-config";
 import { signState, randomNonce } from "@/lib/server/tokens";
 import { OAUTH_STATE_COOKIE, safeNextPath, sessionCookieOptions } from "@/lib/server/session";
+import { tooManyRequestsResponse } from "@/lib/server/validate";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +13,9 @@ export const dynamic = "force-dynamic";
  * through the state cookie and honored by the callback.
  */
 export async function GET(request: Request) {
+  if (rateLimited(`auth:start:${clientIp(request)}`, 20, 60_000)) {
+    return tooManyRequestsResponse(60);
+  }
   const config = getGoogleConfig();
   if (!config) {
     return NextResponse.json(

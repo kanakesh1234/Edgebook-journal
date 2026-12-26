@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { motion, useReducedMotion } from "motion/react";
 import { useApp } from "@/lib/store";
 import { useBacktest } from "@/lib/backtesting/store";
@@ -134,6 +135,7 @@ function Lab({
     "pass-odds": "",
   });
   const query = queries[tab];
+  const debouncedQuery = useDebouncedValue(query, 150);
   const setQuery = useCallback((v: string) => setQueries((q) => ({ ...q, [tab]: v })), [tab]);
   const [setupSort, setSetupSort] = useState<SetupSort>("playbook");
 
@@ -261,7 +263,7 @@ function Lab({
         {tab === "accounts" && (
           <AccountsView
             infos={challenges}
-            query={query}
+            query={debouncedQuery}
             onQueryChange={setQuery}
             searchRef={inputRef}
             onClear={() => setQuery("")}
@@ -277,7 +279,7 @@ function Lab({
         {tab === "setups" && (
           <SetupsView
             infos={setups}
-            query={query}
+            query={debouncedQuery}
             sort={setupSort}
             onClear={() => {
               setQuery("");

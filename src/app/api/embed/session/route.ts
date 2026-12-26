@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getGoogleConfig } from "@/lib/server/google-config";
 import { APP_SESSION_COOKIE, openAppSession, readCookie, sealAppSession } from "@/lib/server/session";
+import { clientKey, rateLimited } from "@/lib/server/auth";
+import { tooManyRequestsResponse } from "@/lib/server/validate";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +41,8 @@ export async function OPTIONS(request: Request) {
  */
 export async function GET(request: Request) {
   const cors = corsHeaders(request);
+  if (rateLimited(`embed-session:${clientKey(request)}`, 60, 60_000)) return tooManyRequestsResponse(60, cors);
+
   const config = getGoogleConfig();
   if (!config) {
     return NextResponse.json(

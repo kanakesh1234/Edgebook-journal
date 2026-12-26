@@ -40,6 +40,7 @@ import {
 } from "@/components/progress/filter-bar";
 
 const MIN_TRADES_THRESHOLD = 10;
+const ALLOW_DEV_SAMPLE = process.env.NODE_ENV !== "production";
 
 const VALID_TABS = new Set<string>(ALL_PROGRESS_TAB_IDS);
 
@@ -73,28 +74,31 @@ export default function ProgressPage() {
   const [filter, setFilterState] = useState<AnalyticsFilter>(DEFAULT_ANALYTICS_FILTER);
   const [unit] = useState<StatUnit>("currency");
   const [sampleScenario, setSampleScenario] = useState<DemoScenario | null>(null);
-  const previewSample = sampleScenario !== null;
+  const previewSample = ALLOW_DEV_SAMPLE && sampleScenario !== null;
   const setPreviewSample = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    if (!ALLOW_DEV_SAMPLE) return;
     setSampleScenario((prev) => {
       const boolVal = typeof next === "function" ? next(prev !== null) : next;
       return boolVal ? (prev ?? "1") : null;
     });
   }, []);
 
-  // Lazily memoize the full mathematically populated sample bundle only when preview is enabled
+  // Lazily memoize the full mathematically populated sample bundle only when preview is enabled in dev
   const sampleBundle = useMemo(
-    () => (sampleScenario ? generateDemoBundleByScenario(sampleScenario) : null),
+    () => (ALLOW_DEV_SAMPLE && sampleScenario ? generateDemoBundleByScenario(sampleScenario) : null),
     [sampleScenario],
   );
 
-  // Sync ?tab=, ?sample=1|2, and filter query params on mount and browser back/forward
+  // Sync ?tab=, ?sample=1|2 (dev-only), and filter query params on mount and browser back/forward
   useEffect(() => {
     const syncFromUrl = () => {
       setTabState(parseTabParam());
       setFilterState(parseFilterParams(window.location.search));
-      const s = new URLSearchParams(window.location.search).get("sample");
-      if (s === "1" || s === "2") {
-        setSampleScenario(s);
+      if (ALLOW_DEV_SAMPLE) {
+        const s = new URLSearchParams(window.location.search).get("sample");
+        if (s === "1" || s === "2") {
+          setSampleScenario(s);
+        }
       }
     };
     syncFromUrl();
@@ -233,29 +237,31 @@ export default function ProgressPage() {
           <h1 className="ap-title mt-1.5">Analytics</h1>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            haptic.selection();
-            setPreviewSample((v) => !v);
-          }}
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-[12.5px] font-medium transition-all duration-200",
-            previewSample
-              ? "border-gold/45 bg-gold/[0.14] text-gold shadow-[0_6px_18px_rgba(229,169,60,0.16)] hover:bg-gold/[0.2]"
-              : "border-line bg-[var(--card-bg)] text-muted shadow-[var(--shadow-rest)] backdrop-blur-xl hover:-translate-y-0.5 hover:border-gold/35 hover:text-ink",
-          )}
-        >
-          <SparklesIcon className={cn("h-3.5 w-3.5", previewSample ? "text-gold" : "text-gold/80")} />
-          <span>{previewSample ? "Exit sample data" : "Try sample data"}</span>
-        </button>
+        {ALLOW_DEV_SAMPLE && (
+          <button
+            type="button"
+            onClick={() => {
+              haptic.selection();
+              setPreviewSample((v) => !v);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-[12.5px] font-medium transition-all duration-200",
+              previewSample
+                ? "border-gold/45 bg-gold/[0.14] text-gold shadow-[0_6px_18px_rgba(229,169,60,0.16)] hover:bg-gold/[0.2]"
+                : "border-line bg-[var(--card-bg)] text-muted shadow-[var(--shadow-rest)] backdrop-blur-xl hover:-translate-y-0.5 hover:border-gold/35 hover:text-ink",
+            )}
+          >
+            <SparklesIcon className={cn("h-3.5 w-3.5", previewSample ? "text-gold" : "text-gold/80")} />
+            <span>{previewSample ? "Exit sample data" : "Try sample data"}</span>
+          </button>
+        )}
       </header>
 
       {/* Floating 5-tab glass dock with hover popovers + inline sub-rail */}
       <AnalyticsTabRail activeTab={tab} onSelectTab={setTab} />
 
-      {/* Sample Preview Banner */}
-      {previewSample && sampleBundle && (
+      {/* Sample Preview Banner (dev only) */}
+      {ALLOW_DEV_SAMPLE && previewSample && sampleBundle && (
         <div className="ap-glass flex flex-wrap items-center justify-between gap-3 rounded-full py-2 pl-5 pr-2">
           <div className="flex flex-wrap items-center gap-3 text-[13px]">
             <span className="rounded-full bg-gold/15 px-3 py-1 text-[11.5px] font-semibold text-gold">
@@ -286,17 +292,19 @@ export default function ProgressPage() {
             Your edge takes shape at {MIN_TRADES_THRESHOLD} trades
           </h2>
           <p className="mx-auto mt-2 max-w-sm text-[15px] text-muted">
-            Keep logging, or explore with sample data.
+            {ALLOW_DEV_SAMPLE ? "Keep logging, or explore with sample data." : "Log a few more trades to unlock full performance analytics."}
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <PillButton variant="gold" onClick={openNewEntry}>
               <PlusIcon className="h-4 w-4" />
               Log trade
             </PillButton>
-            <PillButton onClick={() => setPreviewSample(true)}>
-              <SparklesIcon className="h-4 w-4" />
-              Try sample data
-            </PillButton>
+            {ALLOW_DEV_SAMPLE && (
+              <PillButton onClick={() => setPreviewSample(true)}>
+                <SparklesIcon className="h-4 w-4" />
+                Try sample data
+              </PillButton>
+            )}
           </div>
         </section>
       ) : (

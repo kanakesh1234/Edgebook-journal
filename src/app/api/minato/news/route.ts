@@ -4,10 +4,14 @@ import {
   fetchWeeklyMacroCalendarServer,
   todayNyIso,
 } from "@/lib/minato/forexfactory";
+import { clientKey, rateLimited } from "@/lib/server/auth";
+import { tooManyRequestsResponse } from "@/lib/server/validate";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  if (rateLimited(`minato-news:${clientKey(request)}`, 60, 60_000)) return tooManyRequestsResponse(60);
+
   const { searchParams } = new URL(request.url);
   const scope = searchParams.get("scope")?.trim().toLowerCase();
   const includeMedium = searchParams.get("includeMedium") === "1" || searchParams.get("includeMedium") === "true";

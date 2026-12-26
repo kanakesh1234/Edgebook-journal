@@ -181,7 +181,7 @@
     const pad2 = (n) => String(n).padStart(2, "0");
     try {
       const parts = new Intl.DateTimeFormat("en-US", {
-        timeZone: NY_TIMEZONE,
+        timeZone: "America/New_York",
         year: "numeric",
         month: "2-digit",
         day: "2-digit",
@@ -370,6 +370,7 @@
       positionId,
       executionId,
       brokerAck: Boolean(p.brokerAck),
+      explicitModify: Boolean(p.explicitModify),
       atKeyLevel: Boolean(p.atKeyLevel),
       liquiditySweep: Boolean(p.liquiditySweep),
       plannedLevel: Boolean(p.plannedLevel),

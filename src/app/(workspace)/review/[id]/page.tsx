@@ -163,7 +163,7 @@ export default function TradeReviewPage() {
                 aria-label={`Open screenshot ${i + 1} full screen`}
               >
                 {urls[img.id] ? (
-                  <img src={urls[img.id]!} alt={img.name} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+                  <img src={urls[img.id]!} alt={img.name} loading="lazy" decoding="async" className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
                 ) : (
                   <span className="grid h-full place-items-center"><span className="h-5 w-5 animate-spin rounded-full border-2 border-line-strong border-t-gold" /></span>
                 )}

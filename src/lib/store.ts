@@ -210,8 +210,13 @@ interface AppState {
 }
 
 let _persistFailedAt = 0;
+let _lastPersistStatus = 0;
 let _loadFailed = false;
 let _lastFailureToastAt = 0;
+
+function isPermanentClientRejection(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
 let _retryTimer: number | null = null;
 let _retryAttempt = 0;
 let _refreshInFlight: Promise<boolean> | null = null;
@@ -397,10 +402,12 @@ async function persistNow(
   try {
     await dataStore.saveJournal(userId, payload);
     _persistFailedAt = 0;
+    _lastPersistStatus = 0;
     _lastFailureToastAt = 0;
     clearRetrySchedule();
   } catch (err) {
     const syncError = err instanceof DriveSyncError ? err : null;
+    _lastPersistStatus = syncError?.status ?? 0;
     const status = syncError?.status || (err instanceof Error && err.message.includes(":") ? err.message.split(":")[1] : "");
     const detailMsg = syncError?.message || (err instanceof Error ? err.message : "");
     recordDriveFailure(
@@ -860,13 +867,18 @@ export const useApp = create<AppState>((set, get) => ({
     if (!user) throw new Error("Not signed in");
     const prev = entries.find((e) => e.id === entryId);
     if (!prev) throw new Error("Entry not found");
+    const snapshotEntries = entries;
     const clean = [...new Set(lessonIds.filter((x) => typeof x === "string" && x))].slice(0, 20);
     const { lessonIds: _old, ...rest } = prev;
     void _old;
     const updated: JournalEntry = { ...rest, ...(clean.length ? { lessonIds: clean } : {}), updatedAt: Date.now() };
     const next = entries.map((e) => (e.id === entryId ? updated : e));
+    const before = Date.now();
     set({ entries: next });
     await persist(user.id, next, settings, dayLogs, plans);
+    if (persistFailedSince(before) && isPermanentClientRejection(_lastPersistStatus)) {
+      set({ entries: snapshotEntries });
+    }
   },
 
   async setLessonTrades(lessonId, tradeIds) {
@@ -1286,6 +1298,7 @@ export const useApp = create<AppState>((set, get) => ({
   async toggleManualRuleCheck(date, ruleId, value) {
     const { user, entries, settings, dayLogs } = get();
     if (!user) return;
+    const snapshotSettings = settings;
     const current = normalizeDisciplineRules(settings.disciplineRules);
     const dayMap = { ...(current.manualRuleChecks[date] ?? {}) };
     const nextVal = value !== undefined ? value : !dayMap[ruleId];
@@ -1303,8 +1316,12 @@ export const useApp = create<AppState>((set, get) => ({
       manualRuleChecks: nextChecks,
     };
     const next = { ...settings, disciplineRules: nextRules };
+    const before = Date.now();
     set({ settings: next });
     await persist(user.id, entries, next, dayLogs, get().plans);
+    if (persistFailedSince(before) && isPermanentClientRejection(_lastPersistStatus)) {
+      set({ settings: snapshotSettings });
+    }
   },
 
   async replaceJournal(payload) {
