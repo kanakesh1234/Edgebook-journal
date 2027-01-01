@@ -1,11 +1,12 @@
-# Edgebook
+# EdgeBook Journal
 
-Edgebook is a local-first trading journal and execution workspace designed for traders who take review seriously. Instead of splitting your workflow across a spreadsheet, a notes app, a chart replay tool, and a separate prop-firm tracker, Edgebook brings the full loop into one place: planning a trade, logging the execution, measuring your real edge, replaying history, drilling setups, and talking through your data with an AI companion (**Minato**).
+A free, open-source, local-first trading journal for retail and futures traders. **Plan the trade, log it, replay it, and review your real edge.**
 
-It runs out of the box with no account, no database, and no API key required. Your journal stays in your browser's IndexedDB unless you choose to connect Google Drive.
+**[Live demo](https://edgebook-journal.vercel.app)** · **[Good first issues](https://github.com/kanakesh1234/Edgebook-journal/contribute)** · **[Contributing](./CONTRIBUTING.md)** · **[MIT License](./LICENSE)** · [Privacy policy](https://edgebook-journal.vercel.app/privacy)
 
-- **Live app:** [https://edgebook-journal.vercel.app](https://edgebook-journal.vercel.app)
-- **Privacy policy:** [https://edgebook-journal.vercel.app/privacy](https://edgebook-journal.vercel.app/privacy)
+> If EdgeBook Journal helps your trading, a ⭐ helps other traders find it. Contributions are welcome.
+
+Instead of splitting your workflow across a spreadsheet, a notes app, a chart replay tool, and a separate prop-firm tracker, EdgeBook Journal brings the full loop into one place — out of the box with **no account, no database, and no API key required**. Your journal stays in your browser's IndexedDB unless you choose to connect Google Drive.
 
 ---
 
@@ -269,4 +270,10 @@ Read the full policy at [https://edgebook-journal.vercel.app/privacy](https://ed
 
 ## Feedback & contributions
 
-Bug reports, feature ideas, and pull requests are welcome. If you spot an issue on [edgebook-journal.vercel.app](https://edgebook-journal.vercel.app) or in a local build, please open an issue with clear steps to reproduce, your browser and Node.js version, and any relevant console errors (with personal details and API keys removed).
+Bug reports, feature ideas, and pull requests are welcome. Read [CONTRIBUTING.md](./CONTRIBUTING.md) for local setup, `.env.example` documentation, and PR guidelines, or pick up a [good first issue](https://github.com/kanakesh1234/Edgebook-journal/contribute).
+
+---
+
+## License
+
+EdgeBook Journal is open-source software licensed under the [MIT License](./LICENSE).
