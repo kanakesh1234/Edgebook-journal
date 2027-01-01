@@ -48,10 +48,13 @@ function makeSummary(overrides: Partial<BacktestSessionSummary> = {}): BacktestS
 }
 
 // 1) Auto-naming format
-assert.equal(formatAutoReplayName(["NQ"], "2026-12-10", "2026-12-14"), "NQ · Dec 10 – Dec 14");
-assert.equal(formatAutoReplayName(["MNQ", "ES"], "2026-12-10", "2026-12-14"), "MNQ, ES · Dec 10 – Dec 14");
-assert.equal(formatAutoReplayName(["NQ", "ES", "GC"], "2026-12-10", "2026-12-14"), "NQ +2 · Dec 10 – Dec 14");
-assert.equal(formatAutoReplayName(["NQ"], "2025-12-28", "2026-01-03"), "NQ · Dec 28, 2025 – Jan 3, 2026");
+const currentYear = new Date().getUTCFullYear();
+const prevYear = currentYear - 1;
+assert.equal(formatAutoReplayName(["NQ"], `${currentYear}-12-10`, `${currentYear}-12-14`), "NQ · Dec 10 – Dec 14");
+assert.equal(formatAutoReplayName(["MNQ", "ES"], `${currentYear}-12-10`, `${currentYear}-12-14`), "MNQ, ES · Dec 10 – Dec 14");
+assert.equal(formatAutoReplayName(["NQ", "ES", "GC"], `${currentYear}-12-10`, `${currentYear}-12-14`), "NQ +2 · Dec 10 – Dec 14");
+assert.equal(formatAutoReplayName(["NQ"], `${prevYear}-12-28`, `${currentYear}-01-03`), `NQ · Dec 28, ${prevYear} – Jan 3, ${currentYear}`);
+assert.equal(formatAutoReplayName(["NQ"], `${prevYear}-12-10`, `${prevYear}-12-14`), `NQ · Dec 10, ${prevYear} – Dec 14, ${prevYear}`);
 
 // 2) Strategy colors & resolution
 const setups: PlaybookSetup[] = [
