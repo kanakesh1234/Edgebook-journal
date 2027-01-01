@@ -22,3 +22,6 @@ safari-extension/build/
 
 # local data backups (never commit)
 /backups/
+
+.claude/skills/
+.opencode/skills/
