@@ -104,10 +104,10 @@ Visit [https://edgebook-journal.vercel.app](https://edgebook-journal.vercel.app)
 
 **Install and run**
 
-1. Clone this repository using the URL from the repository's **Code** button on GitHub:
+1. Clone this repository:
 
    ```bash
-   git clone <repository-url>
+   git clone https://github.com/kanakesh1234/Edgebook-journal.git
    cd Edgebook-journal
    ```
 
