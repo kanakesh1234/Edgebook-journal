@@ -1,0 +1,46 @@
+{
+  "firmId": "breakout",
+  "firmName": "Breakout",
+  "markets": [
+    "perps"
+  ],
+  "accountTypes": [
+    "1-Step Classic",
+    "1-Step Pro",
+    "1-Step Turbo"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://www.breakoutprop.com/program-rules/",
+    "https://www.breakoutprop.com/how-it-works/"
+  ],
+  "rules": {
+    "minTradingDays": "0",
+    "winningDays": "None",
+    "buffer": "None",
+    "consistency": "None",
+    "minAmount": "$50 after split",
+    "maxAmount": "Uncapped",
+    "profitSplit": "80/20 default (90/10 add-on at checkout)",
+    "payoutWindow": "On-demand 24/7 (including weekends, multiple times per day)",
+    "processingTime": "Most requests processed within hours",
+    "drawdownAfterPayout": "Balance resets upon request; static max drawdown stays unchanged",
+    "denialReasons": [
+      "KYC (SumSub) rejected or incomplete",
+      "Daily loss (3%) or static max loss breach",
+      "Below $50 net minimum"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "USDC (ERC-20, Simulated)"
+    ]
+  },
+  "notes": "Kraken-owned crypto prop firm; rules verified from official site (Oct 29, 2026).",
+  "unverifiedFields": []
+}

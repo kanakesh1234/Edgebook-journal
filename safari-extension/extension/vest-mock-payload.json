@@ -1,0 +1,74 @@
+{
+  "$comment": "Documented Vest Markets mock event sequence for testing vest-page-bridge.js offline (via window.__edgebookVestMockReplay(events)) without a funded live Vest Markets session. Covers entry, scale-in, SL/TP bracket, partial scale-out, full close, and reversal.",
+  "events": [
+    {
+      "channel": "fills",
+      "data": {
+        "fillId": "vest-fill-1001",
+        "orderId": "vest-ord-5001",
+        "positionId": "vest-pos-9001",
+        "symbol": "BTC-PERP",
+        "side": "BUY",
+        "fillQty": "0.10",
+        "fillPrice": "94250.00",
+        "fee": "0.94",
+        "stopLoss": "93900.00",
+        "takeProfit": "95200.00",
+        "timestamp": 1765460100000
+      }
+    },
+    {
+      "channel": "fills",
+      "data": {
+        "fillId": "vest-fill-1002",
+        "orderId": "vest-ord-5002",
+        "positionId": "vest-pos-9001",
+        "symbol": "BTC-PERP",
+        "side": "BUY",
+        "fillQty": "0.10",
+        "fillPrice": "94350.00",
+        "fee": "0.94",
+        "timestamp": 1765460400000
+      }
+    },
+    {
+      "channel": "ticker",
+      "data": {
+        "symbol": "BTC-PERP",
+        "markPrice": "94850.00"
+      }
+    },
+    {
+      "channel": "fills",
+      "data": {
+        "fillId": "vest-fill-1003",
+        "orderId": "vest-ord-5003",
+        "positionId": "vest-pos-9001",
+        "symbol": "BTC-PERP",
+        "side": "SELL",
+        "fillQty": "0.10",
+        "fillPrice": "94800.00",
+        "fee": "0.95",
+        "realizedPnl": "50.00",
+        "orderType": "LIMIT",
+        "timestamp": 1765461000000
+      }
+    },
+    {
+      "channel": "fills",
+      "data": {
+        "fillId": "vest-fill-1004",
+        "orderId": "vest-ord-5004",
+        "positionId": "vest-pos-9001",
+        "symbol": "BTC-PERP",
+        "side": "SELL",
+        "fillQty": "0.20",
+        "fillPrice": "95100.00",
+        "fee": "1.90",
+        "realizedPnl": "80.00",
+        "orderType": "TAKE_PROFIT",
+        "timestamp": 1765461600000
+      }
+    }
+  ]
+}

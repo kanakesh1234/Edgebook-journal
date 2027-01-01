@@ -1,0 +1,48 @@
+{
+  "firmId": "earn2trade",
+  "firmName": "Earn2Trade",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "Gauntlet Mini",
+    "Trader Career Path"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://www.earn2trade.com/blog/earn2trade-rule-updates-november-2026/"
+  ],
+  "rules": {
+    "minTradingDays": "5 profitable days before each withdrawal (subscriptions >= Nov 2, 2026)",
+    "winningDays": "5 days meeting benchmark: 25K $100 | 50K $150 | 100K $200 | 150K $250 | 200K $400 (eff. Dec 3, 2026)",
+    "buffer": "None",
+    "consistency": "None once funded",
+    "minAmount": "$100 net",
+    "maxAmount": "No cap specified",
+    "profitSplit": "Up to 80/20 (TCP/Gauntlet Mini); 90% LiveSim on Access",
+    "payoutWindow": "Weekly once 5 qualifying days completed",
+    "processingTime": "unverified",
+    "drawdownAfterPayout": "unverified",
+    "denialReasons": [
+      "Fewer than 5 profitable benchmark days (post-Nov 2, 2026 subs)",
+      "Below $100 net minimum",
+      "Contract limit breach or daily loss breach"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise / Bank Transfer (Simulated)",
+      "Crypto (Simulated)"
+    ]
+  },
+  "notes": "Nov 2, 2026 update added 5 profitable day requirement; pre-Nov 2 subs grandfathered.",
+  "unverifiedFields": [
+    "processingTime",
+    "drawdownAfterPayout"
+  ]
+}

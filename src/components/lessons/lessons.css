@@ -1,0 +1,296 @@
+/* ==================================================================
+   Lessons — reading, library and floating UI.
+   Every colour, line and shadow comes from the Edgebook tokens
+   (canvas · surface · raised · line · ink · muted · faint · gold),
+   so light and dark inherit automatically. Inter throughout.
+
+   Material (blur) is used only where content scrolls beneath it:
+   the sticky search toolbar, the filter sheet, the action dock.
+   Everything you read sits on flat, quiet surfaces.
+   ================================================================== */
+
+/* ------------------------------------------------------------------ */
+/*  Lesson body (shared by the reader and the writer's preview)        */
+/* ------------------------------------------------------------------ */
+.lesson-cover { position: relative; margin-inline: 0; overflow: hidden; border-radius: 18px; aspect-ratio: 16 / 10; background: var(--raised); }
+.lesson-cover::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent); }
+.lesson-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.lesson-prose { font-size: 1.05rem; line-height: 1.8; overflow-wrap: break-word; }
+.lesson-prose p { margin: 0 0 1.1em; }
+.lesson-prose h2 { font-size: 1.6rem; font-weight: 650; line-height: 1.22; letter-spacing: -.022em; margin: 1.9em 0 .55em; }
+.lesson-prose h3 { font-size: 1.22rem; font-weight: 650; line-height: 1.3; letter-spacing: -.015em; margin: 1.5em 0 .4em; }
+.lesson-prose strong { font-weight: 650; }
+.lesson-prose a { color: var(--gold); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--gold) 40%, transparent); text-underline-offset: 3px; transition: text-decoration-color .2s ease; }
+.lesson-prose a:hover { text-decoration-color: var(--gold); }
+.lesson-prose ul { list-style: disc; padding-left: 1.5em; margin: 0 0 1.1em; }
+.lesson-prose ol { list-style: decimal; padding-left: 1.5em; margin: 0 0 1.1em; }
+.lesson-prose li { margin: .3em 0; padding-left: .2em; }
+.lesson-prose li::marker { color: var(--faint); }
+.lesson-prose li > p { margin: 0; }
+.lesson-prose blockquote { border-left: 2px solid color-mix(in srgb, var(--gold) 55%, transparent); padding: .1em 0 .1em 1.1em; margin: 1.6em 0; color: var(--muted); }
+.lesson-prose blockquote p:last-child { margin-bottom: 0; }
+.lesson-prose code { font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace); background: var(--raised); border: 1px solid var(--line); padding: .08em .38em; border-radius: 6px; font-size: .86em; }
+.lesson-prose pre { background: var(--raised); border: 1px solid var(--line); padding: 1em 1.1em; border-radius: 14px; overflow-x: auto; margin: 1.5em 0; font-size: .88em; line-height: 1.65; }
+.lesson-prose pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+.lesson-prose hr { border: 0; height: 1px; background: var(--line); margin: 2.4em 0; }
+.lesson-prose img, .lesson-prose video { display: block; max-width: 100%; height: auto; border-radius: 14px; margin: 1.6em auto; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent); }
+.lesson-prose iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 14px; margin: 1.6em 0; }
+.lesson-prose audio { display: block; width: 100%; margin: 1.5em 0; }
+.lesson-prose mark { color: inherit; border-radius: 3px; padding: 0 1px; }
+
+/* Author-inserted call-to-action buttons use the app's gold, not a foreign accent. */
+.lesson-prose .lesson-btn-wrap { text-align: center; margin: 1.8em 0; }
+.lesson-prose a.lesson-btn { display: inline-block; padding: .72em 1.5em; border-radius: 10px; background: var(--gold-strong); color: var(--on-gold); font: 600 .92rem/1 inherit; font-family: inherit; text-decoration: none; transition: background-color .2s ease; }
+.lesson-prose a.lesson-btn:hover { background: var(--gold-strong-hover); }
+.lesson-prose a.lesson-btn-outline { background: transparent; color: var(--gold); box-shadow: inset 0 0 0 1.5px var(--gold-strong); }
+.lesson-prose a.lesson-btn-outline:hover { background: color-mix(in srgb, var(--gold) 10%, transparent); }
+
+/* Writer editor (unchanged behaviour) */
+.lesson-editor { min-height: 380px; outline: none; }
+.lesson-editor p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; pointer-events: none; opacity: .45; }
+.lesson-editor .ProseMirror-selectednode { outline: 2px solid color-mix(in srgb, currentColor 40%, transparent); border-radius: 12px; }
+
+/* ------------------------------------------------------------------ */
+/*  Reader                                                              */
+/* ------------------------------------------------------------------ */
+.lesson-reader .lesson-prose { font-size: 1.0938rem; line-height: 1.75; color: var(--ink); }
+@media (min-width: 640px) { .lesson-reader .lesson-prose { font-size: 1.1875rem; } }
+.lesson-reader .lesson-prose > :first-child { margin-top: 0; }
+.lesson-reader .lesson-prose > :last-child { margin-bottom: 0; }
+
+/* Reading progress, a hairline along the top of the content area */
+.lesson-topbar { position: fixed; top: 3.5rem; left: 0; right: 0; height: 2px; z-index: 30; pointer-events: none; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+@media (min-width: 1024px) { .lesson-topbar { top: 0; left: 15rem; } }
+.lesson-topbar-fill { height: 100%; background: var(--gold-strong); transform-origin: left center; will-change: transform; border-radius: 0 2px 2px 0; }
+
+.lesson-avatar { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); color: var(--gold); font-size: 14px; font-weight: 600; }
+.lesson-avatar-sm { width: 28px; height: 28px; font-size: 12px; margin-top: 1px; }
+
+.lesson-resume { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--gold) 35%, var(--line)); background: color-mix(in srgb, var(--gold) 7%, var(--raised)); color: var(--gold); font-size: 13px; font-weight: 550; transition: background-color .2s ease; }
+@media (hover: hover) { .lesson-resume:hover { background: color-mix(in srgb, var(--gold) 13%, var(--raised)); } }
+
+.lesson-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 50; min-width: 208px; padding: 6px; border-radius: 14px; border: 1px solid var(--line); background: var(--overlay); box-shadow: 0 24px 64px -24px rgb(48 40 24 / .28), 0 2px 6px rgb(48 40 24 / .06); transform-origin: top right; }
+[data-theme="dark"] .lesson-menu { box-shadow: 0 28px 72px -24px rgb(0 0 0 / .65); }
+.lesson-menu button { display: flex; width: 100%; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-radius: 9px; font-size: 14px; font-weight: 500; color: var(--ink); text-align: left; transition: background-color .15s ease; }
+.lesson-menu button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.lesson-menu button[data-danger="true"] { color: var(--loss); }
+.lesson-menu button[data-danger="true"]:hover { background: color-mix(in srgb, var(--loss) 10%, transparent); }
+
+/* ------------------------------------------------------------------ */
+/*  Floating UI: action dock + selection bar                            */
+/*  Pinned above the Minato launcher on phones, centred in the content */
+/*  area (clear of the sidebar) on desktop.                             */
+/* ------------------------------------------------------------------ */
+.lesson-float {
+  position: fixed; left: 0; right: 0; z-index: 60;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
+  display: flex; justify-content: center; padding: 0 12px;
+  pointer-events: none;
+  transition: opacity .3s ease, transform .45s cubic-bezier(.16, 1, .3, 1), visibility 0s linear 0s;
+}
+@media (min-width: 640px) { .lesson-float { bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); } }
+@media (min-width: 1024px) { .lesson-float { left: 15rem; } }
+.lesson-float[data-show="false"] { opacity: 0; transform: translateY(14px); visibility: hidden; transition-delay: 0s, 0s, .45s; }
+.lesson-float > * { pointer-events: auto; }
+
+.lesson-dock, .lesson-selectbar {
+  display: flex; align-items: center; gap: 2px; padding: 5px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(160%); backdrop-filter: blur(22px) saturate(160%);
+  box-shadow: 0 14px 40px -14px rgb(48 40 24 / .26), 0 1px 3px rgb(48 40 24 / .06);
+}
+[data-theme="dark"] .lesson-dock, [data-theme="dark"] .lesson-selectbar { box-shadow: 0 18px 44px -16px rgb(0 0 0 / .6), 0 1px 3px rgb(0 0 0 / .35); }
+.lesson-dock { border-radius: 999px; }
+.lesson-selectbar { border-radius: 18px; }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .lesson-dock, .lesson-selectbar, .fp { background: var(--surface); }
+}
+
+.lesson-dock-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 44px; min-width: 44px; padding: 0 12px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 550; font-variant-numeric: tabular-nums; transition: color .2s ease, background-color .2s ease, transform .15s ease; }
+.lesson-dock-btn:focus-visible { border-radius: 999px; }
+.lesson-dock-btn:active { transform: scale(.93); }
+.lesson-dock-btn[data-on="true"] { color: var(--gold); }
+@media (hover: hover) { .lesson-dock-btn:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); } .lesson-dock-btn[data-on="true"]:hover { color: var(--gold); } }
+.lesson-dock-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--line); }
+
+.lesson-bar-btn { height: 38px; padding: 0 14px; border-radius: 13px; font-size: 13px; font-weight: 550; color: var(--ink); transition: background-color .2s ease, opacity .2s ease; }
+.lesson-bar-btn:focus-visible { border-radius: 13px; }
+@media (hover: hover) { .lesson-bar-btn:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); } }
+.lesson-bar-btn[data-danger="true"] { color: var(--loss); }
+.lesson-bar-btn:disabled { opacity: .4; pointer-events: none; }
+
+/* ------------------------------------------------------------------ */
+/*  Library: sticky toolbar                                             */
+/*  The blur lives on a pseudo-element: a backdrop-filter on the        */
+/*  toolbar itself would trap `position: fixed` descendants.            */
+/* ------------------------------------------------------------------ */
+.lessons-toolbar { isolation: isolate; }
+.lessons-toolbar::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; opacity: 0;
+  background: color-mix(in srgb, var(--canvas) 84%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(150%); backdrop-filter: blur(18px) saturate(150%);
+  border-bottom: 1px solid var(--line);
+  transition: opacity .25s ease;
+  pointer-events: none;
+}
+.lessons-toolbar.is-stuck::before { opacity: 1; }
+
+/* ------------------------------------------------------------------ */
+/*  Library: filter sheet (phones) / popover (≥ 640px)                  */
+/* ------------------------------------------------------------------ */
+.fp-scrim { position: fixed; inset: 0; z-index: 100; background: rgb(0 0 0 / .32); }
+@media (min-width: 640px) { .fp-scrim { background: transparent; } }
+.fp {
+  position: fixed; z-index: 101; left: 0; right: 0; bottom: 0;
+  max-height: 86dvh; overflow-y: auto; overscroll-behavior: contain;
+  padding: 10px 20px max(20px, env(safe-area-inset-bottom));
+  border: 1px solid var(--line); border-bottom: 0; border-radius: 24px 24px 0 0;
+  background: color-mix(in srgb, var(--overlay) 90%, transparent);
+  -webkit-backdrop-filter: blur(28px) saturate(160%); backdrop-filter: blur(28px) saturate(160%);
+  box-shadow: 0 -24px 64px -28px rgb(48 40 24 / .35);
+  outline: none;
+}
+[data-theme="dark"] .fp { box-shadow: 0 -24px 64px -24px rgb(0 0 0 / .7); }
+.fp-grab { width: 36px; height: 5px; margin: 0 auto 14px; border-radius: 3px; background: var(--line-strong); }
+@media (min-width: 640px) {
+  .fp { left: auto; right: var(--fp-right, 24px); top: var(--fp-top, 120px); bottom: auto; width: 368px; max-height: calc(100dvh - var(--fp-top, 120px) - 16px); padding: 18px; border-bottom: 1px solid var(--line); border-radius: 20px; box-shadow: 0 24px 64px -24px rgb(48 40 24 / .3), 0 2px 6px rgb(48 40 24 / .06); }
+  [data-theme="dark"] .fp { box-shadow: 0 28px 72px -24px rgb(0 0 0 / .65); }
+  .fp-grab { display: none; }
+}
+.fp-chip { height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); color: var(--muted); font-size: 13px; font-weight: 500; transition: background-color .2s ease, border-color .2s ease, color .2s ease; }
+.fp-chip:focus-visible { border-radius: 999px; }
+@media (hover: hover) { .fp-chip:hover { border-color: var(--line-strong); color: var(--ink); } }
+.fp-chip[aria-checked="true"] { border-color: color-mix(in srgb, var(--gold) 55%, transparent); background: color-mix(in srgb, var(--gold) 12%, var(--raised)); color: var(--gold-deep); }
+[data-theme="dark"] .fp-chip[aria-checked="true"] { color: var(--gold); }
+
+/* ------------------------------------------------------------------ */
+/*  Library: cards                                                      */
+/*  One card, one silhouette. Every card has the same media ratio, the  */
+/*  same reserved title and description lines and a pinned footer, so   */
+/*  the grid is always a perfectly even rhythm: with or without a      */
+/*  cover, short or long title, any screen size.                        */
+/*  Phones get compact rows (text left, square thumbnail right).        */
+/* ------------------------------------------------------------------ */
+.lc-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+@media (min-width: 640px) { .lc-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 20px; } }
+
+.lc {
+  position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 22px; background: var(--surface);
+  box-shadow: 0 1px 2px rgb(48 40 24 / .05), 0 1px 3px rgb(48 40 24 / .04);
+  transition: border-color .25s ease, box-shadow .4s cubic-bezier(.16, 1, .3, 1), transform .4s cubic-bezier(.16, 1, .3, 1), opacity .25s ease;
+}
+[data-theme="dark"] .lc { box-shadow: 0 1px 2px rgb(0 0 0 / .45), inset 0 1px 0 var(--edge-top, rgb(255 255 255 / 0.08)); }
+@media (hover: hover) {
+  .lc:hover { border-color: var(--line-strong); transform: translateY(-2px); box-shadow: 0 16px 36px -18px rgb(48 40 24 / .22); }
+  [data-theme="dark"] .lc:hover { box-shadow: 0 18px 40px -18px rgb(0 0 0 / .55); }
+  .lc:hover .lc-media img { transform: scale(1.03); }
+}
+.lc:has(.lc-hit:focus-visible) { outline: 2px solid color-mix(in srgb, var(--gold) 65%, transparent); outline-offset: 3px; }
+.lc[data-picked="true"] { border-color: var(--gold-strong); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 18%, transparent); }
+.lc[data-dim="true"] { opacity: .45; }
+
+/* Media: always present, always 16:10. The cover is cropped to fill, never stretched. */
+.lc-media { position: relative; flex: none; overflow: hidden; aspect-ratio: 16 / 10; background: var(--raised); }
+.lc-media::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent); }
+.lc-media img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; opacity: 0; transition: transform .9s cubic-bezier(.16, 1, .3, 1), opacity .2s ease; }
+.lc-media img[data-ready="true"] { opacity: 1; }
+/* No cover (or it failed to load): a calm tonal tile in the same slot, so nothing shifts. */
+.lc-media[data-empty="true"] { display: grid; place-items: center; color: color-mix(in srgb, var(--gold) 70%, var(--faint)); background: linear-gradient(145deg, color-mix(in srgb, var(--gold) 9%, var(--raised)), color-mix(in srgb, var(--gold) 3%, var(--raised))); }
+
+.lc-body { display: flex; flex: 1; flex-direction: column; min-width: 0; padding: 18px 20px 12px; }
+.lc-kicker { margin-bottom: 6px; font-size: 12px; font-weight: 500; color: var(--gold); }
+.lc-meta { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; overflow: hidden; white-space: nowrap; font-size: 12.5px; color: var(--faint); }
+.lc-meta > * { flex: none; }
+.lc-author { flex: 0 1 auto !important; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 550; color: var(--muted); }
+.lc-state { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; padding-left: 6px; font-weight: 550; font-variant-numeric: tabular-nums; color: var(--muted); }
+.lc-state[data-reading="true"] { color: var(--gold); }
+.lc-check { display: grid; place-items: center; width: 18px; height: 18px; margin-right: 4px; border-radius: 999px; border: 1.5px solid var(--line-strong); color: var(--on-gold); transition: background-color .2s ease, border-color .2s ease; }
+.lc-check[data-on="true"] { background: var(--gold-strong); border-color: var(--gold-strong); }
+
+/* Title and description reserve exactly two lines each, so every card is the same height. */
+.lc-title { margin-top: 9px; min-height: 2.5em; font-size: 19px; font-weight: 620; line-height: 1.25; letter-spacing: -.02em; color: var(--ink); text-wrap: balance; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.lc-hit { text-align: left; font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.lc-hit::after { content: ""; position: absolute; inset: 0; z-index: 1; }
+.lc-hit:focus-visible { outline: none; }
+.lc-dek { margin-top: 8px; min-height: 3.1em; font-size: 14.5px; line-height: 1.55; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+
+.lc-foot { display: flex; align-items: center; gap: 2px; margin: auto -9px 0; padding-top: 10px; }
+.lc-act { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 9px; border-radius: 999px; color: var(--faint); font-size: 13px; font-weight: 550; font-variant-numeric: tabular-nums; transition: color .2s ease, background-color .2s ease, transform .15s ease; }
+.lc-act:focus-visible { border-radius: 999px; }
+.lc-act:active { transform: scale(.92); }
+.lc-act[data-on="true"] { color: var(--gold); }
+@media (hover: hover) { .lc-act:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); } .lc-act[data-on="true"]:hover { color: var(--gold); } }
+@media (pointer: coarse) { .lc-act { height: 44px; min-width: 44px; justify-content: center; } }
+.lc-stat { display: inline-flex; align-items: center; gap: 5px; padding: 0 9px; font-size: 13px; font-weight: 550; font-variant-numeric: tabular-nums; color: var(--faint); }
+
+/* Progress: a hairline at the foot of an in-progress card */
+.lc-bar, .lc-track { background: color-mix(in srgb, var(--ink) 8%, transparent); overflow: hidden; }
+.lc-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; }
+.lc-track { height: 4px; border-radius: 999px; }
+.lc-bar i, .lc-track i { display: block; height: 100%; background: var(--gold-strong); border-radius: 0 2px 2px 0; transition: width .4s ease; }
+.lc-track i { border-radius: inherit; }
+
+/* Phones: compact rows with a trailing square thumbnail (always present) */
+@media (max-width: 639.98px) {
+  .lc { display: grid; grid-template-columns: minmax(0, 1fr) auto; border-radius: 20px; }
+  .lc-body { grid-column: 1; grid-row: 1; padding: 16px 14px 6px 18px; }
+  .lc-media { grid-column: 2; grid-row: 1; align-self: start; width: 92px; height: 92px; aspect-ratio: auto; margin: 16px 16px 0 0; border-radius: 14px; }
+  .lc-title { margin-top: 7px; font-size: 17px; }
+  .lc-dek { font-size: 14px; }
+}
+
+/* Loading skeleton shares the silhouette */
+.lc-skel { pointer-events: none; }
+.lc-skel .lc-media { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.lc-skel .lc-title, .lc-skel .lc-dek { min-height: 0; }
+.lc-skel .lc-media::after { display: none; }
+
+/* "Continue reading" shelf */
+.lc-continue { display: flex; align-items: center; gap: 16px; padding: 14px 18px 14px 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: 0 1px 2px rgb(48 40 24 / .05), 0 1px 3px rgb(48 40 24 / .04); transition: border-color .25s ease, box-shadow .4s cubic-bezier(.16, 1, .3, 1), transform .4s cubic-bezier(.16, 1, .3, 1); }
+[data-theme="dark"] .lc-continue { box-shadow: 0 1px 2px rgb(0 0 0 / .45), inset 0 1px 0 var(--edge-top, rgb(255 255 255 / 0.08)); }
+@media (hover: hover) { .lc-continue:hover { border-color: var(--line-strong); transform: translateY(-1px); box-shadow: 0 12px 30px -16px rgb(48 40 24 / .2); } }
+.lc-continue:not(:has(.lc-continue-thumb)) { padding-left: 18px; }
+.lc-continue-thumb { flex: none; width: 64px; height: 64px; overflow: hidden; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent); }
+.lc-continue-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+@media (min-width: 640px) { .lc-continue-thumb { width: 72px; height: 72px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .lc, .lc:hover, .lc-continue:hover { transform: none; }
+  .lc:hover .lc-media img { transform: none; }
+  .lc-media img { transition: none; }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Search field (Apple "search bar")                                   */
+/*  A single rounded pill with a quiet tinted fill. The ring appears    */
+/*  on the pill itself (focus-within); the bare <input> inside never    */
+/*  draws its own box, so there is no inner rectangle.                  */
+/* ------------------------------------------------------------------ */
+.sf {
+  position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; height: 40px; padding: 0 12px;
+  border-radius: 999px; color: var(--faint);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: background-color .2s ease, box-shadow .25s cubic-bezier(.16, 1, .3, 1);
+}
+@media (hover: hover) { .sf:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); } }
+.sf:focus-within { background: var(--raised); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 60%, transparent), 0 0 0 4px color-mix(in srgb, var(--gold) 14%, transparent); }
+.sf > svg { flex: none; }
+.sf input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none !important; font-size: 16px; color: var(--ink); letter-spacing: -.011em; -webkit-appearance: none; appearance: none; }
+@media (min-width: 640px) { .sf input { font-size: 15px; } }
+.sf input::placeholder { color: var(--faint); opacity: 1; }
+.sf input::-webkit-search-cancel-button, .sf input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+.sf-clear { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 22%, transparent); color: var(--surface); transition: transform .15s ease, background-color .2s ease; }
+.sf-clear:active { transform: scale(.88); }
+@media (hover: hover) { .sf-clear:hover { background: color-mix(in srgb, var(--ink) 34%, transparent); } }
+.sf-kbd { flex: none; display: none; padding: 1px 7px; border-radius: 6px; font: 500 11px/18px var(--font-mono, ui-monospace, monospace); color: var(--faint); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+@media (min-width: 1024px) { .sf-kbd { display: block; } }
+.sf-btn { flex: none; position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; min-width: 40px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 550; color: var(--muted); background: color-mix(in srgb, var(--ink) 6%, transparent); transition: background-color .2s ease, color .2s ease, transform .15s ease; }
+.sf-btn:focus-visible { border-radius: 999px; }
+.sf-btn:active { transform: scale(.96); }
+@media (hover: hover) { .sf-btn:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); } }
+.sf-btn[data-on="true"] { color: var(--gold-deep); background: color-mix(in srgb, var(--gold) 14%, transparent); }
+[data-theme="dark"] .sf-btn[data-on="true"] { color: var(--gold); }
+@media (min-width: 640px) { .sf-btn { padding: 0 16px; } }

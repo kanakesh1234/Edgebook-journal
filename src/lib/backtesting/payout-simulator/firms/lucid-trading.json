@@ -1,0 +1,53 @@
+{
+  "firmId": "lucid-trading",
+  "firmName": "Lucid Trading",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "LucidDaily",
+    "LucidDirect",
+    "LucidFlex",
+    "LucidPro"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://support.lucidtrading.com/en/articles/15997266-luciddaily-payouts",
+    "https://support.lucidtrading.com/en/articles/12945796-lucidflex-payouts",
+    "https://support.lucidtrading.com/en/articles/12890092-lucidpro-payouts"
+  ],
+  "rules": {
+    "minTradingDays": "LucidFlex: 5 profit days; LucidDaily/LucidPro: no fixed day count",
+    "winningDays": "LucidFlex: 5 days ($100/$150/$200/$250 min for 25K/50K/100K/150K); LucidDaily/Pro: positive net profit since last payout",
+    "buffer": "LucidDaily & LucidPro: Initial MLL + $100 ($26,100/$52,100/$103,100/$154,600); LucidFlex: None",
+    "consistency": "LucidPro: <= 40% (resets each payout); LucidFlex/LucidDaily: None; LucidDirect: unverified",
+    "minAmount": "$500",
+    "maxAmount": "LucidFlex: 50% of profit (up to $3,000 on 150K, max 5 payouts before live); LucidDaily: profits above buffer; LucidPro: tiered by size",
+    "profitSplit": "90/10",
+    "payoutWindow": "No fixed window; request any day once eligible (requests final once submitted)",
+    "processingTime": "Deducted within minutes of approval; disbursed within 2 business days",
+    "drawdownAfterPayout": "Payout deducted after approval; trading into buffer before payout is processed may trigger denial",
+    "denialReasons": [
+      "Dropping balance into buffer after submitting request",
+      "Consistency above 40% (LucidPro)",
+      "Missing min profit goal (LucidPro: $250/$500/$750/$1,000)",
+      "Fewer than 5 winning days (LucidFlex)",
+      "Trading rule or Account Agreement violation"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise / Bank Transfer (Simulated)",
+      "Crypto (Simulated)"
+    ]
+  },
+  "notes": "LucidDirect payout help article was not retrieved in full; confirm before locking Direct specifics.",
+  "unverifiedFields": [
+    "LucidDirect specifics"
+  ]
+}

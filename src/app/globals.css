@@ -1,0 +1,2497 @@
+@import "tailwindcss";
+
+/* Dark-mode variant bound to the runtime theme attribute */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ============================================================
+   EdgeBook design tokens
+   Warm neutrals · restrained gold · muted trading states
+   Raw variables flip per theme; @theme inline maps them to
+   Tailwind utilities (bg-canvas, text-ink, border-line …).
+   ============================================================ */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Surfaces */
+  --canvas: #f7f4ee;          /* warm paper page background   */
+  --surface: #fcfaf5;         /* card / panel                 */
+  --raised: #fffefb;          /* nested chips, inputs         */
+  --overlay: #fffefa;         /* modals, popovers             */
+
+  /* Lines */
+  --line: #e7e1d4;
+  --line-soft: #efeadf;
+  --line-strong: #d6cebd;
+
+  /* Ink */
+  --ink: #26221a;
+  --muted: #6e6657;
+  --faint: #9a9182;
+
+  /* Trading states */
+  --profit: #40795b;
+  --profit-deep: #2f5f46;
+  --loss: #ac5157;
+  --loss-deep: #8f4149;
+
+  /* Restrained gold */
+  --gold: #8c6d2e;            /* accent text / lines          */
+  --gold-deep: #77591f;
+  --gold-strong: #b78e3e;     /* solid fills (buttons)        */
+  --gold-strong-hover: #a88136;
+  --on-gold: #231a09;
+  --nav-active: var(--gold-deep); /* active nav ink, AA on tint */
+
+  --info: #4c6e9e;
+
+  /* Daily Note screen accents (icon & soft selection fills only) */
+  --dn-amber: #b47412;
+  --dn-blue: #2f63a8;
+  --dn-violet: #6d4fc2;
+  --dn-pink: #b84a7c;
+  --dn-orange: #c25e1e;
+  --dn-teal: #1e7e77;
+
+  /* Journey road (SVG layers) */
+  --road-shadow: #e3ddcf;
+  --road-base: #dcd5c4;
+  --road-surface: #f0ebe1;
+
+  /* Wells & highlights */
+  --well: rgb(38 34 26 / 0.035);
+  --well-hover: rgb(38 34 26 / 0.06);
+  --edge-top: rgb(255 255 255 / 0.65);
+
+  /* Scrim behind sheets / modals */
+  --scrim: rgb(38 34 26 / 0.32);
+
+  /* Depth */
+  --shadow-rest: 0 1px 2px rgb(48 40 24 / 0.05), 0 1px 3px rgb(48 40 24 / 0.04);
+  --shadow-lift: 0 12px 32px -14px rgb(48 40 24 / 0.18);
+  --shadow-overlay: 0 24px 64px -24px rgb(48 40 24 / 0.28);
+
+  /* Shared Card, Hero, Popover & High-Contrast Semantic Tone Tokens (Light) */
+  --hero-bg: linear-gradient(135deg, #fbf4e4 0%, #ffffff 55%, #f8f1e2 100%);
+  --hero-border: rgba(140, 109, 46, 0.34);
+  --hero-shadow: 0 12px 32px -14px rgba(72, 54, 20, 0.14), 0 2px 8px -2px rgba(72, 54, 20, 0.06);
+  --card-bg: #ffffff;
+  --card-panel-bg: rgba(255, 255, 255, 0.96);
+  --card-shadow-hover: 0 12px 28px -10px rgba(72, 54, 20, 0.14), 0 2px 6px rgba(72, 54, 20, 0.05);
+  --popover-bg: rgba(255, 255, 255, 0.98);
+  --popover-shadow: 0 18px 42px -12px rgba(48, 38, 18, 0.18), 0 4px 12px -4px rgba(48, 38, 18, 0.08);
+  --inset-bg: rgba(38, 34, 26, 0.035);
+  --inset-bg-hover: rgba(38, 34, 26, 0.065);
+  --inset-border: rgba(38, 34, 26, 0.10);
+  --track-bg: rgba(38, 34, 26, 0.09);
+  --ring-dash: rgba(140, 109, 46, 0.58);
+
+  --tone-amber: #8a5a00;
+  --tone-amber-bg: rgba(180, 116, 18, 0.12);
+  --tone-amber-border: rgba(161, 98, 7, 0.32);
+  --tone-emerald: #146c43;
+  --tone-emerald-bg: rgba(20, 108, 67, 0.10);
+  --tone-emerald-border: rgba(20, 108, 67, 0.28);
+  --tone-rose: #b42336;
+  --tone-rose-bg: rgba(180, 35, 54, 0.09);
+  --tone-rose-border: rgba(180, 35, 54, 0.28);
+  --tone-blue: #1d5fa7;
+  --tone-blue-bg: rgba(29, 95, 167, 0.10);
+  --tone-blue-border: rgba(29, 95, 167, 0.28);
+  --tone-violet: #5b38b5;
+  --tone-violet-bg: rgba(91, 56, 181, 0.10);
+  --tone-violet-border: rgba(91, 56, 181, 0.28);
+  --tone-teal: #0f6b64;
+  --tone-teal-bg: rgba(15, 107, 100, 0.10);
+  --tone-teal-border: rgba(15, 107, 100, 0.28);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces — Obsidian depth separation */
+  --canvas: #0b0b0e;
+  --surface: #131317;
+  --raised: #1b1b21;
+  --overlay: #222229;
+  --well: rgb(255 255 255 / 0.04);
+  --well-hover: rgb(255 255 255 / 0.075);
+  --edge-top: rgb(255 255 255 / 0.08);
+
+  /* Lines */
+  --line: #26262f;
+  --line-soft: #1d1d24;
+  --line-strong: #3a3a47;
+
+  /* Ink */
+  --ink: #f4f1ea;
+  --muted: #a8a399;
+  --faint: #78736a;
+
+  /* Trading states — crisp emerald & coral */
+  --profit: #49b675;
+  --profit-deep: #2c7a4d;
+  --loss: #e06c75;
+  --loss-deep: #b2434c;
+
+  /* Champagne gold */
+  --gold: #d8b36a;
+  --gold-deep: #b28d45;
+  --gold-strong: #cfa556;
+  --gold-strong-hover: #dfba70;
+  --on-gold: #18130a;
+  --nav-active: var(--gold);
+
+  --info: #6ea8fe;
+
+  /* Daily Note screen accents (icon & soft selection fills only) */
+  --dn-amber: #eab354;
+  --dn-blue: #6ea8fe;
+  --dn-violet: #a78bfa;
+  --dn-pink: #f472b6;
+  --dn-orange: #fb923c;
+  --dn-teal: #2dd4bf;
+
+  /* Journey road (SVG layers) */
+  --road-shadow: #09090c;
+  --road-base: #1e1e26;
+  --road-surface: #121216;
+
+  --scrim: rgb(0 0 0 / 0.68);
+
+  /* Depth */
+  --shadow-rest: 0 1px 2px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(255 255 255 / 0.02);
+  --shadow-lift: 0 18px 42px -18px rgb(0 0 0 / 0.72), 0 0 0 1px rgb(255 255 255 / 0.05);
+  --shadow-overlay: 0 30px 80px -20px rgb(0 0 0 / 0.85), 0 0 0 1px rgb(255 255 255 / 0.07);
+
+  /* Shared Card, Hero, Popover & High-Contrast Semantic Tone Tokens (Dark — unchanged) */
+  --hero-bg: linear-gradient(135deg, #161410 0%, #111216 55%, #0d0e12 100%);
+  --hero-border: rgba(216, 179, 106, 0.32);
+  --hero-shadow: 0 18px 48px rgba(0, 0, 0, 0.42);
+  --card-bg: rgba(19, 19, 23, 0.72);
+  --card-panel-bg: rgba(20, 20, 22, 0.90);
+  --card-shadow-hover: 0 12px 32px rgba(0, 0, 0, 0.28);
+  --popover-bg: rgba(16, 17, 21, 0.96);
+  --popover-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+  --inset-bg: rgba(255, 255, 255, 0.03);
+  --inset-bg-hover: rgba(255, 255, 255, 0.06);
+  --inset-border: rgba(255, 255, 255, 0.07);
+  --track-bg: rgba(255, 255, 255, 0.07);
+  --ring-dash: rgba(229, 185, 107, 0.45);
+
+  --tone-amber: #fcd34d;
+  --tone-amber-bg: rgba(251, 191, 36, 0.12);
+  --tone-amber-border: rgba(251, 191, 36, 0.30);
+  --tone-emerald: #6ee7b7;
+  --tone-emerald-bg: rgba(52, 211, 153, 0.12);
+  --tone-emerald-border: rgba(52, 211, 153, 0.30);
+  --tone-rose: #fda4af;
+  --tone-rose-bg: rgba(251, 113, 133, 0.11);
+  --tone-rose-border: rgba(251, 113, 133, 0.28);
+  --tone-blue: #7dd3fc;
+  --tone-blue-bg: rgba(56, 189, 248, 0.12);
+  --tone-blue-border: rgba(56, 189, 248, 0.28);
+  --tone-violet: #c4b5fd;
+  --tone-violet-bg: rgba(167, 139, 250, 0.12);
+  --tone-violet-border: rgba(167, 139, 250, 0.30);
+  --tone-teal: #5eead4;
+  --tone-teal-bg: rgba(45, 212, 191, 0.12);
+  --tone-teal-border: rgba(45, 212, 191, 0.30);
+}
+
+/* ---------- Tailwind theme mapping ---------- */
+@theme inline {
+  /* Typography */
+  --font-sans: "Inter Variable", -apple-system, "SF Pro Text", "SF Pro Display", Inter, system-ui, ui-sans-serif, sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
+  --font-serif: "Instrument Serif", Georgia, serif;
+
+  /* Surfaces & lines */
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-overlay: var(--overlay);
+  --color-well: var(--well);
+  --color-well-hover: var(--well-hover);
+  --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
+  --color-line-strong: var(--line-strong);
+
+  /* Ink */
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+
+  /* Semantic */
+  --color-profit: var(--profit);
+  --color-profit-deep: var(--profit-deep);
+  --color-loss: var(--loss);
+  --color-loss-deep: var(--loss-deep);
+  --color-gold: var(--gold);
+  --color-gold-deep: var(--gold-deep);
+  --color-gold-strong: var(--gold-strong);
+  --color-gold-strong-hover: var(--gold-strong-hover);
+  --color-on-gold: var(--on-gold);
+  --color-info: var(--info);
+
+  /* Journey road */
+  --color-road-shadow: var(--road-shadow);
+  --color-road-base: var(--road-base);
+  --color-road-surface: var(--road-surface);
+
+  /* Radii */
+  --radius-panel: 14px;
+  --radius-control: 10px;
+
+  /* Shadows */
+  --shadow-panel: var(--shadow-rest);
+  --shadow-lift: var(--shadow-lift);
+  --shadow-overlay: var(--shadow-overlay);
+
+  /* Motion */
+  --ease-out-expo: cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-float: float 9s ease-in-out infinite;
+  --animate-pulse-soft: pulse-soft 3s ease-in-out infinite;
+
+  @keyframes float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-12px);
+    }
+  }
+  @keyframes pulse-soft {
+    0%,
+    100% {
+      opacity: 0.5;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+}
+
+/* ============================================================
+   Base
+=========================================================== */
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: calc(var(--topbar-h) + 0.5rem);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Reserve the scrollbar gutter on pointer devices so route changes
+   between short and long pages never nudge the layout sideways. */
+@media (hover: hover) and (pointer: fine) {
+  html {
+    scrollbar-gutter: stable;
+  }
+}
+
+body {
+  background-color: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-optical-sizing: auto;
+  font-kerning: normal;
+  font-variant-ligatures: common-ligatures contextual;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
+  transition:
+    background-color 0.3s ease,
+    color 0.3s ease;
+}
+@supports (overflow: clip) {
+  body {
+    overflow-x: clip; /* keeps position: sticky working */
+  }
+}
+
+::selection {
+  background: color-mix(in srgb, var(--gold) 28%, transparent);
+  color: var(--ink);
+}
+
+/* Theme-aware slim scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 40%, transparent) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
+  border-radius: 99px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Focus visibility: keyboard only, never distorts the element's own radius */
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--gold) 70%, currentColor 15%);
+  outline-offset: 2px;
+}
+
+/* Text entry draws its own field-level ring (border / ring / focus-within on the shell).
+   The global outline is an unlayered rule that beats Tailwind's `outline-none`, so without
+   this it boxes the bare <input> inside its rounded shell as a visible inner rectangle. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+
+@layer base {
+  input,
+  textarea,
+  select,
+  button {
+    font: inherit;
+    color: inherit;
+  }
+}
+
+/* Removes the 300ms tap delay and double-tap zoom on controls */
+button,
+[role="button"],
+a,
+input,
+select,
+textarea,
+label,
+summary {
+  touch-action: manipulation;
+}
+
+/* iOS Safari zooms the page when a focused field is under 16px */
+@media (max-width: 767px) {
+  input,
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
+}
+
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+/* MINATO analytical reply hierarchy. These are intentionally semantic,
+   so an answer remains clear when an AI provider returns plain Markdown. */
+.minato-finding {
+  display: grid;
+  grid-template-columns: 1.35rem minmax(0, 1fr);
+  gap: 0.55rem;
+  align-items: start;
+  margin-top: 0.45rem;
+  padding: 0.52rem 0.6rem;
+  border: 1px solid color-mix(in srgb, var(--gold) 18%, var(--line));
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--gold) 6%, var(--raised));
+}
+
+.minato-finding-number {
+  display: grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--on-gold);
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.minato-supporting-point {
+  display: grid;
+  grid-template-columns: 0.5rem minmax(0, 1fr);
+  gap: 0.35rem;
+  margin: 0.25rem 0 0.25rem 0.45rem;
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.minato-supporting-point > :first-child {
+  color: var(--gold);
+}
+
+.minato-thinking-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  flex: none;
+  border-radius: 999px;
+  background: var(--gold);
+  animation: minato-thinking 0.85s ease-in-out infinite alternate;
+}
+
+@keyframes minato-thinking {
+  from { opacity: 0.35; transform: scale(0.8); }
+  to { opacity: 1; transform: scale(1.2); }
+}
+
+/* Native date input icon — only needs inverting in dark UI */
+[data-theme="dark"] input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.65);
+}
+input[type="date"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+}
+
+/* ============================================================
+   Reusable surfaces & effects
+=========================================================== */
+
+/* Signature panel */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-rest);
+}
+/* A faint top highlight gives dark panels physical edge without glow */
+[data-theme="dark"] .panel {
+  background:
+    radial-gradient(120% 70% at 50% 0%, rgb(255 255 255 / 0.025), transparent 60%),
+    var(--surface);
+  box-shadow:
+    var(--shadow-rest),
+    inset 0 1px 0 var(--edge-top);
+}
+
+.panel-hover {
+  transition:
+    border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (hover: hover) {
+  .panel-hover:hover {
+    transform: translate3d(0, -2px, 0);
+    border-color: var(--gold-strong);
+    box-shadow: var(--shadow-lift);
+  }
+  [data-theme="dark"] .panel-hover:hover {
+    border-color: var(--gold);
+    box-shadow: var(--shadow-lift);
+  }
+}
+
+.hairline {
+  border-color: var(--line);
+}
+
+/* Subtle engineering backdrops (theme-aware) */
+.grid-backdrop {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--muted) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--muted) 7%, transparent) 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+
+.dot-backdrop {
+  background-image: radial-gradient(color-mix(in srgb, var(--muted) 16%, transparent) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Large KPI numerals — premium financial treatment.
+   Inter Variable (optical sizing on), semibold, proportional figures,
+   tightened tracking. Proportional punctuation keeps commas/periods
+   refined so they visually belong to the number.
+   JetBrains Mono stays reserved for small tabular/technical data
+   (chart axes, aligned grids, tickers) — never large statistics. */
+.kpi {
+  font-family: var(--font-sans);
+  font-weight: 560;
+  font-optical-sizing: auto;
+  letter-spacing: -0.015em;
+  line-height: 1.05;
+}
+
+/* Small aligned figures inside dense rows/lists keep tabular spacing
+   but use Inter so the numeric voice matches the rest of the UI. */
+.num {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.005em;
+}
+
+/* Editorial accent — restrained solid gold (was a gradient) */
+.text-gold-grad {
+  color: var(--gold);
+}
+.text-ink-grad {
+  color: var(--ink);
+}
+
+/* Road dashes flow */
+@keyframes dash-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+/* Marquee for landing ticker */
+@keyframes ticker-x {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+.ticker-track {
+  animation: ticker-x 36s linear infinite;
+}
+.ticker-mask {
+  mask-image: linear-gradient(90deg, transparent, black 8%, black 92%, transparent);
+}
+
+/* ============================================================
+   Device shells
+   Three deliberately different layouts, switched at Tailwind's
+   md (768px) and xl (1280px) breakpoints:
+
+     phone    < 768     bottom tab bar · one column · thumb-first
+     tablet   768–1279  collapsible icon rail · two-up grids · touch targets
+     desktop  ≥ 1280    full collapsible sidebar · docked Minato · 4-col stat grids
+
+   Components read these variables instead of hard-coding offsets,
+   so fixed elements (Minato, toasts, sheets) always clear the chrome.
+=========================================================== */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  --topbar-h: calc(3.25rem + var(--safe-top));
+  --tabbar-h: calc(4rem + var(--safe-bottom));
+  --rail-w: 0px;
+  --sidebar-w: 0px;
+  --content-max: 72rem;
+
+  /* Page gutter, shared by .app-main and any full-bleed child */
+  --gutter: 1rem;
+
+  /* Lowest edge fixed UI (Minato, toasts, FABs) must stay above.
+     Equals the tab bar on phones, the safe area elsewhere. */
+  --chrome-bottom: max(var(--tabbar-h), var(--safe-bottom));
+
+  /* Motion language — Apple HIG decelerating spring curves */
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --dur-fast: 0.16s;
+  --dur-base: 0.28s;
+  --dur-slow: 0.38s;
+}
+@media (max-width: 359px) {
+  :root {
+    --gutter: 0.875rem;
+  }
+}
+/* Landscape phones: reclaim vertical space */
+@media (max-width: 767px) and (max-height: 430px) and (orientation: landscape) {
+  :root {
+    --topbar-h: calc(2.75rem + var(--safe-top));
+    --tabbar-h: calc(3.25rem + var(--safe-bottom));
+  }
+}
+@media (min-width: 768px) {
+  :root {
+    --topbar-h: 0px;
+    --tabbar-h: 0px;
+    --rail-w: 5rem;
+    --content-max: 60rem;
+    --gutter: 1.75rem;
+  }
+  :root[data-tablet-expanded="true"] {
+    --rail-w: 15.5rem;
+  }
+}
+@media (min-width: 1280px) {
+  :root {
+    --rail-w: 0px;
+    --sidebar-w: 16.5rem;
+    --content-max: 72rem;
+    --gutter: 2.5rem;
+  }
+  :root[data-sidebar-collapsed="true"] {
+    --sidebar-w: 5rem;
+  }
+}
+/* Pages that earn extra width (dashboard's context rail) opt in. */
+[data-wide="true"] {
+  --content-max: 60rem;
+}
+@media (min-width: 1280px) {
+  [data-wide="true"] {
+    --content-max: 80rem;
+  }
+}
+@media (min-width: 1536px) {
+  [data-wide="true"] {
+    --content-max: 88rem;
+  }
+}
+
+/* The scrolling page frame. Padding, not margin, so the fixed chrome
+   (sidebar / rail / tab bar / docked Minato right panel) never overlaps content at any size. */
+.app-main {
+  padding-top: 1rem;
+  padding-right: calc(var(--gutter) + var(--safe-right));
+  padding-left: calc(var(--gutter) + var(--safe-left));
+  padding-bottom: calc(var(--tabbar-h) + 1.75rem);
+  transition:
+    padding-left 0.3s cubic-bezier(0.32, 0.72, 0, 1),
+    padding-right 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+}
+/* When a fixed phone top bar is rendered, clear it automatically */
+@media (max-width: 767px) {
+  :root:has(.m-topbar) .app-main {
+    padding-top: calc(var(--topbar-h) + 0.75rem);
+  }
+}
+@media (min-width: 768px) {
+  .app-main {
+    padding-top: 1.75rem;
+    padding-right: calc(var(--gutter) + var(--safe-right));
+    padding-left: calc(var(--rail-w) + var(--gutter) + var(--safe-left));
+    padding-bottom: 3rem;
+  }
+}
+@media (min-width: 1280px) {
+  .app-main {
+    padding-top: 2.25rem;
+    padding-right: calc(var(--gutter) + var(--safe-right));
+    padding-left: calc(var(--sidebar-w) + 2.5rem);
+    padding-bottom: 4rem;
+  }
+}
+
+/* Hide scrollbars on horizontal chip rows / tab strips */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Inline replay charts (Feed + Weekly/Monthly Review): allow vertical swipe page scroll over candles,
+   while letting mouse & touch drag vertically on the right price axis to shrink/expand candles. */
+[data-replay-chart] td:last-child,
+[data-replay-chart] td:last-child canvas {
+  touch-action: none !important;
+  cursor: ns-resize;
+}
+
+/* Touch devices: guarantee a 44px hit area on icon buttons and
+   suppress hover-only affordances that stick after a tap. */
+@media (pointer: coarse) {
+  .hit-44 {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+@media (hover: none) {
+  .panel-hover:hover {
+    box-shadow: var(--shadow-rest);
+    border-color: var(--line);
+  }
+}
+
+/* Bottom sheets: drag handle + safe-area padding */
+.sheet-handle {
+  width: 2.25rem;
+  height: 4px;
+  margin-inline: auto;
+  border-radius: 99px;
+  background: var(--line-strong);
+}
+.pb-safe {
+  padding-bottom: max(1rem, var(--safe-bottom));
+}
+
+/* Safe-area helpers */
+.pt-safe { padding-top: var(--safe-top); }
+.pl-safe { padding-left: var(--safe-left); }
+.pr-safe { padding-right: var(--safe-right); }
+.above-chrome { bottom: calc(var(--chrome-bottom) + 1rem); }
+
+/* ============================================================
+   Native-feel interaction layer (opt-in classes, low specificity)
+   Lives in @layer components so Tailwind utilities can override.
+=========================================================== */
+@layer components {
+  /* ---------- Press feedback ----------
+     Transform-only; releases slower than it presses, like UIKit. */
+  .pressable {
+    transition:
+      transform var(--dur-base) var(--ease-ios),
+      opacity var(--dur-base) var(--ease-ios),
+      background-color var(--dur-base) var(--ease-ios);
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  @media (pointer: coarse) {
+    .pressable:active,
+    .hit-44:active {
+      transform: scale(0.96);
+      transition-duration: 0.08s;
+    }
+    .panel-hover:active {
+      transform: scale(0.988);
+      transition-duration: 0.08s;
+    }
+  }
+
+  /* Tappable list row: pressed state is a soft ink wash */
+  .row-tap {
+    transition: background-color var(--dur-fast) var(--ease-ios);
+  }
+  .row-tap:active {
+    background-color: color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+  @media (hover: hover) {
+    .row-tap:hover {
+      background-color: color-mix(in srgb, var(--ink) 3.5%, transparent);
+    }
+  }
+
+  /* ---------- SF-style icons ----------
+     One stroke language for every icon: 1.75 round, 2 when active.
+     Use on inline <svg viewBox="0 0 24 24">. */
+  .sf-icon {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition:
+      stroke-width var(--dur-base) var(--ease-ios),
+      fill var(--dur-base) var(--ease-ios),
+      transform var(--dur-slow) var(--ease-spring);
+  }
+  .sf-icon-lg { width: 1.5rem; height: 1.5rem; }
+  .sf-icon-sm { width: 1rem; height: 1rem; stroke-width: 2; }
+
+  /* ---------- Glass ----------
+     Light blur only (12px) over a mostly-opaque tint, so it reads
+     as material, not effect. Falls back to solid surface. */
+  .glass {
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+  }
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .glass {
+      background: color-mix(in srgb, var(--surface) 82%, transparent);
+      -webkit-backdrop-filter: saturate(1.4) blur(12px);
+      backdrop-filter: saturate(1.4) blur(12px);
+    }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .glass {
+      background: var(--surface);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
+  /* ---------- Type scale (SF-inspired, Inter-tuned) ---------- */
+  .t-large-title {
+    font-size: clamp(1.75rem, 1.45rem + 1.4vw, 2.125rem);
+    font-weight: 700;
+    letter-spacing: -0.027em;
+    line-height: 1.1;
+    text-wrap: balance;
+  }
+  .t-title {
+    font-size: 1.375rem;
+    font-weight: 650;
+    letter-spacing: -0.021em;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+  .t-headline {
+    font-size: 1.0625rem;
+    font-weight: 600;
+    letter-spacing: -0.014em;
+    line-height: 1.3;
+  }
+  .t-body {
+    font-size: 1rem;
+    letter-spacing: -0.011em;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+  .t-callout {
+    font-size: 0.9375rem;
+    letter-spacing: -0.008em;
+    line-height: 1.45;
+    text-wrap: pretty;
+  }
+  .t-footnote {
+    font-size: 0.8125rem;
+    letter-spacing: -0.003em;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+  .t-caption {
+    font-size: 0.75rem;
+    letter-spacing: 0;
+    line-height: 1.35;
+    color: var(--muted);
+  }
+
+  /* ---------- Phone top bar ----------
+     Fixed, translucent, hairline fades in as the page scrolls
+     (scroll-driven where supported, always visible otherwise). */
+  .m-topbar {
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 40;
+    height: var(--topbar-h);
+    padding: var(--safe-top) calc(1rem + var(--safe-right)) 0 calc(1rem + var(--safe-left));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    contain: layout paint;
+  }
+  .m-topbar::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 1px;
+    background: var(--line);
+    pointer-events: none;
+  }
+  @supports (animation-timeline: scroll()) {
+    .m-topbar::after {
+      opacity: 0;
+      animation: eb-edge linear both;
+      animation-timeline: scroll(root block);
+      animation-range: 0 40px;
+    }
+  }
+  .m-topbar-title {
+    font-size: 1.0625rem;
+    font-weight: 600;
+    letter-spacing: -0.014em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ---------- Phone tab bar ---------- */
+  .m-tabbar {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 40;
+    height: var(--tabbar-h);
+    padding-top: 0.25rem;
+    padding-bottom: var(--safe-bottom);
+    padding-left: max(0.25rem, var(--safe-left));
+    padding-right: max(0.25rem, var(--safe-right));
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: stretch;
+    border-top: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    contain: layout paint;
+  }
+  .m-tab {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.1875rem;
+    min-height: 44px;
+    color: var(--muted);
+    font-size: 0.625rem;
+    font-weight: 600;
+    letter-spacing: 0.005em;
+    line-height: 1.2;
+    text-decoration: none;
+    -webkit-user-select: none;
+    user-select: none;
+    transition: color var(--dur-base) var(--ease-ios);
+  }
+  .m-tab-icon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 3.25rem;
+    height: 1.875rem;
+    transition: transform 0.14s var(--ease-ios);
+  }
+  .m-tab-icon::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--gold) 15%, transparent);
+    opacity: 0;
+    transform: scale(0.55);
+    transition:
+      transform 0.38s var(--ease-spring),
+      opacity 0.2s var(--ease-ios);
+  }
+  .m-tab-icon > svg {
+    position: relative;
+  }
+  .m-tab[aria-current="page"],
+  .m-tab[data-active="true"] {
+    color: var(--nav-active);
+  }
+  .m-tab[aria-current="page"] .m-tab-icon::before,
+  .m-tab[data-active="true"] .m-tab-icon::before {
+    opacity: 1;
+    transform: scale(1);
+  }
+  .m-tab[aria-current="page"] .sf-icon,
+  .m-tab[data-active="true"] .sf-icon {
+    stroke-width: 2;
+  }
+  .m-tab[aria-current="page"] .sf-icon-tint,
+  .m-tab[data-active="true"] .sf-icon-tint {
+    fill: color-mix(in srgb, currentColor 18%, transparent);
+  }
+  .m-tab:active .m-tab-icon {
+    transform: scale(0.88);
+  }
+  .m-tab-badge {
+    position: absolute;
+    top: 0.1rem;
+    right: 0.45rem;
+    min-width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--loss);
+    box-shadow: 0 0 0 2px var(--surface);
+  }
+
+  @media (min-width: 768px) {
+    .m-tabbar,
+    .m-topbar {
+      display: none;
+    }
+  }
+
+  /* ---------- Rail & sidebar items (tablet / desktop) ---------- */
+  .nav-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-control);
+    color: var(--muted);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    letter-spacing: -0.011em;
+    text-decoration: none;
+    -webkit-user-select: none;
+    user-select: none;
+    transition:
+      color var(--dur-fast) var(--ease-ios),
+      background-color var(--dur-base) var(--ease-ios);
+  }
+  .nav-item--rail {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.25rem;
+    min-height: 3.5rem;
+    padding: 0.5rem 0.25rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+  @media (hover: hover) {
+    .nav-item:hover {
+      color: var(--ink);
+      background-color: color-mix(in srgb, var(--ink) 4.5%, transparent);
+    }
+  }
+  .nav-item:active {
+    background-color: color-mix(in srgb, var(--ink) 7%, transparent);
+  }
+  .nav-item[aria-current="page"],
+  .nav-item[data-active="true"] {
+    color: var(--nav-active);
+    background-color: color-mix(in srgb, var(--gold) 11%, transparent);
+  }
+  .nav-item[aria-current="page"] .sf-icon,
+  .nav-item[data-active="true"] .sf-icon {
+    stroke-width: 2;
+  }
+
+  /* ---------- Segmented control ---------- */
+  .segmented {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 0.75rem;
+    background: color-mix(in srgb, var(--muted) 14%, var(--canvas));
+  }
+  .segmented > * {
+    min-height: 2rem;
+    padding: 0.25rem 0.875rem;
+    border-radius: 0.6rem;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    transition:
+      background-color var(--dur-base) var(--ease-ios),
+      color var(--dur-fast) var(--ease-ios),
+      box-shadow var(--dur-base) var(--ease-ios);
+  }
+  .segmented > [aria-selected="true"],
+  .segmented > [aria-pressed="true"],
+  .segmented > [data-active="true"] {
+    background: var(--raised);
+    color: var(--ink);
+    box-shadow: var(--shadow-rest);
+  }
+
+  /* ---------- Sheets & scrim ----------
+     Phone: bottom sheet. Tablet+: centred dialog (no transform
+     centring, so entrance animations never fight positioning). */
+  .sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: var(--scrim);
+    animation: eb-fade-in var(--dur-base) var(--ease-ios) both;
+  }
+  .sheet {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 61;
+    max-height: calc(100dvh - var(--safe-top) - 1rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: max(1rem, var(--safe-bottom));
+    border-radius: 1.25rem 1.25rem 0 0;
+    border: 1px solid var(--line);
+    border-bottom: 0;
+    background: var(--overlay);
+    box-shadow: var(--shadow-overlay);
+    animation: eb-sheet-in var(--dur-slow) var(--ease-ios) both;
+  }
+  .sheet[data-closing="true"] {
+    animation: eb-sheet-out var(--dur-base) var(--ease-ios) both;
+  }
+  @media (min-width: 768px) {
+    .sheet {
+      inset: 0;
+      margin: auto;
+      width: min(32rem, calc(100vw - 3rem));
+      height: fit-content;
+      max-height: calc(100dvh - 4rem);
+      padding-bottom: 0;
+      border-radius: var(--radius-panel);
+      border-bottom: 1px solid var(--line);
+      animation: eb-pop-in var(--dur-base) var(--ease-ios) both;
+    }
+    .sheet[data-closing="true"] {
+      animation: eb-fade-out var(--dur-fast) var(--ease-ios) both;
+    }
+    .sheet-handle {
+      display: none;
+    }
+  }
+
+  /* ---------- Toasts ---------- */
+  .toast-region {
+    position: fixed;
+    inset: auto 0 calc(var(--chrome-bottom) + 0.75rem) 0;
+    z-index: 70;
+    display: grid;
+    justify-items: center;
+    gap: 0.5rem;
+    padding-inline: calc(1rem + var(--safe-left)) calc(1rem + var(--safe-right));
+    pointer-events: none;
+  }
+  .toast {
+    pointer-events: auto;
+    max-width: min(28rem, 100%);
+    padding: 0.625rem 0.875rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--overlay);
+    box-shadow: var(--shadow-lift);
+    font-size: 0.875rem;
+    font-weight: 500;
+    animation: eb-toast-in var(--dur-slow) var(--ease-spring) both;
+  }
+
+  /* ---------- Entrances (use once per screen, not per card) ---------- */
+  .page-enter {
+    animation: eb-page-in var(--dur-slow) var(--ease-ios) both;
+  }
+  .fade-in {
+    animation: eb-fade-in var(--dur-base) var(--ease-ios) both;
+  }
+
+  /* ---------- Skeleton ---------- */
+  .skeleton {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-control);
+    background: color-mix(in srgb, var(--muted) 12%, transparent);
+  }
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, var(--ink) 6%, transparent),
+      transparent
+    );
+    transform: translateX(-100%);
+    animation: eb-shimmer 1.5s var(--ease-ios) infinite;
+  }
+}
+
+/* ---------- Keyframes (transform / opacity only) ---------- */
+@keyframes eb-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes eb-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes eb-sheet-in {
+  from { transform: translate3d(0, 100%, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+@keyframes eb-sheet-out {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, 100%, 0); }
+}
+@keyframes eb-pop-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes eb-toast-in {
+  from { opacity: 0; transform: translate3d(0, 0.75rem, 0) scale(0.96); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes eb-page-in {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes eb-shimmer {
+  to { transform: translateX(100%); }
+}
+@keyframes eb-edge {
+  to { opacity: 1; }
+}
+
+/* ---------- Theme switch ----------
+   Wrap the theme change in document.startViewTransition(); this
+   makes light↔dark a short cross-fade instead of a hard flip. */
+@supports (view-transition-name: none) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0.3s;
+    animation-timing-function: var(--ease-ios);
+    mix-blend-mode: normal;
+  }
+}
+
+/* ============================================================
+   Reduced motion
+=========================================================== */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .ticker-track,
+  .skeleton::after,
+  .m-tab-icon::before {
+    animation: none !important;
+  }
+  .minato-thinking-dot {
+    animation: none;
+    opacity: 1;
+  }
+  .pressable:active,
+  .hit-44:active,
+  .panel-hover:active,
+  .m-tab:active .m-tab-icon {
+    transform: none;
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+  }
+}
+
+/* ============================================================
+   APPLE LAYER  ·  premium, continuous-corner, spring-driven
+   Scoped to `.apple` (put it on any page root, or on <body>
+   to apply everywhere). Font + gold/warm/obsidian palette are
+   untouched — this layer only changes shape, depth and motion.
+=========================================================== */
+:root {
+  /* Real spring curves (CSS linear()), tuned like UIKit's */
+  --spring: linear(0, 0.0580 3.3%, 0.1891 6.7%, 0.3464 10%, 0.5013 13.3%, 0.6387 16.7%, 0.7519 20%, 0.8401 23.3%, 0.9051 26.7%, 0.9508 30%, 0.9809 33.3%, 0.9994 36.7%, 1.0096 40%, 1.0141 43.3%, 1.0152 46.7%, 1.0141 50%, 1.0120 53.3%, 1.0096 56.7%, 1.0073 60%, 1.0053 63.3%, 1.0036 66.7%, 1.0023 70%, 1.0013 73.3%, 1.0007 76.7%, 1.0003 80%, 1);
+  --spring-bouncy: linear(0, 0.0705 3.3%, 0.2295 6.7%, 0.4176 10%, 0.5977 13.3%, 0.7503 16.7%, 0.8677 20%, 0.9505 23.3%, 1.0032 26.7%, 1.0322 30%, 1.0443 33.3%, 1.0454 36.7%, 1.0402 40%, 1.0321 43.3%, 1.0234 46.7%, 1.0156 50%, 1.0092 53.3%, 1.0044 56.7%, 1.0012 60%, 0.9992 63.3%, 0.9982 66.7%, 0.9979 70%, 0.9987 80%, 0.9997 90%, 1);
+
+  /* Continuous-corner radii aligned with Edgebook's 24px / 20px / 14px system */
+  --ap-r-xl: 24px;
+  --ap-r-lg: 20px;
+  --ap-r-md: 16px;
+  --ap-r-sm: 12px;
+
+  /* Card material (aligned with Edgebook theme tokens) */
+  --ap-card: var(--surface);
+  --ap-hairline: var(--line);
+  --ap-glass: color-mix(in srgb, var(--surface) 84%, transparent);
+  --ap-glass-edge: rgb(255 255 255 / 0.6);
+  --ap-card-shadow:
+    0 0 0 0.5px var(--ap-hairline),
+    0 1px 1px rgb(48 40 24 / 0.03),
+    0 10px 28px -14px rgb(48 40 24 / 0.12),
+    0 30px 60px -36px rgb(48 40 24 / 0.16);
+  --ap-card-shadow-hover:
+    0 0 0 0.5px var(--ap-hairline),
+    0 2px 2px rgb(48 40 24 / 0.04),
+    0 18px 40px -14px rgb(48 40 24 / 0.2),
+    0 40px 80px -40px rgb(48 40 24 / 0.22);
+}
+[data-theme="dark"] {
+  --ap-card: var(--surface);
+  --ap-hairline: var(--line);
+  --ap-glass: color-mix(in srgb, var(--surface) 82%, transparent);
+  --ap-glass-edge: rgb(255 255 255 / 0.08);
+  --ap-card-shadow:
+    0 0 0 0.5px var(--ap-hairline),
+    inset 0 1px 0 rgb(255 255 255 / 0.05),
+    0 24px 48px -28px rgb(0 0 0 / 0.75);
+  --ap-card-shadow-hover:
+    0 0 0 0.5px rgb(255 255 255 / 0.12),
+    inset 0 1px 0 rgb(255 255 255 / 0.09),
+    0 30px 60px -26px rgb(0 0 0 / 0.85);
+}
+
+/* ---------- Continuous (squircle) corners ----------
+   Only for true cards. Capsules (anything rounded-full) must stay
+   round, otherwise a squircle turns a pill into a boxy rectangle. */
+@supports (corner-shape: squircle) {
+  .apple .panel,
+  .apple .ap-tile,
+  .apple .ap-hero,
+  .apple .ap-menu,
+  .apple [class*="rounded-["]:not([class*="rounded-full"]),
+  .apple .rounded-xl,
+  .apple .rounded-2xl,
+  .apple .rounded-lg {
+    corner-shape: squircle;
+  }
+  :root {
+    --ap-r-xl: 28px;
+    --ap-r-lg: 22px;
+    --ap-r-md: 18px;
+    --ap-r-sm: 14px;
+  }
+}
+
+/* ---------- Cards: crisp Edgebook border + Apple depth ---------- */
+.apple .panel {
+  border: 1px solid var(--line);
+  border-radius: var(--ap-r-xl);
+  background: var(--ap-card);
+  box-shadow: var(--shadow-rest);
+}
+[data-theme="dark"] .apple .panel {
+  border-color: color-mix(in srgb, var(--line-strong) 72%, var(--line));
+  background:
+    radial-gradient(120% 60% at 50% 0%, rgb(255 255 255 / 0.03), transparent 60%),
+    var(--ap-card);
+  box-shadow: var(--shadow-rest), inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+/* leftover radii from the old design → continuous Apple radii */
+.apple [class*="rounded-[10px]"],
+.apple [class*="rounded-[12px]"],
+.apple .rounded-xl { border-radius: var(--ap-r-sm); }
+.apple [class*="rounded-[14px]"] { border-radius: 20px; }
+.apple [class*="rounded-[20px]"] { border-radius: var(--ap-r-md); }
+
+/* hairlines melt into the surface instead of boxing it */
+.apple .border-line,
+.apple [class*="border-line"] {
+  border-color: var(--ap-hairline);
+}
+.apple .divide-line-soft > :not(:last-child),
+.apple [class*="divide-line"] > :not(:last-child) {
+  border-color: var(--ap-hairline);
+}
+.apple .border-dashed { border-color: var(--ap-hairline); }
+
+/* labels: calm sentence-case, no shouting */
+.apple .uppercase {
+  text-transform: none;
+  letter-spacing: -0.003em;
+}
+
+/* ---------- Motion: every control answers the pointer with a spring ----------
+   Uses the individual `scale` / `translate` properties, so it never fights
+   the transform that Framer Motion writes inline. */
+.apple :is(button, [role="button"], [role="tab"], [role="option"], a[href], .ap-hover) {
+  transition:
+    scale 0.6s var(--spring),
+    translate 0.6s var(--spring),
+    background-color 0.35s var(--ease-ios),
+    border-color 0.35s var(--ease-ios),
+    color 0.25s var(--ease-ios),
+    box-shadow 0.45s var(--ease-ios),
+    opacity 0.3s var(--ease-ios);
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  .apple :is(button, [role="tab"], a[href], .ap-hover):not(:disabled):hover {
+    scale: 1.04;
+  }
+  .apple :is(button, [role="option"], a[href])[class*="w-full"]:not(:disabled):hover {
+    scale: 1.012;
+  }
+}
+.apple :is(button, [role="tab"], [role="option"], a[href], .ap-hover):not(:disabled):active {
+  scale: 0.95;
+  transition-duration: 0.12s, 0.12s, 0.2s, 0.2s, 0.2s, 0.2s, 0.2s;
+}
+.apple :is(button, [role="tab"]):disabled { opacity: 0.45; }
+
+/* Focus: soft glow ring instead of a hard outline */
+.apple :focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 38%, transparent);
+}
+
+/* ---------- Tiles (metrics, insights) ---------- */
+.apple .ap-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.9rem;
+  min-width: 0;
+  padding: 1.15rem 1.25rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: var(--ap-r-lg);
+  background: var(--ap-card);
+  box-shadow: var(--shadow-rest);
+  text-align: left;
+  transition:
+    translate 0.55s var(--spring),
+    scale 0.55s var(--spring),
+    border-color 0.25s var(--ease-ios),
+    box-shadow 0.4s var(--ease-ios);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ap-tile:hover {
+    translate: 0 -3px;
+    scale: 1.01;
+    border-color: var(--gold-strong);
+    box-shadow: var(--shadow-lift);
+  }
+  [data-theme="dark"] .ap-tile:hover {
+    border-color: var(--gold);
+  }
+}
+.ap-tile:active { scale: 0.975; transition-duration: 0.12s; }
+.ap-tile-label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: -0.003em;
+  color: var(--muted);
+}
+.ap-tile-value {
+  font-family: var(--font-sans);
+  font-size: clamp(1.5rem, 1.15rem + 1vw, 1.95rem);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.ap-tile-sub {
+  font-size: 0.75rem;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.ap-tile[data-tone="profit"] .ap-tile-value { color: var(--profit); }
+.ap-tile[data-tone="loss"] .ap-tile-value { color: var(--loss); }
+
+/* ---------- Page title ---------- */
+.ap-eyebrow {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: -0.003em;
+  color: var(--faint);
+}
+.ap-title {
+  font-size: clamp(2.25rem, 1.7rem + 2.4vw, 3.25rem);
+  font-weight: 700;
+  letter-spacing: -0.038em;
+  line-height: 1.02;
+  color: var(--ink);
+}
+
+/* ---------- Hero ---------- */
+.ap-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--ap-r-xl);
+  background:
+    radial-gradient(90% 70% at 0% 0%, color-mix(in srgb, var(--tone, var(--gold)) 10%, transparent), transparent 62%),
+    var(--ap-card);
+  box-shadow: var(--ap-card-shadow);
+}
+[data-theme="dark"] .ap-hero {
+  background:
+    radial-gradient(90% 70% at 0% 0%, color-mix(in srgb, var(--tone, var(--gold)) 14%, transparent), transparent 62%),
+    var(--ap-card);
+}
+.ap-hero-num {
+  font-family: var(--font-sans);
+  font-size: clamp(2.9rem, 1.9rem + 4.4vw, 5rem);
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  line-height: 0.98;
+  font-variant-numeric: tabular-nums;
+  font-optical-sizing: auto;
+}
+.ap-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 2rem;
+  padding: 0 0.85rem;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--muted);
+}
+.ap-delta[data-tone="profit"] { background: color-mix(in srgb, var(--profit) 14%, transparent); color: var(--profit); }
+.ap-delta[data-tone="loss"] { background: color-mix(in srgb, var(--loss) 14%, transparent); color: var(--loss); }
+
+/* ---------- Glass capsules (dock, filters, search, menus) ---------- */
+.ap-glass {
+  background: var(--ap-glass);
+  -webkit-backdrop-filter: saturate(1.8) blur(24px);
+  backdrop-filter: saturate(1.8) blur(24px);
+  box-shadow:
+    0 0 0 0.5px var(--ap-hairline),
+    inset 0 1px 0 var(--ap-glass-edge),
+    0 8px 30px -12px rgb(0 0 0 / 0.16);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ap-glass { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* Floating tab dock */
+.ap-dock {
+  position: sticky;
+  top: calc(var(--topbar-h) + 0.75rem);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  padding: 4px;
+  overflow-x: auto;
+  border-radius: 999px;
+}
+.ap-dock button {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  height: 2.375rem;
+  padding: 0 1rem;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+@media (max-width: 639px) {
+  .ap-dock {
+    padding: 3px;
+  }
+  .ap-dock button {
+    height: 2.5rem;
+    padding: 0 0.65rem;
+    font-size: 0.78125rem;
+  }
+}
+
+/* ---------- Pill search ---------- */
+.ap-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.75rem;
+  width: 100%;
+  padding: 0 0.5rem 0 1rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  box-shadow: inset 0 0 0 0.5px transparent;
+  transition:
+    width 0.7s var(--spring),
+    background-color 0.35s var(--ease-ios),
+    box-shadow 0.45s var(--ease-ios);
+}
+@media (min-width: 640px) {
+  .ap-search { width: 13.5rem; }
+  .ap-search:focus-within { width: 21rem; }
+}
+.ap-search:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.ap-search:focus-within {
+  background: var(--ap-card);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--gold) 38%, transparent),
+    0 12px 32px -14px rgb(0 0 0 / 0.28);
+}
+.apple .ap-search :focus-visible { box-shadow: none; }
+.ap-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  font-size: 0.9375rem;
+  letter-spacing: -0.011em;
+  color: var(--ink);
+}
+.ap-search input::placeholder { color: var(--faint); }
+.ap-search input:focus,
+.ap-search input:focus-visible { outline: none; box-shadow: none; }
+.ap-kbd {
+  display: none;
+  align-items: center;
+  height: 1.5rem;
+  padding: 0 0.55rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--faint);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+@media (hover: hover) and (min-width: 640px) {
+  .ap-kbd { display: inline-flex; }
+  .ap-search:focus-within .ap-kbd { display: none; }
+}
+
+/* Menus / popovers */
+.ap-menu {
+  border-radius: var(--ap-r-lg);
+  background: color-mix(in srgb, var(--overlay) 90%, transparent);
+  -webkit-backdrop-filter: saturate(1.8) blur(28px);
+  backdrop-filter: saturate(1.8) blur(28px);
+  box-shadow:
+    0 0 0 0.5px var(--ap-hairline),
+    inset 0 1px 0 var(--ap-glass-edge),
+    0 28px 70px -20px rgb(0 0 0 / 0.38);
+}
+.ap-menu-group {
+  padding: 0.6rem 0.9rem 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--faint);
+}
+.ap-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  height: 2.5rem;
+  padding: 0 0.9rem;
+  border-radius: 999px;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.011em;
+  text-align: left;
+  color: var(--ink);
+}
+.ap-menu-item[data-active="true"] {
+  background: color-mix(in srgb, var(--gold) 16%, transparent);
+  color: var(--ink);
+}
+.ap-menu-item .ap-menu-hint { margin-left: auto; font-size: 0.75rem; color: var(--faint); }
+
+/* ---------- Pill buttons ---------- */
+.ap-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  height: 2.75rem;
+  padding: 0 1.35rem;
+  border-radius: 999px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.011em;
+  white-space: nowrap;
+}
+.ap-btn[data-variant="gold"] {
+  background: var(--gold-strong);
+  color: var(--on-gold);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    0 10px 24px -10px color-mix(in srgb, var(--gold-strong) 80%, transparent);
+}
+.ap-btn[data-variant="gold"]:hover { background: var(--gold-strong-hover); }
+.ap-btn[data-variant="glass"] {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.ap-btn[data-variant="glass"]:hover {
+  background: var(--raised);
+  border-color: color-mix(in srgb, var(--gold) 45%, var(--line-strong));
+}
+.ap-btn[data-size="sm"] { height: 2.25rem; padding: 0 1rem; font-size: 0.8125rem; }
+
+/* ---------- Segmented capsule ---------- */
+.ap-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.ap-seg button {
+  position: relative;
+  isolation: isolate;
+  height: 2.375rem;
+  min-width: 2.75rem;
+  padding: 0 0.95rem;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--muted);
+}
+.ap-seg button[aria-checked="true"] { color: var(--on-gold); }
+.ap-thumb {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 999px;
+  background: var(--gold-strong);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.32),
+    0 6px 18px -6px color-mix(in srgb, var(--gold-strong) 70%, transparent);
+}
+
+/* Ring (win-rate tile) */
+.ap-ring-track { stroke: color-mix(in srgb, var(--ink) 9%, transparent); }
+
+/* One orchestrated entrance for the whole page */
+@keyframes ap-rise {
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+.ap-rise { animation: ap-rise 0.8s var(--ease-ios) backwards; }
+.ap-rise-2 { animation-delay: 0.06s; }
+.ap-rise-3 { animation-delay: 0.12s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .apple :is(button, [role="tab"], a[href], .ap-hover, .ap-tile):hover,
+  .apple :is(button, [role="tab"], a[href], .ap-hover, .ap-tile):active { scale: none; translate: none; }
+  .ap-rise { animation: none; }
+}
+
+/* Large tiles that happen to be <button>s keep a gentler lift than small pills */
+@media (hover: hover) and (pointer: fine) {
+  .apple .ap-tile.ap-tile:not(:disabled):hover { scale: 1.01; translate: 0 -3px; }
+}
+.apple .ap-tile.ap-tile:not(:disabled):active { scale: 0.975; }
+
+
+/* ============================================================
+   REFINEMENTS v2 — text-to-box ratio, alignment, hover polish
+=========================================================== */
+/* Tiles: consistent compact baseline */
+.ap-tile { min-height: 7.25rem; }
+.ap-tile-sub { min-height: 1rem; }
+
+/* Dock + segmented: highlight, never scale (they sit in clipping containers) */
+.apple .ap-dock button:not(:disabled):hover,
+.apple .ap-seg button:not(:disabled):hover { scale: 1; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.apple .ap-dock button:not(:disabled):active,
+.apple .ap-seg button:not(:disabled):active { scale: 0.96; }
+.apple .panel > div[class*="border-b"][class*="py-3"],
+.apple .panel > div[class*="border-b"][class*="py-4"] { padding-block: 1.15rem; border-bottom-color: transparent; }
+@media (min-width: 640px) {
+  .apple .panel[class*="p-5"], .apple .panel[class*="p-4"] { padding: 1.75rem; }
+  .apple .panel [class*="px-5"] { padding-inline: 1.75rem; }
+}
+
+/* Hero delta row */
+.ap-hero-num { font-size: clamp(2.75rem, 1.8rem + 4vw, 4.5rem); }
+
+/* Layering: header (search menu) > dock > filter bar (menus) > content */
+.apple header { position: relative; z-index: 50; }
+.ap-dock { z-index: 40; }
+
+/* ------------------------------------------------------------------ */
+/*  Apple-style golden slider (What-If rules)                          */
+/* ------------------------------------------------------------------ */
+.gold-slider-track {
+  background: color-mix(in srgb, var(--gold-strong) 20%, var(--line));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gold-strong) 28%, transparent);
+}
+.gold-slider-fill {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--gold-strong) 72%, #fff),
+    var(--gold-strong)
+  );
+}
+.gold-slider-thumb {
+  background: #fff;
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.18),
+    0 4px 10px -2px rgba(0, 0, 0, 0.26);
+  transition: box-shadow 200ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.gold-slider-thumb[data-dragging="true"] {
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.06),
+    0 2px 4px rgba(0, 0, 0, 0.2),
+    0 8px 18px -4px rgba(0, 0, 0, 0.32),
+    0 0 0 7px color-mix(in srgb, var(--gold-strong) 24%, transparent);
+}
+
+/* =====================================================================
+   Edgebook Apple-Inspired Design Tokens (reusable across screens)
+   - Hierarchy via typography, weight (400/500/600), and opacity (92/55/35%)
+   - Layered surfaces with 6-8% hairlines instead of hard box borders
+   - Restrained gold accent for selection, focus rings, and primary CTAs
+   ===================================================================== */
+:root {
+  --eb-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  --eb-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+
+  /* Surfaces (light theme parity) */
+  --eb-bg-canvas: var(--canvas, #f7f7f9);
+  --eb-bg-panel: rgba(255, 255, 255, 0.88);
+  --eb-bg-elevated: rgba(255, 255, 255, 0.96);
+  --eb-bg-fill: rgba(11, 11, 14, 0.045);
+  --eb-bg-fill-hover: rgba(11, 11, 14, 0.075);
+  --eb-bg-bar: rgba(247, 247, 249, 0.82);
+
+  /* Text hierarchy: ~92% / ~55% / ~35% */
+  --eb-text-primary: rgba(11, 11, 14, 0.92);
+  --eb-text-secondary: rgba(11, 11, 14, 0.56);
+  --eb-text-tertiary: rgba(11, 11, 14, 0.36);
+
+  /* Hairlines (6-8% opacity) */
+  --eb-hairline: rgba(11, 11, 14, 0.07);
+  --eb-hairline-strong: rgba(11, 11, 14, 0.11);
+
+  /* Radii */
+  --eb-radius-panel: 18px;
+  --eb-radius-control: 12px;
+  --eb-radius-row: 10px;
+  --eb-radius-pill: 9999px;
+
+  /* Strict 4/8px spacing tokens */
+  --eb-space-1: 4px;
+  --eb-space-2: 8px;
+  --eb-space-3: 12px;
+  --eb-space-4: 16px;
+  --eb-space-6: 24px;
+  --eb-space-8: 32px;
+
+  /* Gold accent — restrained */
+  --eb-accent: var(--gold-strong, #c59b45);
+  --eb-accent-bright: var(--gold, #d8b36a);
+  --eb-accent-text: #9d7624;
+  --eb-accent-tint: rgba(197, 155, 69, 0.12);
+  --eb-accent-tint-hover: rgba(197, 155, 69, 0.17);
+  --eb-accent-band: rgba(197, 155, 69, 0.10);
+  --eb-accent-glow: rgba(197, 155, 69, 0.28);
+  --eb-on-accent: #14110b;
+
+  /* Motion */
+  --eb-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --eb-duration-fast: 160ms;
+  --eb-duration-base: 200ms;
+
+  /* Popover elevation */
+  --eb-shadow-popover:
+    0 20px 44px -12px rgba(0, 0, 0, 0.18),
+    0 4px 14px -4px rgba(0, 0, 0, 0.08),
+    0 0 0 1px rgba(11, 11, 14, 0.07);
+}
+
+[data-theme="dark"] {
+  --eb-bg-canvas: #0b0b0e;
+  --eb-bg-panel: #121216;
+  --eb-bg-elevated: #1a1a20;
+  --eb-bg-fill: rgba(255, 255, 255, 0.05);
+  --eb-bg-fill-hover: rgba(255, 255, 255, 0.08);
+  --eb-bg-bar: rgba(11, 11, 14, 0.78);
+
+  --eb-text-primary: rgba(255, 255, 255, 0.92);
+  --eb-text-secondary: rgba(255, 255, 255, 0.55);
+  --eb-text-tertiary: rgba(255, 255, 255, 0.35);
+
+  --eb-hairline: rgba(255, 255, 255, 0.07);
+  --eb-hairline-strong: rgba(255, 255, 255, 0.11);
+
+  --eb-accent: #d8b36a;
+  --eb-accent-bright: #e3c27e;
+  --eb-accent-text: #d8b36a;
+  --eb-accent-tint: rgba(216, 179, 106, 0.115);
+  --eb-accent-tint-hover: rgba(216, 179, 106, 0.16);
+  --eb-accent-band: rgba(216, 179, 106, 0.11);
+  --eb-accent-glow: rgba(216, 179, 106, 0.24);
+  --eb-on-accent: #12100b;
+
+  --eb-shadow-popover:
+    0 24px 56px -12px rgba(0, 0, 0, 0.72),
+    0 8px 20px -6px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.eb-screen {
+  font-family: var(--eb-font-sans);
+  color: var(--eb-text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+.eb-title-display {
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  color: var(--eb-text-primary);
+}
+
+/* Visible gold focus ring (2px, offset 2px) */
+.eb-focus-ring:focus-visible,
+.eb-focus-within-ring:focus-within {
+  outline: 2px solid var(--eb-accent);
+  outline-offset: 2px;
+}
+
+/* Subtle press + smooth Apple ease-out */
+.eb-interactive {
+  transition:
+    background-color var(--eb-duration-base) var(--eb-ease-out),
+    color var(--eb-duration-base) var(--eb-ease-out),
+    border-color var(--eb-duration-base) var(--eb-ease-out),
+    box-shadow var(--eb-duration-base) var(--eb-ease-out),
+    transform var(--eb-duration-fast) var(--eb-ease-out),
+    opacity var(--eb-duration-base) var(--eb-ease-out);
+}
+.eb-interactive:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.98);
+}
+
+/* Thin auto-hiding scrollbar + soft edge fade mask */
+.eb-scroll-mask {
+  --eb-mask-top: 0px;
+  --eb-mask-bottom: 0px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--eb-mask-top),
+    #000 calc(100% - var(--eb-mask-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--eb-mask-top),
+    #000 calc(100% - var(--eb-mask-bottom)),
+    transparent 100%
+  );
+}
+.eb-scroll-mask[data-fade-top="true"] { --eb-mask-top: 22px; }
+.eb-scroll-mask[data-fade-bottom="true"] { --eb-mask-bottom: 26px; }
+.eb-scroll-mask:hover,
+.eb-scroll-mask:focus-within {
+  scrollbar-color: var(--eb-hairline-strong) transparent;
+}
+.eb-scroll-mask::-webkit-scrollbar {
+  width: 5px;
+}
+.eb-scroll-mask::-webkit-scrollbar-track {
+  background: transparent;
+}
+.eb-scroll-mask::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 9999px;
+}
+.eb-scroll-mask:hover::-webkit-scrollbar-thumb,
+.eb-scroll-mask:focus-within::-webkit-scrollbar-thumb {
+  background: var(--eb-hairline-strong);
+}
+
+@keyframes eb-check-in {
+  from { opacity: 0; transform: scale(0.75); }
+  to { opacity: 1; transform: scale(1); }
+}
+.eb-check-in {
+  animation: eb-check-in 180ms var(--eb-ease-out) both;
+}
+
+@keyframes eb-popover-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.eb-popover-in {
+  animation: eb-popover-in 180ms var(--eb-ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eb-interactive,
+  .eb-check-in,
+  .eb-popover-in {
+    transition: none !important;
+    animation: none !important;
+  }
+  .eb-interactive:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: none !important;
+  }
+}
+
+/* ============================================================
+   Global Phone Polish (portrait <= 767px & landscape phone <= 500px height)
+   Desktop (>= 768px && height > 500px) is completely untouched.
+============================================================ */
+@media (max-width: 767.98px), (max-height: 500px) and (max-width: 960px) and (orientation: landscape) {
+  html,
+  body {
+    min-height: 100dvh;
+    overflow-x: clip;
+  }
+
+  /* Guarantee >= 14px readable body text on phones */
+  body {
+    font-size: max(14px, 0.875rem);
+  }
+
+  /* Prevent any card, table, or flex child from forcing horizontal page scroll */
+  .app-main,
+  .app-main > *,
+  .panel {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  /* Responsive tables on phones: clean horizontal containment */
+  .app-main table {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* 44px minimum touch target for primary controls on phones */
+  .app-main .ap-btn,
+  .app-main .ap-seg button,
+  .app-main .segmented > *,
+  .app-main [role="tab"] {
+    min-height: 44px;
+  }
+}
+
+/* Landscape phone: reclaim vertical chrome & safe-area padding */
+@media (max-height: 500px) and (max-width: 960px) and (orientation: landscape) {
+  .app-main {
+    padding-top: 0.75rem;
+    padding-right: calc(0.875rem + var(--safe-right));
+    padding-left: calc(0.875rem + var(--safe-left));
+    padding-bottom: calc(var(--tabbar-h) + 1rem);
+  }
+}
+
+/* ============================================================
+   Order Flow & Analytics Reference Card System
+   - Hover = "selected": crisp gold border, 3px lift, 1.01 scale,
+     soft shadow. 180ms smooth in/out, zero layout shift.
+   - No cursor glow, no background/text color shift, no sibling dimming.
+   - Same effect on keyboard focus (:focus-visible) and tap (:active).
+   - Respects prefers-reduced-motion.
+=========================================================== */
+.of-card {
+  position: relative;
+  isolation: isolate;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #ffffff 0%, #fcfaf6 100%);
+  border: 1px solid rgba(38, 34, 26, 0.085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 20px -12px rgba(48, 40, 24, 0.12);
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
+}
+
+[data-theme="dark"] .of-card {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.032) 0%, rgba(255, 255, 255, 0.008) 100%),
+    #131317;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 10px 28px -16px rgba(0, 0, 0, 0.65);
+}
+
+.of-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.of-card-icon {
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .of-card:hover {
+    transform: translate3d(0, -3px, 0) scale(1.01);
+    border-color: var(--gold-strong);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.92),
+      0 18px 38px -16px rgba(48, 40, 24, 0.20),
+      0 0 0 1px color-mix(in srgb, var(--gold-strong) 24%, transparent);
+  }
+  [data-theme="dark"] .of-card:hover {
+    border-color: var(--gold);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 22px 48px -18px rgba(0, 0, 0, 0.82),
+      0 0 0 1px color-mix(in srgb, var(--gold) 26%, transparent);
+  }
+}
+
+.of-card:focus-visible,
+.of-card[data-selected="true"] {
+  outline: none;
+  transform: translate3d(0, -3px, 0) scale(1.01);
+  border-color: var(--gold-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 18px 38px -16px rgba(48, 40, 24, 0.20),
+    0 0 0 1px color-mix(in srgb, var(--gold-strong) 24%, transparent);
+}
+
+[data-theme="dark"] .of-card:focus-visible,
+[data-theme="dark"] .of-card[data-selected="true"] {
+  border-color: var(--gold);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 22px 48px -18px rgba(0, 0, 0, 0.82),
+    0 0 0 1px color-mix(in srgb, var(--gold) 26%, transparent);
+}
+
+@media (hover: none) {
+  .of-card:active {
+    transform: translate3d(0, -3px, 0) scale(1.01);
+    border-color: var(--gold-strong);
+  }
+  [data-theme="dark"] .of-card:active {
+    border-color: var(--gold);
+  }
+}
+
+/* Sub-tiles inside Order Flow & Mindset cards — no color shift, no sibling dim */
+.of-tile {
+  position: relative;
+  border-radius: 15px;
+  background: rgba(38, 34, 26, 0.028);
+  border: 1px solid rgba(38, 34, 26, 0.075);
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
+}
+
+[data-theme="dark"] .of-tile {
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .of-tile:hover {
+    transform: translate3d(0, -3px, 0) scale(1.01);
+    border-color: var(--gold-strong);
+    box-shadow: 0 12px 26px -14px rgba(48, 40, 24, 0.18);
+  }
+  [data-theme="dark"] .of-tile:hover {
+    border-color: var(--gold);
+    box-shadow: 0 14px 32px -14px rgba(0, 0, 0, 0.72);
+  }
+}
+
+.of-tile:focus-visible,
+.of-tile:active,
+.of-tile[data-selected="true"] {
+  outline: none;
+  transform: translate3d(0, -3px, 0) scale(1.01);
+  border-color: var(--gold-strong);
+  box-shadow: 0 12px 26px -14px rgba(48, 40, 24, 0.18);
+}
+
+[data-theme="dark"] .of-tile:focus-visible,
+[data-theme="dark"] .of-tile:active,
+[data-theme="dark"] .of-tile[data-selected="true"] {
+  border-color: var(--gold);
+  box-shadow: 0 14px 32px -14px rgba(0, 0, 0, 0.72);
+}
+
+/* Override .apple global button scale on .of-tile so it strictly stays 1.01 */
+.apple .of-tile:not(:disabled):hover,
+.apple .of-tile:not(:disabled):focus-visible,
+.apple .of-tile:not(:disabled):active {
+  scale: 1;
+}
+
+/* Unify every Analytics panel & ap-tile card hover to the exact same "selected" spec */
+.apple .panel {
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .apple .panel:hover {
+    transform: translate3d(0, -3px, 0) scale(1.01);
+    border-color: var(--gold-strong);
+    box-shadow: 0 18px 38px -16px rgba(48, 40, 24, 0.20);
+  }
+  [data-theme="dark"] .apple .panel:hover {
+    border-color: var(--gold);
+    box-shadow: 0 22px 48px -18px rgba(0, 0, 0, 0.82);
+  }
+}
+.apple .panel:focus-visible {
+  outline: none;
+  transform: translate3d(0, -3px, 0) scale(1.01);
+  border-color: var(--gold-strong);
+}
+[data-theme="dark"] .apple .panel:focus-visible {
+  border-color: var(--gold);
+}
+
+/* Glass popover for click/tap (i) info buttons only */
+.of-popover {
+  background: rgba(255, 254, 250, 0.95);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(38, 34, 26, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 18px 42px -12px rgba(48, 38, 18, 0.22),
+    0 4px 12px -4px rgba(48, 38, 18, 0.09);
+}
+
+[data-theme="dark"] .of-popover {
+  background: rgba(18, 19, 24, 0.94);
+  border: 1px solid rgba(216, 179, 106, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 22px 54px -14px rgba(0, 0, 0, 0.82),
+    0 4px 16px -4px rgba(0, 0, 0, 0.5);
+}
+
+/* Table rows (Execution ledger): thin gold border only on hover, no background spotlight */
+.of-row {
+  border: 1px solid transparent;
+  transition: border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .of-row:hover {
+    border-color: var(--gold-strong);
+  }
+  [data-theme="dark"] .of-row:hover {
+    border-color: var(--gold);
+  }
+}
+.of-row:focus-visible {
+  outline: none;
+  border-color: var(--gold-strong);
+}
+[data-theme="dark"] .of-row:focus-visible {
+  border-color: var(--gold);
+}
+
+/* Discipline 5-second-read static panels & border-only hover rows
+   - Outer panel never highlights or lifts on hover
+   - Individual rows highlight ONLY their own gold border, zero glow/scale/popups */
+.disc-panel {
+  position: relative;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #ffffff 0%, #fcfaf6 100%);
+  border: 1px solid rgba(38, 34, 26, 0.085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 20px -12px rgba(48, 40, 24, 0.10);
+}
+[data-theme="dark"] .disc-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.028) 0%, rgba(255, 255, 255, 0.006) 100%),
+    #131317;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 10px 28px -16px rgba(0, 0, 0, 0.55);
+}
+
+.disc-row {
+  border-radius: 13px;
+  border: 1px solid transparent;
+  transition: border-color 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .disc-row:hover {
+    border-color: var(--gold-strong);
+  }
+  [data-theme="dark"] .disc-row:hover {
+    border-color: var(--gold);
+  }
+}
+.disc-row:focus-visible,
+.disc-row[data-expanded="true"] {
+  outline: none;
+  border-color: var(--gold-strong);
+}
+[data-theme="dark"] .disc-row:focus-visible,
+[data-theme="dark"] .disc-row[data-expanded="true"] {
+  border-color: var(--gold);
+}
+/* Never let .apple button scale jump a full-width Discipline row or Insights-style rule tile */
+.apple .disc-row:not(:disabled):hover,
+.apple .disc-row:not(:disabled):focus-visible,
+.apple .disc-row:not(:disabled):active,
+.apple .disc-tile:not(:disabled):hover,
+.apple .disc-tile:not(:disabled):focus-visible,
+.apple .disc-tile:not(:disabled):active {
+  scale: 1;
+}
+
+/* Genuine small-caps labels on Insights-style Discipline tiles (overrides .apple .uppercase) */
+.apple .disc-caps,
+.disc-caps {
+  text-transform: uppercase !important;
+  letter-spacing: 0.07em !important;
+}
+
+/* Discipline hover-reveal cards, pills & rows
+   - Crisp gold border + 3px lift + 1.01 scale in 180ms smooth in/out
+   - Zero floating popup, zero glow, zero color tint, zero layout shift
+   - Details fade/slide in 60ms later and reverse smoothly on leave
+   - Works on :hover (fine pointer), :focus-visible (keyboard), and [data-open="true"] (touch tap) */
+.disc-reveal {
+  position: relative;
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
+}
+.apple .disc-reveal:not(:disabled):hover,
+.apple .disc-reveal:not(:disabled):focus-visible,
+.apple .disc-reveal:not(:disabled):active {
+  scale: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .disc-reveal:hover {
+    transform: translate3d(0, -3px, 0) scale(1.01);
+    border-color: var(--gold-strong);
+    box-shadow: var(--card-shadow-hover);
+  }
+  [data-theme="dark"] .disc-reveal:hover {
+    border-color: var(--gold);
+  }
+}
+.disc-reveal:focus-visible,
+.disc-reveal[data-open="true"] {
+  outline: none;
+  transform: translate3d(0, -3px, 0) scale(1.01);
+  border-color: var(--gold-strong);
+  box-shadow: var(--card-shadow-hover);
+}
+[data-theme="dark"] .disc-reveal:focus-visible,
+[data-theme="dark"] .disc-reveal[data-open="true"] {
+  border-color: var(--gold);
+}
+
+/* Reserved-space detail block inside fixed-height rule & month tiles */
+.disc-reveal-body {
+  opacity: 0;
+  transform: translate3d(0, 3px, 0);
+  pointer-events: none;
+  transition:
+    opacity 150ms cubic-bezier(0.2, 0.8, 0.2, 1) 0ms,
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1) 0ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .disc-reveal:hover .disc-reveal-body {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    transition-delay: 60ms;
+  }
+}
+.disc-reveal:focus-visible .disc-reveal-body,
+.disc-reveal[data-open="true"] .disc-reveal-body {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition-delay: 60ms;
+}
+
+/* Same-line inline detail slide-in for "Always followed" pills & "What works/hurts" rows */
+.disc-inline-reveal {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-columns 180ms cubic-bezier(0.2, 0.8, 0.2, 1) 0ms,
+    opacity 150ms cubic-bezier(0.2, 0.8, 0.2, 1) 0ms;
+}
+.disc-inline-reveal > span {
+  overflow: hidden;
+  white-space: nowrap;
+  min-width: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .disc-reveal:hover .disc-inline-reveal {
+    grid-template-columns: 1fr;
+    opacity: 1;
+    transition-delay: 60ms;
+  }
+}
+.disc-reveal:focus-visible .disc-inline-reveal,
+.disc-reveal[data-open="true"] .disc-inline-reveal {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  transition-delay: 60ms;
+}
+
+/* Full-year calendar day box hover pop */
+.disc-cal-cell {
+  transition:
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.apple .disc-cal-cell:not(:disabled):hover,
+.apple .disc-cal-cell:not(:disabled):focus-visible,
+.apple .disc-cal-cell:not(:disabled):active {
+  scale: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .disc-cal-cell:not(:disabled):hover {
+    transform: scale(1.22);
+    border-color: var(--gold-strong);
+    z-index: 10;
+  }
+  [data-theme="dark"] .disc-cal-cell:not(:disabled):hover {
+    border-color: var(--gold);
+  }
+}
+.disc-cal-cell:not(:disabled):focus-visible {
+  outline: none;
+  transform: scale(1.22);
+  border-color: var(--gold-strong);
+  z-index: 10;
+}
+[data-theme="dark"] .disc-cal-cell:not(:disabled):focus-visible {
+  border-color: var(--gold);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .of-card,
+  .of-card-icon,
+  .of-tile,
+  .of-row,
+  .disc-row,
+  .disc-reveal,
+  .disc-reveal-body,
+  .disc-inline-reveal,
+  .disc-cal-cell,
+  .apple .panel {
+    transition: none !important;
+  }
+  .of-card:hover,
+  .of-card:focus-visible,
+  .of-card:active,
+  .of-card[data-selected="true"],
+  .of-tile:hover,
+  .of-tile:focus-visible,
+  .of-tile:active,
+  .of-tile[data-selected="true"],
+  .disc-reveal:hover,
+  .disc-reveal:focus-visible,
+  .disc-reveal[data-open="true"],
+  .disc-reveal-body,
+  .disc-cal-cell:hover,
+  .disc-cal-cell:focus-visible,
+  .apple .panel:hover,
+  .apple .panel:focus-visible {
+    transform: none !important;
+  }
+}
+

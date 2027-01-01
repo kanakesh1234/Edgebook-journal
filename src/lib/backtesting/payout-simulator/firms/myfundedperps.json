@@ -1,0 +1,48 @@
+{
+  "firmId": "myfundedperps",
+  "firmName": "MyFundedPerps",
+  "markets": [
+    "perps"
+  ],
+  "accountTypes": [
+    "Elite",
+    "Select"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://bestprops.com/payouts/my-funded-perps-payouts/",
+    "https://tradeart.app/en/prop-firms/my-funded-perps"
+  ],
+  "rules": {
+    "minTradingDays": "0",
+    "winningDays": "None",
+    "buffer": "None",
+    "consistency": "None",
+    "minAmount": "$50 gross ($40 net at 80% / $45 at 90%; updated Dec 11, 2026); $0.01 store credit",
+    "maxAmount": "No per-request cap; $100,000 lifetime payout cap per user across all plans",
+    "profitSplit": "80/20 (90/10 with add-on)",
+    "payoutWindow": "Select: 1 request per NY calendar day; Elite: On-demand",
+    "processingTime": "unverified",
+    "drawdownAfterPayout": "Static loss floor stays at starting balance - max loss % even after withdrawals",
+    "denialReasons": [
+      "7-day funded inactivity breach",
+      "News restriction window violation",
+      "Reached $100,000 lifetime cap"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise (Simulated)",
+      "Store Credit (Simulated)"
+    ]
+  },
+  "notes": "Updated Dec 11, 2026 when minimum dropped from $100/1% to $50 gross.",
+  "unverifiedFields": [
+    "processingTime"
+  ]
+}

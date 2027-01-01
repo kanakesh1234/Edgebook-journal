@@ -1,0 +1,129 @@
+/* Compact layout mode strictly scoped to `/embed/plan-trade` (~360–400px floating sheet).
+   Shares 100% of design tokens (colors, typography, radii, chips, buttons, inputs) with Journal Plan & Record;
+   only adjusts layout spacing, numeric hero width scaling, scroll fade masks, and focus/reduced-motion behavior. */
+
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+
+.eb-embed-flow {
+  --shadow-rest: 0 1px 2px rgb(0 0 0 / 0.04), inset 0 1px 0 rgb(255 255 255 / 0.04);
+  --shadow-lift: 0 10px 26px -12px rgb(0 0 0 / 0.22);
+}
+
+/* Visible keyboard focus ring in champagne gold across all interactive elements */
+.eb-embed-flow button:focus-visible,
+.eb-embed-flow input:focus-visible,
+.eb-embed-flow textarea:focus-visible,
+.eb-embed-flow select:focus-visible,
+.eb-embed-flow a:focus-visible {
+  outline: 2px solid var(--gold) !important;
+  outline-offset: 2px;
+}
+
+/* Compact heading cadence for 360–400px sheet width (same font family, weight, and tracking as Journal) */
+.eb-embed-flow h2 {
+  font-size: 20px !important;
+  line-height: 1.18 !important;
+}
+
+.eb-embed-flow h2 + p {
+  margin-top: 3px !important;
+  font-size: 13px !important;
+  line-height: 1.38 !important;
+}
+
+/* Compact vertical stack spacing only (preserves Journal radii, colors, chip & button tokens) */
+.eb-embed-flow [class*="pt-7"] {
+  padding-top: 14px !important;
+}
+
+.eb-embed-flow [class*="pt-6"] {
+  padding-top: 12px !important;
+}
+
+.eb-embed-flow [class*="space-y-8"] > :not(:first-child) {
+  margin-top: 14px !important;
+}
+
+.eb-embed-flow [class*="space-y-6"] > :not(:first-child) {
+  margin-top: 12px !important;
+}
+
+.eb-embed-flow [class*="space-y-5"] > :not(:first-child) {
+  margin-top: 10px !important;
+}
+
+/* Compact textarea min-height for 360–400px sheet (keeps exact Journal border-radius & font tokens) */
+.eb-embed-flow textarea[id^="flow-"] {
+  min-height: 68px !important;
+}
+
+/* Scale oversized hero numerals to fit cleanly inside 360–400px width */
+.eb-embed-flow #flow-pnl {
+  font-size: 30px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.eb-embed-flow #flow-qty {
+  font-size: 20px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.eb-embed-flow [id^="flow-entry"],
+.eb-embed-flow [id^="flow-exit"],
+.eb-embed-flow [id^="flow-sl"],
+.eb-embed-flow [id^="flow-tp"] {
+  font-size: 18px !important;
+  margin-top: 8px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact Done screen */
+.eb-embed-flow .min-h-\[20rem\] {
+  min-height: 14rem !important;
+}
+
+/* Scroll area with top & bottom alpha fade masks so nothing clips with a hard edge,
+   and generous scroll-padding so focused inputs always clear the sticky blurred footer. */
+.eb-embed-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--faint) 38%, transparent) transparent;
+  scroll-padding-top: 20px;
+  scroll-padding-bottom: 88px;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 12px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 12px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+}
+.eb-embed-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.eb-embed-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--faint) 36%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eb-embed-flow *,
+  .eb-embed-flow *::before,
+  .eb-embed-flow *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

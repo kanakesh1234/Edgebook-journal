@@ -1,0 +1,47 @@
+{
+  "firmId": "take-profit-trader",
+  "firmName": "Take Profit Trader",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "PRO"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://takeprofittraderhelp.zendesk.com/hc/en-us/articles/15172219527581-PRO-Account-Profit-Split-Withdrawal-Rules"
+  ],
+  "rules": {
+    "minTradingDays": "0 (withdraw from day 1 once above buffer zone)",
+    "winningDays": "None",
+    "buffer": "Equal to max drawdown (25K: $26,000; 50K: $52,000; 150K: $154,500; post-Nov 23, 2026 plans)",
+    "consistency": "None",
+    "minAmount": "Any profit above buffer ($50 fee reported on withdrawals under $250 - unverified on official snippet)",
+    "maxAmount": "No cap above buffer zone",
+    "profitSplit": "80/20",
+    "payoutWindow": "Day 1 / On-demand once above buffer",
+    "processingTime": "unverified",
+    "drawdownAfterPayout": "Must remain above buffer zone; 50% of buffer zone withdrawable only upon closing account",
+    "denialReasons": [
+      "Balance at or below buffer zone",
+      "Account rule breach / EOD drawdown hit"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Bank Transfer (Simulated)",
+      "PayPal (Simulated)",
+      "Crypto (Simulated)"
+    ]
+  },
+  "notes": "Buffer updated Nov 23, 2026; legacy accounts keep old buffers.",
+  "unverifiedFields": [
+    "processingTime",
+    "small-withdrawal fee"
+  ]
+}

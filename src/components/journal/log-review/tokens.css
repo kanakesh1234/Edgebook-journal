@@ -1,0 +1,213 @@
+/* ==========================================================================
+   Scoped Design Tokens — Plan & Record: Log Trade & Review ONLY
+   Never bleeds into Plan, Setup, Chart, Journal, Analytics, or Trade Autopsy.
+   Strict Colour Discipline: Max 1 signature accent hue + 2 semantic hues
+   (profit / loss) + tinted neutrals (zero dead gray).
+   ========================================================================== */
+
+/* ---- Default Palette: Edgebook Unified Tokens (warm obsidian Dark / warm ivory Light) ---- */
+.lr-scope {
+  /* Surfaces bound directly to Edgebook globals.css tokens */
+  --lr-bg-canvas: var(--canvas);
+  --lr-bg-surface: color-mix(in srgb, var(--surface) 92%, transparent);
+  --lr-bg-elevated: var(--raised);
+  --lr-bg-input: var(--well);
+  --lr-bg-hover: var(--well-hover);
+  --lr-bg-active: color-mix(in srgb, var(--ink) 10%, transparent);
+
+  /* Hairlines & specular edge */
+  --lr-border: var(--line);
+  --lr-border-strong: var(--line-strong);
+  --lr-edge-top: inset 0 1px 0 var(--edge-top);
+  --lr-shadow-card: 0 14px 34px -18px rgba(0, 0, 0, 0.55), var(--lr-edge-top);
+
+  /* Text hierarchy */
+  --lr-text-primary: var(--ink);
+  --lr-text-secondary: var(--muted);
+  --lr-text-muted: var(--faint);
+  --lr-text-placeholder: color-mix(in srgb, var(--faint) 62%, transparent);
+
+  /* Hue 1 — Signature Accent: Edgebook Champagne Gold */
+  --lr-accent: var(--gold-strong);
+  --lr-accent-bright: var(--gold);
+  --lr-accent-bg: color-mix(in srgb, var(--gold) 15%, transparent);
+  --lr-accent-border: color-mix(in srgb, var(--gold) 44%, transparent);
+  --lr-accent-ring: color-mix(in srgb, var(--gold) 36%, transparent);
+  --lr-accent-on: var(--on-gold);
+
+  /* Hue 2 — Semantic Profit (strictly P&L and Long) */
+  --lr-profit: var(--profit);
+  --lr-profit-bg: color-mix(in srgb, var(--profit) 14%, transparent);
+  --lr-profit-border: color-mix(in srgb, var(--profit) 36%, transparent);
+
+  /* Hue 3 — Semantic Loss (strictly P&L and Short) */
+  --lr-loss: var(--loss);
+  --lr-loss-bg: color-mix(in srgb, var(--loss) 14%, transparent);
+  --lr-loss-border: color-mix(in srgb, var(--loss) 36%, transparent);
+
+  /* Subtle warm champagne ambient wash */
+  --lr-ambient: radial-gradient(
+    80% 55% at 50% -12%,
+    color-mix(in srgb, var(--gold) 7%, transparent) 0%,
+    transparent 75%
+  );
+}
+
+/* ---- Light-mode shadow & accent contrast tuning (matches Edgebook [data-theme="light"]) ---- */
+[data-theme="light"] .lr-scope {
+  --lr-bg-surface: var(--raised);
+  --lr-bg-elevated: var(--surface);
+  --lr-bg-input: var(--raised);
+  --lr-shadow-card: var(--shadow-rest);
+  --lr-accent: var(--gold-strong);
+  --lr-accent-bright: var(--gold-deep);
+  --lr-accent-bg: color-mix(in srgb, var(--gold-strong) 14%, transparent);
+  --lr-accent-border: color-mix(in srgb, var(--gold-deep) 38%, transparent);
+  --lr-ambient: none;
+}
+
+/* ---- Scoped layout & surface utilities ---- */
+.lr-scope {
+  position: relative;
+  color: var(--lr-text-primary);
+}
+
+.lr-scope[data-lr-gray="1"] {
+  filter: grayscale(1);
+}
+
+.lr-ambient-layer {
+  position: relative;
+  border-radius: 22px;
+  background-image: var(--lr-ambient);
+}
+
+/* Keep exact Plan & Record sheet width so Log trade and Review feel native */
+.lr-wide {
+  width: 100%;
+}
+
+.lr-card {
+  background: var(--lr-bg-surface);
+  border: 1px solid var(--lr-border);
+  border-radius: 19px;
+  box-shadow: var(--lr-shadow-card);
+}
+
+.lr-card-subtle {
+  background: var(--lr-bg-elevated);
+  border: 1px solid var(--lr-border);
+  border-radius: 14px;
+}
+
+.lr-input {
+  background: var(--lr-bg-input);
+  border: 1px solid var(--lr-border);
+  color: var(--lr-text-primary);
+  border-radius: 11px;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.lr-input::placeholder {
+  color: var(--lr-text-placeholder);
+}
+
+.lr-input:hover:not(:focus) {
+  border-color: var(--lr-border-strong);
+}
+
+.lr-input:focus {
+  outline: none;
+  border-color: var(--lr-accent-border);
+  box-shadow: 0 0 0 3px var(--lr-accent-bg);
+}
+
+.lr-input[aria-invalid="true"] {
+  border-color: var(--lr-loss-border);
+  box-shadow: 0 0 0 3px var(--lr-loss-bg);
+}
+
+.lr-pill {
+  background: var(--lr-bg-elevated);
+  border: 1px solid var(--lr-border);
+  color: var(--lr-text-secondary);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+
+.lr-pill:hover {
+  background: var(--lr-bg-hover);
+  border-color: var(--lr-border-strong);
+  color: var(--lr-text-primary);
+}
+
+.lr-pill:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--lr-accent-ring);
+}
+
+.lr-pill[data-selected="true"] {
+  background: var(--lr-accent-bg);
+  border-color: var(--lr-accent-border);
+  color: var(--lr-accent-bright);
+}
+
+.lr-pill[data-selected="true"][data-tone="profit"] {
+  background: var(--lr-profit-bg);
+  border-color: var(--lr-profit-border);
+  color: var(--lr-profit);
+}
+
+.lr-pill[data-selected="true"][data-tone="loss"] {
+  background: var(--lr-loss-bg);
+  border-color: var(--lr-loss-border);
+  color: var(--lr-loss);
+}
+
+.lr-section-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lr-text-muted);
+}
+
+.lr-field-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--lr-text-secondary);
+}
+
+.lr-cta {
+  background: var(--lr-accent);
+  color: var(--lr-accent-on);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 8px 20px -10px var(--lr-accent);
+}
+
+.lr-cta:hover:not([data-inactive="true"]) {
+  background: var(--lr-accent-bright);
+}
+
+.lr-cta:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--lr-accent-ring);
+}
+
+.lr-cta[data-inactive="true"] {
+  opacity: 0.42;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.lr-cta[data-success="true"] {
+  background: var(--lr-profit);
+  color: #061810;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lr-scope *,
+  .lr-scope *::before,
+  .lr-scope *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,128 @@
+{
+  "platform": "vest",
+  "source": "documented_vest_v1_ws_rest_schema",
+  "sanitized": true,
+  "verifiedLive": false,
+  "notes": "Sanitized replay fixture modeled on Vest Markets v1 REST (/v1/account, /v1/positions, /v1/orders, /v1/fills) and WebSocket (tickers, positions, orders, fills) payloads. No live Vest Markets account was logged in during this session.",
+  "frames": [
+    {
+      "tsMs": 1765900000000,
+      "transport": "ws",
+      "url": "ws-vest-sanitized",
+      "payload": {
+        "channel": "fills",
+        "data": [
+          {
+            "id": "vest_fill_1001",
+            "orderId": "vest_ord_9001",
+            "symbol": "ETH-PERP",
+            "side": "BUY",
+            "qty": "2.0",
+            "price": "3200.00",
+            "fee": "1.28",
+            "time": 1765900000000
+          }
+        ]
+      }
+    },
+    {
+      "tsMs": 1765900001000,
+      "transport": "ws",
+      "url": "ws-vest-sanitized",
+      "payload": {
+        "channel": "orders",
+        "data": [
+          {
+            "id": "vest_sl_9002",
+            "symbol": "ETH-PERP",
+            "orderType": "STOP_MARKET",
+            "reduceOnly": true,
+            "triggerPrice": "3160.00",
+            "status": "OPEN"
+          },
+          {
+            "id": "vest_tp_9003",
+            "symbol": "ETH-PERP",
+            "orderType": "TAKE_PROFIT_LIMIT",
+            "reduceOnly": true,
+            "triggerPrice": "3280.00",
+            "status": "OPEN"
+          }
+        ]
+      }
+    },
+    {
+      "tsMs": 1765900030000,
+      "transport": "ws",
+      "url": "ws-vest-sanitized",
+      "payload": {
+        "channel": "tickers",
+        "data": [
+          { "symbol": "ETH-PERP", "markPrice": "3245.00" }
+        ]
+      }
+    },
+    {
+      "tsMs": 1765900045000,
+      "transport": "ws",
+      "url": "ws-vest-sanitized",
+      "payload": {
+        "channel": "orders",
+        "data": [
+          {
+            "id": "vest_sl_9002",
+            "symbol": "ETH-PERP",
+            "orderType": "STOP_MARKET",
+            "reduceOnly": true,
+            "triggerPrice": "3202.00",
+            "status": "OPEN"
+          }
+        ]
+      }
+    },
+    {
+      "tsMs": 1765900090000,
+      "transport": "ws",
+      "url": "ws-vest-sanitized",
+      "payload": {
+        "channel": "fills",
+        "data": [
+          {
+            "id": "vest_fill_1002",
+            "orderId": "vest_tp_9003",
+            "symbol": "ETH-PERP",
+            "side": "SELL",
+            "qty": "1.0",
+            "price": "3280.00",
+            "fee": "0.65",
+            "realizedPnl": "80.00",
+            "orderType": "TAKE_PROFIT_LIMIT",
+            "time": 1765900090000
+          }
+        ]
+      }
+    },
+    {
+      "tsMs": 1765900120000,
+      "transport": "ws",
+      "url": "ws-vest-sanitized",
+      "payload": {
+        "channel": "fills",
+        "data": [
+          {
+            "id": "vest_fill_1003",
+            "orderId": "vest_tp_9004",
+            "symbol": "ETH-PERP",
+            "side": "SELL",
+            "qty": "1.0",
+            "price": "3290.00",
+            "fee": "0.66",
+            "realizedPnl": "90.00",
+            "orderType": "TAKE_PROFIT_LIMIT",
+            "time": 1765900120000
+          }
+        ]
+      }
+    }
+  ]
+}

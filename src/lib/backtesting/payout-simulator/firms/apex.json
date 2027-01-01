@@ -1,0 +1,51 @@
+{
+  "firmId": "apex",
+  "firmName": "Apex",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "EOD PA",
+    "Intraday PA (Legacy)"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://apextraderfunding.com/help-center/eod-trailing-drawdown-accounts/eod-payouts/",
+    "https://apextraderfunding.com/help-center/legacy-payouts/legacy-pa-payout-parameters/"
+  ],
+  "rules": {
+    "minTradingDays": "EOD PA: 5 qualifying days; Legacy PA: 8 trading days (5 with $50+)",
+    "winningDays": "EOD PA: 5 days meeting min daily profit (e.g. $250/day on 50K); Legacy PA: 5 of 8 days with $50+",
+    "buffer": "Safety Net = drawdown limit + $100 (EOD: lifetime; Legacy: first 3 payouts)",
+    "consistency": "EOD PA: <= 50% since last approved payout; Legacy PA: <= 30% (until 6th payout)",
+    "minAmount": "$500",
+    "maxAmount": "EOD PA: max 6 payouts per PA (cap per size unverified in retrieved snippet); Legacy: varies by size",
+    "profitSplit": "EOD PA: 100%; Legacy PA: 100% first $25,000, then 90%",
+    "payoutWindow": "Up to weekly once qualifying days completed",
+    "processingTime": "unverified",
+    "drawdownAfterPayout": "Trailing drawdown stops at starting balance + $100; safety net remains required on EOD PA",
+    "denialReasons": [
+      "Safety Net not maintained",
+      "Fewer than 5 qualifying winning days (EOD) or 8 days / 5 winning (Legacy)",
+      "Consistency >= 50% (EOD) or > 30% (Legacy)",
+      "Exceeding 6 payout limit per PA (EOD)",
+      "Trading without stop-loss / high-risk disproportionate R:R"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise / Bank Transfer (Simulated)",
+      "Wire Transfer (Simulated)"
+    ]
+  },
+  "notes": "EOD PA max per-request dollar cap and exact processing SLA not confirmed in retrieved snippets -> marked unverified.",
+  "unverifiedFields": [
+    "processingTime",
+    "maxAmount (per-request dollar cap on EOD PA)"
+  ]
+}

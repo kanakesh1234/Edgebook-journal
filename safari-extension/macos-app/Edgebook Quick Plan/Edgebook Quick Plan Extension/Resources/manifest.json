@@ -1,0 +1,72 @@
+{
+  "manifest_version": 3,
+  "name": "EdgeBook Silent Trade Capture",
+  "version": "2.1.1",
+  "description": "Silently captures trades from TradingView and Vest Markets with panel-independent live sync, broker reconciliation, and psychology analysis.",
+  "permissions": ["storage", "tabs", "alarms", "scripting"],
+  "host_permissions": [
+    "https://tradingview.com/*",
+    "https://*.tradingview.com/*",
+    "https://vestmarkets.com/*",
+    "https://*.vestmarkets.com/*",
+    "https://edgebook-journal.vercel.app/*",
+    "http://localhost:3000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "EdgeBook Silent Journal",
+    "default_popup": "popup.html"
+  },
+  "icons": {
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png",
+    "256": "icons/icon-256.png",
+    "512": "icons/icon-512.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://tradingview.com/*",
+        "https://*.tradingview.com/*"
+      ],
+      "js": [
+        "core/event-model.js",
+        "adapters/config-tradingview.js",
+        "adapters/tradingview-adapter.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://vestmarkets.com/*", "https://*.vestmarkets.com/*"],
+      "js": [
+        "core/event-model.js",
+        "adapters/config-vestmarkets.js",
+        "adapters/vestmarkets-adapter.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://tradingview.com/*",
+        "https://*.tradingview.com/*",
+        "https://vestmarkets.com/*",
+        "https://*.vestmarkets.com/*"
+      ],
+      "js": ["content-relay.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://edgebook-journal.vercel.app/*",
+        "http://localhost:3000/*"
+      ],
+      "js": ["edgebook-sync.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

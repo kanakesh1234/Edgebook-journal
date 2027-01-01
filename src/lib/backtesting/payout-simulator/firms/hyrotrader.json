@@ -1,0 +1,52 @@
+{
+  "firmId": "hyrotrader",
+  "firmName": "HyroTrader",
+  "markets": [
+    "perps"
+  ],
+  "accountTypes": [
+    "Hyro Core",
+    "Hyro Instant",
+    "One-Step",
+    "Two-Step"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://www.hyrotrader.com/faq/hyrotrader-account/how-much-is-the-profit-split/",
+    "https://www.hyrotrader.com/blog/vest-markets-review/"
+  ],
+  "rules": {
+    "minTradingDays": "unverified (One-Step eval: 4 days; Instant funded: unverified)",
+    "winningDays": "None",
+    "buffer": "None",
+    "consistency": "None on funded (One-Step eval 40%)",
+    "minAmount": "unverified ($25 net in codebase)",
+    "maxAmount": "5% of starting balance per request (profit above cap is not paid / forfeited)",
+    "profitSplit": "80% base (up to 90% discretionary on Instant/1-Step/2-Step; Core fixed 80%)",
+    "payoutWindow": "On-demand",
+    "processingTime": "Usually within 24 hours",
+    "drawdownAfterPayout": "unverified",
+    "denialReasons": [
+      "Mirror trading across own accounts",
+      "KYC incomplete",
+      "Profit above 5% cap not paid"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "USDT (Simulated)",
+      "USDC (Simulated)"
+    ]
+  },
+  "notes": "5% per-request cap verified directly from HyroTrader's Dec 17, 2026 comparison blog.",
+  "unverifiedFields": [
+    "minTradingDays (funded)",
+    "minAmount",
+    "drawdownAfterPayout"
+  ]
+}

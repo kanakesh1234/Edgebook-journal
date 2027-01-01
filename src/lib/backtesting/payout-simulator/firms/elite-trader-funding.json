@@ -1,0 +1,54 @@
+{
+  "firmId": "elite-trader-funding",
+  "firmName": "Elite Trader Funding",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "1 Step",
+    "Diamond Hands",
+    "Direct to Funded",
+    "End of Day",
+    "Fast Track EOD",
+    "Fast Track Static",
+    "Static"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://elitetraderfunding.app/payouts",
+    "https://elitetraderfunding.app/elite"
+  ],
+  "rules": {
+    "minTradingDays": "Standard Elite: 8 ATD first cycle, 10 after; Direct to Funded: 5/10/15/20 by size",
+    "winningDays": "Active Trade Days (ATD) meeting plan criteria",
+    "buffer": "Drawdown + $100 locks floor as safety net",
+    "consistency": "unverified (plan-specific; 30% mentioned in reviews)",
+    "minAmount": "$250 ($100 per-cycle min on payouts page)",
+    "maxAmount": "$25,000 per trader per SIM round ($150,000 lifetime sim cap); LIVE ELITE uncapped",
+    "profitSplit": "Up to 100% in Sim; 80/20 in LIVE ELITE",
+    "payoutWindow": "Approved daily, paid Mondays and Wednesdays",
+    "processingTime": "48-hour guarantee for approval (excl. weekends/holidays, +$1,000 if missed)",
+    "drawdownAfterPayout": "Floor locks at drawdown + $100; giving back >35% of accumulated profit after 20% profit triggers loss-limit rule",
+    "denialReasons": [
+      "Insufficient Active Trade Days (ATD)",
+      "Loss limit giveback rule (>35% after 20% profit)",
+      "30-day login or weekly trade inactivity breach",
+      "Position limit violation"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise ACH (Simulated)",
+      "Rise Crypto (Simulated)"
+    ]
+  },
+  "notes": "Requires $87/mo or one-time activation fee.",
+  "unverifiedFields": [
+    "consistency (exact per-plan %)"
+  ]
+}

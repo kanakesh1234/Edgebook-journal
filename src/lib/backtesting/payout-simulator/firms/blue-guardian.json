@@ -1,0 +1,53 @@
+{
+  "firmId": "blue-guardian",
+  "firmName": "Blue Guardian",
+  "markets": [
+    "cfd"
+  ],
+  "accountTypes": [
+    "1-Step Standard",
+    "2-Step Standard",
+    "1-Step Nano",
+    "2-Step Nano",
+    "Instant"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://blueguardian.com/faq/articles/18426605-how-payouts-work",
+    "https://blueguardian.com/faq/articles/18426779-instant-standard-account-rules",
+    "https://www.fxempire.com/prop-firms/blueguardian/rules"
+  ],
+  "rules": {
+    "minTradingDays": "1/2-Step Standard: 3 profitable days; Nano/Instant: 5 profitable days (2-Step Nano: 0)",
+    "winningDays": "Days with >= 0.5% profit (non-consecutive)",
+    "buffer": "1% of starting balance must stay in profit once drawdown locks at starting balance",
+    "consistency": "Standard: None; Nano: 50%; Instant: 20% (15% on 300K/400K)",
+    "minAmount": "$100 (crypto) / $500 (Rise)",
+    "maxAmount": "Crypto max $1,000; 2-Step Nano cap 2%/cycle; $200K+ Instant first 2 payouts capped at $10,000",
+    "profitSplit": "Standard: 85% (90% add-on); Instant: 80% (90% add-on); 2-Step Nano: 80% (100% add-on)",
+    "payoutWindow": "Standard: 14d (7d add-on); 1-Step Nano: 7d; Instant: on-demand",
+    "processingTime": "unverified",
+    "drawdownAfterPayout": "Drawdown does NOT reset; stays at current level or locked starting balance",
+    "denialReasons": [
+      "Open positions or pending orders",
+      "Consistency limit exceeded",
+      "1% buffer violated after lock",
+      "Guardian Shield 2nd breach or hold time < 2 min flag"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Crypto (max $1,000, 3% fee, Simulated)",
+      "Rise (no max, 3% fee, Simulated)"
+    ]
+  },
+  "notes": "3% processing fee on every payout.",
+  "unverifiedFields": [
+    "processingTime"
+  ]
+}

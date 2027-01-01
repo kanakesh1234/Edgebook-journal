@@ -1,0 +1,1078 @@
+/* ================================================================== */
+/*  Backtesting Obsidian Dark Surface + Dedicated Mobile & Tablet UX   */
+/*  Loaded after tv.css / ej.css / ej-tools.css in session/page.tsx.  */
+/* ================================================================== */
+
+/* ---------- Obsidian & Champagne Dark Surface Refinements ---------- */
+.tv-root[data-tv-theme="dark"] {
+  --tv-hair: rgba(255, 255, 255, 0.09);
+  --tv-glass: rgba(19, 19, 23, 0.88);
+  --ej-fill-1: rgba(255, 255, 255, 0.05);
+  --ej-fill-2: rgba(255, 255, 255, 0.095);
+  --ej-label-bg: rgba(19, 19, 23, 0.92);
+}
+
+.tv-root[data-tv-theme="dark"] :is(.tv-replay, .tv-float-tools, .tv-ticket, .tv-menu, .tv-modal, .tv-dtb, .ej-fly, .ej-fav-card, .ej-sheet) {
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 18px 46px -14px rgba(0, 0, 0, 0.78);
+}
+
+.tv-root[data-tv-theme="dark"] .tv-pill {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 16px rgba(0, 0, 0, 0.55);
+}
+
+/* Sheet z-index hierarchy: Sheets always sit cleanly above Dock (61) & Paper Sheet (72) */
+.ej-sheet-back {
+  z-index: 86 !important;
+}
+.ej-sheet {
+  z-index: 87 !important;
+  max-height: 82dvh;
+}
+.ej-sheet-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start !important;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 16px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--tv-text);
+  border-radius: 10px;
+}
+.ej-sheet-row:active:not(:disabled) {
+  background: var(--ej-fill-2);
+}
+.ej-sheet-row.is-on {
+  color: var(--tv-active);
+  background: var(--tv-active-bg);
+}
+.ej-sheet-row.is-danger {
+  color: var(--tv-down);
+}
+.ej-sheet-star {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--tv-muted);
+}
+.ej-sheet-star.is-on {
+  color: #d8b36a;
+}
+
+/* ---------- Mobile & Compact Touch Layout (<= 767px or coarse <= 820px) ---------- */
+@media (max-width: 767.98px), (pointer: coarse) and (max-width: 820px) {
+  /* Hide desktop quick TF row on phones so Symbol, TF dropdown, Indicators, P&L, Trade & End stay accessible */
+  .tv-top {
+    height: 46px;
+    padding: 0 max(6px, var(--safe-right)) 0 max(6px, var(--safe-left));
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tv-top::-webkit-scrollbar {
+    display: none;
+  }
+  .tv-top .tv-grow {
+    display: none;
+  }
+  .tv-top .tv-tf-quick {
+    display: none !important;
+  }
+  .tv-top .ej-mark {
+    display: none;
+  }
+  .tv-top .tv-sep {
+    display: none;
+  }
+  .tv-top .tv-tbtn {
+    height: 36px;
+    min-width: 32px;
+    padding: 0 5px;
+  }
+  .tv-top .tv-symbol {
+    font-size: 14px;
+  }
+  .tv-account {
+    display: none !important;
+  }
+  .ej-pnl-chip {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    white-space: nowrap;
+    height: 32px;
+    padding: 0 9px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--ej-fill-1);
+    border: 0.5px solid var(--tv-hair);
+    cursor: pointer;
+  }
+  .ej-pnl-chip.is-up {
+    color: var(--tv-up);
+    border-color: color-mix(in srgb, var(--tv-up) 35%, transparent);
+    background: color-mix(in srgb, var(--tv-up) 12%, transparent);
+  }
+  .ej-pnl-chip.is-dn {
+    color: var(--tv-down);
+    border-color: color-mix(in srgb, var(--tv-down) 35%, transparent);
+    background: color-mix(in srgb, var(--tv-down) 12%, transparent);
+  }
+  .tv-session-name,
+  .tv-strategy-tag {
+    display: none;
+  }
+  .tv-hide-sm {
+    display: none !important;
+  }
+  .ej-more-btn {
+    display: inline-flex !important;
+  }
+  .tv-trade-btn,
+  .tv-end {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 12px;
+    border-radius: 9px;
+    white-space: nowrap;
+    flex: none;
+  }
+
+  .tv-tabs {
+    height: auto !important;
+    min-height: 40px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .tv-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .tv-tab {
+    flex: none;
+    padding: 9px 12px !important;
+    font-size: 12.5px !important;
+    white-space: nowrap;
+  }
+
+  /* Reserve space at bottom of .tv-main for fixed .ej-mobile-dock (64px) */
+  .ej-rail-wrap {
+    display: none !important;
+  }
+  .ej-mobile-dock {
+    display: flex !important;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(64px + max(0px, var(--safe-bottom)));
+    padding: 0 max(6px, var(--safe-left)) max(0px, var(--safe-bottom)) max(6px, var(--safe-right));
+    z-index: 61;
+  }
+  .tv-stage {
+    padding-bottom: 0 !important;
+  }
+  .tv-main {
+    padding-bottom: calc(64px + max(0px, var(--safe-bottom)));
+  }
+
+  /* RangeBar naturally sits above the dock inside .tv-main */
+  .tv-range {
+    height: 38px;
+    padding: 0 max(8px, var(--safe-left)) 0 max(8px, var(--safe-right));
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .tv-range > * {
+    flex: none;
+  }
+
+  /* Legend anchors cleanly top-left; NEVER overwritten by Replay bar */
+  .tv-legend {
+    top: 8px !important;
+    left: max(8px, var(--safe-left)) !important;
+    max-width: calc(100vw - 24px) !important;
+  }
+  .tv-legend-ohlc {
+    font-size: 11px;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  /* Replay Bar anchors thumb-first cleanly above the fixed mobile bottom dock */
+  .tv-replay,
+  .tv-replay.is-shifted {
+    top: auto !important;
+    bottom: calc(74px + max(0px, var(--safe-bottom))) !important;
+    left: 50% !important;
+    transform: translate(calc(-50% + var(--dx, 0px)), var(--dy, 0px)) !important;
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    z-index: 62;
+  }
+  .tv-replay::-webkit-scrollbar {
+    display: none;
+  }
+  .tv-replay .tv-tbtn {
+    height: 40px;
+    min-width: 40px;
+    padding: 0 9px;
+  }
+  .tv-replay .tv-play {
+    width: 48px;
+  }
+
+  /* Drawing properties bar & banners clear Replay Bar cleanly inside .tv-stage */
+  .tv-dtb {
+    top: auto !important;
+    bottom: 10px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    z-index: 26;
+  }
+  .tv-banner,
+  .tv-rtbanner {
+    bottom: 10px !important;
+  }
+  .tv-stage:has(.tv-replay) .tv-dtb,
+  .tv-stage:has(.tv-replay) :is(.tv-banner, .tv-rtbanner) {
+    bottom: 66px !important;
+  }
+  .ej-fav:not(.is-docked) {
+    bottom: calc(114px + max(0px, var(--safe-bottom))) !important;
+  }
+
+  /* Paper Panel becomes a crisp high-z-index drawer ONLY when opened */
+  .tv-paper.is-mobile-hidden {
+    display: none !important;
+  }
+  .tv-paper-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 71;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+  }
+  .tv-paper.is-mobile-open {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: calc(64px + max(0px, var(--safe-bottom))) !important;
+    z-index: 72 !important;
+    max-height: 62dvh !important;
+    transform: none !important;
+    border-radius: 20px 20px 0 0 !important;
+    padding-bottom: 8px !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
+    box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.65) !important;
+    animation: ej-sheet-in 240ms var(--ej-spring);
+  }
+  .tv-paper-bar.is-mobile-bar {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    height: auto !important;
+    gap: 6px !important;
+    padding: 6px 12px 8px !important;
+  }
+  .tv-paper-mobile-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .tv-paper-mobile-head .tv-prop-identity,
+  .tv-paper-mobile-head .tv-paper-title {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    padding-left: 4px;
+    padding-right: 6px;
+  }
+  .tv-paper-mobile-head .tv-prop-firm-name {
+    flex-shrink: 0;
+  }
+  .tv-paper-mobile-head .tv-prop-firm-plan {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tv-paper-mobile-head .ej-chev {
+    flex-shrink: 0;
+  }
+  .tv-paper-bar.is-mobile-bar .tv-prop-stats-scroll,
+  .tv-paper-bar.is-mobile-bar .tv-paper-stats {
+    width: 100%;
+    margin-left: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  /* Order Ticket rises above dock & sheets */
+  .tv-ticket {
+    z-index: 75 !important;
+    bottom: 0 !important;
+    top: auto !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: auto !important;
+    max-height: 88dvh !important;
+    border-radius: 20px 20px 0 0 !important;
+    padding-bottom: max(18px, var(--safe-bottom)) !important;
+  }
+}
+
+/* Mobile Paper trigger inside RangeBar */
+.ej-range-paper-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tv-text);
+  background: var(--ej-fill-1);
+  border: 0.5px solid var(--tv-hair);
+}
+.ej-range-paper-btn.is-on {
+  color: var(--tv-active);
+  background: var(--tv-active-bg);
+  border-color: color-mix(in srgb, var(--tv-active) 35%, transparent);
+}
+.ej-range-paper-btn em {
+  font-style: normal;
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--tv-active);
+  color: #fff;
+}
+
+/* Desktop + all tiers: prevent End Session, Trade, and top bar dropdowns/buttons from squishing or wrapping */
+.tv-root .tv-trade-btn,
+.tv-root .tv-end,
+.tv-root .tv-top > .tv-dd,
+.tv-root .tv-top > .tv-tbtn {
+  white-space: nowrap;
+  flex: none;
+}
+
+.tv-root .tv-top .tv-session-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+
+@media (max-width: 1520px) {
+  .tv-root .tv-top {
+    padding: 0 8px;
+    gap: 2px;
+  }
+  .tv-root .tv-top .tv-sep {
+    margin: 0 3px;
+  }
+  .tv-root .tv-top .tv-tbtn {
+    padding: 0 6px;
+    min-width: 28px;
+  }
+  .tv-root .tv-account {
+    gap: 12px;
+    padding: 0 4px;
+  }
+  .tv-root .tv-top .tv-session-name {
+    display: none;
+  }
+}
+
+/* Tablet & narrower (<= 1180px): keep compact TF dropdown so Trade & End Session stay visible */
+@media (max-width: 1180px) {
+  .tv-top .tv-tf-quick {
+    display: none !important;
+  }
+}
+
+/* Remote QR view: keep floating bars clear of the remote bottom dock on phones & compact screens */
+@media (max-width: 820px), (pointer: coarse) and (max-width: 820px) {
+  .bt-remote-root .ej-fav:not(.is-docked) {
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .bt-remote-root .tv-dtb {
+    top: auto !important;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
+    z-index: 64 !important;
+  }
+  .bt-remote-root:has(.ej-fav:not(.is-docked)) .tv-dtb {
+    bottom: calc(138px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
+
+/* Portrait Tablet + Phone (<= 900px): allow full drag anywhere in viewport while starting cleanly at bottom */
+@media (max-width: 900px) {
+  .tv-replay,
+  .tv-replay.is-shifted {
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    z-index: 65;
+  }
+}
+
+/* ---------- Dedicated Tablet Tier (768px - 1279.98px) ---------- */
+@media (min-width: 768px) and (max-width: 1279.98px) {
+  .tv-top {
+    height: 44px;
+    padding: 0 10px;
+    gap: 4px;
+  }
+  .tv-session-name,
+  .tv-strategy-tag {
+    display: none;
+  }
+  .tv-account {
+    gap: 12px;
+  }
+  .tv-ticket {
+    top: 12px;
+    right: 84px;
+    width: 300px;
+    max-height: calc(100% - 24px);
+    overflow-y: auto;
+  }
+  .tv-ticket-actions button,
+  .tv-qty button,
+  .tv-btn-flat {
+    min-height: 44px;
+  }
+  .tv-paper {
+    max-height: 36dvh;
+  }
+}
+
+/* ---------- TradingView Desktop Reorganization (>= 821px) ---------- */
+@media (min-width: 821px) {
+  .tv-top {
+    height: 42px;
+    padding: 0 10px;
+  }
+
+  /* Bar Replay starts cleanly near bottom-center, and drags anywhere inside viewport */
+  .tv-replay,
+  .tv-replay.is-shifted {
+    padding: 4px 5px;
+  }
+  .tv-replay .tv-tbtn {
+    height: 32px;
+    padding: 0 8px;
+  }
+  .tv-replay .tv-play {
+    width: 38px;
+    border-radius: 8px;
+  }
+
+  /* Paper Trading header flush bottom-left, slim & tucked when collapsed */
+  .tv-paper-bar {
+    justify-content: flex-start;
+    height: 34px;
+    padding: 0 10px;
+  }
+  .tv-paper-bar.is-prop-bar {
+    height: auto;
+    min-height: 52px;
+    padding: 6px 14px;
+  }
+  .tv-paper-title {
+    margin-left: 0;
+    height: 26px;
+    padding: 0 8px;
+    font-size: 12.5px;
+  }
+}
+
+/* ---------- Docked Order Panel ---------- */
+.tv-right-dock {
+  width: 276px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--tv-panel);
+  border-left: 0.5px solid var(--tv-hair);
+  overflow-y: auto;
+  z-index: 15;
+}
+.tv-right-dock .tv-ticket {
+  position: static !important;
+  inset: auto !important;
+  width: 100% !important;
+  height: 100%;
+  max-height: none !important;
+  padding: 14px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent;
+  animation: none !important;
+}
+
+/* ================================================================== */
+/*  Dedicated Phone Portrait & Landscape Chart UX                     */
+/*  Scoped strictly to data-phone-layout="portrait" / "landscape"     */
+/*  so desktop (data-phone-layout="none") is 100% unchanged.           */
+/* ================================================================== */
+
+.tv-root[data-phone-layout="portrait"],
+.tv-root[data-phone-layout="landscape"] {
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  overflow: hidden !important;
+}
+
+.tv-root[data-phone-layout="portrait"] .tv-main,
+.tv-root[data-phone-layout="landscape"] .tv-main {
+  padding-bottom: 0 !important;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tv-root[data-phone-layout="portrait"] .tv-top .tv-grow,
+.tv-root[data-phone-layout="landscape"] .tv-top .tv-grow {
+  display: block !important;
+  flex: 1 1 auto !important;
+  min-width: 4px;
+}
+
+.tv-root[data-phone-layout="portrait"] .tv-top {
+  height: calc(44px + var(--safe-top));
+  padding: var(--safe-top) max(8px, var(--safe-right)) 0 max(8px, var(--safe-left));
+  gap: 3px;
+  overflow: hidden;
+}
+
+.tv-root[data-phone-layout="portrait"] .tv-top .tv-tbtn {
+  height: 36px;
+  min-width: 34px;
+  padding: 0 6px;
+}
+
+/* Landscape phone: 40px single-row top bar -> >= 85% chart height */
+.tv-root[data-phone-layout="landscape"] .tv-top {
+  height: 40px !important;
+  min-height: 40px !important;
+  padding: 0 max(8px, var(--safe-right)) 0 max(8px, var(--safe-left)) !important;
+  gap: 3px !important;
+  overflow: hidden !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .tv-tbtn {
+  height: 32px !important;
+  min-width: 32px !important;
+  padding: 0 6px !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .tv-sep {
+  display: none !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .ej-more-btn {
+  display: inline-flex !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .ej-pnl-chip {
+  display: inline-flex !important;
+  align-items: center;
+  flex: none;
+  white-space: nowrap;
+  font-weight: 600;
+  background: var(--ej-fill-1);
+  border: 0.5px solid var(--tv-hair);
+  cursor: pointer;
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .ej-pnl-chip.is-up {
+  color: var(--tv-up);
+  border-color: color-mix(in srgb, var(--tv-up) 35%, transparent);
+  background: color-mix(in srgb, var(--tv-up) 12%, transparent);
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .ej-pnl-chip.is-dn {
+  color: var(--tv-down);
+  border-color: color-mix(in srgb, var(--tv-down) 35%, transparent);
+  background: color-mix(in srgb, var(--tv-down) 12%, transparent);
+}
+.tv-root[data-phone-layout="landscape"] .tv-top .ej-pnl-chip,
+.tv-root[data-phone-layout="landscape"] .tv-top .tv-trade-btn,
+.tv-root[data-phone-layout="landscape"] .tv-top .tv-end {
+  height: 30px !important;
+  padding: 0 9px !important;
+  font-size: 12px !important;
+  border-radius: 8px !important;
+}
+
+/* Single-line OHLC legend that never crosses right price labels */
+.tv-legend-phone {
+  top: 6px !important;
+  left: max(8px, var(--safe-left)) !important;
+  right: 84px !important;
+  max-width: calc(100% - 92px) !important;
+  overflow: hidden !important;
+  pointer-events: none;
+}
+.tv-legend-phone .tv-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.tv-legend-phone .tv-legend-sym {
+  font-size: 11px;
+  font-weight: 700;
+  flex: none;
+}
+.tv-legend-phone .tv-legend-tf {
+  font-size: 10px;
+  color: var(--tv-muted);
+  flex: none;
+}
+.tv-legend-phone .tv-legend-ohlc {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+  font-size: 9.5px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* Landscape phone: compact Sell/Qty/Buy pill docked bottom-left clear of candles & axes */
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape {
+  position: fixed !important;
+  top: auto !important;
+  bottom: 36px !important;
+  left: max(10px, var(--safe-left)) !important;
+  right: auto !important;
+  margin-top: 0 !important;
+  transform: none !important;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 10px;
+  pointer-events: auto;
+  z-index: 24;
+}
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-sell,
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-buy {
+  height: 32px;
+  min-width: 64px;
+  padding: 2px 7px;
+  border-radius: 7px;
+}
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-sell small,
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-buy small {
+  font-size: 9px;
+}
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-sell b,
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-buy b {
+  font-size: 11px;
+}
+.tv-root[data-phone-layout="landscape"] .tv-pill.is-phone-landscape .tv-pill-qty {
+  width: 36px;
+  height: 32px;
+  font-size: 12px !important;
+}
+
+/* Landscape phone: slim movable replay bar docked bottom-right clear of latest candle & price axis */
+.tv-root[data-phone-layout="landscape"] .tv-replay,
+.tv-root[data-phone-layout="landscape"] .tv-replay.is-shifted {
+  top: auto !important;
+  bottom: 36px !important;
+  left: auto !important;
+  right: 80px !important;
+  transform: translate(var(--dx, 0px), var(--dy, 0px)) !important;
+  padding: 3px 4px !important;
+  gap: 2px !important;
+  border-radius: 10px !important;
+  z-index: 25 !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-replay .tv-tbtn {
+  height: 30px !important;
+  min-width: 30px !important;
+  padding: 0 7px !important;
+}
+.tv-root[data-phone-layout="landscape"] .tv-replay .tv-play {
+  width: 36px !important;
+}
+
+/* Paper panel on phones sits flush at bottom (no old fixed dock offset) */
+.tv-root[data-phone-layout="portrait"] .tv-paper.is-mobile-open,
+.tv-root[data-phone-layout="landscape"] .tv-paper.is-mobile-open {
+  bottom: 0 !important;
+  max-height: 74dvh !important;
+  padding-bottom: max(10px, var(--safe-bottom)) !important;
+}
+
+/* Compact tap-to-expand SL, TP & position chips at price-line edge on phones */
+.tv-pos-tag.is-chip-compact {
+  padding: 0;
+  gap: 0;
+  border-radius: 7px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.tv-pos-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tv-pos-tag.is-chip-expanded {
+  z-index: 30 !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+.tv-risk-handle.is-chip-compact {
+  padding: 0 7px !important;
+  height: 22px !important;
+  gap: 4px !important;
+  border-radius: 6px !important;
+  font-size: 10.5px !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.tv-risk-handle.is-chip-expanded {
+  z-index: 30 !important;
+  height: 28px !important;
+  padding: 0 8px !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+/* Portrait phone thumb-reach dock beneath the chart (~65%+ chart above) */
+.ej-portrait-dock {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px max(10px, var(--safe-right)) max(10px, var(--safe-bottom)) max(10px, var(--safe-left));
+  background: var(--tv-panel);
+  border-top: 1px solid var(--tv-hair);
+  z-index: 30;
+}
+.ej-pdock-trade {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.ej-pdock-sell,
+.ej-pdock-buy {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.ej-pdock-sell {
+  background: color-mix(in srgb, var(--tv-down) 16%, transparent);
+  border-color: color-mix(in srgb, var(--tv-down) 36%, transparent);
+  color: var(--tv-down);
+}
+.ej-pdock-buy {
+  background: color-mix(in srgb, var(--tv-up) 16%, transparent);
+  border-color: color-mix(in srgb, var(--tv-up) 36%, transparent);
+  color: var(--tv-up);
+}
+.ej-pdock-sell span,
+.ej-pdock-buy span {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  opacity: 0.9;
+}
+.ej-pdock-sell b,
+.ej-pdock-buy b {
+  font-size: 13px;
+  line-height: 1.1;
+}
+.ej-pdock-sell:disabled,
+.ej-pdock-buy:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ej-pdock-qty {
+  width: 56px;
+  min-height: 44px;
+  padding: 0 6px;
+  border-radius: 10px;
+  text-align: center;
+  font-size: 16px !important;
+  font-weight: 600;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+  flex: none;
+}
+.ej-pdock-rewound {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tv-active);
+  background: var(--tv-active-bg);
+  border: 1px solid color-mix(in srgb, var(--tv-active) 35%, transparent);
+}
+.ej-pdock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--tv-active);
+}
+.ej-pdock-icon-btn {
+  width: 44px;
+  min-height: 44px;
+  flex: none;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+
+.ej-pdock-replay {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ej-pdock-replay-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+}
+.ej-pdock-btn {
+  min-width: 36px;
+  min-height: 44px;
+  padding: 0 6px;
+  border-radius: 10px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+.ej-pdock-btn:disabled {
+  opacity: 0.4;
+}
+.ej-pdock-play {
+  min-width: 46px;
+  background: color-mix(in srgb, #d8b36a 16%, transparent);
+  border-color: color-mix(in srgb, #d8b36a 45%, transparent);
+  color: #d8b36a;
+}
+.tv-root[data-tv-theme="light"] .ej-pdock-play {
+  background: color-mix(in srgb, #77591f 12%, transparent);
+  border-color: color-mix(in srgb, #77591f 35%, transparent);
+  color: #77591f;
+}
+.ej-pdock-play.is-playing {
+  background: #d8b36a;
+  border-color: #d8b36a;
+  color: #16120a;
+}
+.tv-root[data-tv-theme="light"] .ej-pdock-play.is-playing {
+  background: #77591f;
+  border-color: #77591f;
+  color: #ffffff;
+}
+.ej-pdock-speed {
+  min-width: 40px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+.ej-pdock-sheets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.ej-pdock-sheet-btn {
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+.ej-pdock-sheet-btn.is-on {
+  color: var(--tv-active);
+  background: var(--tv-active-bg);
+  border-color: color-mix(in srgb, var(--tv-active) 35%, transparent);
+}
+.ej-pdock-sheet-btn em {
+  font-style: normal;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--tv-active);
+  color: #16120a;
+}
+
+/* Shared phone bottom sheet helpers (Range, Tools, More) */
+.ej-phone-sheet-body {
+  padding: 6px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ej-phone-clock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+}
+.ej-phone-sec-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tv-muted);
+  letter-spacing: 0.02em;
+}
+.ej-phone-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.ej-phone-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 12px;
+}
+.ej-phone-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 12px;
+}
+.ej-phone-chip-btn {
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+.ej-phone-chip-btn.is-on {
+  color: var(--tv-active);
+  background: var(--tv-active-bg);
+  border-color: color-mix(in srgb, var(--tv-active) 38%, transparent);
+}
+.ej-phone-chip-btn:disabled {
+  opacity: 0.4;
+}
+.ej-phone-goto-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ej-phone-quick-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px 12px 8px;
+}
+.ej-phone-quick-tool {
+  min-height: 48px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+  color: var(--tv-text);
+}
+.ej-phone-quick-tool.is-on {
+  color: var(--tv-active);
+  background: var(--tv-active-bg);
+  border-color: color-mix(in srgb, var(--tv-active) 38%, transparent);
+}
+.ej-sheet-tool-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 10px;
+  border-bottom: 1px solid var(--tv-hair);
+  margin-bottom: 6px;
+}
+.ej-sheet-tool-bar .tv-tbtn {
+  min-height: 44px;
+  flex: 1;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--ej-fill-1);
+  border: 1px solid var(--tv-hair);
+}
+

@@ -1,0 +1,46 @@
+{
+  "firmId": "vest-markets",
+  "firmName": "Vest Markets",
+  "markets": [
+    "perps"
+  ],
+  "accountTypes": [
+    "1-Step",
+    "Instant"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://www.vestmarkets.com/",
+    "https://www.hyrotrader.com/blog/vest-markets-review/"
+  ],
+  "rules": {
+    "minTradingDays": "0",
+    "winningDays": "None",
+    "buffer": "None (claiming takes cushion out; floor stays static)",
+    "consistency": "None",
+    "minAmount": "unverified (no stated floor on retrieved review)",
+    "maxAmount": "Uncapped",
+    "profitSplit": "95% on Instant; 70/80/90/95% chosen at checkout on 1-Step Eval",
+    "payoutWindow": "Claim anytime / On-demand",
+    "processingTime": "Credited in USDC after 24h, then withdrawal has own 24h processing period",
+    "drawdownAfterPayout": "Balance drops back by claimed amount; static max loss floor does NOT move",
+    "denialReasons": [
+      "Identity check incomplete",
+      "Max drawdown breached"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "USDC Primary Account (Simulated)"
+    ]
+  },
+  "notes": "Corroborated via Dec 17, 2026 review citing Vest sales page.",
+  "unverifiedFields": [
+    "minAmount"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "firmId": "blusky-trading",
+  "firmName": "BluSky Trading",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "Launch",
+    "Propel"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://help.blusky.pro/en/articles/12434429-payout-rewards",
+    "https://blusky.pro/"
+  ],
+  "rules": {
+    "minTradingDays": "0 (no minimum days for rewards once in Funded/Brokerage)",
+    "winningDays": "None (requires $250+ profit between requests)",
+    "buffer": "Safety buffer required (e.g. $3,000 target on 50K Buffer stage); not withdrawable in Brokerage",
+    "consistency": "Eval 55%, Buffer 34% (no consistency once Funded)",
+    "minAmount": "$250",
+    "maxAmount": "Weekly cap $1,200-$5,000 in Sim Funded; no cap in Brokerage",
+    "profitSplit": "90/10 (Instant Sim: 80/20; Direct: 50/50 first 30d then 80/20)",
+    "payoutWindow": "Daily Mon-Fri (cutoff 11 AM ET for same-day processing)",
+    "processingTime": "1-3 business days transfer time; claim within 7 days or forfeited",
+    "drawdownAfterPayout": "Dipping below $100 baseline on Orbit Brokerage triggers immediate closure",
+    "denialReasons": [
+      "Less than $250 profit between requests",
+      "Contract flipping without intent",
+      "Unclaimed reward after 7 days",
+      "Incomplete Gusto/Rise onboarding"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Gusto (Simulated)",
+      "Rise Pay (Simulated)"
+    ]
+  },
+  "notes": "Verified from official BluSky Help Center (Dec 4, 2026).",
+  "unverifiedFields": []
+}

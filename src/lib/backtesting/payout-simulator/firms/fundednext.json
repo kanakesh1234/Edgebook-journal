@@ -1,0 +1,62 @@
+{
+  "firmId": "fundednext",
+  "firmName": "FundedNext",
+  "markets": [
+    "cfd",
+    "futures"
+  ],
+  "accountTypes": [
+    "Futures Flex",
+    "Rapid Daily",
+    "Rapid Pro",
+    "Direct",
+    "Stellar 1-Step",
+    "Stellar 2-Step",
+    "Stellar Lite",
+    "Stellar Instant"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://helpfutures.fundednext.com/en/articles/16927589-withdrawals-payments",
+    "https://helpfutures.fundednext.com/en/articles/17242434-what-is-fundednext-futures-brand-promise"
+  ],
+  "rules": {
+    "minTradingDays": "unverified (plan-specific; Flex requires 5 Benchmark Days per existing repo)",
+    "winningDays": "unverified (per-plan)",
+    "buffer": "unverified (per-plan)",
+    "consistency": "None on Flex (others unverified)",
+    "minAmount": "FNmarkets transfer: $50; others unverified",
+    "maxAmount": "unverified (per-plan)",
+    "profitSplit": "Stellar 2-Step: 80% (90% scaled, 95% add-on); Futures Flex: up to 95%",
+    "payoutWindow": "Futures brand promise: request anytime (commissions disbursed 1st-3rd and 15th-18th); CFD Stellar: bi-weekly (14d)",
+    "processingTime": "Within 24 hours (Futures Brand Promise: +$1,000 extra if delayed beyond 24h)",
+    "drawdownAfterPayout": "unverified",
+    "denialReasons": [
+      "KYC verification not completed",
+      "Unverified withdrawal details",
+      "Trading rule breach"
+    ],
+    "requestFlowSteps": [
+      "eligibility_check",
+      "kyc_gate_simulated",
+      "amount_entry",
+      "payout_method",
+      "review_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise (Simulated)",
+      "Crypto / USDT (Simulated)",
+      "FNmarkets Wallet Transfer (Simulated)"
+    ]
+  },
+  "notes": "Multiple CFD & Futures tracks; plan-level minimums/caps marked unverified until checked per article.",
+  "unverifiedFields": [
+    "minTradingDays",
+    "winningDays",
+    "buffer",
+    "minAmount",
+    "maxAmount",
+    "drawdownAfterPayout"
+  ]
+}

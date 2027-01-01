@@ -1,0 +1,51 @@
+{
+  "firmId": "funded-trading-plus",
+  "firmName": "Funded Trading Plus",
+  "markets": [
+    "cfd"
+  ],
+  "accountTypes": [
+    "1-Step Express",
+    "2-Step Classic",
+    "Instant",
+    "Pass Now Pay Later"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://help.fundedtradingplus.com/activation-accounts-payouts-and-withdrawals/",
+    "https://www.fundedtradingplus.com/prop-trading-challenges/instant-funding"
+  ],
+  "rules": {
+    "minTradingDays": "Activation accounts: 10 trading days; Instant: day 0",
+    "winningDays": "None specified",
+    "buffer": "Activation accounts: must hold >= 3% simulated profit to be eligible",
+    "consistency": "Activation accounts: <= 25%; Instant: None",
+    "minAmount": "$50",
+    "maxAmount": "Uncapped",
+    "profitSplit": "80% (90% add-on on Instant)",
+    "payoutWindow": "Activation: every 10 trading days; Instant: day 0 then every 7 days (3d add-on)",
+    "processingTime": "unverified",
+    "drawdownAfterPayout": "unverified",
+    "denialReasons": [
+      "Fewer than 10 trading days (Activation)",
+      "Profit < 3% eligibility threshold (Activation)",
+      "Consistency > 25% (Activation)",
+      "30-day inactivity breach"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Bank Wire / Crypto (Simulated)"
+    ]
+  },
+  "notes": "Verified from official FT+ Help Center (Sep 2026).",
+  "unverifiedFields": [
+    "processingTime",
+    "drawdownAfterPayout"
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "firmId": "tradeify",
+  "firmName": "Tradeify",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "Select Flex",
+    "Select Daily",
+    "Growth",
+    "Lightning"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://help.tradeify.co/en/articles/12853966-select-flex-and-select-daily-payout-policies",
+    "https://tradeify.co/post/best-prop-firm-payout-structure-day-traders"
+  ],
+  "rules": {
+    "minTradingDays": "Select Flex: 5 winning days; Select Daily: daily when eligible; Lightning: 0",
+    "winningDays": "Select Flex: 5 days ($100/$150/$200/$250/$750 min for 25K/50K/100K/150K/300K)",
+    "buffer": "Select Flex: None; Select Daily & Lightning: required buffer above start",
+    "consistency": "Select Flex: None; Select Daily: None; Lightning: tiered consistency (unverified exact tiers)",
+    "minAmount": "unverified (plan-specific; $250-$500 typical)",
+    "maxAmount": "Select Flex (post-Sep 2026 / 50% add-on): 50% of profit up to $2K/$3K/$4K (50K/100K/150K); Select Daily (post-Sep 2026): 2x cycle profit capped at $600/$1,250/$1,750/$2,500",
+    "profitSplit": "90/10",
+    "payoutWindow": "Select Flex: every 5 winning days; Select Daily: daily; Growth/Lightning: on-demand",
+    "processingTime": "24-48 hours (typical processing into Rise wallet)",
+    "drawdownAfterPayout": "Cycle profit resets to 0 after each payout (Select Flex & Daily); floor locks at +$100 on eligible plans",
+    "denialReasons": [
+      "Fewer than 5 winning days (Select Flex)",
+      "Negative or zero cycle profit since last payout",
+      "Below required buffer (Select Daily / Lightning)",
+      "Consistency breach (Lightning)",
+      "Policy violation"
+    ],
+    "requestFlowSteps": [
+      "check_eligibility",
+      "enter_amount",
+      "choose_method",
+      "review_and_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise (Simulated)",
+      "Plane (Simulated)"
+    ]
+  },
+  "notes": "Select payout policy choice is permanent once selected.",
+  "unverifiedFields": [
+    "minAmount (exact per-plan minimum)",
+    "Lightning exact consistency tiers"
+  ]
+}

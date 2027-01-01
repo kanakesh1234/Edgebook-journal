@@ -1,0 +1,52 @@
+{
+  "firmId": "e8-markets",
+  "firmName": "E8 Markets",
+  "markets": [
+    "cfd",
+    "futures"
+  ],
+  "accountTypes": [
+    "E8 One",
+    "E8 Pro",
+    "E8 Signature",
+    "E8 Zero Max",
+    "E8 Zero Start"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://help.e8markets.com/en/articles/15272556-everything-about-payouts-when-how-how-fast",
+    "https://help.e8markets.com/en/articles/9448349-what-is-payout-on-demand"
+  ],
+  "rules": {
+    "minTradingDays": "E8 One/Signature: min 3 days in practice (Signature: 5 profitable days >= 0.3% between payouts after 1st)",
+    "winningDays": "E8 Signature: 5 days >= 0.3% closed P&L (after 1st payout)",
+    "buffer": "E8 One: buffer equal to EOD Dynamic Drawdown (e.g. $4,000 on 100K 4% EOD); E8 Pro: None",
+    "consistency": "E8 One: 35% Best Day Rule (40% article variant noted)",
+    "minAmount": "$100 net ($125 gross at 80%); E8 Pro: 1%; E8 One: net profit > 50% of daily drawdown",
+    "maxAmount": "Signature caps by size ($1K-$3.5K)",
+    "profitSplit": "80/20 (standard)",
+    "payoutWindow": "1 request per 24h; E8 One/Signature On-Demand; E8 Pro/Zero Daily",
+    "processingTime": "Median 11h to approval, 24h to funds in Rise/WorkMarket (up to 5 business days)",
+    "drawdownAfterPayout": "Daily drawdown/pause recalculated from new balance after payout request",
+    "denialReasons": [
+      "Below minimum amount or buffer",
+      "Best Day Rule exceeded (35%/40%)",
+      "Open positions not closed",
+      "Rise/WorkMarket onboarding incomplete"
+    ],
+    "requestFlowSteps": [
+      "eligibility_check",
+      "close_positions_check",
+      "amount_entry",
+      "payout_method",
+      "review_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Rise (Simulated)",
+      "WorkMarket Bank Transfer (Simulated)"
+    ]
+  },
+  "notes": "Stage-1 requests can be canceled before approval; verified Dec 11, 2026.",
+  "unverifiedFields": []
+}

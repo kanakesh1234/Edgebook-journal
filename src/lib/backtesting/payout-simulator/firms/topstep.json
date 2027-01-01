@@ -1,0 +1,50 @@
+{
+  "firmId": "topstep",
+  "firmName": "Topstep",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "XFA (Standard)",
+    "XFA Consistency"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://help.topstep.com/en/articles/8284233-topstep-payout-policy",
+    "https://help.topstep.com/en/articles/8284215-express-funded-account-parameters"
+  ],
+  "rules": {
+    "minTradingDays": "Standard: 5 winning days; Consistency: 3 traded days",
+    "winningDays": "Standard: 5 days of $150+ net P&L (non-consecutive); Consistency: N/A (3 traded days)",
+    "buffer": "None (balance starts at $0 on XFA; positive net profit >= $0.01 required since last payout after 1st payout)",
+    "consistency": "Standard: None; Consistency: <= 40% (largest day / total net profit, resets each payout)",
+    "minAmount": "$125",
+    "maxAmount": "Up to 50% of balance; cap $5,000 (Standard) / $6,000 (Consistency)",
+    "profitSplit": "90/10 (100% of first $10,000 lifetime only for pre-Jan 12, 2026 dashboard accounts)",
+    "payoutWindow": "During CME market hours (Sun 5 PM CT \u2013 Fri 5 PM CT, excl. holidays)",
+    "processingTime": "Internal approval 1-3 business days; Aeropay instant, ACH 1-3 business days ($30 fee), Wire 5-10 business days ($30 fee)",
+    "drawdownAfterPayout": "MLL locks at $0 on 1st payout; payout amount subtracted from balance",
+    "denialReasons": [
+      "Fewer than 5 winning days of $150+ (Standard) or 3 traded days (Consistency)",
+      "Consistency above 40% (Consistency XFA)",
+      "No positive net profit since last payout (after 1st payout)",
+      "Maximum Loss Limit breach or optional DLL breach",
+      "Compliance / Focused Trader Plan restriction"
+    ],
+    "requestFlowSteps": [
+      "account_summary",
+      "eligibility_check",
+      "amount_entry",
+      "payout_method",
+      "review_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Aeropay (Simulated)",
+      "ACH Bank Transfer (Simulated)",
+      "International Wire (Simulated)"
+    ]
+  },
+  "notes": "Wise unavailable as of Nov 2026. $30 fee on ACH/Wire.",
+  "unverifiedFields": []
+}

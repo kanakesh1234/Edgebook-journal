@@ -1,0 +1,57 @@
+{
+  "firmId": "myfundedfutures",
+  "firmName": "MyFundedFutures",
+  "markets": [
+    "futures"
+  ],
+  "accountTypes": [
+    "Builder",
+    "Pro",
+    "Rapid",
+    "Rapid EOD",
+    "Signature"
+  ],
+  "checkedDate": "2026-12-23",
+  "sourceUrls": [
+    "https://help.myfundedfutures.com/en/articles/11542406-guide-to-your-first-payout-quick-and-easy-process",
+    "https://journalit.co/prop-firms/myfundedfutures"
+  ],
+  "rules": {
+    "minTradingDays": "Builder: 2 trading days; Pro/Rapid: 0\u20131 (per plan cycle); Signature: unverified",
+    "winningDays": "unverified",
+    "buffer": "Builder 50K: $2,100; Pro 50K: $2,100 ($52,100); Pro 100K: $3,100; Pro 150K: $4,600; Rapid: drawdown + $100",
+    "consistency": "Builder: <= 50% since last payout; Pro/Rapid: unverified",
+    "minAmount": "Builder 25K: $250; Builder 50K: $500; Rapid: $500; Pro: $1,000",
+    "maxAmount": "Builder 25K/50K/100K/150K: $1,000 / $2,000 / $3,000 / $3,500 (max 5 payouts); Pro: $100,000 (max 3 payouts)",
+    "profitSplit": "Builder & Pro: 80/20; Rapid: 90/10 (Signature: unverified)",
+    "payoutWindow": "Builder: 48h from 1st trade in cycle; Pro: 14 calendar days",
+    "processingTime": "unverified",
+    "drawdownAfterPayout": "Payout deducted from balance; drawdown floor locks at starting balance + $100",
+    "denialReasons": [
+      "KYC not completed",
+      "Below minimum withdrawal or buffer balance",
+      "Consistency over 50% (Builder)",
+      "Missing required cycle profit (Builder: $250/$500/$1,000/$1,500)",
+      "7-day inactivity breach"
+    ],
+    "requestFlowSteps": [
+      "eligibility_check",
+      "kyc_gate_simulated",
+      "amount_entry",
+      "payout_method",
+      "review_confirm",
+      "status_timeline"
+    ],
+    "dummyMethods": [
+      "Riseworks (Simulated)",
+      "Plaid / ACH (Simulated)",
+      "Crypto (Simulated)"
+    ]
+  },
+  "notes": "Exact official help-center processing time SLA and Rapid EOD / Signature payout specifics not fully confirmed -> marked unverified.",
+  "unverifiedFields": [
+    "processingTime",
+    "winningDays",
+    "consistency (Pro/Rapid/Signature)"
+  ]
+}
